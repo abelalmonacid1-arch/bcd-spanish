@@ -3624,6 +3624,12 @@ OVERLAY = {
                 "kind": "bool", "default": "0", "sources": ["build/src/fex-xtajit64/Source/Windows/Common/CPUFeatures.cpp"],
                 "note": "Default off (build 1013). 1: lets FEX's ARM64EC JIT use CSSC, FRINTTS and RPRES when confirmed by the app's "
                         "sysctl probe (FEX_MADEIRA_HOSTPROBE). Off leaves all three disabled as before. Read when a program starts."},
+    "env.MADEIRA_SUBFLOOR_HIGH": {"category": "Memory & JIT pool", "title": "Images based just above 4 GB run through a window",
+                "kind": "bool", "default": "1",
+                "note": "On (default): a 64-bit program or DLL without relocations whose base lies between 4 GB and the start of the "
+                        "app's address space (an old x64 linker's default 0x100000000, which iOS never maps) is mapped elsewhere and "
+                        "its own addresses are served through a window, as below 4 GB; before, it failed to start (c0000018: the "
+                        "DirectX redistributable's x64 helper). 0: the 4 GB limit."},
     "env.MADEIRA_FEX_PRELOADED_IMAGES": {"category": "x86 emulation (FEX)", "title": "64-bit JIT: record images loaded before it",
                 "kind": "bool", "default": "1", "sources": ["build/src/fex-xtajit64/Source/Windows/ARM64EC/Module.cpp"],
                 "note": "On (default): the ARM64EC JIT records the code of every image the loader mapped before the JIT was ready "

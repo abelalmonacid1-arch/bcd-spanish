@@ -58,6 +58,7 @@ def unit(src):
 #include <cstdio>
 #include <cstdlib>
 static constexpr uint64_t kIosSubfloorFloor = 0x100000000ull;
+static constexpr uint64_t kIosSubfloorHighMark = 1ull << 63;
 static unsigned long long Subfloor;
 static bool IosSubfloorAdd(uint64_t, uint64_t, uint64_t) { ++Subfloor; return true; }
 static unsigned long long Steps;

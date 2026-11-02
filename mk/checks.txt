@@ -1375,6 +1375,9 @@ python3 tests/host/check-x18-signed-load.py
 ## Check where x18 trampolines start after a .data-shifted image
 python3 tests/host/check-x18-tramp-align.py
 
+## Check images based between 4 GB and the start of the address space
+python3 tests/host/check-subfloor-high.py
+
 ## Check WoW64 CPU module pool-only execution
 python3 tests/host/check-wow-cpu-pool.py
 
