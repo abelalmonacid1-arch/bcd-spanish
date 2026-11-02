@@ -689,6 +689,9 @@ python3 tests/host/check-preload-dlls.py
 ## Check ARM64EC allocator span geometry
 python3 tests/host/check-rpmalloc-span8.py
 
+## Check that waiters for FEX's allocator lock sleep
+python3 tests/host/check-rpmalloc-lock-sleep.py
+
 ## Check pool failure capacity diagnostics
 python3 tests/host/check-pool-failure-census.py
 
