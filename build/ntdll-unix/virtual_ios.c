@@ -2862,6 +2862,32 @@ static size_t ios_jit_data_align_delta( const void *image_base, size_t image_siz
     return (0x4000 - (first_w & 0x3fff)) & 0x3fff;
 }
 
+/* Where an image's x18 trampolines start in its pool allocation. With a .data
+ * shift the image starts data_delta into the allocation, and its last 16 KB page
+ * can hold .data, which the pool maps without exec. Trampolines right behind the
+ * image (offset + image_alloc) shared that page, and the first patched
+ * instruction faulted (BUS EXEC in JIT .data, mprotect RX refused):
+ * vkd3d-proton's d3d12.dll. The child copy put them data_delta past the end of
+ * its allocation. They start on the 16 KB page after the image, which the
+ * allocation's extra page (allocated whenever data_delta is) leaves room for.
+ * `offset` is the shifted image offset. MADEIRA_X18_TRAMP_ALIGN=0 restores the
+ * unaligned offsets. */
+static int ios_jit_tramp_align_on( void )
+{
+    static int on = -1;
+    if (on < 0)
+    {
+        const char *e = getenv( "MADEIRA_X18_TRAMP_ALIGN" );
+        on = !(e && e[0] == '0');
+    }
+    return on;
+}
+
+static size_t ios_jit_tramp_offset( size_t offset, size_t image_alloc, size_t data_delta )
+{
+    return data_delta ? offset - data_delta + image_alloc + 0x4000 : offset + image_alloc;
+}
+
 static void ios_va_gap_probe( const char *why )
 {
     const mach_vm_address_t CARVE_LO = 0x1000000000ULL;   /* 64G  */
@@ -23332,6 +23358,9 @@ static inline int mprotect_exec( void *base, size_t size, int unix_prot )
             size_t tramp_prealloc = ios_x18_tramp_prealloc_scan(image_base, image_size);
             size_t data_delta = ios_jit_data_align_delta(image_base, image_size);
             size_t alloc_size = image_alloc + tramp_prealloc + (data_delta ? page_size : 0);
+            /* from the shifted image to the end of its trampolines */
+            size_t copy_span = (ios_jit_tramp_align_on() ? ios_jit_tramp_offset( data_delta, image_alloc, data_delta ) - data_delta
+                                                         : image_alloc) + tramp_prealloc;
             size_t offset;
             /* madeira-bcd (ios_image_reload_mode): the same image again at the
              * base of its unloaded copy -> rebuild that copy where it is. Its
@@ -23343,7 +23372,7 @@ static inline int mprotect_exec( void *base, size_t size, int unix_prot )
              * same jit base, which the emulator sees as already known. */
             if (reload_jit && reload_pe == image_base && reload_size == image_size &&
                 ios_pool_ledger_holds( (size_t)((char *)reload_jit - (char *)jit_rx_base),
-                                       image_alloc + tramp_prealloc, ios_jit_current_peb() ))
+                                       copy_span, ios_jit_current_peb() ))
             {
                 offset = (size_t)((char *)reload_jit - (char *)jit_rx_base);
                 ios_pool_last_alloc_reused = 0;
@@ -23358,7 +23387,7 @@ static inline int mprotect_exec( void *base, size_t size, int unix_prot )
                             "unloaded copy's %p+0x%lx, or its pool range is not this process's "
                             "ledger record of 0x%lx bytes -- new pool copy\n", image_base,
                             (unsigned long)image_size, reload_pe, (unsigned long)reload_size,
-                            (unsigned long)(image_alloc + tramp_prealloc));
+                            (unsigned long)copy_span);
                 reload_jit = NULL;
                 offset = ios_pool_alloc_range(alloc_size, jit_pool_size - ios_jit_tail_reserved);
                 if (offset == (size_t)-1) offset = ios_pool_low_image_range( alloc_size );
@@ -23966,7 +23995,8 @@ static inline int mprotect_exec( void *base, size_t size, int unix_prot )
                          * copy diverged from the source and patching it
                          * would emit copy-specific branches — refuse (x18
                          * insns degrade to recoverable runtime faults). */
-                        size_t tramp_pool_off = offset + image_alloc;
+                        size_t tramp_pool_off = ios_jit_tramp_align_on()
+                            ? ios_jit_tramp_offset( offset, image_alloc, data_delta ) : offset + image_alloc;
                         if (tramp_alloc > tramp_prealloc)
                         {
                             dprintf(2, "[x18-tramp] REFUSED: budget 0x%lx > prealloc 0x%lx (source/copy divergence?)\n",
@@ -24456,7 +24486,9 @@ int ios_jit_copy_module_for_child(void *module_addr, void *child_peb)
         /* task #34: trampolines live in the fixed image-relative region
          * pre-reserved above — same offset in every copy, so patched .text
          * and tramps are byte-identical across copies (page-shareable). */
-        size_t tramp_off = offset + (alloc_size - child_tramp_prealloc);
+        size_t tramp_off = ios_jit_tramp_align_on()
+            ? ios_jit_tramp_offset( offset, (m->size + pg - 1) & ~(pg - 1), ios_jit_data_align_delta( m->pe_base, m->size ) )
+            : offset + (alloc_size - child_tramp_prealloc);
         int patched = ios_jit_patch_x18(
             rw_dest + x18_off, rx_dest + x18_off, x18_size,
             (char *)ios_jit_rw_base_global + tramp_off,
@@ -24464,7 +24496,7 @@ int ios_jit_copy_module_for_child(void *module_addr, void *child_peb)
             ios_x18_patch_stores(m->pe_base, m->size));
         sys_icache_invalidate((char *)ios_jit_rx_base_global + tramp_off, child_tramp_prealloc);
         dprintf(2, "[child-ntdll] x18-patched %d instructions (tramps at image-relative +0x%lx)\n",
-                patched, (unsigned long)(alloc_size - child_tramp_prealloc));
+                patched, (unsigned long)(tramp_off - offset));
     }
 
     if (!ios_jit_mark_ec_ranges_for_copy(rw_dest, rx_dest, m->size, chpe)) child_count = 0;
