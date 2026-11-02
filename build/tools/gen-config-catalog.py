@@ -3624,6 +3624,11 @@ OVERLAY = {
                 "kind": "bool", "default": "0", "sources": ["build/src/fex-xtajit64/Source/Windows/Common/CPUFeatures.cpp"],
                 "note": "Default off (build 1013). 1: lets FEX's ARM64EC JIT use CSSC, FRINTTS and RPRES when confirmed by the app's "
                         "sysctl probe (FEX_MADEIRA_HOSTPROBE). Off leaves all three disabled as before. Read when a program starts."},
+    "env.MADEIRA_FEX_PRELOADED_IMAGES": {"category": "x86 emulation (FEX)", "title": "64-bit JIT: record images loaded before it",
+                "kind": "bool", "default": "1", "sources": ["build/src/fex-xtajit64/Source/Windows/ARM64EC/Module.cpp"],
+                "note": "On (default): the ARM64EC JIT records the code of every image the loader mapped before the JIT was ready "
+                        "(kernel32, kernelbase, ucrtbase), so a 64-bit installer's first call into one of them runs. 0 records only "
+                        "images mapped later. Read when a program starts."},
     "env.MADEIRA_FEX_SMC_HOST_GRANULE": {"category": "x86 emulation (FEX)", "title": "Self-modifying code trap per 16 KB host page (64-bit)",
                 "kind": "bool", "default": "0", "sources": ["build/src/fex-xtajit64/Source/Windows/Common/InvalidationTracker.cpp"],
                 "note": "Default off (build 1013). 1: arms, lifts and invalidates FEX's SMC write trap per 16 KB iOS host page so a "

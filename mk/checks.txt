@@ -1848,6 +1848,9 @@ python3 tests/host/check-fex-moffs-rip.py
 ## Check check-fex-pool-alloc-null
 python3 tests/host/check-fex-pool-alloc-null.py
 
+## Check the images loaded before the ARM64EC JIT
+python3 tests/host/check-fex-preloaded-images.py
+
 ## Check check-fex-lookup-cache-nomem
 python3 tests/host/check-fex-lookup-cache-nomem.py
 
