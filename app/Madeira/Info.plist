@@ -7,10 +7,6 @@
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).download.*</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).pairing.*</string>
 	</array>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>audio</string>
-	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -28,7 +24,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>$(MARKETING_VERSION)</string>
+	<string>0.1.1009</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -41,7 +37,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<string>1009</string>
 	<key>GCSupportsGameMode</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>
@@ -58,10 +54,12 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
-	<!-- BCD (2026-10-22): content servers Valve's directory marks https_support "unavailable" (no TLS listener), listed
-	     from vancez's region (bcd-games pull request #11). Only these hosts may be fetched over plain HTTP, and only
-	     by the Steam downloader's fallback, when the directory gives no usable HTTPS server on Valve's domains; their
-	     chunks are always checked against the manifest's SHA-1. Every other request keeps App Transport Security. -->
+	<key>MadeiraBuilt</key>
+	<string>2026-12-14T09:51:44Z</string>
+	<key>MadeiraCommit</key>
+	<string>438afa440092752674b1fec42bdd890072cd0e49</string>
+	<key>MadeiraRepo</key>
+	<string>ssig33/bcd-games</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSExceptionDomains</key>
@@ -95,6 +93,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>BCD uses the local network to pair with this device for JIT, without a computer, and, if you turn it on in Settings, to download Steam games from a PC on this network or to send the live log to your own devices on this Wi-Fi.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>BCD saves the screenshots you take in a game to your photo library. It never reads your photos.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -114,11 +114,12 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
-	<!-- BCD (2026-10-25): the in-game menu's screenshot is also saved to Photos when the player allows it (add-only access: BCD never reads the library). -->
-	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>BCD saves the screenshots you take in a game to your photo library. It never reads your photos.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiredDeviceCapabilities</key>

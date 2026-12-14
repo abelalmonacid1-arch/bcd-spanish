@@ -1,0 +1,36 @@
+=== Building kill wrapper (without kill macro) ===
+  wineserver_ios_kill... OK
+=== Building all patched wineserver files ===
+  wine_log_ios... OK
+  request_ios... OK
+  main_ios... OK
+  mach_ios... OK
+  unicode_ios... OK
+  fd_ios... OK
+  object... OK
+  event... OK
+  semaphore... OK
+  handle... OK
+  async... OK
+  process_ios... OK
+  window... OK
+  user... OK
+  mapping... OK
+  luajit_compat... OK
+  class... OK
+  region... OK
+  queue... OK
+  winstation... OK
+  thread... OK
+  inproc_sync... OK
+  sock... OK
+  hidpad_ios... OK
+  hidparse_ios... OK
+  storage_device_ios... OK
+
+=== Updating libwineserver.a ===
+
+=== Renaming colliding symbols in every .o (objcopy sweep) ===
+  symbol rename + repack OK
+Copying to app...
+Done! libwineserver.a: 1376704 bytes
