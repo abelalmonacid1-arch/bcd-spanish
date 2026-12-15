@@ -1749,6 +1749,9 @@ python3 tools/check-weak-libsystem.py build/out/Madeira.xcarchive/Products/Appli
 ## Check the app against older iOS runtimes
 python3 tools/check-ios-runtime-symbols.py build/out/Madeira.xcarchive/Products/Applications/Madeira.app --auto
 
+## Check the log tail's line splitting
+python3 tests/host/check-log-tail.py --require-swift
+
 ## Check check-log-upload
 python3 tests/host/check-log-upload.py --require-swift
 
