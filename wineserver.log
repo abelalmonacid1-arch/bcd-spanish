@@ -33,4 +33,4 @@
 === Renaming colliding symbols in every .o (objcopy sweep) ===
   symbol rename + repack OK
 Copying to app...
-Done! libwineserver.a: 1376704 bytes
+Done! libwineserver.a: 1380672 bytes

@@ -115,7 +115,12 @@ final class GamepadInput: @unchecked Sendable {
     /// the first Wine process read MADEIRA_HIDPAD to create the device and its
     /// registry entries. In XInput mode it only unsets that and logs.
     @MainActor func beginPadSession() {
-        let mode = Self.configuredPadMode()
+        var mode = Self.configuredPadMode()
+        // Raw input pads (#100): with no mode set, player 1 stays an XInput pad and is also the Xbox 360 HID device, as on
+        // Windows, so a program that reads pads through raw input (SDL2's RAWINPUT driver) finds it and gets its reports
+        // (hidpad_ios.c's WM_INPUT feed). sessionHIDKind stays nil below: the settings still show this as the XInput mode.
+        let rawInputDefault = mode.source == "default" && Self.enabled
+        if rawInputDefault { mode = ("xbox360", "default-rawinput") }
         let output = Self.configuredPadOutput()
         SystemGestures.beginSession(enabled: Self.enabled)   // madeira-bcd: env.MADEIRA_PAD_SYSTEM_GESTURES (opt-in)
         unsetenv("MADEIRA_HIDPAD"); unsetenv("MADEIRA_HIDPAD_NAME")
@@ -143,7 +148,7 @@ final class GamepadInput: @unchecked Sendable {
         }
         setenv("MADEIRA_HIDPAD", kind, 1)
         if kind == "generic", let name = first?.vendorName { setenv("MADEIRA_HIDPAD_NAME", name, 1) }
-        Self.sessionHIDKind = kind
+        Self.sessionHIDKind = rawInputDefault ? nil : kind
         // The Xbox 360 identity is the device beside an XInput pad: player 1 stays on XInput, as on Windows. For the others the
         // game's own file as well, as the mode above and MADEIRA_PAD_EARLY_SLOT (round 630): its env lines reach the process
         // environment only after this runs.

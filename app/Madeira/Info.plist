@@ -24,7 +24,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.1009</string>
+	<string>0.1.1012</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -37,7 +37,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>1009</string>
+	<string>1012</string>
 	<key>GCSupportsGameMode</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>
@@ -55,9 +55,9 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>MadeiraBuilt</key>
-	<string>2026-12-14T09:51:44Z</string>
+	<string>2026-12-15T02:38:44Z</string>
 	<key>MadeiraCommit</key>
-	<string>438afa440092752674b1fec42bdd890072cd0e49</string>
+	<string>d137d2e15ca940980b41b2e82ebc19bc319e1147</string>
 	<key>MadeiraRepo</key>
 	<string>ssig33/bcd-games</string>
 	<key>NSAppTransportSecurity</key>
