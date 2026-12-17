@@ -33,7 +33,7 @@ checking for aarch64-apple-darwin-cpp... no
 checking for cpp... cpp
 checking for aarch64-apple-darwin-ld... no
 checking for ld... ld
-checking for the directory containing the Wine tools... /Users/ssig33/src/github.com/thebcd69/bcd-games/wine/build-native
+checking for the directory containing the Wine tools... /Users/ssig33/src/github.com/ssig33/bcd-games/wine/build-native
 checking for flex... flex
 checking whether flex is recent enough... yes
 checking for bison... bison

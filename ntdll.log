@@ -49,5 +49,5 @@ Results: 44 succeeded, 0 failed
 
 === Building libntdll_unix.a ===
 Copying to app...
-libntdll_unix.a: 6729504 bytes
+libntdll_unix.a: 6769072 bytes
 Done!

@@ -335,6 +335,7 @@ checking whether we need to define __aarch64__... no
 creating Makefile rules... done
 configure: creating ./config.status
 config.status: creating include/config.h
+config.status: include/config.h is unchanged
 config.status: executing include/stamp-h commands
 config.status: executing tools/makedep commands
 config.status: executing Makefile commands
