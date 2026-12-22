@@ -324,3 +324,4 @@ app/Madeira/*-windows/mmdevapi-spatial.dll
 /build/out/
 /build/stamps/
 /build/obj/
+/build/logs/
