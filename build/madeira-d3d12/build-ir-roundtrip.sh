@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Modified by BCD on 2026-12-16 to build the current host shader service.
+# Modified by BCD on 2026-12-16 to build the current host shader service, and on 2026-12-22 to take LLVM from build/src/llvm-15.
 # Offline proof that runtime DXIL conversion works on a Mac.
 #
 # Runs the same service the device uses over the same argument struct, so a
@@ -25,8 +25,8 @@ export SDKROOT
 # The application build prepares llvm-tblgen on the Mac, then builds LLVM
 # libraries for iOS. Host binaries need their own LLVM 15 libraries. Reuse a
 # prepared host tree or build the missing components locally under OUT.
-LLVM_SRC="${LLVM_SRC:-$REPO_ROOT/toolchains/llvm-project/llvm}"
-HOST="$REPO_ROOT/toolchains/llvm-host-build"
+LLVM_SRC="${LLVM_SRC:-$REPO_ROOT/build/src/llvm-15/llvm}"
+HOST="$REPO_ROOT/build/obj/llvm-15/host"
 if [[ -n "${LLVM_HOST_BUILD:-}" ]]; then
     HOST="$LLVM_HOST_BUILD"
 elif [[ ! -f "$HOST/lib/libLLVMPasses.a" || ! -f "$HOST/lib/libLLVMBitWriter.a" ]]; then

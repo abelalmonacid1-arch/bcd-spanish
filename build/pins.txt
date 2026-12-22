@@ -35,3 +35,4 @@ spirv-headers-tools            https://github.com/KhronosGroup/SPIRV-Headers 496
 spirv-llvm-translator          https://github.com/KhronosGroup/SPIRV-LLVM-Translator a2c6155836cfb24e4d6a3fe704fb60122422e5b4
 spirv-headers-translator       https://github.com/KhronosGroup/SPIRV-Headers cb42dec3830d3ac67fa449ecdc0c0f73d5e74498
 dxc-arm64ec                    https://github.com/ssig33/bcd-dxc      2590ef454ff0f260e6e52f0a7e21e300534b9210
+llvm-15                        https://github.com/llvm/llvm-project   8dfdcc7b7bf66834a761bd8de445840ef68e4d1a

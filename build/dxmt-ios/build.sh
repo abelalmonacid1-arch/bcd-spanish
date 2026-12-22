@@ -1,5 +1,5 @@
 #!/bin/bash
-# Modified by BCD on 2026-12-16 for optional dual Wine data access.
+# Modified by BCD on 2026-12-16 for optional dual Wine data access, and on 2026-12-22 to take LLVM from build/obj/llvm-15.
 # Build DXMT winemetal unix side + airconv + dxbc_parser as iOS-aarch64
 # static library, for linking into Madeira.app.
 #
@@ -10,8 +10,8 @@ BUILD_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$BUILD_DIR/../.." && pwd)"
 DXMT_SRC="$REPO_ROOT/dxmt/src"
 DXMT_ROOT="$REPO_ROOT/dxmt"
-LLVM_SRC="$REPO_ROOT/toolchains/llvm-project/llvm"
-LLVM_BUILD="$REPO_ROOT/toolchains/llvm-ios-build"
+LLVM_SRC="$REPO_ROOT/build/src/llvm-15/llvm"
+LLVM_BUILD="$REPO_ROOT/build/obj/llvm-15/ios"
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 OBJ_DIR="$BUILD_DIR/obj"
 OUT_LIB="$BUILD_DIR/libdxmt_unix.a"

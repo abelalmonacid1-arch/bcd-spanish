@@ -42,7 +42,7 @@ scid_inputs() {
     local f x
     for f in madeira-d3d12/src/unix madeira-d3d12/src/madeira_ir_abi.h \
              build/dxmt-ios/build.sh dxmt/src/airconv dxmt/libs \
-             toolchains/llvm-ios-build/include/llvm/Config/llvm-config.h \
+             build/obj/llvm-15/ios/include/llvm/Config/llvm-config.h \
              madeira-d3d12/third_party/metal-shader-converter/include \
              app/Madeira/d3d12/libmetalirconverter.dylib; do
         [ -e "$REPO_ROOT/$f" ] || { echo "absent $f"; continue; }

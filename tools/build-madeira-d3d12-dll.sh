@@ -49,7 +49,7 @@ scid_inputs() {
     local f x
     for f in madeira-d3d12/src/unix madeira-d3d12/src/madeira_ir_abi.h \
              build/dxmt-ios/build.sh dxmt/src/airconv dxmt/libs \
-             toolchains/llvm-ios-build/include/llvm/Config/llvm-config.h \
+             build/obj/llvm-15/ios/include/llvm/Config/llvm-config.h \
              app/Madeira/d3d12/libmetalirconverter.dylib ${MADEIRA_MSC_INCLUDE:+"$MADEIRA_MSC_INCLUDE"}; do
         [ -e "$f" ] || { echo "absent ${f#"$R"/}"; continue; }
         find "$f" -type f | LC_ALL=C sort | while read -r x; do
