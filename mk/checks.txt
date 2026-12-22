@@ -2405,3 +2405,6 @@ python3 tests/host/check-vcruntime-sources.py
 
 ## Check the build for availability warnings below the app's oldest iOS
 python3 tools/check-availability-warnings.py --min "$(plutil -extract MinimumOSVersion raw build/out/Madeira.xcarchive/Products/Applications/Madeira.app/Info.plist)" build
+
+## Check the build steps
+python3 tests/host/check-mk-steps.py
