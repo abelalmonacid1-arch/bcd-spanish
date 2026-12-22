@@ -3692,11 +3692,6 @@ jobs:
             wine/build-i386
           key: ${{ steps.wine12perev.outputs.key }}
 
-      - name: Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS
-        if: env.MINGW_OK == '1'
-        shell: bash
-        run: python3 -B build/wine12/stage-single-engine-pe.py --skip-audit
-
       - name: i386 farm revision
         id: i386rev
         shell: bash
@@ -3734,6 +3729,11 @@ jobs:
             app/Madeira/i386-windows/dxgi.dll
             app/Madeira/i386-windows/winemetal.dll
           key: ${{ steps.i386rev.outputs.key }}
+
+      - name: Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS
+        if: env.MINGW_OK == '1'
+        shell: bash
+        run: python3 -B build/wine12/stage-single-engine-pe.py --skip-audit
 
       # madeira-bcd: DXMT's Direct3D 9 frontend compiled for arm64ec (tools/build-d3d9-x64-dll.sh), shipped as
       # arm64ec-windows/d3d9-dxmt.dll NEXT TO Wine's d3d9.dll, which stays the default: a 64-bit game gets it as its d3d9.dll only
