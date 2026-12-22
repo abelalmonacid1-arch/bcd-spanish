@@ -7,8 +7,8 @@
 Direct3D 11 resolves "all mips from MostDetailedMip on" when the view is created and GetDesc returns the count; DXMT kept the
 caller's 0xFFFFFFFF, Dark Souls III sized an array with it and wrote through NULL (DarkSoulsIII.exe+0x176d65b). The fix is in
 ExtractEntireResourceViewDescription (dxmt/src/d3d11/d3d11_resource.hpp), with no switch: the old answer is wrong on Windows'
-terms. BCD's own opt-in for the same crash (tools/patch-dxmt-srv-getdesc-mips.py, env.MADEIRA_SRV_GETDESC_RESOLVE) stays and still
-applies. This cuts the resolving block out of the header and runs it for every texture view dimension: -1 becomes
+terms. BCD's own opt-in for the same crash (env.MADEIRA_SRV_GETDESC_RESOLVE, src/d3d11/d3d11_texture_device.cpp) is in both DXMT
+sources the d3d11.dll builds use (dxmt and build/src/dxmt-d3d11-src). This cuts the resolving block out of the header and runs it for every texture view dimension: -1 becomes
 total - MostDetailedMip, an explicit count is left alone, MostDetailedMip at or past the end leaves -1 (the view is refused later
 as before), and a buffer view is not touched. SKIP (exit 0) without the dxmt sources."""
 import os
@@ -50,10 +50,9 @@ if s.count(start) == 1 and b < 0:
 if s.count(start) == 1 and b >= 0:
     block = s[a:b + len("\n      }\n")]
     check("it has no switch (a fix of a wrong answer)", "getEnvVar" not in block and "getOption" not in block)
-    script = (R / "tools/patch-dxmt-srv-getdesc-mips.py")
-    check("BCD's opt-in for the same crash is still built into both d3d11.dll (workflow step and d3d11-src.dll's patch list)",
-          "python3 tools/patch-dxmt-srv-getdesc-mips.py" in wf and '"patch-dxmt-srv-getdesc-mips.py"' in (R / "tools/build-d3d11-dll.sh").read_text()
-          and script.exists())
+    tex = [R / "dxmt/src/d3d11/d3d11_texture_device.cpp", R / "build/src/dxmt-d3d11-src/src/d3d11/d3d11_texture_device.cpp"]
+    check("BCD's opt-in for the same crash is in both d3d11.dll sources (dxmt and build/src/dxmt-d3d11-src)",
+          all(f.exists() and "MADEIRA_SRV_GETDESC_RESOLVE" in f.read_text() and "[srv-getdesc] madeira-bcd #" in f.read_text() for f in tex))
     cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
     if not cxx:
         print("note: no C++ compiler; the block is not run")

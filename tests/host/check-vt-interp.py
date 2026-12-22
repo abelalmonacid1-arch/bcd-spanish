@@ -2,24 +2,23 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""The VideoToolbox frame interpolation experiment (tools/patch-winemetal-vt-interp.py, the app side). No iPhone, no GPU, no model.
+"""The VideoToolbox frame interpolation experiment (its block in dxmt/src/winemetal/unix/winemetal_unix.c, and the app side). No
+iPhone, no GPU, no model.
 
-1. The workflow runs the script after the Lossless Scaling pacing patch (it builds on present-fx), and this check.
-2. The script applies to an unpatched tree behind the whole DXMT patch chain and to a tree a build already patched, is idempotent,
-   and changes the file by its own hunks and nothing else.
-3. Off path, on the source: both hooks in present-fx's code start with madeira_vti_want(), which reads MADEIRA_VT_INTERP once and is
+1. CI runs this check.
+2. Off path, on the source: both hooks in present-fx's code start with madeira_vti_want(), which reads MADEIRA_VT_INTERP once and is
    0 without it, without MADEIRA_PRESENT_FX or below iOS 26; the three changed lines of madeira_pfx_next read as before while the
    worker has no frame; the game's thread never waits for the model or the GPU; the locks are only tried; the probe is called by
    nothing in the engine.
-4. The plain C functions on the host: the key, how many pictures a frame gets, when they are shown, which pixel format is taken.
-5. Behaviour (tests/host/vt_interp_harness.m around the script's block, on top of present-fx's harness, with stand-ins for
+3. The plain C functions on the host: the key, how many pictures a frame gets, when they are shown, which pixel format is taken.
+4. Behaviour (tests/host/vt_interp_harness.m around the experiment's block, on top of present-fx's harness, with stand-ins for
    VideoToolbox and Metal and real pixel buffers): without the key present-fx's frame is what it was, to the letter; with it the
    session loads in the background, frames go to the worker in order, pictures are made only when the screen can show them and the
    worker is free; limits, a slow model, errors, a size change, the menu's switch, a layer that goes away; 4:2:0 and BGRA; and the
    device probe from end to end (it finds its own test picture's bar in what the stand-in model made).
-6. The patched file compiles for iOS (arm64) without a warning in the new code, and the two shader sources compile with the Metal
+5. winemetal_unix.c compiles for iOS (arm64) without a warning in the experiment's code, and the two shader sources compile with the Metal
    compiler when it is there.
-7. The app: the game's line, what a session's start does with it, the menu's rows and the test's words
+6. The app: the game's line, what a session's start does with it, the menu's rows and the test's words
    (tests/host/bcd_vt_interp_checks.swift); the wiring in the app, the catalog and the project.
 SKIP (exit 0) without the dxmt sources.
 """
@@ -48,47 +47,13 @@ def check(what, cond):
     return cond
 
 
-SCRIPT = "tools/patch-winemetal-vt-interp.py"
 APP = R / "app/Madeira"
 wf = (R / "build/obj/build-definition.txt").read_text()
-chain = kit.chain()
-check("the workflow runs the script after the Lossless Scaling pacing patch, and this check",
-      SCRIPT in chain and chain.index(SCRIPT) > chain.index("tools/patch-winemetal-lsfg-pacing.py") and "python3 tests/host/check-vt-interp.py" in wf)
-check("the kit knows the script in its family (only patch-winemetal-postfx.py may follow)",
-      kit.FAMILY[-1] == SCRIPT or kit.FAMILY[-2:] == [SCRIPT, "tools/patch-winemetal-postfx.py"])
-if SCRIPT not in chain:
-    print("FAILED: vt-interp")
-    sys.exit(1)
-
-stage = kit.Stage(SCRIPT)
-mod = stage.mod
+check("CI runs this check", "python3 tests/host/check-vt-interp.py" in wf)
+src = kit.source()
 body = kit.body
-for problem in stage.problems:
-    print("  " + problem)
-check("the DXMT patch chain before the script applies on the copy (or the copy came patched)", not stage.problems)
-check("the script applies (or finds its own work in a tree a build already patched)", stage.first.returncode == 0 and mod.MARKER in stage.after)
-check("a second run changes nothing", stage.idempotent and "already patched" in stage.second.stdout)
-if stage.first.returncode:
-    print(stage.first.stdout + stage.first.stderr)
-    print("FAILED: vt-interp")
-    sys.exit(1)
-check("the script changes the file by its own hunks and nothing else (undoing them gives the file before back, byte for byte)", stage.exact())
-bare = stage.before
-for earlier in ("tools/patch-winemetal-lsfg-pacing.py", "tools/patch-winemetal-present-fx.py", "tools/patch-winemetal-framegen-live.py"):
-    bare = kit.undo(bare, earlier) if bare is not None else None
-if check("the file before the script, without the three patches it builds on, for the two cases below", bare is not None):
-    rc, said, untouched = kit.older_tree(SCRIPT, bare)
-    check("an older dxmt checkout (which those patches leave alone) is left as it is too, with a line that says so, and is no error",
-          rc == 0 and untouched and "is left out" in said and "::error::" not in said)
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / kit.REL).parent.mkdir(parents=True)
-        (Path(tmp) / kit.REL).write_text(bare)
-        p = subprocess.run([sys.executable, str(R / SCRIPT)], cwd=tmp, capture_output=True, text=True)
-        check("on the pin's tree without them it is an error by name (the order of the patch steps), and nothing is written",
-              p.returncode == 1 and "have to run first" in p.stdout and (Path(tmp) / kit.REL).read_text() == bare)
-src = stage.after
 
-# ---- 3. off path, on the source
+# ---- 2. off path, on the source
 want = body(src, "static int madeira_vti_want(void) {")
 check("madeira_vti_want: the key is read once; 0 without it, below iOS 26, in the simulator, or without MADEIRA_PRESENT_FX",
       want.index("if (w >= 0) return w;") < want.index('madeira_vti_parse(getenv("MADEIRA_VT_INTERP"))') and "if (MADEIRA_VTI_AVAILABLE) ok = MADEIRA_VTI_BUILT;" in want
@@ -108,7 +73,7 @@ after = body(src, "static void madeira_pfx_after_commit(id<MTLCommandBuffer> cb)
 check("madeira_pfx_after_commit: a frame goes to the worker only with the key, before anything of the present is done here",
       "if (madeira_vti_want() && madeira_vti_take(cb, px)) {" in after
       and after.index("madeira_vti_take(cb, px)") < after.index("id<MTLCommandBuffer> out = [cb.commandQueue commandBuffer];"))
-block = src[src.index("/* madeira-bcd: vt-interp (tools/patch-winemetal-vt-interp.py). An experiment, inert unless"):src.index("static NTSTATUS\n_MTLCommandBuffer_presentDrawable(void *obj) {")]
+block = src[src.rindex("/* madeira-bcd: vt-interp (", 0, src.index("). An experiment, inert unless MADEIRA_VT_INTERP")):src.index("static NTSTATUS\n_MTLCommandBuffer_presentDrawable(void *obj) {")]
 outside = src.replace(block, "")
 check("outside its own block the file asks the experiment only through the two hooks (and their declarations)",
       outside.count("madeira_vti_") == 7 and outside.count("madeira_vti_want()") == 2 and outside.count("madeira_vti_take(cb, px)") == 1
@@ -142,7 +107,7 @@ check("VideoToolbox is told what the numbers mean (sRGB, BT.709), and the proces
 with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)
     cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
-    # ---- 4. the plain functions
+    # ---- 3. the plain functions
     if not cc:
         print("SKIP: no C compiler for the behaviour parts")
     else:
@@ -195,34 +160,58 @@ int main(void) {
         else:
             print(b.stderr[-2000:])
 
-    # ---- 5. behaviour, with stand-ins (Objective-C on a Mac)
+    # ---- 4. behaviour, with stand-ins (Objective-C on a Mac)
     if sys.platform != "darwin" or not cc:
         print("SKIP: the behaviour harness is Objective-C and needs a Mac")
     else:
-        pfx = kit.load("tools/patch-winemetal-present-fx.py")
         h = (R / "tests/host/present_fx_harness.m").read_text()
+        cut = kit.cut
+
+        def from_line(text, needle, end, lines_before=0):
+            """From the start of the line that holds `needle` (or `lines_before` lines earlier) up to and including the first `end` after it."""
+            i = text.index(needle)
+            a = text.rindex("\n", 0, i) + 1
+            for _ in range(lines_before):
+                a = text.rindex("\n", 0, a - 1) + 1
+            return text[a:text.index(end, i) + len(end)]
+
+        # present-fx's code as winemetal_unix.c has it, with the experiment's hook lines and their declarations
+        decl = src[src.rindex("/* madeira-bcd: vt-interp (", 0, src.index("what present-fx's code below asks the VideoToolbox experiment */\n")):
+                   src.index("/* madeira-bcd: present-fx: the layers, their pictures, the scaler and the presents. */\n")]
         parts = {
-            "EARLY": pfx.EARLY, "BLOCK_E": pfx.BLOCK_E, "BLOCK_L": pfx.BLOCK_L, "COMMIT": pfx.COMMIT,
-            "PRESENT_TOP": pfx.PRESENT_TOP[len(pfx.A_PRESENT_TOP):], "PRESENT_FG": pfx.PRESENT_FG[len(pfx.A_PRESENT_FG):],
-            "PRESENT_AFTER": pfx.PRESENT_AFTER, "NEXT": pfx.NEXT, "SETPROPS": pfx.SETPROPS, "GETPROPS": pfx.GETPROPS,
-            "CTL": pfx.CTL[:-len(pfx.A_CTL)],
+            "EARLY": from_line(src, "static _Atomic int g_pfx_pending;\n", "static void madeira_pfx_after_commit(id<MTLCommandBuffer> cb);\n", 1),
+            "BLOCK_E": from_line(src, "). With MADEIRA_PRESENT_FX=1 winemetal enlarges the\n",
+                                 "\n/* madeira-bcd: frame generation, live control: the set of the size before, kept as a spare. */\n")
+                       .rsplit("/* madeira-bcd: frame generation", 1)[0],
+            "BLOCK_L": decl + cut(src, "/* madeira-bcd: present-fx: the layers, their pictures, the scaler and the presents. */\n",
+                                  "            atomic_load_explicit(&g_pfx_dropped, memory_order_relaxed));\n}\n"),
+            "COMMIT": cut(src, "  [(id<MTLCommandBuffer>)params->handle commit];\n  if (atomic_load_explicit(&g_pfx_pending",
+                          "    madeira_pfx_after_commit((id<MTLCommandBuffer>)params->handle);\n"),
+            "PRESENT_TOP": cut(src, "  if (madeira_pfx_proxy((id)params->arg) && !g_pfx_tls.deferred) {", "\n  }\n")[:-1],
+            "PRESENT_FG": cut(src, "  if (madeira_pfx_proxy((id)params->arg)) {   /* madeira-bcd: present-fx: the picture goes", "\n  }\n")[:-1],
+            "PRESENT_AFTER": cut(src, "  struct unixcall_generic_obj_obj_double_noret *params = obj;\n  if (madeira_pfx_proxy((id)params->arg0)) {",
+                                 '  madeira_log_present_cadence("presentDrawableAfterMinDuration", params->arg1);\n'),
+            "NEXT": cut(src, "  if (madeira_pfx_on()) {   /* madeira-bcd: present-fx: a picture of the game's size",
+                        "  params->ret = (obj_handle_t)[(CAMetalLayer *)params->handle nextDrawable];\n"),
+            "SETPROPS": cut(src, "    layer.drawableSize = madeira_pfx_layer_size(", "\n"),
+            "GETPROPS": cut(src, "  props->drawable_height = layer.drawableSize.height;\n  props->drawable_width = layer.drawableSize.width;\n  madeira_pfx_virtual_size(",
+                            "&props->drawable_height);   /* madeira-bcd: present-fx: the size the game's side asked for */\n"),
+            "CTL": cut(src, "  case 30: {  /* madeira-bcd: present-fx", "\n    break;\n  }\n"),
         }
         for name, text in parts.items():
             assert h.count(f"/*@{name}@*/") == 1, name
             h = h.replace(f"/*@{name}@*/", text)
         h = h[:h.index("int main(int argc, char **argv) {")]
-        hooks_ok = True
-        for name, anchor, new in mod.PAIRS[:-1]:   # the hook lines, into present-fx's code; the block itself goes in below
-            hooks_ok &= h.count(anchor) == 1
-            h = h.replace(anchor, new, 1)
-        check("the script's hook lines find present-fx's code in the harness as they do in winemetal_unix.c", hooks_ok and mod.PAIRS[-1][2] == mod.BLOCK)
+        check("the harness has present-fx's code with the experiment's hook lines, as winemetal_unix.c has them",
+              h.count("madeira_vti_want()") == 2 and h.count("madeira_vti_poll(e)") == 1 and h.count("madeira_vti_take(cb, px)") == 1)
         mine = (R / "tests/host/vt_interp_harness.m").read_text()
         prelude = mine[mine.index("//@@PRELUDE"):mine.index("//@@AFTER")]
         after_block = mine[mine.index("//@@AFTER"):mine.index("//@@TESTS")]
         tests = mine[mine.index("//@@TESTS"):]
         spot = "// The four thunks, cut down to the old behaviour plus the script's own hook lines.\n"
         assert h.count(spot) == 1
-        h = h.replace(spot, prelude + mod.BLOCK[len(mod.A_BLOCK):] + after_block + spot)
+        made_stub = "static void madeira_made_note(unsigned n) { (void)n; }   /* the HUD's count of frames made: not part of this check */\n"
+        h = h.replace(spot, prelude + made_stub + block + after_block + spot)
         # present-fx's stand-ins, for two threads and for passes: where a pass draws to, command buffers numbered atomically, and
         # the recorded operations printed with a failing check
         for a, b in (
@@ -246,9 +235,11 @@ int main(void) {
                  "-Wno-incompatible-pointer-types", "-Wno-deprecated-declarations", "-Wno-objc-protocol-method-implementation",
                  "-Wno-unguarded-availability-new", "-DMADEIRA_VTI_AVAILABLE=1",
                  "-framework", "Foundation", "-framework", "QuartzCore", "-framework", "Metal", "-framework", "MetalFX", "-framework", "CoreGraphics",
-                 "-framework", "CoreVideo", "-framework", "CoreMedia", "-framework", "IOSurface", "-framework", "VideoToolbox"]
+                 "-framework", "CoreVideo", "-framework", "CoreMedia", "-framework", "IOSurface", "-framework", "VideoToolbox",
+                 # the app's Post-FX engine, weakly imported: absent here
+                 "-Wl,-U,_bcd_postfx_is_active", "-Wl,-U,_bcd_postfx_encode"]
         b = subprocess.run([cc, "-x", "objective-c", str(t / "h.m"), "-o", str(t / "h")] + flags, capture_output=True, text=True)
-        if check("the script's block and hook lines compile on the host with the stand-ins", b.returncode == 0):
+        if check("the experiment's block and hook lines compile on the host with the stand-ins", b.returncode == 0):
             for phase, what in ((0, "the key is not set"), (1, "the key without present-fx"), (2, "one picture: the whole life of a session"),
                                 (3, "three pictures, 4:2:0 buffers, an sRGB layer, MetalFX upscaling"), (4, "what VideoToolbox or the picture do not allow"),
                                 (5, "the device probe")):
@@ -260,14 +251,14 @@ int main(void) {
         else:
             print("\n".join(l for l in b.stderr.splitlines() if "error" in l or "Undefined" in l)[:4000])
 
-    # ---- 6. compiles for iOS; the shaders compile
-    ran, ok_c, err = stage.compile_ios()
+    # ---- 5. compiles for iOS; the shaders compile
+    ran, ok_c, err = kit.compile_ios()
     if not ran:
         print("SKIP: no iOS SDK (xcrun) or no dxmt/include for the compile part")
     else:
-        if not check("the patched winemetal_unix.c compiles for iOS arm64", ok_c):
+        if not check("winemetal_unix.c compiles for iOS arm64", ok_c):
             print("\n".join(l for l in err.splitlines() if "error" in l)[:3000])
-        check("no compiler warning names the new code (availability included: every VideoToolbox call is inside its iOS 26 test)",
+        check("no compiler warning names the experiment (availability included: every VideoToolbox call is inside its iOS 26 test)",
               not any(("vti" in l or "VTI" in l or "VTFrame" in l or "VTLowLatency" in l or "CVPixelBuffer" in l) for l in err.splitlines() if "warning" in l))
     metal = subprocess.run(["xcrun", "-sdk", "iphoneos", "-f", "metal"], capture_output=True, text=True) if shutil.which("xcrun") else None
     if not metal or metal.returncode:
@@ -281,9 +272,8 @@ int main(void) {
             c = subprocess.run(["xcrun", "-sdk", "iphoneos", "metal", "-c", str(t / f"{name}.metal"), "-o", str(t / f"{name}.air")], capture_output=True, text=True)
             if not check(f"the shader source {name} compiles with the Metal compiler (iOS), without a warning", c.returncode == 0 and "warning" not in c.stderr):
                 print(c.stderr[-2000:])
-stage.close()
 
-# ---- 7. the app
+# ---- 6. the app
 plain = (APP / "BCDVTInterp.swift").read_text()
 live = (APP / "BCDVTInterpLive.swift").read_text()
 content = (APP / "ContentView.swift").read_text()
@@ -319,7 +309,7 @@ check("Settings > Graphics > Experimental has the device test: on iOS 26, not wh
       "BCDVTInterp.Probe.title" in sections and "backend.vtProbeRun()" in sections and "var vtProbe: BCDVTInterp.Probe { get }" in sections
       and "func vtProbeRun()" in settings_live and "BCDVTInterpLive.probe" in settings_live)
 header = (APP / "Madeira-Bridging-Header.h").read_text()
-check("the bridging header declares the engine's functions as the script defines them",
+check("the bridging header declares the engine's functions as winemetal_unix.c defines them",
       all(d in header and d[:-1] + " {" in src for d in ("int madeira_vti_set(int on);", "int madeira_vti_status(int *width, int *height, double *game_fps, double *generated_fps, double *pair_ms);",
                                                            "int madeira_vti_why(char *out, int cap);", "void madeira_vti_session_ended(void);", "int madeira_vti_probe(char *out, int cap);")))
 catalog = (APP / "ConfigCatalog.generated.swift").read_text()

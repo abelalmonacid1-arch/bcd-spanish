@@ -2,27 +2,26 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-vkd3d-loop-fallback.py: Wine's HLSL compiler writes a loop it cannot unroll as a bounded run of guarded copies, on request (round 707, S.T.A.L.K.E.R. Call of Pripyat 13CYSY).
+"""Wine's HLSL compiler writes a loop it cannot unroll as a bounded run of guarded copies, on request (round 707, S.T.A.L.K.E.R. Call of Pripyat 13CYSY).
 
 S.T.A.L.K.E.R. Call of Pripyat compiles its R2 shader accum_volumetric_sun (ps_3_0, entry main) at run time; its loop runs `n` times where n comes
 from a texture sample (at most 39), vkd3d-shader cannot unroll it, and the Shader Model 3 writer has no loop instruction: "E5017: Aborting due to
 not yet implemented feature: Instruction type HLSL_IR_LOOP". The fixture, tests/fixtures/hlsl/loop-runtime-count.hlsl, is a shader written for this
 check (no game code) with that shape: ps_3_0 main, n = (int)((P.z - 0.3) / (P.z / 40)) from a texture sample, four shadow taps (texldl) a pass. With env.MADEIRA_HLSL_LOOP_FALLBACK set (1 = 64 copies, 8..256 = that many; off
-otherwise) unroll_loops() asks the unroller once more, with an explicit limit, for a loop below Shader Model 4 it gave up on. Checks:
-  - CI applies the patch before the i386 farm is built and runs this check; the farm's cache key hashes tools/patch-wine-*.py;
-  - with a Wine tree (wine/ of this tree, WINE_SRC or ~/madeira-bcd/wine; skipped without one): the patch applies once to a copy of
-    hlsl_codegen.c, a second run changes nothing, a moved anchor refuses it and leaves the file alone; the key is read once, in one helper, and
+otherwise) unroll_loops() in the Wine submodule's libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c asks the unroller once more, with an explicit limit,
+for a loop below Shader Model 4 it gave up on. Checks:
+  - CI runs this check;
+  - with a Wine tree (wine/ of this tree, WINE_SRC or ~/madeira-bcd/wine; skipped without one): the key is read once, in one helper, and
     the retry runs only after the first try failed, for no explicit limit, no forced [unroll] and a target below Shader Model 4;
   - the compiler itself (the Mac: a C compiler, flex, and the parser files of the full tree's i386 build): vkd3d-shader is built on the host
-    twice, with and without the patch, and a driver compiles that fixture (with the flags the game passes, from the log) and small shaders. Key unset, the shader fails with E5017 HLSL_IR_LOOP as before. With the key it compiles, the
+    and a driver compiles that fixture (with the flags the game passes, from the log) and small shaders. Key unset, the shader fails with E5017 HLSL_IR_LOOP. With the key it compiles, the
     D3DBC has no rep / loop opcode, holds exactly N guarded copies, and the line is printed once a process. The copies are then EXECUTED by a small
     interpreter of vkd3d's disassembly, with chosen texture values, for counts below, at and above N: the fixture shader gives what the stock
     unroller gives for the same loop written with a constant bound and the count as a break test (and, at 39, what it gives with n forced to 39),
     and small for / while / continue / break loops give what the HLSL says, a count above N cut at N. Key values that are not 1 or a number from 8
     to 256 leave it off. A source that compiled before (a constant count, an explicit [unroll(N)], a Shader Model 4 target) is the same bytes
-    with the key set, unset and without the patch; a forced [unroll] and a [loop] stay what they were; the key unset gives the same bytes as the
-    tree without the patch for every source here;
-  - with the llvm-mingw toolchain and the full tree's i386 build (the Mac): the patched file compiles for the i386 farm with the build's flags,
+    with the key set and unset; a forced [unroll] and a [loop] stay what they were;
+  - with the llvm-mingw toolchain and the full tree's i386 build (the Mac): the file compiles for the i386 farm with the build's flags,
     with no error and no warning.
 """
 from pathlib import Path
@@ -44,17 +43,11 @@ def finish():
     sys.exit(0 if ok else 1)
 
 
-spec = importlib.util.spec_from_file_location("loopfallback", root / "tools/patch-wine-vkd3d-loop-fallback.py")
-P = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(P)
+FILE = "libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c"
+MARKER = "madeira-bcd: hlsl loop fallback"
 
 wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check before the i386 farm is built",
-      "python3 tests/host/check-vkd3d-loop-fallback.py" in wf
-      and wf.index("python3 tests/host/check-vkd3d-loop-fallback.py") < wf.index("      - name: Build i386 farm (WoW64)\n"))
-rev = wf.find("      - name: i386 farm revision\n")
-check("the i386 farm's cache key hashes tools/patch-wine-*.py (a new Wine patch rebuilds the farm)",
-      rev >= 0 and "hashFiles('build/wine-i386/build.sh', 'tools/patch-dxmt-*.py', 'tools/patch-wine-*.py')" in wf[rev:rev + 500])
+check("CI runs this check", "python3 tests/host/check-vkd3d-loop-fallback.py" in wf)
 
 FIXTURE = root / "tests/fixtures/hlsl/loop-runtime-count.hlsl"
 fixture = FIXTURE.read_text() if FIXTURE.is_file() else ""
@@ -72,50 +65,16 @@ check("the fixture's loop (the line E5017 names) has a count computed from a tex
       and "float4 main(float2 tc : TEXCOORD0) : COLOR" in fixture)
 
 cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]
-wine = next((c for c in cands if c and (c / P.FILE).is_file()), None)
+wine = next((c for c in cands if c and (c / FILE).is_file()), None)
 if not wine:
     print("skip: no Wine tree here (wine/, WINE_SRC or ~/madeira-bcd/wine); the CI and the Mac run the source part")
     finish()
 
-src = (wine / P.FILE).read_text()
-if P.MARKER in src:
-    print("note: the Wine tree is already patched; only the patched file is checked (no comparison with the tree without the patch)")
-    patched, stock = src, None
-else:
-    patched, stock = None, src
+patched = (wine / FILE).read_text()
+check("the Wine tree's hlsl_codegen.c carries the loop fallback", MARKER in patched)
 with tempfile.TemporaryDirectory(prefix="madeira-vkd3d-loopfb-") as tmp:
     tmp = Path(tmp)
-    if patched is None:
-        tree = tmp / "w"
-        (tree / Path(P.FILE).parent).mkdir(parents=True)
-        t = tree / P.FILE
-        t.write_text(src)
-        script = str(root / "tools/patch-wine-vkd3d-loop-fallback.py")
-        r1 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        patched = t.read_text()
-        r2 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        check("it applies once; a second run says so and changes nothing",
-              r1.returncode == 0 and r2.returncode == 0 and "already in" in r2.stdout and t.read_text() == patched and P.MARKER in patched
-              and patched.count(P.MARKER) == 3,
-              r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-
-        def refused(what, moved, needle):
-            t.write_text(moved)
-            r = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-            check("a moved anchor refuses the patch and leaves the file alone: " + what,
-                  r.returncode != 0 and needle in r.stderr and t.read_text() == moved and P.MARKER not in t.read_text(), r.stderr)
-
-        refused("the unroller's signature", src.replace(P.UNROLL, P.UNROLL.replace("*loop,", "*the_loop,"), 1),
-                "loop_unrolling_unroll_loop of hlsl_codegen.c not found once")
-        refused("the explicit-limit exit", src.replace(P.QUIET, P.QUIET.replace("!unroll_limit && i == max_iterations", "!unroll_limit && max_iterations == i"), 1),
-                "explicit-limit exit")
-        refused("unroll_loops", src.replace(P.ANCHOR, P.ANCHOR.replace("void *context", "void *ctx_data"), 1), "unroll_loops of hlsl_codegen.c")
-        refused("the call", src.replace(P.CALL, P.CALL.replace("unroll_limit))", "unroll_limit ))"), 1), "loop_unrolling_unroll_loop call")
-        t.write_text(patched.replace(P.CALL_NEW, P.CALL, 1))
-        r4 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        check("a half-applied file (helpers without the call) is refused by name", r4.returncode != 0 and "partial or changed" in r4.stderr, r4.stderr)
-
-    # ------------------------------------------------------------------ what the patched source does
+    # ------------------------------------------------------------------ what the source does
     def func(text, name):
         i = text.find(name)
         return text[i:text.index("\n}\n", i) + 3] if i >= 0 else ""
@@ -141,7 +100,9 @@ with tempfile.TemporaryDirectory(prefix="madeira-vkd3d-loopfb-") as tmp:
            or ordered(retry, "if (unroll_limit || loop->unroll_type == HLSL_LOOP_FORCE_UNROLL || hlsl_version_ge(ctx, 4, 0))\n        return false;",
                       "madeira_hlsl_loop_fallback()", "loop_unrolling_unroll_loop(ctx, program, loop, copies, false)")))
     check("the first try is the stock call (same limit), the retry only runs after it failed, the loop is marked FORCE_LOOP only when both failed, and the pass still reports progress",
-          ((P.CALL_NEW in caller and ordered(caller, "loop_unrolling_unroll_loop(ctx, program, loop, unroll_limit)", "madeira_hlsl_unroll_fallback(",
+          (("    if (!loop_unrolling_unroll_loop(ctx, program, loop, unroll_limit)\n"
+            "            && !madeira_hlsl_unroll_fallback(ctx, program, loop, unroll_limit)) /* " + MARKER + " */\n"
+            "        loop->unroll_type = HLSL_LOOP_FORCE_LOOP;\n" in caller and ordered(caller, "loop_unrolling_unroll_loop(ctx, program, loop, unroll_limit)", "madeira_hlsl_unroll_fallback(",
                                              "loop->unroll_type = HLSL_LOOP_FORCE_LOOP;"))
            or ("if (!loop_unrolling_unroll_loop(ctx, program, loop, unroll_limit, false)\n            && !madeira_hlsl_unroll_fallback(ctx, program, loop, unroll_limit))" in caller
                and ordered(caller, "loop_unrolling_unroll_loop(ctx, program, loop, unroll_limit, false)", "madeira_hlsl_unroll_fallback(",
@@ -343,10 +304,6 @@ int main(int argc, char **argv)
         patched_c = tmp / "hlsl_codegen-patched.c"
         patched_c.write_text(patched)
         variants = {"patched": patched_c}
-        if stock is not None:
-            stock_c = tmp / "hlsl_codegen-stock.c"
-            stock_c.write_text(stock)
-            variants["stock"] = stock_c
         odir = tmp / "obj"
         odir.mkdir()
 
@@ -360,7 +317,7 @@ int main(int argc, char **argv)
         with ThreadPoolExecutor(max(2, os.cpu_count() or 2)) as ex:
             built = list(ex.map(compile_one, jobs))
         bad = [(str(s), r.stderr[-600:]) for tag, s, o, r in built if r.returncode != 0]
-        check("vkd3d-shader builds on the host with and without the patch" if stock is not None else "vkd3d-shader builds on the host", not bad, bad[:2])
+        check("vkd3d-shader builds on the host", not bad, bad[:2])
         exes = {}
         if not bad:
             commons = [o for tag, s, o, r in built if tag.startswith("common-")]
@@ -828,24 +785,6 @@ int main(int argc, char **argv)
             b = run(fixture, profile="ps_4_0", key="40", flags=GAME_FLAGS)
             check("the fixture shader as ps_4_0: the same result with and without the key, nothing printed (whatever it is: the key is not looked at)",
                   a[0] == b[0] and a[1] == b[1] and a[3] == b[3] and not b[2], (a[0], b[0], a[1][-2:], b[1][-2:]))
-
-            # the tree without the patch: key unset, the patched compiler gives the same result for everything above
-            if "stock" in exes:
-                corpus = [("the fixture shader", fixture, "ps_3_0", GAME_FLAGS), ("the fixture shader, n a constant", const_fix, "ps_3_0", GAME_FLAGS),
-                          ("a loop counting to a texture value", DYN, "ps_3_0", 0), ("a constant count of 100", CONST, "ps_3_0", 0),
-                          ("an explicit [unroll(8)]", UNROLL_N, "ps_3_0", 0), ("a forced [unroll]", FORCED, "ps_3_0", 0),
-                          ("a [loop]", FORCE_LOOP, "ps_3_0", 0), ("a break and a continue", BRK, "ps_3_0", 0), ("a while loop", WHL, "ps_3_0", 0),
-                          ("ps_4_0 with a loop", SM4, "ps_4_0", 0), ("the fixture shader as ps_4_0", fixture, "ps_4_0", GAME_FLAGS)]
-                same = []
-                for label, source, profile, fl in corpus:
-                    a = run(source, profile=profile, flags=fl, exe="stock")
-                    b = run(source, profile=profile, flags=fl)
-                    same.append((label, a[0] == b[0] and a[1] == b[1] and a[3] == b[3] and not b[2]))
-                check("key unset: the patched compiler gives the tree's result (status, text, bytes) for all %d sources" % len(corpus),
-                      all(s for _, s in same), [l for l, s in same if not s])
-                a = run(DYN, exe="stock")
-                check("the tree without the patch refuses the game's kind of loop, and the key (which it does not know) changes nothing there",
-                      ret(a[0]) < 0 and any("HLSL_IR_LOOP" in m for m in a[1]), a[1][-2:])
 
     mingw = Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"
     build_dir = wine / "build-i386"

@@ -4,12 +4,12 @@
 # Madeira Converter Exception: see LICENSE-EXCEPTION.md
 # Modified by BCD (thebcd69), 2026-11-05: Madeira's check-itch-store.py for BCD's files and hooks (SwiftItch/, BCDItch/, BCDStores/); the compiled Swift
 # half runs the real SwiftItch sources (ItchInstall.swift holds what Madeira's check cut out of ItchLibrary.swift) and the installer folder is .bcd-setup.
-"""Host checks for the itch.io store in BCD (docs/ITCH.md). Never contacts itch.io.
+"""Host checks for the itch.io store in BCD. Never contacts itch.io.
 
 Source checks: licence headers (Madeira's files keep theirs, BCD's carry BCD's), every itch.io source in the Xcode project, the .7z reader's
 header in the bridging header, the device-only Keychain item for the API key, no key in a log line, itch.io inert until the player has signed
 in (every hook of BCDLiveStoreItch behind ItchLibrary.active, the switch env.BCD_ITCH defaulting on, no Keychain/file/network at start), the
-hooks in BCDLiveStore, the game page, the Library and the accounts section, the preview build never compiling an itch.io type, the docs.
+hooks in BCDLiveStore, the game page, the Library and the accounts section, the preview build never compiling an itch.io type, the third-party notices.
 
 Swift (ItchAPI.swift, ItchArchive.swift and ItchInstall.swift compiled on the host): itch.io's answers in snake_case, camelCase and the old
 traits form; which upload installs; which program starts; installers and their batch files; the zip unpacker on archives made here with Python's
@@ -179,9 +179,6 @@ require(not leaks, 'the preview build compiles no itch.io type' + (f' (found in 
 named = [p.relative_to(app) for d in ('SwiftSteam', 'BCDGOG', 'BCDEpic', 'BCDContent') for p in sorted((app / d).glob('**/*.swift'))
          if re.search(r'\bItch\w+|\bBCDItch\w+', code_of(p.read_text()))]
 require(not named, 'Steam\'s, GOG\'s, Epic\'s and the content engine\'s files name nothing of itch.io' + (f' (found in {named})' if named else ''))
-require('env.BCD_ITCH' in (root / 'docs/ITCH.md').read_text() or 'BCD_ITCH' in (root / 'docs/ITCH.md').read_text(), 'docs/ITCH.md names the switch')
-docs = (root / 'docs/ITCH.md').read_text()
-require('tests/host/check-itch.py' in docs and 'tests/host/check-itch-7z.py' in docs, 'docs name both checks')
 notices = (root / 'THIRD-PARTY-NOTICES.md').read_text()
 require('SwiftItch' in notices, 'THIRD-PARTY-NOTICES.md names SwiftItch')
 

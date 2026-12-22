@@ -2,23 +2,20 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""The readback probes never crash a game (tools/patch-winemetal-probe-safe-read.py).
+"""The readback probes never crash a game.
 
 Batman: Arkham Asylum, Brutal Legend and Dishonored (build 574) ended in the [rb-tex] probe:
 it read the previous readback buffer's memory after the game had freed it. Checks:
-  - on the pinned winemetal_unix.c, after the luminance probe and the readback census, the
-    patch applies once (a second run only says so) and leaves no direct read of a kept
-    buffer's contents;
-  - compiled (macOS): the helper reads a mapped page byte for byte (a working game logs the
-    same values) and returns 0 with NaNs, without a fault, on a page that was unmapped;
-  - the workflow runs it right after the readback census.
+  - dxmt/src/winemetal/unix/winemetal_unix.c leaves no direct read of a kept buffer's
+    contents: the three probe reads go through madeira_probe_read;
+  - compiled (macOS): that helper, taken from winemetal_unix.c, reads a mapped page byte for
+    byte (a working game logs the same values) and returns 0 with NaNs, without a fault, on a
+    page that was unmapped.
 """
 from pathlib import Path
 import subprocess, sys, tempfile, shutil, re
 root = Path(__file__).resolve().parents[2]
-wm_pin = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
-patch = root / "tools/patch-winemetal-probe-safe-read.py"
-workflow = (root / "build/obj/build-definition.txt").read_text()
+wm = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
 ok = True
 
 
@@ -28,26 +25,12 @@ def check(what, cond):
     ok &= bool(cond)
 
 
-if wm_pin.is_file():
-    with tempfile.TemporaryDirectory() as t:
-        dst = Path(t) / "dxmt/src/winemetal/unix/winemetal_unix.c"
-        dst.parent.mkdir(parents=True)
-        shutil.copy(wm_pin, dst)
-        for p in ("patch-winemetal-lum-probe.py", "patch-winemetal-readback-census.py"):
-            r = subprocess.run([sys.executable, str(root / "tools" / p)], cwd=t, capture_output=True, text=True)
-            check(f"{p} applies to the pinned file", r.returncode == 0)
-        r1 = subprocess.run([sys.executable, str(patch)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(patch)], cwd=t, capture_output=True, text=True)
-        text = dst.read_text()
-        check("the patch applies once: " + r1.stdout.strip(), r1.returncode == 0 and "applied" in r1.stdout)
-        check("a second run only says so", r2.returncode == 0 and "already" in r2.stdout)
-        check("no direct read of a kept buffer's contents is left",
-              not re.search(r"memcpy\(\w+, base \+ prev_off", text) and text.count("madeira_probe_read(") == 4)
-else:
-    print("SKIP: no dxmt sources for the patch (check out the submodule)")
+text = wm.read_text()
+check("no direct read of a kept buffer's contents is left",
+      not re.search(r"memcpy\(\w+, base \+ prev_off", text) and text.count("madeira_probe_read(") == 4)
 
-src = patch.read_text()
-helper = src.split("HELPER = r'''", 1)[1].split("'''", 1)[0]
+start = text.index("/* madeira-bcd: probe safe read")
+helper = text[start:text.index("\n}\n", start) + 3]
 harness = r'''
 #include <stdio.h>
 #include <string.h>
@@ -86,9 +69,5 @@ if cc and sys.platform == "darwin":
 else:
     print("SKIP: the helper runs only on macOS")
 
-census = workflow.find("tools/patch-winemetal-readback-census.py")
-safe = workflow.find("tools/patch-winemetal-probe-safe-read.py")
-check("the workflow runs it right after the readback census", 0 < census < safe and
-      workflow[census:safe].count("run: python3 tools/") == 0)
 print("PASS: probe safe read" if ok else "FAILED: probe safe read")
 sys.exit(0 if ok else 1)

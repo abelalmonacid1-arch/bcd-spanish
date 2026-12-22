@@ -213,8 +213,9 @@ check('the session\'s own keyed event is made as before, unconditionally',
 check('the header reads the one switch and only the value 1 turns it on',
       htext.count('getenv(') == 1 and 'getenv( "MADEIRA_KEYED_EVENT_PER_PROCESS" )' in htext and "e[0] == '1' && !e[1]" in htext)
 readers = []
-for path in list((root / 'build').rglob('*.c')) + list((root / 'build').rglob('*.h')) + list((root / 'app/Madeira').rglob('*.swift')) \
-        + list((root / 'app/Madeira').rglob('*.m')) + [root / 'recommended/recommendations.json']:
+tracked = subprocess.run(['git', '-C', str(root), 'ls-files', '--', 'build/*.c', 'build/*.h', 'app/Madeira/*.swift', 'app/Madeira/*.m'],
+                         capture_output=True, text=True, check=True).stdout.split()
+for path in [root / p for p in tracked] + [root / 'recommended/recommendations.json']:
     if path.name in ('ConfigCatalog.generated.swift', 'AutoTuneRules.generated.swift') or not path.is_file():
         continue
     try:
@@ -249,6 +250,10 @@ if rule:
           'message or the c0000024 the release returned (round 624), and is off once the line is in force',
           '"[mach_exc] pc PE: ntdll.dll+0x680"' in flat and 'Unhandled page fault on read access to' in anyof and '[fault-full] x0=c0000024 x1=' in anyof
           and 'MADEIRA_KEYED_EVENT_PER_PROCESS=1' in json.dumps(rule['none']))
+    rule_now = next((r for r in mod.RULES if r['id'] == 'runonce-stale-waiter-keyed-event-ntdll-1023'), None)
+    check('a second rule takes the same crash in the ARM64EC ntdll.dll this build ships (+0x6ab14, +0x6abb0), with the same line and signals',
+          rule_now is not None and json.dumps(rule_now['all']) == '[{"has": ["[mach_exc] pc PE: ntdll.dll+0x6ab"]}]'
+          and {k: v for k, v in rule_now.items() if k not in ('id', 'all')} == {k: v for k, v in rule.items() if k not in ('id', 'all')})
     # 2026-11-01 (58D8SD): a game whose crash reporter ends it (no page-fault text) after the session's two [fault-full] dumps went to
     # earlier faults: the c0000024 is only in the SEGV handler's dump ("segv_handler   x0=0xc0000024 x1=...").
     check('the rule also takes the c0000024 of the SEGV handler\'s dump (2026-11-01)', '"x0=0xc0000024 x1="' in anyof)
@@ -261,8 +266,9 @@ for name in ('control-runonce-keyed-event-2026-10-23', 'slay-the-spire-2-runonce
           data.get('next') == ['env.MADEIRA_KEYED_EVENT_PER_PROCESS = 1'] and data.get('matched') == ['runonce-stale-waiter-keyed-event'])
 
 # ---------------------------------------------------------------- 4b. the rule's offsets are still the two loops of the committed ntdll
-# round 624 (agent B): the rule names ntdll.dll+0x68008 / +0x680a8, offsets of the ARM64EC ntdll.dll committed since build 579; a rebuilt
-# ntdll can move them silently (the fixtures are old logs). Both must still be `ldr x19, [x1]` (0xf9400033), the load of the waiter list.
+# runonce-stale-waiter-keyed-event names ntdll.dll+0x68008 / +0x680a8 (the ARM64EC ntdll.dll of builds 579 to 1022, whose logs are the
+# fixtures); runonce-stale-waiter-keyed-event-ntdll-1023 names +0x6ab14 / +0x6abb0, the ntdll.dll this build ships. A rebuilt ntdll can move
+# them silently: both must be `ldr x19, [x1]` (0xf9400033), the load of the waiter list, in the shipped file.
 def pe_word_at_rva(path, rva):
     import struct
     d = path.read_bytes()
@@ -276,8 +282,8 @@ def pe_word_at_rva(path, rva):
             return struct.unpack_from('<I', d, raw_off + rva - va)[0]
     return None
 ntdll = root / 'app/Madeira/arm64ec-windows/ntdll.dll'
-words = [pe_word_at_rva(ntdll, rva) if ntdll.is_file() else None for rva in (0x68008, 0x680a8)]
-check('the committed ARM64EC ntdll.dll still has `ldr x19, [x1]` at +0x68008 and +0x680a8 (the rule\'s two loops)',
+words = [pe_word_at_rva(ntdll, rva) if ntdll.is_file() else None for rva in (0x6ab14, 0x6abb0)]
+check('the shipped ARM64EC ntdll.dll has `ldr x19, [x1]` at +0x6ab14 and +0x6abb0 (the -ntdll-1023 rule\'s two loops)',
       words == [0xf9400033, 0xf9400033], str([hex(w) if w is not None else None for w in words]))
 
 # ---------------------------------------------------------------- 5. catalog and CI

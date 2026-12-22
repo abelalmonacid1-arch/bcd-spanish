@@ -16,8 +16,8 @@ Checks:
   - the block, cut from the file and compiled with Foundation on the host, run against a real folder: an absent name is linked; a
     real file, a link to another place (a farm's) and a dangling link that is not BCD's stay; BCD's link left by an earlier install
     (dangling) is made again; at 0 BCD's links are removed and nothing else is touched; without the i386 farm nothing is linked;
-  - every listed tool ships in the i386 farm (docs/BINARIES-WOW64.md) and in neither 64-bit farm (app/Madeira/aarch64-windows,
-    arm64ec-windows), so the link never shadows a 64-bit program;
+  - no listed tool ships in either 64-bit farm (app/Madeira/aarch64-windows, arm64ec-windows), so the link never shadows a
+    64-bit program;
   - Wine's cmd still ends a batch with ExitProcess(255) when a pipe's left program cannot start (the reason for the links);
   - auto-tune's rule bat-launch-64bit-cmd-missing-tool (fixedIn 627, evaluateWhenRan: the session "ran"), its fixture, and the
     engine taking a fixedIn rule for a session that ran; the catalog entry; CI.
@@ -171,9 +171,6 @@ else:
     print("note: no clang; the block was not run")
 
 # ---- the farms
-inv = (root / "docs/BINARIES-WOW64.md").read_text()
-missing32 = [n for n in tools if "`i386-windows/%s`" % n not in inv]
-check("every tool ships in the i386 farm (docs/BINARIES-WOW64.md)", not missing32, missing32)
 in64 = [n for n in tools for d in ("aarch64-windows", "arm64ec-windows") if (root / "app/Madeira" / d / n).exists()]
 check("no tool is in a 64-bit farm (the link never shadows a 64-bit program)", not in64, in64)
 check("whoami.exe ships natively in app/Madeira/aarch64-windows (build 1006, RDR2 1911.dll)",

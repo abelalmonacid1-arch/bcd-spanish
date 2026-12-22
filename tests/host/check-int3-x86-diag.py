@@ -127,6 +127,8 @@ allowed = {
     'build/ntdll-unix/ios_int3_x86_diag.h', 'build/ntdll-unix/signal_arm64_ios.c', 'app/Madeira/BCDLaunchers.swift',
     'build/tools/gen-config-catalog.py', 'app/Madeira/ConfigCatalog.generated.swift', 'tests/host/check-int3-x86-diag.py',
     'build/obj/build-definition.txt', 'tools/int3x86-match.py',
+    # the GitHub workflow the make build replaced, kept for reference: its comments name the switch
+    '.github/workflows/build-ipa.yml',
     # the V8 flag-freeze fix (check-wc-old-prot.py) names the report in its comments and checks the entry that sets both switches
     'tests/host/check-wc-old-prot.py', 'build/ntdll-unix/ios_wc_old_prot.h', 'build/ntdll-unix/virtual_ios.c',
     # the 32-bit fault report of the 2026-10-24 log round (env.MADEIRA_X86_FAULT_DUMP) names this switch to tell the two apart

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native file access for madeira-d3d12's shader cache (shader-cache-native,
-on by default; tools/patch-winemetal-sc-native.py); no device, no Wine.
+on by default; the dxmt submodule's src/winemetal/unix/winemetal_unix.c); no
+device, no Wine.
 
 madeira-d3d12 reads and writes its shader cache entries,
 %LOCALAPPDATA%\\BCD\\ShaderCache\\<build>\\<bb>\\<key>.msc, through
@@ -10,12 +11,10 @@ instead of Wine's file API (a create_file, get_handle_fd and close_handle
 request and a server realpath() per entry). The files, names and contents are
 the same either way. Checks:
 
-1. The patch applies to winemetal_unix.c after the patches that run before it
-   in build-ipa.yml (GPU fault info: ops 8 and 9; pso-warm: op 10), once
-   (a second run says "already applied"), with no case value twice in
-   _madeira_ctl, and stops by name when an anchor moved or op 20 is taken;
-   the i386 entry still forwards op 7 only.
-2. The patch's own code, compiled on this host (AddressSanitizer and
+1. winemetal_unix.c: ops 20-22 are in _madeira_ctl, before its default, with
+   no case value twice; the helpers come before _madeira_ctl; the i386 entry
+   still forwards op 7 only.
+2. winemetal's native store (the helpers and the cases), compiled on this host (AddressSanitizer and
    UndefinedBehaviorSanitizer; the concurrent parts again under
    ThreadSanitizer): open (one handle per directory), put/get round trips in
    the loose layout (bucket directories made on demand), a short buffer gets
@@ -39,26 +38,20 @@ the same either way. Checks:
    pso-lazy-libs key is reused only for the same arguments and inputs, and an
    entry just read or written is known to be there without a call.
 4. Source checks: the switch defaults to 1 and each native branch sits in
-   front of the unchanged Wine code; build-ipa.yml runs the patch and this
-   check; the settings catalog lists the key.
+   front of the unchanged Wine code; the build runs this check; the settings
+   catalog lists the key.
 Needs python3 and a C compiler (clang or gcc).
 """
 from pathlib import Path
 import filecmp
-import importlib.util
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import importlib.util as _ilu
-_spec = _ilu.spec_from_file_location("dxmt_base", __import__("pathlib").Path(__file__).resolve().parent / "dxmt_base.py")
-dxmt_base = _ilu.module_from_spec(_spec); _spec.loader.exec_module(dxmt_base)
 
 root = Path(__file__).resolve().parents[2]
-patch_py = root / 'tools/patch-winemetal-sc-native.py'
-before_patches = [root / 'tools/patch-dxmt-gpu-fault-info.py', root / 'tools/patch-winemetal-pso-warm.py']
 wm_src = root / 'dxmt/src/winemetal/unix/winemetal_unix.c'
 pe = (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
 workflow = (root / 'build/obj/build-definition.txt').read_text()
@@ -86,60 +79,27 @@ def body(text, signature):
     raise SystemExit('unbalanced ' + signature)
 
 
-spec = importlib.util.spec_from_file_location('sc_native_patch', patch_py)
-patch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(patch)
+# ---------------------------------------------------------------------------
+# 1. winemetal_unix.c
+# ---------------------------------------------------------------------------
+patched = wm_src.read_text()
+_h = patched.index('/* madeira-bcd: native file access for the D3D12 shader cache (')
+HELPERS = patched[_h:patched.index('\n}\n', patched.index('static uint32_t madeira_scn_ctl(struct madeira_ctl_args *a) {', _h)) + 4]
+_c = patched.index('  case 20: case 21: case 22:   /* madeira-bcd: native file access for the D3D12 shader cache')
+CASES = patched[_c:patched.index('    break;\n', _c) + len('    break;\n')]
+ctl = body(patched, 'static NTSTATUS _madeira_ctl(void *args) {')
+cases = re.findall(r'case (\d+):', ctl)
+check(all(str(op) in cases for op in (20, 21, 22)) and 'a->ret = madeira_scn_ctl(a);' in ctl and CASES in ctl
+      and ctl.index('case 20:') < ctl.index('default: break;'),
+      'ops 20-22 are in _madeira_ctl, before its default')
+check(len(cases) == len(set(cases)), f'no case value twice in _madeira_ctl ({sorted(set(cases), key=int)})')
+wow = body(patched, 'static NTSTATUS _madeira_ctl_wow64(void *args) {')
+check('a->op == 7' in wow and 'madeira_scn' not in wow, 'the i386 entry still forwards op 7 only')
+check(patched.index(HELPERS) < patched.index('static NTSTATUS _madeira_ctl(void *args) {'),
+      'the helpers come before _madeira_ctl')
 
 # ---------------------------------------------------------------------------
-# 1. the patch on a copy of winemetal_unix.c
-# ---------------------------------------------------------------------------
-def run_patch(tree, script):
-    return subprocess.run([sys.executable, str(script)], cwd=tree, capture_output=True, text=True)
-
-
-with tempfile.TemporaryDirectory(prefix='madeira-sc-native-') as d:
-    tree = Path(d)
-    target = tree / 'dxmt/src/winemetal/unix/winemetal_unix.c'
-    target.parent.mkdir(parents=True)
-    # CI runs this check after every winemetal patch step: start from the file as committed
-    committed = subprocess.run(['git', '-C', str(root / 'dxmt'), 'show',
-                                dxmt_base.rev(root / 'dxmt') + ':src/winemetal/unix/winemetal_unix.c'],
-                               capture_output=True, text=True)
-    if committed.returncode == 0 and committed.stdout:
-        target.write_text(committed.stdout)
-    else:
-        shutil.copy(wm_src, target)
-    pristine = target.read_text()
-    for p in before_patches:
-        r = run_patch(tree, p)
-        check(r.returncode == 0, f'{p.name} applies first (as in build-ipa.yml)')
-    first = run_patch(tree, patch_py)
-    second = run_patch(tree, patch_py)
-    check(first.returncode == 0 and second.returncode == 0 and 'already applied' in second.stdout,
-          'the patch applies once and a second run says "already applied"')
-    patched = target.read_text()
-    ctl = body(patched, 'static NTSTATUS _madeira_ctl(void *args) {')
-    cases = re.findall(r'case (\d+):', ctl)
-    check(all(str(op) in cases for op in (20, 21, 22)) and 'a->ret = madeira_scn_ctl(a);' in ctl
-          and ctl.index('case 20:') < ctl.index('default: break;'),
-          'ops 20-22 are in _madeira_ctl, before its default')
-    check(len(cases) == len(set(cases)), f'no case value twice in _madeira_ctl ({sorted(set(cases), key=int)})')
-    wow = body(patched, 'static NTSTATUS _madeira_ctl_wow64(void *args) {')
-    check('a->op == 7' in wow and 'madeira_scn' not in wow, 'the i386 entry still forwards op 7 only')
-    check(patched.index(patch.HELPERS) < patched.index('static NTSTATUS _madeira_ctl(void *args) {'),
-          'the helpers come before _madeira_ctl')
-    # stops by name when an anchor moved or an op is taken
-    target.write_text(pristine.replace('  default: break;\n  }\n  return STATUS_SUCCESS;\n}\n',
-                                       '  default:\n    break;\n  }\n  return STATUS_SUCCESS;\n}\n', 1))
-    moved = run_patch(tree, patch_py)
-    target.write_text(pristine.replace('  case 6:     /* ml1136', '  case 21:\n  case 6:     /* ml1136', 1))
-    taken = run_patch(tree, patch_py)
-    check(moved.returncode != 0 and 'moved' in moved.stdout + moved.stderr and
-          taken.returncode != 0 and 'case 21' in taken.stdout + taken.stderr,
-          'a moved anchor or a taken op stops the patch by name')
-
-# ---------------------------------------------------------------------------
-# 2 + 3. the patch's code and madeira_d3d12.c's shader cache, on this host
+# 2 + 3. winemetal's native store and madeira_d3d12.c's shader cache, on this host
 # ---------------------------------------------------------------------------
 pe_slice = pe[pe.index('#define MAD_SC_MAGIC'):pe.index('/* madeira-bcd: SHARED METAL LIBRARIES.')]
 # Build 632 (pso-archive, tests/host/check-pso-archive.py): mad_pso_archive_init sits between mad_scn_init and mad_sc_init and is called
@@ -177,9 +137,9 @@ typedef int NTSTATUS;
 #define STATUS_SUCCESS 0
 struct madeira_ctl_args { uint32_t op; uint32_t ret; uint64_t ptr; uint64_t len; char name[160]; };
 
-/* ===== winemetal's side: the patch's code ===== */
+/* ===== winemetal's side: its native store ===== */
 @HELPERS@
-static void wm_ctl(struct madeira_ctl_args *a) {   /* the patched _madeira_ctl, ops 20-22 */
+static void wm_ctl(struct madeira_ctl_args *a) {   /* winemetal's _madeira_ctl, ops 20-22 */
   a->ret = 0;
   switch (a->op) {
 @CASES@
@@ -388,7 +348,7 @@ static int g_no_ops;
 static _Atomic long ctl_calls[32];
 static void MadeiraCtl(struct madeira_ctl_args *a) {
     if (a->op < 32) atomic_fetch_add(&ctl_calls[a->op], 1);
-    if (g_no_ops) { a->ret = 0; return; }   /* a winemetal without the patch */
+    if (g_no_ops) { a->ret = 0; return; }   /* a winemetal without ops 20-22 */
     wm_ctl(a);
 }
 /* the converter: outputs a deterministic function of every input the key covers */
@@ -628,7 +588,7 @@ static int conc(int argc, char **argv) {
     return fails ? 1 : 0;
 }
 
-/* ===== the patch's code alone ===== */
+/* ===== the native store alone ===== */
 static uint32_t op(uint32_t o, uint64_t ptr) {
     struct madeira_ctl_args a; memset(&a, 0, sizeof a); a.op = o; a.ptr = ptr; wm_ctl(&a); return a.ret; }
 static uint32_t get(uint32_t h, uint64_t k0, uint64_t k1, void *buf, uint64_t cap, uint64_t *len) {
@@ -815,7 +775,7 @@ int main(int argc, char **argv) {
 
 def build(folder, exe, sanitize, compiler=None):
     src = folder / 'sc.c'
-    src.write_text(HARNESS.replace('@HELPERS@', patch.HELPERS).replace('@CASES@', patch.CASES)
+    src.write_text(HARNESS.replace('@HELPERS@', HELPERS).replace('@CASES@', CASES)
                    .replace('@PE_SLICE@', pe_slice))
     flags = [compiler or cc, '-std=gnu11', '-g', '-O1', '-Wall', '-Wno-unused-function', '-Wno-format',
              '-I', str(root / 'madeira-d3d12/src'), str(src), '-o', str(exe), '-lpthread']
@@ -852,14 +812,14 @@ with tempfile.TemporaryDirectory(prefix='madeira-sc-native-c-') as d:
     sanitized = exe is not None
     if not exe:
         exe, err = build(folder, folder / 'sc', [])
-    check(exe is not None, 'the patch\'s code and madeira_d3d12.c\'s shader cache build on this host' +
+    check(exe is not None, 'winemetal\'s native store and madeira_d3d12.c\'s shader cache build on this host' +
           ('' if exe else ': ' + err[-3000:]))
     if not exe:
         print('\n'.join('FAILED: ' + f for f in failures))
         sys.exit(1)
     print(f'     (built with {Path(cc).name}{", AddressSanitizer + UBSan" if sanitized else ""})')
 
-    # 2. the patch's code alone
+    # 2. winemetal's native store alone
     u = folder / 'unit'
     u.mkdir()
     r = run(exe, 'unit', u)
@@ -977,14 +937,9 @@ check(sc_init.index('if (on) { mad_scn_init(); mad_pso_archive_init(); MemoryBar
 conv = body(pe, 'static obj_handle_t mad_convert_stage_opts(struct mad_device *d, struct mad_rootsig *rs,')
 check('if (!mad_scn_key_again(&a, o->lz->key)) mad_sc_key(&a, o->lz->key); o->lz->ok = mad_sc_exists(o->lz->key);' in conv,
       'pso-lazy-libs takes the conversion\'s key when it is the same')
-steps = re.findall(r'python3 (tools/patch-winemetal-[\w.-]+\.py)', workflow)
-check('tools/patch-winemetal-sc-native.py' in steps and
-      steps.index('tools/patch-winemetal-sc-native.py') > steps.index('tools/patch-winemetal-pso-warm.py') and
-      workflow.index('tools/patch-winemetal-sc-native.py') < workflow.index('bash build/dxmt-ios/build.sh'),
-      'build-ipa.yml applies the patch after pso-warm and before dxmt-ios is built')
 check('python3 tests/host/check-sc-native.py' in workflow and
       workflow.index('python3 tests/host/check-sc-native.py') > workflow.index('python3 tests/host/check-quiet-log.py'),
-      'build-ipa.yml runs this check after the quiet-log check')
+      'the build runs this check after the quiet-log check')
 entry = catalog[catalog.index('key: "shader-cache-native"'):] if 'key: "shader-cache-native"' in catalog else ''
 check(entry != '' and 'defaultValue: "1"' in entry[:400], 'the settings catalog lists shader-cache-native, default 1')
 

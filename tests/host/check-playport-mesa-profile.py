@@ -2,31 +2,28 @@
 # Copyright 2026 intraducine. This file was taken from https://github.com/willfaust/Madeira (branch playport/kosmickrisp, commit 07471e3)
 # under GPL-3.0-or-later. See THIRD-PARTY-NOTICES.md.
 # Modified by BCD 2026-12-16 to cover the build runner’s explicit Ninja job limit.
-"""Exercise the real build routing with stub compilers, and source-fetch refusals."""
+"""Exercise KosmicKrisp's real build routing (build/mesa-ios/build-kosmickrisp.sh) with stub compilers.
+
+The source is the tree KK_MESA_SRC names, built as it is (no patch is applied); without KK_MESA_SRC the script refuses.
+KK_SHADER_CACHE sets Mesa's shader cache option (disabled when unset), JOBS is passed to ninja as -j, and the library lands in
+KK_OUT (default $KK_WORK/out). build-kosmickrisp-bcd.sh, the driver the make step runs, passes the pinned worktree
+build/src/mesa-kosmickrisp (tools/src.sh) and turns the shader cache on.
+"""
 from pathlib import Path
 import os
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-PIN = "b39d173ca9369c19fda2635be6655d308067e52d"
-FETCH = ROOT / "build/mesa-ios/fetch-playport.py"
+SCRIPT = ROOT / "build/mesa-ios/build-kosmickrisp.sh"
+
+bcd = (ROOT / "build/mesa-ios/build-kosmickrisp-bcd.sh").read_text()
+assert 'SRC="$("$R/tools/src.sh" mesa-kosmickrisp)"' in bcd and 'export KK_MESA_SRC="$SRC"' in bcd
+assert 'export KK_SHADER_CACHE="${KK_SHADER_CACHE:-enabled}"' in bcd
+assert bcd.index('export KK_MESA_SRC="$SRC"') < bcd.index('bash "$HERE/build-kosmickrisp.sh"')
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
-    unknown = root / "unknown"
-    source = unknown / ("mesa-" + PIN)
-    source.mkdir(parents=True)
-    (source / "keep-me").write_text("user data")
-    result = subprocess.run(["python3", str(FETCH), str(unknown)], capture_output=True, text=True)
-    assert result.returncode and (source / "keep-me").read_text() == "user data"
-    bad = root / "bad"
-    bad.mkdir()
-    (bad / ("mesa-" + PIN + ".tar.gz")).write_bytes(b"not the pinned source")
-    result = subprocess.run(["python3", str(FETCH), str(bad)], capture_output=True, text=True)
-    assert result.returncode and "hash mismatch" in result.stderr
-    assert not (bad / ("mesa-" + PIN)).exists()
-
     tools = root / "bin"
     tools.mkdir()
     log = root / "commands"
@@ -45,34 +42,36 @@ with tempfile.TemporaryDirectory() as tmp:
         path = tools / command
         path.write_text("#!/bin/sh\nset -eu\n" + script + "\n")
         path.chmod(0o755)
-    for experimental, jobs in [(profile, n) for profile in (False, True) for n in ("", "4")]:
-        work = root / (("playport" if experimental else "release") + jobs)
-        source = work / ("mesa-" + PIN if experimental else "mesa-26.2.4")
+
+    def env_for(work, source, cache, jobs):
+        env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"], KK_WORK=str(work), TEST_LOG=str(log))
+        for key in ["KK_MESA_SRC", "KK_SHADER_CACHE", "KK_OUT", "JOBS"]:
+            env.pop(key, None)
+        if source:
+            env["KK_MESA_SRC"] = str(source)
+        if cache:
+            env["KK_SHADER_CACHE"] = cache
+        if jobs:
+            env["JOBS"] = jobs
+        return env
+
+    missing = subprocess.run(["bash", str(SCRIPT)], env=env_for(root / "none", None, None, ""), capture_output=True, text=True)
+    assert missing.returncode and "KK_MESA_SRC" in missing.stderr, missing.stderr
+
+    for cache, jobs in [(c, n) for c in (None, "enabled") for n in ("", "4")]:
+        work = root / ("work-" + (cache or "default") + jobs)
+        source = root / ("src-" + (cache or "default") + jobs)
         (source / "src/kosmickrisp").mkdir(parents=True)
         (source / "src/kosmickrisp/meson.build").touch()
-        if experimental:
-            (source / ".madeira-source-pin").write_text(PIN + "\n")
         clc = work / "host-tools/bin/kk_clc"
         clc.parent.mkdir(parents=True)
         clc.write_text("#!/bin/sh\nexit 0\n")
         clc.chmod(0o755)
         log.write_text("")
-        env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"], KK_WORK=str(work), TEST_LOG=str(log))
-        for key in ["KK_MESA_SRC", "KK_PROFILE", "KK_SHADER_CACHE", "KK_OUT"]:
-            env.pop(key, None)
-        if jobs:
-            env["JOBS"] = jobs
-        else:
-            env.pop("JOBS", None)
-        name = "build-playport-kosmickrisp.sh" if experimental else "build-kosmickrisp.sh"
-        subprocess.run(["bash", str(ROOT / "build/mesa-ios" / name)], env=env, check=True, capture_output=True)
+        subprocess.run(["bash", str(SCRIPT)], env=env_for(work, source, cache, jobs), check=True, capture_output=True)
         recorded = log.read_text()
-        assert "-Dshader-cache=" + ("enabled" if experimental else "disabled") in recorded
-        applied = recorded.count("patch:")
-        # 31 Playport patches (0020-0031 added in round 669) + BCD's 0032 (X-Plane 12's opaque fds; tests/host/check-kk-opaque-fd.py)
-        # and 0033 (build 673, X-Plane 12's SNORM blending; tests/host/check-kk-snorm-blend.py) 0034 (build 674, refused MSL logged), 0035 (build 675, MS storage stores left out with a key)
-        # and 0036 (build 703, Apple frame interpolation in the Metal WSI with a key; tests/host/check-kk-vt-interp.py)
-        # and 0037 (build 1003, opt-in native Metal Post-FX in the Metal WSI; tests/host/check-postfx.py)
-        assert applied == (37 if experimental else 6), (experimental, applied)
+        assert "meson:setup " + str(work / "build-ios") + " " + str(source) + " " in recorded, recorded
+        assert "-Dshader-cache=" + (cache or "disabled") in recorded, recorded
+        assert "patch:" not in recorded, recorded
         assert (work / "out/libvulkan_kosmickrisp.dylib").exists()
-print("PASS: default and experimental build routing; 6/37 patch series with and without explicit jobs; source hash and user-file protection")
+print("PASS: KosmicKrisp build routing: the KK_MESA_SRC tree built unpatched, shader cache on and off, with and without explicit jobs; the BCD driver passes the pinned worktree")

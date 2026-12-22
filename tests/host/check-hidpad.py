@@ -389,9 +389,10 @@ static void check_xbox360( void )
     pad.lx = -32768; pad.ly = 32767; pad.rx = 1234; pad.ry = -32768; pad.left_trigger = 255;
     len = hidpad_input_report( id, &pad, &st, 0, r );
     assert( len == HIDPAD_GENERIC_INPUT_LEN );
-    assert( scaled( &p, HID_USAGE_GENERIC_X, r, len ) == -32768 && scaled( &p, HID_USAGE_GENERIC_Y, r, len ) == -32767 );
-    assert( scaled( &p, HID_USAGE_GENERIC_RX, r, len ) == 1234 && scaled( &p, HID_USAGE_GENERIC_RY, r, len ) == 32767 );
-    assert( scaled( &p, HID_USAGE_GENERIC_Z, r, len ) == 255 * 128 );
+    /* the axes are unsigned, 0..65535 with the centre at 0x8000 (the -32768..32767 value + 0x8000) */
+    assert( scaled( &p, HID_USAGE_GENERIC_X, r, len ) == 0 && scaled( &p, HID_USAGE_GENERIC_Y, r, len ) == 1 );
+    assert( scaled( &p, HID_USAGE_GENERIC_RX, r, len ) == 0x8000 + 1234 && scaled( &p, HID_USAGE_GENERIC_RY, r, len ) == 65535 );
+    assert( scaled( &p, HID_USAGE_GENERIC_Z, r, len ) == 0x8000 + 255 * 128 );
     for (i = 0; i < sizeof(order) / sizeof(order[0]); i++)
     {
         pad.buttons = order[i];

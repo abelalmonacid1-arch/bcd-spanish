@@ -7,16 +7,15 @@
 New Vegas picks its render path from the Direct3D 9 adapter's description AND its driver file; with BCD's Apple name and DXMT's
 driver it takes the basic path and crashes loading a save at 00B57AA9 (BCD's fallout-new-vegas notes: four logs). Upstream's cure
 (willfaust/dxmt f25e5568d, Madeira adec653): a GeForce 7900 GS (10de:0292) on nv4_disp.dll. This checks every piece:
-  - tools/patch-dxmt-d3d9-custom-driver.py on a copy of the pinned d3d9_interface.cpp (dxmt/src or $DXMT_SRC_DIR; in CI the patch
-    step may have run already): it applies, a second run says "already patched", the option defaults to empty and the Driver field
-    is written only when it is set (nothing changes for any other game), after the description and before the log line, which marks
-    the override like the other three;
-  - CI patches dxmt with it before the i386 farm (Fallout is 32-bit) and runs this check;
+  - d3d9_interface.cpp (dxmt/src or $DXMT_SRC_DIR): the option defaults to empty and the Driver field is written only when it is set
+    (nothing changes for any other game), after the description and before the log line, which marks the override like the other
+    three;
+  - the build runs this check;
   - the card: app table (0x0292, nv4_disp.dll, the only card with a driver), its DXMT options under DXMT's 259-character limit with
     the names, win32u's known identities, the settings catalog's choice;
   - the prefs sync (sD3DDevice in FalloutPrefs.ini) runs before the card is applied, by App ID or the program's name;
   - New Vegas's list line (minBuild 623) and the auto-tune rule after the crash, with its fixture.
-The Swift behaviour (options, prefs text, lookup) is run by tests/host/check-gpu-cards.py. SKIP of the copy part without dxmt sources.
+The Swift behaviour (options, prefs text, lookup) is run by tests/host/check-gpu-cards.py. SKIP of the source part without dxmt sources.
 """
 import json
 import os
@@ -44,36 +43,18 @@ def read(rel):
     return (R / rel).read_text(encoding='utf-8')
 
 
-# --- CI -------------------------------------------------------------------------------------------------------------------------
+# --- the build ----------------------------------------------------------------------------------------------------------------------
 wf = read('build/obj/build-definition.txt')
-patch_at = wf.find('python3 tools/patch-dxmt-d3d9-custom-driver.py')
-check('CI applies the patch and runs this check',
-      patch_at >= 0 and 'python3 tests/host/check-dxmt-d3d9-custom-driver.py' in wf)
-farm_steps = [m.start() for m in re.finditer(r'(?m)^\s*- name: .*i386', wf)]
-check('the patch step comes before the i386 steps (New Vegas and Fallout 3 are 32-bit: their d3d9.dll is the farm\'s)',
-      patch_at >= 0 and farm_steps and patch_at < farm_steps[0], (patch_at, farm_steps[:3]))
+check('the build runs this check', 'python3 tests/host/check-dxmt-d3d9-custom-driver.py' in wf)
 
-# --- the DXMT patch on a copy -----------------------------------------------------------------------------------------------------
-script = R / 'tools/patch-dxmt-d3d9-custom-driver.py'
+# --- the DXMT source ----------------------------------------------------------------------------------------------------------------
 src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src' / 'd3d9' / 'd3d9_interface.cpp'
 if not src.exists():
     print(f'SKIP: no {src}')
 else:
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
-        (t / 'dxmt/src/d3d9').mkdir(parents=True)
-        shutil.copy(src, t / 'dxmt/src/d3d9/d3d9_interface.cpp')
-        r1 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        # On a pin that carries willfaust/dxmt f25e5568 itself (since the 2026-11-14 upstream merge) both runs say so and change
-        # nothing; the checks below then read the fork's own lines.
-        upstream = 'is upstream' in r1.stdout
-        check('it applies (or finds the file patched) and a second run says "already patched"; or the option is upstream, twice',
-              r1.returncode == 0 and r2.returncode == 0
-              and (('is upstream' in r2.stdout and 'nothing to do' in r1.stdout) if upstream
-                   else ('patched' in r1.stdout and 'already patched' in r2.stdout)),
-              r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-        s = (t / 'dxmt/src/d3d9/d3d9_interface.cpp').read_text()
+        s = src.read_text()
         a = s.index('struct AdapterIdOverride {')
         struct = s[a:s.index('};', a)]
         check('the override has a driver field', 'std::string driver;' in struct)
@@ -96,7 +77,7 @@ else:
             probe.write_text('#include <string>\n#include <cstdio>\n' + struct + '};\nint main(){AdapterIdOverride o{}; o.driver = "nv4_disp.dll";'
                              ' char d[512]; if (!o.driver.empty()) std::snprintf(d, 512, "%s", o.driver.c_str()); return d[0] == \'n\' ? 0 : 1;}\n')
             c = subprocess.run([clang, '-std=c++17', '-fsyntax-only', str(probe)], capture_output=True, text=True)
-            check('the patched override struct compiles', c.returncode == 0, c.stderr[-1500:])
+            check('the override struct compiles', c.returncode == 0, c.stderr[-1500:])
 
 # --- the card ---------------------------------------------------------------------------------------------------------------------
 cards = read('app/Madeira/BCDGPUCards.swift')

@@ -220,6 +220,8 @@ allowed = {
     'build/ntdll-unix/ios_wc_old_prot.h', 'build/ntdll-unix/virtual_ios.c', 'app/Madeira/BCDLaunchers.swift', 'build/tools/gen-config-catalog.py',
     'app/Madeira/ConfigCatalog.generated.swift', 'tests/host/check-wc-old-prot.py', 'tests/host/check-int3-x86-diag.py',
     'build/obj/build-definition.txt', 'build/tools/autotune_rules.py', 'app/Madeira/AutoTuneRules.generated.swift', 'tools/int3x86-match.py',
+    # the GitHub workflow the make build replaced, kept for reference: its comments name the switch
+    '.github/workflows/build-ipa.yml',
     # round 630 (agent A2 S5): the launcher check pins Battle.net's session lines, this switch among them
     'tests/host/check-bcd-launchers.py',
 }

@@ -26,8 +26,8 @@ tools/build-madeira-d3d12-dll.sh). Checks:
      x86-64 PE for the GUI subsystem whose imports are Windows' own DLLs and the C runtime and none of the
      graphics DLLs (they are loaded at run time).
   4. The tracked programs are in the app's arm64ec-windows folder, which the Xcode project copies whole into
-     the app, so they reach every session's C:\\windows\\system32; the build script and the workflow build them
-     and run these checks; the Start menu's entries name them (BCDStartMenu.c).
+     the app, so they reach every session's C:\\windows\\system32; a build step (mk/steps) builds them with the
+     build script after the D3D12 step, and mk/checks.txt runs these checks; the Start menu's entries name them (BCDStartMenu.c).
 """
 import argparse
 import hashlib
@@ -334,11 +334,12 @@ for key in ("d3d9", "d3d10", "d3d11", "d3d12"):
 build_sh = (R / "tools/build-dx-tests.sh").read_text()
 check("tools/build-dx-tests.sh keeps the tracked program when a build fails (a warning, exit 0) and checks the PE it built",
       "keeping the tracked test" in build_sh and "check_pe" in build_sh and "0x8664" in build_sh and "cp \"$OUT/$name\" \"$SHIP/$name\"" in build_sh)
-wf = (R / "build/obj/build-definition.txt").read_text()
-step = re.search(r"      - name: Build the Direct3D 9, 10 and 11 test programs\n((?:        .*\n|\n)*)", wf)
-check("the workflow builds the test programs with tools/build-dx-tests.sh", step is not None and "bash tools/build-dx-tests.sh" in step.group(1))
-check("... after the D3D12 build (which makes d3d12-cube-x64.exe)",
-      step is not None and wf.index("- name: Build madeira_d3d12.dll from source") < step.start())
-check("the workflow runs this check", "tests/host/check-dx-tests.py" in wf)
+steps = sorted((R / "mk/steps").glob("*.sh"))
+dx_step = next((f for f in steps if "bash tools/build-dx-tests.sh" in f.read_text()), None)
+d3d12_step = next((f for f in steps if "tools/build-madeira-d3d12-dll.sh" in f.read_text()), None)
+check("a build step (mk/steps) builds the test programs with tools/build-dx-tests.sh", dx_step is not None)
+check("... after the D3D12 build step (which makes d3d12-cube-x64.exe)",
+      dx_step is not None and d3d12_step is not None and d3d12_step.name < dx_step.name)
+check("mk/checks.txt runs this check", "tests/host/check-dx-tests.py" in (R / "mk/checks.txt").read_text())
 
 sys.exit(0 if ok else 1)

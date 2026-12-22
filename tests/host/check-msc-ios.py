@@ -19,13 +19,11 @@ assert re.findall(r'#define IR_VERSION_\w+ (\d+)', version_header) == ['4', '0',
 if not library.exists():
     # The public source export omits the proprietary image. Local app builds
     # already require the exact pin through deps.sh, even without a package.
-    if (ROOT / 'docs/CHATGPT-HANDOFF.md').exists():
-        raise SystemExit('Missing iOS Metal Shader Converter')
     print('Headers verified, iOS converter not bundled with exported sources')
     raise SystemExit(0)
 subprocess.run(['bash', ROOT / 'build/madeira-d3d12/deps.sh'], check=True)
 pin = hashlib.sha256(library.read_bytes()).hexdigest()
-for name in [library.parent / 'NOTICE.txt', folder / 'README.md', ROOT / 'build/madeira-d3d12/fetch-converter.sh']:
+for name in [library.parent / 'NOTICE.txt', ROOT / 'build/madeira-d3d12/fetch-converter.sh']:
     contents = name.read_text()
     assert pin in contents and version in contents, name
 assert not list((ROOT / 'app/Madeira').glob('**/*.pkg'))

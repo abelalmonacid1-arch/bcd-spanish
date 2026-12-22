@@ -6,16 +6,15 @@
 Need for Speed: The Run (Frostbite 2, 32-bit; FRGCNV and a Discord log of 2026-10-28, build 614) stops while loading with
 "DirectX function g_dxRenderer->getDevice()->CreateRenderTargetView(...) failed with E_INVALIDARG": it asks for a render target
 view on a buffer, which DXMT does not have. DXVK answered S_OK and no view for that until 2026-08 (Battlefield 3 and 4).
-tools/patch-dxmt-buffer-rtv.py logs every failed CreateRenderTargetView ([rtv-fail], capped) and, with
+DXMT (the dxmt submodule and the dxmt-d3d11-src worktree) logs every failed CreateRenderTargetView ([rtv-fail], capped) and, with
 env.MADEIRA_BUFFER_RTV_EMPTY = 1 (or d3d11.bufferRtvEmpty=1), returns S_OK and no view for a buffer; ClearRenderTargetView
 ignores a null view and the D3D10 wrapper passes an empty view on instead of calling through it. Default off.
 
-This check applies the patch to copies of the pinned files (dxmt/src or $DXMT_SRC_DIR), reads the result, and checks the
-wiring: the CI patch step, the 64-bit d3d11-src.dll, the catalog, the list policy, the session-end cleanup, the auto-tune
-rule and the game's list. The whole patch chain is applied twice by check-dxmt-patch-chain.py; tools/build-d3d11-dll.sh
-compiles and links the patched files for arm64ec.
+This check reads the committed files (dxmt/src or $DXMT_SRC_DIR, and the dxmt-d3d11-src worktree that the 64-bit
+d3d11-src.dll is built from) and checks the wiring: CI runs this check, the 64-bit d3d11-src.dll, the catalog, the list
+policy, the session-end cleanup, the auto-tune rule and the game's list.
 """
-import json, os, pathlib, re, shutil, subprocess, sys, tempfile
+import json, os, pathlib, re, subprocess, sys
 
 R = pathlib.Path(__file__).resolve().parents[2]
 ok = True
@@ -30,29 +29,21 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:1500])
 
 
-script = R / 'tools/patch-dxmt-buffer-rtv.py'
-check('the patch script exists', script.exists())
 wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI applies it', 'python3 tools/patch-dxmt-buffer-rtv.py' in wf)
 check('CI runs this check', 'python3 tests/host/check-dxmt-buffer-rtv.py' in wf)
 
 FILES = ['d3d11/d3d11_device.cpp', 'd3d11/d3d11_context_impl.cpp', 'd3d10/d3d10_device.cpp']
-src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src'
-if all((src / f).exists() for f in FILES):
-    with tempfile.TemporaryDirectory() as tmp:
-        t = pathlib.Path(tmp)
-        for f in FILES:
-            (t / 'dxmt/src' / f).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(src / f, t / 'dxmt/src' / f)
-        r1 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        # In CI the workflow's patch step has already run on dxmt/src, so the first run may say "already patched" too.
-        check('it applies to the three pinned files (or finds them patched) and a second run says "already patched" for each',
-              r1.returncode == 0 and r1.stdout.count(': patched') + r1.stdout.count(': already patched') == 3 and r2.returncode == 0
-              and r2.stdout.count('already patched') == 3, r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-        dev = (t / 'dxmt/src/d3d11/d3d11_device.cpp').read_text()
-        ctx = (t / 'dxmt/src/d3d11/d3d11_context_impl.cpp').read_text()
-        d10 = (t / 'dxmt/src/d3d10/d3d10_device.cpp').read_text()
+variant = pathlib.Path(subprocess.run([str(R / 'tools/src.sh'), 'dxmt-d3d11-src'], check=True,
+                                      capture_output=True, text=True).stdout.strip())
+for src in (pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src', variant / 'src'):
+    if not all((src / f).exists() for f in FILES):
+        print(f'SKIP the source checks: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
+        continue
+    print(f'-- {src}')
+    if True:
+        dev = (src / 'd3d11/d3d11_device.cpp').read_text()
+        ctx = (src / 'd3d11/d3d11_context_impl.cpp').read_text()
+        d10 = (src / 'd3d10/d3d10_device.cpp').read_text()
 
         # The switch: environment first ("0" off, anything else on), then the DXMT option; off when neither is set.
         sw = dev[dev.index('bool MadeiraBufferRtvEmpty() {'):]
@@ -97,13 +88,11 @@ if all((src / f).exists() for f in FILES):
         d = d[:d.index('\n}\n')]
         check('the D3D10 wrapper returns S_OK and no view for an empty D3D11 view instead of calling through it',
               d.index('if (ppRTView && !d3d11_view)\n    return S_OK;') < d.index('d3d11_view->QueryInterface('), d)
-else:
-    print(f'SKIP the patch run: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
 
-# The 64-bit d3d11.dll is upstream's committed binary; the patch reaches a 64-bit game through d3d11-src.dll.
+# The 64-bit d3d11.dll is upstream's committed binary; the change reaches a 64-bit game through d3d11-src.dll.
 sh = (R / 'tools/build-d3d11-dll.sh').read_text()
-check('d3d11-src.dll is built with the patch and refused without it',
-      '"patch-dxmt-buffer-rtv.py" "[rtv-fail] #"' in sh and 'is not in the result (no' in sh)
+check('d3d11-src.dll is refused without the [rtv-fail] code',
+      '"[rtv-fail] #"' in sh and 'is not in the result (no' in sh)
 check('the IPA is refused when no 64-bit d3d11.dll carries it', any('"[rtv-fail] #"' in line for line in wf.splitlines() if line.strip().startswith('for m in "[copy-structure-count] skipped #"')))
 
 bridge = (R / 'app/Madeira/WineProcessBridge.m').read_text()

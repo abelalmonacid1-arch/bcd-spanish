@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Host check for tools/patch-wine-explorer-desktop-drag.py (build 1006: Discord #ideas #3 movable desktop icons)."""
+"""Movable desktop icons (build 1006: Discord #ideas #3): the opt-in wiring, explorer's desktop.c in the
+wine-pe-explorer-desktop-drag worktree (build/src/wine-pe-explorer-desktop-drag), and the clamp/snap math."""
 from pathlib import Path
 import shutil, subprocess, sys, tempfile
 
@@ -16,13 +17,9 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-script = root / "tools/patch-wine-explorer-desktop-drag.py"
-fresh = (root / "tools/build-wine-fresh-dlls.sh").read_text()
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 
-check("build-wine-fresh-dlls.sh includes patch-wine-explorer-desktop-drag.py",
-      "patch-wine-explorer-desktop-drag.py @W@" in fresh)
 check("WineProcessBridge.m links explorer-fresh.exe ONLY when MADEIRA_DESKTOP=1 and MADEIRA_DESKTOP_MOVABLE_ICONS=1",
       'getenv("MADEIRA_DESKTOP_MOVABLE_ICONS")' in bridge
       and 'explorer-fresh.exe' in bridge
@@ -31,34 +28,23 @@ check("catalog documents env.MADEIRA_DESKTOP_MOVABLE_ICONS (default 0)",
       '"env.MADEIRA_DESKTOP_MOVABLE_ICONS"' in cat
       and '"default": "0"' in cat[cat.index('"env.MADEIRA_DESKTOP_MOVABLE_ICONS"'):][:200])
 
-wine = next((d for d in (root / "wine", Path.home() / "madeira-bcd/wine")
-             if (d / "programs/explorer/desktop.c").is_file()), None)
-if wine is None:
-    print("skip: wine source not at hand")
+desktop = root / "build/src/wine-pe-explorer-desktop-drag/programs/explorer/desktop.c"
+if not desktop.is_file():
+    print("skip: the wine-pe-explorer-desktop-drag worktree is not at hand (tools/src.sh wine-pe-explorer-desktop-drag)")
 else:
-    rel = "programs/explorer/desktop.c"
+    once = desktop.read_text()
+    check("desktop drag is opt-in gated, thread-safe (launchers_cs), preserves double-click, and persists to IconPositions",
+          "desktop_movable_icons_enabled()" in once
+          and "EnterCriticalSection( &launchers_cs )" in once
+          and "WM_LBUTTONDOWN:" in once
+          and "WM_MOUSEMOVE:" in once
+          and "WM_LBUTTONUP:" in once
+          and "WM_CAPTURECHANGED:" in once
+          and "IconPositions" in once
+          and "SM_CXDRAG" in once)
+
     with tempfile.TemporaryDirectory(prefix="madeira-desktop-drag-") as td:
         t = Path(td)
-        dst = t / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        rgit = subprocess.run(["git", "-C", str(wine), "show", f"HEAD:{rel}"], capture_output=True, text=True)
-        dst.write_text(rgit.stdout if rgit.returncode == 0 else (wine / rel).read_text())
-        r1 = subprocess.run([sys.executable, str(script), str(t)], capture_output=True, text=True)
-        once = dst.read_text()
-        r2 = subprocess.run([sys.executable, str(script), str(t)], capture_output=True, text=True)
-        check("patch applies cleanly and is idempotent",
-              r1.returncode == 0 and r2.returncode == 0 and "already in" in r2.stdout and dst.read_text() == once,
-              r1.stderr + r2.stderr)
-        check("desktop drag is opt-in gated, thread-safe (launchers_cs), preserves double-click, and persists to IconPositions",
-              "desktop_movable_icons_enabled()" in once
-              and "EnterCriticalSection( &launchers_cs )" in once
-              and "WM_LBUTTONDOWN:" in once
-              and "WM_MOUSEMOVE:" in once
-              and "WM_LBUTTONUP:" in once
-              and "WM_CAPTURECHANGED:" in once
-              and "IconPositions" in once
-              and "SM_CXDRAG" in once)
-
         # Compile and run host unit test of clamp/snap/grid-occupancy math under ASan+UBSan
         cc = shutil.which("clang")
         if cc:

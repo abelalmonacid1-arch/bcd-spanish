@@ -1,28 +1,25 @@
 #!/usr/bin/env python3
-"""Check the opt-in small call-ret region overlay (tools/patch-fex-ios-callret-small.py).
+"""Check the opt-in small call-ret region (MADEIRA_FEX_CALLRET_RESERVE_KB) in the committed ARM64EC FEX sources.
 
-Needs the FEX submodule and a host C++ compiler; no Wine, FEX build or game.
-1. On the pin's tree after every overlay tools/build-xtajit64.sh applies before
-   it (and on the older-pin chain's output), the overlay applies, is
-   idempotent, and refuses a moved anchor or a partial overlay.
-2. No code in Core.cpp or CallRetStack.h still sizes the region with the 8 MiB
-   constant or places the default location with CALLRET_DEFAULT_OFFSET.
-3. The patched MADEIRA_FEX_CALLRET_RESERVE_KB parsing (Module.cpp) and the
-   patched CallRetStackBytes/CallRetDefaultOffset (InternalThreadState.h),
-   compiled on the host from the patched text: unset, 0, below 64, 8192 or
-   more, or the stack kept (MADEIRA_FEX_CALLRET_ELIDE=0) give today's 8 MiB
-   and 4 MiB; 64 gives a 64 KiB reservation (56 KiB region, default in its
-   middle), N rounds up to 64 KiB; every region with its two guard pages is a
-   whole number of 64 KiB granules and its default location lies inside it.
-4. Build wiring: applied after the alias-capacity overlay and before the
-   build, every patched file restored after it; CI host step and module marker;
-   catalog entry; list policy name and range.
+Reads build/src/fex-xtajit64 (tests/host/fex_chain.py) and needs a host C++ compiler; no Wine, FEX build or game.
+1. The tree carries the elided call-ret stack and the small-region marker
+   (callret-small-v1); no code in Core.cpp or CallRetStack.h sizes the region
+   with the 8 MiB constant or places the default location with
+   CALLRET_DEFAULT_OFFSET.
+2. The MADEIRA_FEX_CALLRET_RESERVE_KB parsing (Module.cpp) and
+   CallRetStackBytes/CallRetDefaultOffset (InternalThreadState.h), compiled on
+   the host from the committed text: unset, 0, below 64, 8192 or more, or the
+   stack kept (MADEIRA_FEX_CALLRET_ELIDE=0) give today's 8 MiB and 4 MiB; 64
+   gives a 64 KiB reservation (56 KiB region, default in its middle), N rounds
+   up to 64 KiB; every region with its two guard pages is a whole number of
+   64 KiB granules and its default location lies inside it.
+3. CI runs this check; catalog entry; list policy
+   name and range.
 """
 from pathlib import Path
 import importlib.util
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -38,108 +35,26 @@ def load(name, path):
     return module
 
 
+sys.path.insert(0, str(root / 'tests/host'))
+import fex_chain
+
 ev = load('fexpatch_eval', root / 'tests/host/fexpatch_eval.py')
-overlay = load('callret_small', root / 'tools/patch-fex-ios-callret-small.py')
 
 HEADER = 'FEXCore/include/FEXCore/Debug/InternalThreadState.h'
 MODULE = 'Source/Windows/ARM64EC/Module.cpp'
 CORE = 'FEXCore/Source/Interface/Core/Core.cpp'
 STACK = 'Source/Windows/Common/CallRetStack.h'
 EMITTER = 'FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp'
-assert set(overlay.EDITS) == {HEADER, MODULE, CORE, STACK, EMITTER}
+MARKER = 'callret-small-v1 madeira-bcd'
 
-build = (root / 'tools/build-xtajit64.sh').read_text()
-APPLY = 'python3 "$R/tools/patch-fex-ios-callret-small.py" "$R/FEX"\n'
+fex = fex_chain.source(root, 'ec')
+patched = {rel: (fex / rel).read_text() for rel in (HEADER, MODULE, CORE, STACK, EMITTER)}
 
+# 1. The elided stack and the small region are in the tree.
+assert 'callret-elide-v1 madeira-bcd' in patched[MODULE]
+assert MARKER in patched[MODULE]
 
-def after_pin_chain():
-    """The overlays build-xtajit64.sh runs on every pin (after the older-pin `fi`), before this one."""
-    gate = build.index('if grep -q "' + ev.PIN_MARKER + '"')
-    start = build.index('\nfi\n', gate) + len('\nfi\n')
-    stop = build.index(APPLY)
-    chain = []
-    for line in build[start:stop].splitlines():
-        line = line.strip()
-        if line.startswith('python3 "$R/tools/patch-fex-ios-'):
-            chain.append(line.split(' || ')[0])
-    return chain
-
-
-def apply_chain(fex, chain):
-    for line in chain:
-        args = shlex.split(line.replace('$R/FEX', str(fex)).replace('$R', str(root)))
-        subprocess.run([sys.executable] + args[1:], check=True, capture_output=True)
-
-
-def pin_tree(tmp):
-    fex = Path(tmp) / 'FEX'
-    for rel in ev.OVERLAY_TREES:
-        shutil.copytree(root / 'FEX' / rel, fex / rel)
-    return fex
-
-
-# 1. The overlay on its real input (the pin + the after-pin overlays) and on the older-pin chain's output.
-inputs = {}
-with tempfile.TemporaryDirectory() as tmp:
-    chain = after_pin_chain()
-    assert any('alias-capacity' in line for line in chain), chain
-    fex = pin_tree(tmp)
-    if ev.PIN_MARKER in (fex / MODULE).read_text():
-        apply_chain(fex, chain)
-        inputs['pin'] = {rel: (fex / rel).read_text() for rel in overlay.EDITS}
-    old, applied = ev.chain_tree(root, Path(tmp) / 'old')
-    apply_chain(old, chain)
-    inputs['older pin'] = {rel: (old / rel).read_text() for rel in overlay.EDITS}
-assert inputs
-
-for label, before in inputs.items():
-    assert 'callret-elide-v1 madeira-bcd' in before[MODULE], label
-    patched = overlay.patch(before)
-    assert all(patched[rel] != before[rel] for rel in overlay.EDITS), label
-    assert overlay.patch(patched) == patched, f'{label}: not idempotent'
-    assert not overlay.leftover(patched), (label, overlay.leftover(patched))
-    for rel, edits in overlay.EDITS.items():
-        for old_text, new_text in edits:
-            moved = dict(before)
-            cut = re.search(r'[A-Za-z0-9_]', old_text).start() + 1   # split the anchor's first word
-            moved[rel] = moved[rel].replace(old_text, old_text[:cut] + ' ' + old_text[cut:], 1)
-            try:
-                overlay.patch(moved)
-            except ValueError:
-                pass
-            else:
-                raise AssertionError(f'{label} {rel}: moved anchor accepted')
-        if len(edits) > 1:
-            partial = dict(patched)
-            partial[rel] = partial[rel].replace(edits[0][1], edits[0][0], 1)
-            try:
-                overlay.patch(partial)
-            except ValueError:
-                pass
-            else:
-                raise AssertionError(f'{label} {rel}: partial overlay accepted')
-    assert overlay.MARKER in patched[MODULE]
-
-# The tool itself: refuses a tree without the elided stack, applies and re-applies on the real one.
-with tempfile.TemporaryDirectory() as tmp:
-    fex = Path(tmp) / 'FEX'
-    before = next(iter(inputs.values()))
-    for rel, text in before.items():
-        (fex / rel).parent.mkdir(parents=True, exist_ok=True)
-        (fex / rel).write_text(text)
-    tool = [sys.executable, str(root / 'tools/patch-fex-ios-callret-small.py'), str(fex)]
-    assert subprocess.run(tool, capture_output=True, text=True).returncode == 0
-    first = {rel: (fex / rel).read_text() for rel in overlay.EDITS}
-    assert subprocess.run(tool, capture_output=True, text=True).returncode == 0
-    assert first == {rel: (fex / rel).read_text() for rel in overlay.EDITS}, 'second run changed the tree'
-    (fex / MODULE).write_text(before[MODULE].replace('callret-elide-v1 madeira-bcd', 'callret-elide-vX'))
-    for rel in overlay.EDITS:
-        if rel != MODULE:
-            (fex / rel).write_text(before[rel])
-    assert subprocess.run(tool, capture_output=True, text=True).returncode != 0, 'a tree without the elided stack was patched'
-
-# 2. Every remaining use of the constants in the two files is a comment.
-patched = overlay.patch(next(iter(inputs.values())))
+# Every remaining use of the constants in the two files is a comment.
 for rel in (CORE, STACK):
     code = ev.strip_comments(patched[rel])
     assert 'CALLRET_STACK_SIZE' not in code and 'CALLRET_DEFAULT_OFFSET' not in code, rel
@@ -158,7 +73,7 @@ assert 'crend = crbase + FEXCore::Core::CallRetStackBytes()' in core
 assert 'default_loc = crbase + FEXCore::Core::CallRetDefaultOffset()' in core
 assert 'CREnd = CRBase + FEXCore::Core::CallRetStackBytes()' in core
 
-# 3. The patched parsing and helpers, compiled on the host from the patched text.
+# 2. The parsing and helpers, compiled on the host from the committed text.
 module = patched[MODULE]
 m = re.search(r'\n(  \{\n    /\* callret-small-v1 madeira-bcd:.*?\n  \}\n)#endif\n', module, re.S)
 assert m, 'the Module.cpp block'
@@ -229,24 +144,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert alloc_end - alloc_base == total
     assert run('64') == ((64 << 10) - 2 * page, ((64 << 10) - 2 * page) // 2)
 
-# 4. Build wiring.
-assert build.count(APPLY) == 1
-i = build.index(APPLY)
-assert build.index('python3 "$R/tools/patch-fex-ios-alias-capacity.py" "$R/FEX"') < i < build.index('\nbuild\n', i)
-assert build.rindex('\nfi\n', 0, i) > build.index('if grep -q "' + ev.PIN_MARKER + '"'), 'must run on every pin'
-assert ' || ' not in build[i:build.index('\n', i)], 'an opt-in key the lists rely on must not be dropped silently'
-restore = [line for line in build.splitlines() if line.startswith('git -C FEX checkout --')]
-assert len(restore) == 1 and all(f' {rel}' in restore[0] for rel in overlay.EDITS), 'every patched file must be restored'
+# 3. CI, catalog, list policy.
 workflow = (root / 'build/obj/build-definition.txt').read_text()
 assert 'python3 tests/host/check-fex-callret-small.py' in workflow
-assert "b'callret-small-v1 madeira-bcd' not in module" in workflow
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
-assert '"env.MADEIRA_FEX_CALLRET_RESERVE_KB"' in catalog and '"tools/patch-fex-ios-callret-small.py"' in catalog
+assert '"env.MADEIRA_FEX_CALLRET_RESERVE_KB"' in catalog
 assert 'key: "env.MADEIRA_FEX_CALLRET_RESERVE_KB"' in (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
 assert '"MADEIRA_FEX_CALLRET_RESERVE_KB",' in policy and '(64...8191).contains(n)' in policy
 
-print(f'call-ret small region: overlay idempotent on {", ".join(inputs)} after {len(after_pin_chain())} after-pin overlays, '
-      'drift and partial refused, no 8 MiB use left in Core.cpp/CallRetStack.h; host-compiled parsing: unset/0/<64/>=8192/'
-      'stack kept = 8 MiB + 4 MiB, 64 KB = one 64 KiB granule (56 KiB region, middle default), N rounds up to 64 KiB; '
-      'wired after alias-capacity, restored, CI, catalog, list policy')
+print('call-ret small region: elided stack and marker in the committed tree, no 8 MiB use left in Core.cpp/CallRetStack.h; '
+      'host-compiled parsing: unset/0/<64/>=8192/stack kept = 8 MiB + 4 MiB, 64 KB = one 64 KiB granule (56 KiB region, '
+      'middle default), N rounds up to 64 KiB; CI, catalog, list policy')

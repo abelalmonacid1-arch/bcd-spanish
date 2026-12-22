@@ -2,26 +2,28 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-vkd3d-hlsl-fail-dump.py: Wine's HLSL compiler dumps the shader it refused, on request (night round 2026-11-11, G11 S3).
+"""Wine's HLSL compiler (libs/vkd3d/libs/vkd3d-utils/vkd3d_utils_main.c) dumps the shader it refused, on request (night round 2026-11-11, G11 S3).
 
 S.T.A.L.K.E.R. (xrEngine compiles ~100 Direct3D 9 shaders at run time) stops at the first shader vkd3d refuses and the log carries only its first
 error, so each device round finds one more wall. With env.MADEIRA_HLSL_FAIL_DUMP = 1 a failed compile writes the compiler's text and the
 preprocessed source with the numbers the error lines cite. Checks:
-  - CI applies the patch before the i386 farm is built and runs this check;
-  - with a Wine tree (wine/ of this tree, WINE_SRC or ~/madeira-bcd/wine; skipped without one): the patch applies once to a copy of
-    vkd3d_utils_main.c, a second run changes nothing, a moved call refuses it and leaves the file alone; the dump runs only for a failed
+  - the build's checks run this check; the key is in the settings catalog (default off);
+  - with a Wine tree (wine/ of this tree, WINE_SRC or ~/madeira-bcd/wine; skipped without one): the dump runs only for a failed
     compile (`ret < 0`) and only through the helper that reads the key;
   - the compiler itself (the Mac: a C compiler, flex, and the parser files of the full tree's i386 build): vkd3d-shader is built on the host
-    and the real helper, extracted from the patched file, is called after a failing compile exactly as D3DCompile2VKD3D calls it: with the key
+    and the real helper, extracted from vkd3d_utils_main.c, is called after a failing compile exactly as D3DCompile2VKD3D calls it: with the key
     unset nothing is printed; with it set a failing shader prints its header, the compiler's text and the preprocessed lines, and the line the
     error cites holds the offending name (macros expanded); a shader that compiles prints nothing; a process dumps 3 failures at most; a
-    1000-line shader stops at 800 lines with a note; a line of 700 characters is cut at 600;
-  - with the llvm-mingw toolchain and the full tree's i386 build (the Mac): the patched file compiles for the i386 farm with the build's flags,
+    1000-line shader stops at 800 lines with a note; a line of 700 characters is cut at 600; the ps_1_x texld fallback of the same file
+    retries as ps_2_0 with the same bytecode and leaves other shaders alone; with bison, the parser built from hlsl.y keeps the pixel binding
+    of cross-stage register attributes and still reports two active ones; SM4 half add and multiply (hlsl_codegen.c handles
+    HLSL_TYPE_HALF) give the same DXBC as float;
+  - with the llvm-mingw toolchain and the full tree's i386 build (the Mac): vkd3d_utils_main.c compiles for the i386 farm with the build's flags,
     with no error and no warning.
 """
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-import importlib.util, os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -33,59 +35,38 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location("hlslfail", root / "tools/patch-wine-vkd3d-hlsl-fail-dump.py")
-P = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(P)
-sm1_spec = importlib.util.spec_from_file_location(
-    "sm1_texld", root / "tools/patch-wine-vkd3d-sm1-texld.py")
-SM1 = importlib.util.module_from_spec(sm1_spec)
-sm1_spec.loader.exec_module(SM1)
+FILE = "libs/vkd3d/libs/vkd3d-utils/vkd3d_utils_main.c"
+MARKER = "madeira-bcd: hlsl fail dump"
+SM1_MARKER = "madeira-bcd: hlsl sm1 texld fallback"
+ANCHOR = "HRESULT WINAPI D3DCompile2VKD3D(const void *data, SIZE_T data_size, const char *filename,\n"
+CALL_NEW = ("    ret = vkd3d_shader_compile(&compile_info, &byte_code, &messages);\n"
+            "    if (ret < 0) /* " + MARKER + " */\n"
+            "        madeira_hlsl_fail_dump(&compile_info, &preprocess_info, profile, entry_point, flags, messages);\n")
+HALF_FILE = "libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c"
 
 wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check before the i386 farm is built",
-      "python3 tests/host/check-vkd3d-hlsl-fail-dump.py" in wf
-      and wf.index("python3 tests/host/check-vkd3d-hlsl-fail-dump.py") < wf.index("      - name: Build i386 farm (WoW64)\n"))
+check("the build's checks run this check", "python3 tests/host/check-vkd3d-hlsl-fail-dump.py" in wf)
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 check("the key is in the settings catalog (default off)",
       '"env.MADEIRA_HLSL_FAIL_DUMP"' in cat and 'MADEIRA_HLSL_FAIL_DUMP' in cat[cat.index('"env.MADEIRA_HLSL_FAIL_DUMP"'):][:900]
       and '"default": "0"' in cat[cat.index('"env.MADEIRA_HLSL_FAIL_DUMP"'):][:900])
 
 cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]
-wine = next((c for c in cands if c and (c / P.FILE).is_file()), None)
+wine = next((c for c in cands if c and (c / FILE).is_file()), None)
 if not wine:
     print("skip: no Wine tree here (wine/, WINE_SRC or ~/madeira-bcd/wine); the CI and the Mac run the source part")
     print("PASS: a refused shader can be dumped" if ok else "FAILED: vkd3d hlsl fail dump")
     sys.exit(0 if ok else 1)
 
-src = (wine / P.FILE).read_text()
-if P.MARKER in src:
-    print("note: the Wine tree is already patched; only the patched file is checked")
-    patched = src
-else:
-    patched = None
+utils_src = (wine / FILE).read_text()
+sm1_start = utils_src.index("/* " + SM1_MARKER + " (")
+SM1_HELPER = utils_src[sm1_start:utils_src.index(ANCHOR, sm1_start)]
 with tempfile.TemporaryDirectory(prefix="madeira-vkd3d-hlslfail-") as tmp:
     tmp = Path(tmp)
-    if patched is None:
-        tree = tmp / "w"
-        (tree / Path(P.FILE).parent).mkdir(parents=True)
-        t = tree / P.FILE
-        t.write_text(src)
-        script = str(root / "tools/patch-wine-vkd3d-hlsl-fail-dump.py")
-        r1 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        patched = t.read_text()
-        r2 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        check("it applies once; a second run says so and changes nothing",
-              r1.returncode == 0 and r2.returncode == 0 and "already in" in r2.stdout and t.read_text() == patched and P.MARKER in patched,
-              r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-        t.write_text(src.replace(P.CALL, P.CALL.replace("&byte_code, &messages)", "&byte_code,  &messages)"), 1))
-        r3 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        check("a moved call refuses the patch and leaves the file alone",
-              r3.returncode != 0 and "vkd3d_shader_compile call" in r3.stderr and P.MARKER not in t.read_text(), r3.stderr)
-    body = patched[patched.index("static void madeira_hlsl_fail_dump("):]
+    body = utils_src[utils_src.index("static void madeira_hlsl_fail_dump("):]
     helper = body[:body.index("\n}\n") + 3]
-    call = patched[patched.index(P.CALL):][:len(P.CALL_NEW) + 80]
     check("the dump runs only for a failed compile (ret < 0), right after vkd3d_shader_compile, before the messages are handed on",
-          P.CALL_NEW in patched and patched.index(P.CALL_NEW) < patched.index("if (messages && messages_blob)", patched.index(P.CALL_NEW)))
+          CALL_NEW in utils_src and utils_src.index(CALL_NEW) < utils_src.index("if (messages && messages_blob)", utils_src.index(CALL_NEW)))
     check("the helper reads the key once and returns before any work when it is off",
           helper.count('getenv("MADEIRA_HLSL_FAIL_DUMP")') == 1 and helper.index("if (!enabled ||") < helper.index("vkd3d_shader_preprocess("))
 
@@ -222,14 +203,10 @@ int main(int argc, char **argv)
     }
     return 0;
 }
-""".replace("@HELPER@", helper).replace("@SM1_HELPER@", SM1.HELPER))
+""".replace("@HELPER@", helper).replace("@SM1_HELPER@", SM1_HELPER))
             hlsl_parser = gen_src / 'hlsl.tab.c'
             if bison:
-                reg_spec = importlib.util.spec_from_file_location('register_target', root / 'tools/patch-wine-vkd3d-register-target.py')
-                reg_patch = importlib.util.module_from_spec(reg_spec)
-                reg_spec.loader.exec_module(reg_patch)
-                grammar = tmp / 'hlsl.y'
-                grammar.write_text(reg_patch.patch((wine / reg_patch.FILE).read_text()))
+                grammar = wine / 'libs/vkd3d/libs/vkd3d-shader/hlsl.y'
                 hlsl_parser = tmp / 'hlsl.tab.c'
                 subprocess.run([bison, '-d', '-o', str(hlsl_parser), str(grammar)], check=True,
                                capture_output=True, text=True)
@@ -360,41 +337,33 @@ int main(int argc, char **argv)
                         check("two active register attributes still report the conflict",
                               failed(conflict[0]) and "Multiple register() reservations" in conflict[1], conflict[:2])
 
-                    half_spec = importlib.util.spec_from_file_location('half_arithmetic', root / 'tools/patch-wine-vkd3d-half-arithmetic.py')
-                    half_patch = importlib.util.module_from_spec(half_spec)
-                    half_spec.loader.exec_module(half_patch)
-                    src = wine / half_patch.FILE
-                    before = src.read_text()
-                    after = half_patch.patch(before)
-                    check('SM4 add and multiply each handle HLSL_TYPE_HALF (baked or patched)',
-                          (after.count(half_patch.MARKER) == 2 or (after == before and 'case HLSL_TYPE_HALF:' in before))
-                          and half_patch.patch(after) == after)
-                    half_codegen = tmp / src.name
-                    half_codegen.write_text(after)
-                    _, codegen_obj, compiled = compile_one(half_codegen)
-                    check('the half arithmetic writer compiles', compiled.returncode == 0, compiled.stderr[-1500:])
-                    if compiled.returncode == 0:
-                        half_exe = tmp / 'vkd3d-half'
-                        objects = [str(o) for s, o in objs.items() if s != src] + [str(codegen_obj)]
-                        linked = subprocess.run([cc, '-o', str(half_exe), *objects], capture_output=True, text=True)
-                        check('the half arithmetic host compiler links', linked.returncode == 0, linked.stderr[-1000:])
-                        if linked.returncode == 0:
-                            def compile_sm4(exe, source):
-                                shader = tmp / 'arith.hlsl'
-                                output = tmp / 'arith.dxbc'
-                                output.unlink(missing_ok=True)
-                                shader.write_text(source)
-                                result = subprocess.run([str(exe), str(shader), 'ps_4_0', '1', str(output)], capture_output=True, text=True)
-                                return result.returncode == 0 and output.is_file(), output.read_bytes() if output.is_file() else b''
+                    codegen = (wine / HALF_FILE).read_text()
+                    half_ok = True
+                    for op in ('ADD', 'MUL'):
+                        head = (f'        case HLSL_OP2_{op}:\n'
+                                '            switch (dst_type->e.numeric.type)\n'
+                                '            {\n')
+                        call = f'                    generate_vsir_instr_expr_single_instr_op(ctx, program, expr, VSIR_OP_{op}, 0, 0, true);\n'
+                        half_ok = half_ok and any(codegen.count(head + cases + call) == 1 for cases in (
+                            '                case HLSL_TYPE_HALF:\n                case HLSL_TYPE_FLOAT:\n',
+                            '                case HLSL_TYPE_FLOAT:\n                case HLSL_TYPE_HALF:\n'))
+                    check('SM4 add and multiply each handle HLSL_TYPE_HALF', half_ok)
 
-                            for suffix in ('', '3'):
-                                half = f'half{suffix} main(half{suffix} x : TEXCOORD0) : SV_Target {{ return x * x + x; }}'
-                                flt = half.replace('half', 'float')
-                                original = compile_sm4(exe, flt)
-                                control = compile_sm4(half_exe, flt)
-                                converted = compile_sm4(half_exe, half)
-                                check('SM4 half' + suffix + ' add/multiply match unchanged floating-point DXBC',
-                                      original[0] and original[1].startswith(b'DXBC') and converted == control == original)
+                    def compile_sm4(exe, source):
+                        shader = tmp / 'arith.hlsl'
+                        output = tmp / 'arith.dxbc'
+                        output.unlink(missing_ok=True)
+                        shader.write_text(source)
+                        result = subprocess.run([str(exe), str(shader), 'ps_4_0', '1', str(output)], capture_output=True, text=True)
+                        return result.returncode == 0 and output.is_file(), output.read_bytes() if output.is_file() else b''
+
+                    for suffix in ('', '3'):
+                        half = f'half{suffix} main(half{suffix} x : TEXCOORD0) : SV_Target {{ return x * x + x; }}'
+                        flt = half.replace('half', 'float')
+                        original = compile_sm4(exe, flt)
+                        converted = compile_sm4(exe, half)
+                        check('SM4 half' + suffix + ' add/multiply match floating-point DXBC',
+                              original[0] and original[1].startswith(b'DXBC') and converted == original)
 
     mingw = Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"
     build_dir = wine / "build-i386"
@@ -402,12 +371,7 @@ int main(int argc, char **argv)
         print("skip: the PE compile needs llvm-mingw and the full tree's wine/build-i386 (the Mac)")
     else:
         f = tmp / "vkd3d_utils_main.c"
-        cross_source = patched
-        if SM1.MARKER in cross_source and SM1.HELPER not in cross_source:
-            pristine = subprocess.check_output(
-                ["git", "-C", str(wine), "show", f"HEAD:{P.FILE}"], text=True)
-            cross_source = P.patch(pristine)
-        f.write_text(SM1.patch(cross_source))
+        f.write_text(utils_src)
         env = dict(os.environ, PATH=str(mingw) + os.pathsep + os.environ["PATH"])
         cmd = ["i686-w64-mingw32-gcc", "-D__STDC__", "-c", "-o", str(tmp / "u.o"), str(f),
                "-I" + str(build_dir / "libs/vkd3d"), "-I" + str(wine / "libs/vkd3d"), "-I" + str(build_dir / "include"), "-I" + str(wine / "include"),

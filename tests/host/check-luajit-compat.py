@@ -19,8 +19,9 @@ Checks:
   2. compiled on the host with synthetic PE images: without the key every image gets -1 and nothing is printed; with it only an x64 DLL that
      exports luaJIT_setmode and contains the string NtAllocateVirtualMemory gets the bundled file (an fd), a GC64 build is left as it is,
      a DLL without the export, a 32-bit DLL and a file that is not a PE are never touched, and a missing bundled file is said and answers -1;
-  3. build/luajit-x64/build.sh pins the source commit, builds interpreter-only GC64 with internal unwinding, and refuses a DLL that still
-     holds the low-memory allocator; CI builds it after llvm-mingw, caches it and does not fail the build when it cannot.
+  3. build/luajit-x64/build.sh builds the worktrees of the luajit-stock and luajit-comments pins (build/pins.txt, tools/src.sh)
+     interpreter-only GC64 with internal unwinding, and refuses a DLL that still holds the low-memory allocator; the make step
+     mk/steps/3930-luajit.sh runs it with those pins as inputs and the two DLLs as outputs, and mk/checks.txt runs this check.
 """
 import os
 import re
@@ -180,20 +181,24 @@ int main( int argc, char **argv )
         out, err = run(paths["low-memory x64 LuaJIT (NtAllocateVirtualMemory inside)"], "zink", bundle_dir=None)
         check("no WINEDLLPATH: -1", out == ["-1"], (out, err))
 
-# 3. the build script and CI
-check("the build pins LuaJIT's commit, checks it out when another is there, and clones the v2.1 branch only when nothing is",
-      re.search(r"LUAJIT_COMMIT=[0-9a-f]{40}\n", ljb) and 'git clone -q -b v2.1 https://github.com/LuaJIT/LuaJIT "$SRC"' in ljb
-      and 'git -C "$SRC" checkout -q "$LUAJIT_COMMIT"' in ljb)
+# 3. the build script and the make step
+pins = {l.split()[0]: l.split()[1:] for l in (R / "build/pins.txt").read_text().splitlines() if l.strip() and not l.startswith("#")}
+check("build/pins.txt pins both LuaJIT variants to commits of the bcd-luajit fork",
+      all(n in pins and pins[n][0] == "https://github.com/ssig33/bcd-luajit" and re.fullmatch(r"[0-9a-f]{40}", pins[n][1])
+          for n in ("luajit-stock", "luajit-comments")), {n: pins.get(n) for n in ("luajit-stock", "luajit-comments")})
+check("the build takes each variant's source from its pinned worktree (tools/src.sh)",
+      'STOCK="$("$R/tools/src.sh" luajit-stock)"' in ljb and 'build_dll "$STOCK" "$OUT"' in ljb
+      and 'build_dll "$("$R/tools/src.sh" luajit-comments)" "$R/app/Madeira/compat/lua-c-comments"' in ljb)
 check("interpreter only, GC64 (the default), internal unwinding; the DLL is stripped into app/Madeira/compat/love",
       'XCFLAGS="-DLUAJIT_DISABLE_JIT -DLUAJIT_NO_UNWIND"' in ljb and "DISABLE_GC64" not in ljb and 'x86_64-w64-mingw32-strip -o "$destination/lua51.dll"' in ljb
       and 'OUT="$R/app/Madeira/compat/love"' in ljb)
 check("a DLL that still holds the low-memory allocator is refused", "grep -aq NtAllocateVirtualMemory" in ljb and 'rm -f "$destination/lua51.dll"' in ljb)
-i_restore = wf.index("- name: Restore GC64 LuaJIT (LOVE games)")
-check("CI: after llvm-mingw is saved, restored from a cache keyed on the script, built only on a miss, never failing the build, then saved",
-      wf.index("- name: Save llvm-mingw") < i_restore < wf.index("- name: Build the GC64 LuaJIT (LOVE games)") < wf.index("- name: Save GC64 LuaJIT (LOVE games)")
-      and "key: luajit-gc64-v1-${{ hashFiles('build/luajit-x64/build.sh', 'build/luajit-x64/*.patch') }}" in wf
-      and "continue-on-error: true\n        run: bash build/luajit-x64/build.sh" in wf)
-check("CI runs this check", "python3 tests/host/check-luajit-compat.py" in wf)
+step = (R / "mk/steps/3930-luajit.sh").read_text()
+check("make: mk/steps/3930-luajit.sh runs the script, with both pins and the script as inputs and both DLLs as outputs",
+      "bash build/luajit-x64/build.sh" in step
+      and "# inputs: pin:luajit-stock pin:luajit-comments build/luajit-x64/build.sh" in step
+      and "# outputs: app/Madeira/compat/love/lua51.dll app/Madeira/compat/lua-c-comments/lua51.dll" in step)
+check("mk/checks.txt runs this check", "python3 tests/host/check-luajit-compat.py" in wf)
 gi = (R / ".gitignore").read_text()
 check("the DLL, its version and the licence copy are not committed",
       "app/Madeira/compat/love/lua51.dll" in gi and "app/Madeira/compat/lua-c-comments/lua51.dll" in gi and "app/Madeira/licenses/LuaJIT-MIT.txt" in gi)

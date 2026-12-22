@@ -2,9 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Host check for tools/patch-wine-rpc-assoc-rebind.py (build 1006: Mafia II CEG BQZ7HY/CMAKBY/WENFE9)."""
+"""Host check for the rpcrt4 association rebind in the Wine submodule (build 1006: Mafia II CEG BQZ7HY/CMAKBY/WENFE9).
+
+wine/dlls/rpcrt4/rpc_assoc.c clears a stale assoc_group_id on RPC_S_CALL_FAILED_DNE and sets NewConnection->assoc only after the
+bind succeeds; CI runs this check.
+"""
 from pathlib import Path
-import subprocess, sys, tempfile
+import sys
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -16,42 +20,20 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-script = root / "tools/patch-wine-rpc-assoc-rebind.py"
 wf = (root / "build/obj/build-definition.txt").read_text()
-fresh = (root / "tools/build-wine-fresh-dlls.sh").read_text()
+check("CI runs this check", "python3 tests/host/check-rpc-assoc-rebind.py" in wf)
 
-wine_probe = next((d for d in (root / "wine", Path.home() / "madeira-bcd/wine")
-                   if (d / "dlls/rpcrt4/rpc_assoc.c").is_file()), None)
-baked_rpc = bool(wine_probe and "madeira-bcd: rpc-assoc-rebind" in (wine_probe / "dlls/rpcrt4/rpc_assoc.c").read_text())
-check("CI checks patch-wine-rpc-assoc-rebind.py (baked in Wine 12 or applied in CI)",
-      "python3 tests/host/check-rpc-assoc-rebind.py" in wf
-      and (baked_rpc or "python3 tools/patch-wine-rpc-assoc-rebind.py wine" in wf))
-check("build-wine-fresh-dlls.sh includes patch-wine-rpc-assoc-rebind.py",
-      "patch-wine-rpc-assoc-rebind.py @W@" in fresh)
-
-wine = next((d for d in (root / "wine", Path.home() / "madeira-bcd/wine")
-             if (d / "dlls/rpcrt4/rpc_assoc.c").is_file()), None)
-if wine is None:
+src = root / "wine/dlls/rpcrt4/rpc_assoc.c"
+if not src.is_file():
     print("skip: wine source not at hand")
 else:
-    rel = "dlls/rpcrt4/rpc_assoc.c"
-    with tempfile.TemporaryDirectory(prefix="madeira-rpc-rebind-") as td:
-        t = Path(td)
-        dst = t / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        rgit = subprocess.run(["git", "-C", str(wine), "show", f"HEAD:{rel}"], capture_output=True, text=True)
-        dst.write_text(rgit.stdout if rgit.returncode == 0 else (wine / rel).read_text())
-        r1 = subprocess.run([sys.executable, str(script), str(t)], capture_output=True, text=True)
-        once = dst.read_text()
-        r2 = subprocess.run([sys.executable, str(script), str(t)], capture_output=True, text=True)
-        check("applies cleanly and is idempotent",
-              r1.returncode == 0 and r2.returncode == 0 and "already in" in r2.stdout and dst.read_text() == once,
-              r1.stderr + r2.stderr)
-        check("clears stale assoc_group_id on RPC_S_CALL_FAILED_DNE and only sets NewConnection->assoc after bind succeeds",
-              "status == RPC_S_CALL_FAILED_DNE && assoc->assoc_group_id != 0" in once
-              and "assoc->assoc_group_id = 0;" in once
-              and once.index("NewConnection->assoc = assoc;") < once.index("InterlockedIncrement(&assoc->connection_cnt);")
-              and once.index("RpcAssoc_BindConnection(assoc, NewConnection") < once.index("NewConnection->assoc = assoc;"))
+    once = src.read_text()
+    check("clears stale assoc_group_id on RPC_S_CALL_FAILED_DNE and only sets NewConnection->assoc after bind succeeds",
+          "madeira-bcd: rpc-assoc-rebind" in once
+          and "status == RPC_S_CALL_FAILED_DNE && assoc->assoc_group_id != 0" in once
+          and "assoc->assoc_group_id = 0;" in once
+          and once.index("NewConnection->assoc = assoc;") < once.index("InterlockedIncrement(&assoc->connection_cnt);")
+          and once.index("RpcAssoc_BindConnection(assoc, NewConnection") < once.index("NewConnection->assoc = assoc;"))
 
 print("PASS: rpc-assoc-rebind" if ok else "FAILED: rpc-assoc-rebind")
 sys.exit(0 if ok else 1)

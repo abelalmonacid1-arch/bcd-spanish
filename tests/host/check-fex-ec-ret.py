@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
-"""Check the iOS ARM64EC overlay that returns from ARM64EC calls with RET.
+"""Check the iOS ARM64EC change that returns from ARM64EC calls with RET.
 
-Needs the FEX submodule and a host C++ compiler; no Wine, FEX build or game.
-1. Applied after the other ARM64EC overlays in build order, the overlay is
-   idempotent and refuses a moved anchor or a partial overlay.
-2. Partial evaluation of BranchOps.cpp ExitFunction and
-   Dispatcher::EmitDispatcher: with IosEcReturnWithRet 0 (the kill switch) and
-   on every non-iOS build they equal the unpatched sources token for token.
-   Switched on, only a guest CALL into ARM64EC code leaves with `blr`, and the
+Reads xtajit64's FEX (build/src/fex-xtajit64) and needs a host C++ compiler;
+no Wine, FEX build or game.
+1. Partial evaluation of BranchOps.cpp ExitFunction and
+   Dispatcher::EmitDispatcher: on every non-iOS-ARM64EC build the switch
+   IosEcReturnWithRet is compiled out. With it 0 (the kill switch) and 1,
+   only a guest CALL into ARM64EC code differs and leaves with `blr`; the
    EnterEC fast path is the loop top's trap-flag check and L1 probe with
    EC_CALL_CHECKER_PC_REG for RipReg, misses sent to the loop top and `ret`
    for `br`.
-3. FEX's own emitter, built on the host, emits that fast path and the loop
+2. FEX's own emitter, built on the host, emits that fast path and the loop
    top's probe; a small AArch64 interpreter runs both over a set of L1 and
    trap-flag states: the fast path returns to exactly the block the loop top
    would branch to, takes the loop top otherwise, writes no memory, and
    leaves every register but TMP1/TMP2/TMP4 alone. Switched off it is a
    single `b` to the loop top.
-4. ExitFunctionEC never reads the LR the `blr` sets: it loads LR itself on
+3. ExitFunctionEC never reads the LR the `blr` sets: it loads LR itself on
    the entry-thunk paths.
-5. MADEIRA_FEX_EC_RET: unset or anything but "0" enables, "0" disables; the
+4. MADEIRA_FEX_EC_RET: unset or anything but "0" enables, "0" disables; the
    switch is set before InitCore emits the dispatcher.
 """
 from pathlib import Path
@@ -41,51 +40,23 @@ def load(name, path):
 
 
 ev = load('fexpatch_eval', root / 'tests/host/fexpatch_eval.py')
-overlay = load('ec_ret', root / 'tools/patch-fex-ios-ec-ret.py')
 
+FEX = root / 'build/src/fex-xtajit64'
 BRANCH = 'FEXCore/Source/Interface/Core/JIT/BranchOps.cpp'
 DISPATCH = 'FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp'
 EMITTER = 'FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp'
 EMITTER_H = 'FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h'
 MODULE = 'Source/Windows/ARM64EC/Module.cpp'
-assert set(overlay.EDITS) == {BRANCH, DISPATCH, EMITTER, EMITTER_H, MODULE}
+patched = {rel: (FEX / rel).read_text() for rel in (BRANCH, DISPATCH, EMITTER, EMITTER_H, MODULE)}
+module_s = (FEX / 'Source/Windows/ARM64EC/Module.S').read_text()
+assert 'ec-ret-v1 madeira-bcd' in patched[MODULE]
 
-# 1. The overlay on the output of the overlays before it.
-with tempfile.TemporaryDirectory() as tmp:
-    fex, applied = ev.chain_tree(root, tmp, stop_before='patch-fex-ios-ec-ret.py')
-    before = {rel: (fex / rel).read_text() for rel in overlay.EDITS}
-    module_s = (fex / 'Source/Windows/ARM64EC/Module.S').read_text()
-assert 'patch-fex-ios-callret-elide.py' in applied and 'patch-fex-ios-smc-store-fastpath.py' in applied
-patched = overlay.patch(before)
-assert all(patched[rel] != before[rel] for rel in overlay.EDITS)
-assert overlay.patch(patched) == patched, 'not idempotent'
-for rel, edits in overlay.EDITS.items():
-    for old, new in edits:
-        moved = dict(before)
-        moved[rel] = moved[rel].replace(old, old.replace('\n', '\n ', 1) if '\n' in old else old + ' ', 1)
-        try:
-            overlay.patch(moved)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f'{rel}: moved anchor accepted')
-    if len(edits) > 1:
-        partial = dict(patched)
-        partial[rel] = partial[rel].replace(edits[0][1], edits[0][0], 1)
-        try:
-            overlay.patch(partial)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f'{rel}: partial overlay accepted')
-assert overlay.MARKER in patched[MODULE]
-
-# 2. Partial evaluation.
+# 1. Partial evaluation.
 FUNCS = {BRANCH: 'DEF_OP(ExitFunction) {', DISPATCH: 'void Dispatcher::EmitDispatcher() {'}
 
 
 def fold(text, on):
-    """Evaluate the overlay's IosEcReturnWithRet conditions with a fixed value."""
+    """Evaluate the IosEcReturnWithRet conditions with a fixed value."""
     while True:
         m = re.search(r'\bif\s*\(\s*(?:([^{};]*?)\s*&&\s*)?IosEcReturnWithRet\s*\)\s*\{', text)
         if not m:
@@ -115,17 +86,15 @@ def norm(text):
 
 IOS_EC = {'FEX_IOS_HOST': 1, 'ARCHITECTURE_arm64ec': 1, '_WIN32': 1}
 CONFIGS = {
-    'iOS ARM64EC, switched off': (IOS_EC, False),
-    'iOS WOW64': ({'FEX_IOS_HOST': 1, '_WIN32': 1}, None),
-    'ARM64EC': ({'ARCHITECTURE_arm64ec': 1, '_WIN32': 1}, None),
-    'Linux arm64': ({}, None),
+    'iOS WOW64': {'FEX_IOS_HOST': 1, '_WIN32': 1},
+    'ARM64EC': {'ARCHITECTURE_arm64ec': 1, '_WIN32': 1},
+    'Linux arm64': {},
 }
 compared = 0
 for rel, header in FUNCS.items():
-    for name, (macros, on) in CONFIGS.items():
-        a = norm(ev.body(evaluate(before[rel], macros), header))
-        b = norm(ev.body(evaluate(patched[rel], macros, on), header))
-        assert a == b, f'{rel} {header} differs under {name}'
+    assert 'IosEcReturnWithRet' in ev.body(evaluate(patched[rel], IOS_EC), header)
+    for name, macros in CONFIGS.items():
+        assert 'IosEcReturnWithRet' not in ev.body(evaluate(patched[rel], macros), header), f'{rel} {header} has the switch under {name}'
         compared += 1
 assert compared == 2 * len(CONFIGS)
 
@@ -143,7 +112,7 @@ disp = ev.body(evaluate(patched[DISPATCH], IOS_EC), FUNCS[DISPATCH])
 enter = disp[disp.index('AbsoluteLoopTopAddressEnterEC = GetCursorAddress'):disp.index('Align16B();')]
 m = re.search(r'\bif\s*\(\s*IosEcReturnWithRet\s*\)\s*\{', enter)
 fast = enter[m.end():ev.match_brace(enter, m.end() - 1)]
-assert enter.index('FillSpecialRegs(TMP1, TMP2, false, true);') < m.start(), 'fast path must follow the EnterEC setup'
+assert enter.index('FillSpecialRegs(TMP1, TMP2, {.SetFIZ = false, .SetPredRegs = true});') < m.start(), 'fast path must follow the EnterEC setup'
 loop = disp[disp.index('(void)Bind(&LoopTop);'):]
 tf = re.search(r'ldrb\(TMP1, STATE_PTR\(CpuStateFrame, State\.flags\[X86State::RFLAG_TF_RAW_LOC\]\)\);\s*'
                r'\(void\)cbnz\(ARMEmitter::Size::i32Bit, TMP1, &CompileSingleStep\);', loop).group(0)
@@ -154,7 +123,7 @@ expect = (tf.replace('&CompileSingleStep', '&LoopTop') +
 assert norm(fast) == norm(expect), 'EnterEC fast path is not the loop-top probe'
 assert 'b(&LoopTop)' in re.sub(r'\s+', '', enter[ev.match_brace(enter, m.end() - 1):]).replace('(void)', '')
 
-# 3. Emit both with FEX's emitter and run them.
+# 2. Emit both with FEX's emitter and run them.
 harness = r'''
 #include <CodeEmitter/Emitter.h>
 #include <bit>
@@ -249,7 +218,7 @@ with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / 'ecret.cpp'
     exe = Path(tmp) / 'ecret'
     src.write_text(harness)
-    inc = [f'-I{root / "FEX" / d}' for d in ('CodeEmitter', 'FEXCore/include', 'FEXHeaderUtils', 'External/fmt/include')]
+    inc = [f'-I{FEX / d}' for d in ('CodeEmitter', 'FEXCore/include', 'FEXHeaderUtils', 'External/fmt/include')]
     subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-O1', *inc, str(src), '-o', str(exe)], check=True)
     out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.split('\n')
 layout = list(map(int, out[0].split()[1:]))
@@ -352,7 +321,7 @@ for rip in (0x140001001, 0x140001003, 0x140001005, 0x7ffe00000005, 0x140001002, 
 assert len(code['enter-off'][0]) == 8 and code['enter-off'][1] == 4  # b LoopTop; brk
 assert struct.unpack_from('<I', code['enter-on'][0], code['enter-on'][1] - 4)[0] == 0xD65F01A0  # ret x13
 
-# 4. ExitFunctionEC loads LR itself before anything uses it.
+# 3. ExitFunctionEC loads LR itself before anything uses it.
 body = module_s[module_s.index('\nExitFunctionEC:'):module_s.index('\nExitFunctionSuspendPoint:')]
 lines = [l.split('//')[0].strip() for l in body.split('\n')]
 uses = [l for l in lines if re.search(r'\b(lr|x30|w30)\b', l)]
@@ -361,7 +330,7 @@ for macro in ('IOS_XP_COUNT', 'IOS_LOAD_TEB'):
     text = module_s[module_s.index(f'.macro {macro}'):]
     assert not re.search(r'\b(lr|x30|w30)\b', text[:text.index('.endm')]), macro
 
-# 5. The frontend switch.
+# 4. The frontend switch.
 module = patched[MODULE]
 block = module[module.index('    const char* EcRetOpt = getenv("MADEIRA_FEX_EC_RET");'):]
 block = block[:block.index('    LogMan::Msg::IFmt("FEX: ec-ret-v1 madeira-bcd')]
@@ -395,19 +364,10 @@ hdr = ev.preprocess(patched[EMITTER_H], IOS_EC)
 assert 'extern "C" uint32_t IosEcReturnWithRet;' in hdr
 assert 'IosEcReturnWithRet' not in ev.preprocess(patched[EMITTER_H], {'FEX_IOS_HOST': 1})
 
-# Build wiring: after the call-ret elision, before the patched build; the tree is restored.
-build = (root / 'tools/build-xtajit64.sh').read_text()
-apply = 'python3 "$R/tools/patch-fex-ios-ec-ret.py" "$R/FEX"\n'
-assert build.count(apply) == 1
-assert build.index('patch-fex-ios-callret-elide.py" "$R/FEX"') < build.index(apply) < build.index('\nbuild\n', build.index(apply))
-restore = [line for line in build.splitlines() if line.startswith('git -C FEX checkout --')]
-assert len(restore) == 1 and all(f' {rel}' in restore[0] for rel in overlay.EDITS), 'every patched file must be restored'
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-assert "b'ec-ret-v1 madeira-bcd' not in module" in workflow
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
-assert '"env.MADEIRA_FEX_EC_RET"' in catalog and '"tools/patch-fex-ios-ec-ret.py"' in catalog
+assert '"env.MADEIRA_FEX_EC_RET"' in catalog
 assert 'key: "env.MADEIRA_FEX_EC_RET"' in (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 
-print(f'EC return: overlay idempotent after {len(applied)} build overlays, drift refused; {compared} emitter comparisons '
-      f'equal switched off and on every other build; EnterEC fast path = loop-top probe, {cases} L1/trap-flag states '
+print(f'EC return: the switch is compiled out of {compared} non-iOS-ARM64EC builds and switched on changes only the '
+      f'CALL exit; EnterEC fast path = loop-top probe, {cases} L1/trap-flag states '
       'run through FEX-emitted code agree; ExitFunctionEC sets LR itself; MADEIRA_FEX_EC_RET=0 switches it off')

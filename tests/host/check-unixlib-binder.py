@@ -82,7 +82,7 @@ assert "funcs64 = (const void *)winedmo_unix_call_funcs;" in dmo[0] and "funcs_w
 branches = [b for b in branches if b is not dmo[0]]
 # winevulkan's branch is new too (Windows Vulkan, madeira-bcd; upstream Madeira #400/#462). A 64-bit caller always enters it and gets the
 # 64-bit table. A 32-bit caller enters it only in a session with the vulkan key (ios_vk_session_on: MADEIRA_VULKAN_LIBRARY is set) and gets
-# winevulkan's own wow64 table, whose thunks convert guest pointers (build 660, tools/patch-wine-vulkan-wow64.py; tests/host/
+# winevulkan's own wow64 table, whose thunks convert guest pointers (build 660; tests/host/
 # check-vulkan-wow64.py); without the key it falls through to the generic branch, which refuses it loudly, as before. Only a game whose file
 # has vulkan = moltenvk has a winevulkan.dll in its prefix at all (WineProcessBridge.m, bcd_vulkan_session_setup).
 vulkan = [b for b in branches if 'strstr(match, "winevulkan")' in b.split("\n")[0]]

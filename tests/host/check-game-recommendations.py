@@ -777,7 +777,7 @@ _nfs_r['notes'] = _nfs_r['notes'][:-2]
 _nfs['version'] = _nfs_r['version'] = 1
 assert _nfs['match'] == _nfs_r['match'] == {'steamAppIDs': [1262560], 'steamFolders': ['need for speed(tm) most wanted'], 'programs': [{'name': 'nfs13.exe'}]}, _nfs['match']   # round 677 (G2 S3)
 _nfs['match'] = _nfs_r['match'] = {'steamAppIDs': [1262560]}
-# Round 677 (G3 S1; the owner's decision of 2026-11-19): MADEIRA_MIP_CLAMP_AUTO = 2 (build 680, tools/patch-dxmt-bc-half.py, d3d11-src.dll) for
+# Round 677 (G3 S1; the owner's decision of 2026-11-19): MADEIRA_MIP_CLAMP_AUTO = 2 (build 680, dxmt bc-half in build/src/dxmt-d3d11-src, d3d11-src.dll) for
 # Shroom and Gloom, Schedule I and the new Nunholy row. 2026-11-20 (the owner's rule that nothing that works may break): no
 # env.MADEIRA_D3D11_SRC = 1 line (Schedule I plays on devices whose GPU samples BC); from build 681 the app links d3d11-src.dll for value 2
 # only on a GPU that cannot sample BC (WineProcessBridge.m bcd_gpu_samples_bc), so "= 2" starts at 681 and each "= 1" line ends at 680

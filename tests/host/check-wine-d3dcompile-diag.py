@@ -2,20 +2,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-d3dcompile-diag.py: Wine's D3DCompile2 names a failed run-time HLSL compile in the log (night round 2026-11-11, G2 S1 (d)).
+"""Wine's D3DCompile2 names a failed run-time HLSL compile in the log (night round 2026-11-11, G2 S1 (d)).
 
-BioShock (Send Logs 01NGQE, FDVGYM) compiles shaders at run time and the compiler's verdict never reached the log. Checks:
-  - CI applies the patch before the i386 farm is built and runs this check;
-  - with a Wine tree (wine/ of this tree, WINE_SRC or ~/madeira-bcd/wine; skipped without one): the patch applies once to a copy of
-    dlls/d3dcompiler_43/compiler.c, a second run changes nothing, a moved call refuses it and leaves the file alone;
-  - the real helper and the real D3DCompile2, extracted from the patched file and compiled on the host with stubs: a compile without a text
+BioShock (Send Logs 01NGQE, FDVGYM) compiles shaders at run time and the compiler's verdict never reached the log. The change is in the wine
+submodule's dlls/d3dcompiler_43/compiler.c. Checks:
+  - the build runs this check;
+  - with a Wine tree (wine/ of this tree, WINE_SRC or ~/madeira-bcd/wine; skipped without one): the file carries the diagnostic;
+  - the real helper and the real D3DCompile2, extracted from that file and compiled on the host with stubs: a compile without a text
     and without failure prints nothing; a failed compile prints its header, the source head and the compiler's text (24 a process at most); one
     that only warned prints the header (3 a process at most); the caller's message blob, shader blob and return value are exactly what the
     compiler gave, a caller that passed no message blob gets nothing and nothing leaks (the local blob is released);
-  - with the llvm-mingw toolchain and the full tree's i386 build (the Mac): the patched file compiles for the i386 farm (d3dcompiler_33, _43
+  - with the llvm-mingw toolchain and the full tree's i386 build (the Mac): the file compiles for the i386 farm (d3dcompiler_33, _43
     and _47) with the build's own flags, with no error and no warning.
 """
-import importlib.util
 import os
 import shutil
 import subprocess
@@ -33,48 +32,23 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location("d3dcdiag", root / "tools/patch-wine-d3dcompile-diag.py")
-P = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(P)
+MARKER = "madeira-bcd: d3dcompile diag"
+FILE = "dlls/d3dcompiler_43/compiler.c"
 
 wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check before the i386 farm is built",
-      "python3 tests/host/check-wine-d3dcompile-diag.py" in wf
-      and wf.index("python3 tests/host/check-wine-d3dcompile-diag.py") < wf.index("      - name: Build i386 farm (WoW64)\n"))
+check("the build runs this check", "python3 tests/host/check-wine-d3dcompile-diag.py" in wf)
 
 cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]
-wine = next((c for c in cands if c and (c / P.FILE).is_file()), None)
+wine = next((c for c in cands if c and (c / FILE).is_file()), None)
 if not wine:
     print("skip: no Wine tree here (wine/, WINE_SRC or ~/madeira-bcd/wine); the CI and the Mac run the source part")
     print("PASS: D3DCompile2 names a failed compile" if ok else "FAILED: d3dcompile diag")
     sys.exit(0 if ok else 1)
 
-src = (wine / P.FILE).read_text()
-if P.MARKER in src:
-    print("note: the Wine tree is already patched; only the patched file is checked")
-    patched = src
-else:
-    patched = None
+patched = (wine / FILE).read_text()
+check("compiler.c carries the diagnostic", MARKER in patched)
 with tempfile.TemporaryDirectory(prefix="madeira-d3dcompile-diag-") as tmp:
     tmp = Path(tmp)
-    if patched is None:
-        tree = tmp / "w"
-        (tree / Path(P.FILE).parent).mkdir(parents=True)
-        t = tree / P.FILE
-        t.write_text(src)
-        script = str(root / "tools/patch-wine-d3dcompile-diag.py")
-        r1 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        patched = t.read_text()
-        r2 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        check("it applies once; a second run says so and changes nothing",
-              r1.returncode == 0 and r2.returncode == 0 and "already in" in r2.stdout and t.read_text() == patched and P.MARKER in patched,
-              r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-        t.write_text(src.replace(P.CALL_OLD, P.CALL_OLD.replace("    if (SUCCEEDED(hr) && shader_blob == &dummy_blob)",
-                                                               "    if (SUCCEEDED(hr) && shader_blob == &dummy_blob )"), 1))
-        r3 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        check("a moved call refuses the patch and leaves the file alone",
-              r3.returncode != 0 and "vkd3d_D3DCompile2VKD3D call" in r3.stderr and P.MARKER not in t.read_text(), r3.stderr)
-
     cc = shutil.which("cc") or shutil.which("clang")
     if not cc:
         print("skip: no C compiler here")
@@ -174,7 +148,7 @@ int main(int argc, char **argv)
 '''.replace("@HELPER@", helper).replace("@D2@", d2)
         (tmp / "h.c").write_text(harness)
         r = subprocess.run([cc, "-O1", "-w", "-o", str(tmp / "h"), str(tmp / "h.c")], capture_output=True, text=True)
-        check("the patched helper and D3DCompile2 compile on the host with the stubs", r.returncode == 0, r.stderr)
+        check("the helper and D3DCompile2 compile on the host with the stubs", r.returncode == 0, r.stderr)
         if r.returncode == 0:
             def run(mode):
                 p = subprocess.run([str(tmp / "h"), str(mode)], capture_output=True, text=True)
@@ -222,7 +196,7 @@ int main(int argc, char **argv)
                        "-Wvla", "-Wwrite-strings", "-Wpointer-arith", "-Wabsolute-value", "-ffunction-sections", "-fasync-exceptions",
                        "-ffp-exception-behavior=maytrap", "-fms-hotpatch", "-fno-omit-frame-pointer", "-mlong-double-64", "-O2"]
                 r = subprocess.run(cmd, capture_output=True, text=True, env=env)
-                check("d3dcompiler_%d: the patched file compiles for the i386 farm with the build's flags (no error, no warning)" % v,
+                check("d3dcompiler_%d: the file compiles for the i386 farm with the build's flags (no error, no warning)" % v,
                       r.returncode == 0 and not r.stderr.strip(), r.stderr[-800:])
 
 print("PASS: D3DCompile2 names a failed compile" if ok else "FAILED: d3dcompile diag")

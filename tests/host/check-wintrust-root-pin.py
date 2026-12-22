@@ -2,22 +2,22 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""env.MADEIRA_CODESIGN_ROOTS = 1: wintrust trusts one pinned code-signing root for a signer's chain, nothing else (tools/patch-wine-wintrust-root-pin.py).
+"""env.MADEIRA_CODESIGN_ROOTS = 1: wintrust trusts one pinned code-signing root for a signer's chain, nothing else (wine/dlls/wintrust/softpub.c).
 
 Round 707 (M3 S18; METAL GEAR SOLID V E4QKPA: WinVerifyTrust(steam_api64.dll) = 800b0109, root VeriSign Class 3 Public Primary Certification
 Authority - G5 untrusted). Checks:
-  - the certificate kept as tests/fixtures/certs/verisign-class3-g5.der is the G5 root and hashes to the script's pin;
-  - the patch applies to the pinned softpub.c (the Wine tree of this checkout, WINE_SRC or ~/madeira-bcd/wine; skipped without one), once;
-  - the helper, cut out of the patched file, compiled on the host against model chain types (CryptHashCertificate2 is CommonCrypto's SHA-256):
+  - the certificate kept as tests/fixtures/certs/verisign-class3-g5.der is the G5 root and hashes to the pin in softpub.c;
+  - softpub.c (the Wine tree of this checkout, WINE_SRC or ~/madeira-bcd/wine; skipped without one) calls the helper once, for a signer's chain;
+  - the helper, cut out of softpub.c, compiled on the host against model chain types (CryptHashCertificate2 is CommonCrypto's SHA-256):
     key unset, 0 or 11: nothing changes; key 1: a chain ending in the G5 root whose only fault is the untrusted root loses that bit on the root,
     its simple chain and the chain, one log line; a different self-signed root, a G5 root with another fault too, a root that is not
     self-signed and an empty chain keep their status; the root store is never touched (the helper names no store function);
-  - CI applies the patch after the wintrust diagnostics, the rebuilt 64-bit set applies it too, and runs this check.
+  - CI runs this check.
 """
 from pathlib import Path
 import hashlib
-import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,41 +33,25 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location("pin", root / "tools/patch-wine-wintrust-root-pin.py")
-pin = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pin)
 der = (root / "tests/fixtures/certs/verisign-class3-g5.der").read_bytes()
-check("the kept certificate hashes to the pin (SHA-256 9acfab7e...e41ab7df)", hashlib.sha256(der).digest() == pin.PIN and
-      pin.PIN.hex() == "9acfab7e43c8d880d06b262a94deeee4b4659989c3d0caf19baf6405e41ab7df")
-check("and it is the G5 root (its subject in the DER)", b"VeriSign Class 3 Public Primary Certification Authority - G5" in der)
+check("the kept certificate is the G5 root (its subject in the DER)", b"VeriSign Class 3 Public Primary Certification Authority - G5" in der)
 wf = (root / "build/obj/build-definition.txt").read_text()
-wine_probe = next((w for w in (Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, root / "wine", Path.home() / "madeira-bcd/wine")
-                   if w and (w / "dlls/wintrust/softpub.c").is_file()), None)
-baked_pin = bool(wine_probe and "madeira_codesign_root_pin" in (wine_probe / "dlls/wintrust/softpub.c").read_text())
-check("CI runs this check and softpub.c has code-signing root pin (baked in Wine 12 or applied after diagnostics)",
-      "python3 tests/host/check-wintrust-root-pin.py" in wf
-      and (baked_pin or ("python3 tools/patch-wine-wintrust-root-pin.py wine" in wf
-                         and wf.index("python3 tools/patch-wine-wintrust-diag.py wine") < wf.index("python3 tools/patch-wine-wintrust-root-pin.py wine"))))
-fresh = (root / "tools/build-wine-fresh-dlls.sh").read_text()
-check("the rebuilt 64-bit set applies it after the diagnostics", "patch-wine-wintrust-root-pin.py @W@" in fresh and
-      fresh.index("patch-wine-wintrust-diag.py @W@") < fresh.index("patch-wine-wintrust-root-pin.py @W@"))
+check("CI runs this check", "python3 tests/host/check-wintrust-root-pin.py" in wf)
 
 wine = next((w for w in (Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, root / "wine", Path.home() / "madeira-bcd/wine")
              if w and (w / "dlls/wintrust/softpub.c").is_file()), None)
 if not wine:
-    print("SKIP: no Wine tree (WINE_SRC): the patch and the helper are not tried")
+    print("SKIP: no Wine tree (WINE_SRC): the pin and the helper are not tried")
 else:
     tmp = Path(tempfile.mkdtemp(prefix="madeira-root-pin-"))
-    (tmp / "dlls/wintrust").mkdir(parents=True)
-    src = subprocess.run(["git", "-C", str(wine), "show", "HEAD:dlls/wintrust/softpub.c"], capture_output=True, text=True).stdout or \
-          (wine / "dlls/wintrust/softpub.c").read_text()
-    (tmp / "dlls/wintrust/softpub.c").write_text(src)
-    r1 = subprocess.run([sys.executable, str(root / "tools/patch-wine-wintrust-root-pin.py"), str(tmp)], capture_output=True, text=True)
-    r2 = subprocess.run([sys.executable, str(root / "tools/patch-wine-wintrust-root-pin.py"), str(tmp)], capture_output=True, text=True)
-    check("the patch applies (or is already baked in Wine 12) and is idempotent",
-          r1.returncode == 0 and ("applied" in r1.stdout or "already" in r1.stdout) and r2.returncode == 0 and "already" in r2.stdout,
-          r1.stdout + r1.stderr + r2.stdout)
-    patched = (tmp / "dlls/wintrust/softpub.c").read_text()
+    patched = (wine / "dlls/wintrust/softpub.c").read_text()
+    m = re.search(r"static const BYTE madeira_codesign_pin\[32\] = \{([^}]*)\};", patched)
+    pin = bytes(int(x, 16) for x in m.group(1).split(",")) if m else b""
+    check("the kept certificate hashes to the pin (SHA-256 9acfab7e...e41ab7df)", hashlib.sha256(der).digest() == pin and
+          pin.hex() == "9acfab7e43c8d880d06b262a94deeee4b4659989c3d0caf19baf6405e41ab7df", pin.hex())
+    check("softpub.c checks a signer's chain against the pin once, after the chain is made",
+          patched.count("madeira_codesign_root_pin(data->pasSigners[signer].pChainContext);") == 1
+          and patched.index("static void madeira_codesign_root_pin(") < patched.index("madeira_codesign_root_pin(data->pasSigners[signer].pChainContext);"))
     start = patched.index("static const BYTE madeira_codesign_pin[32]")
     helper = patched[start:patched.index("\n}\n", patched.index("static void madeira_codesign_root_pin(")) + 3]
     check("the helper names no store function (the root store is not touched)", "CertAddEncoded" not in helper and "CertOpenStore" not in helper)

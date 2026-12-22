@@ -2,22 +2,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Frame generation live control (tools/patch-winemetal-framegen-live.py); no Metal, no Wine, no device.
+"""Frame generation live control in dxmt/src/winemetal/unix/winemetal_unix.c; no Metal, no Wine, no device.
 
-1. The script applies after the workflow's DXMT chain on a copy of dxmt/src, is idempotent, and changes
-   winemetal_unix.c by exactly its own hunks (undoing each hunk gives the file before back, byte for byte). It is run
-   on a copy, so the check passes on an unpatched submodule and on a tree a build already patched.
-2. Off path: with no key and no call from the app every hunk reduces to the old code. Checked on the source (each
-   decision sits behind madeira_fgl_gate_on / madeira_fgl_guard_percent / madeira_fgl_mode / the app's switch) and on
+1. Off path: with no key and no call from the app every live-control path reduces to the plain frame generation code. Checked on the
+   source (each decision sits behind madeira_fgl_gate_on / madeira_fgl_guard_percent / madeira_fgl_mode / the app's switch) and on
    the host, where the pure functions are compiled and run: the stall limit without keys is exactly 1.0 / 15.0, the
    gate without its key is never asked, the guard with 0 % never pauses.
-3. Behaviour, on the host: the drawable and screen-rate gate, the GPU guard (pause after three full seconds, resume
+2. Behaviour, on the host: the drawable and screen-rate gate, the GPU guard (pause after three full seconds, resume
    only with room for what generation took, the doubled hold after a quick relapse), the build limit, and the spare
    set (a picture alternating between two sizes builds two interpolators in all and releases none; a third size
    releases the oldest; a spare is released after 10 s; nothing leaks).
-4. The patched file compiles for iOS (arm64, the flags of build/dxmt-ios/build.sh) when xcrun and the SDK are there.
-5. The one-layer check's invariants still hold on the patched file (no blocking lock on g_fg_mu, the caller untouched).
-6. The app side: the bridging header declares the functions, the in-game menu uses them, the workflow runs the script.
+3. winemetal_unix.c compiles for iOS (arm64, the flags of build/dxmt-ios/build.sh) when xcrun and the SDK are there.
+4. The one-layer check's invariants hold (no blocking lock on g_fg_mu, the caller untouched).
+5. The app side: the bridging header declares the functions, the in-game menu uses them; the build runs this check.
 SKIP (exit 0) without the dxmt sources.
 """
 from pathlib import Path
@@ -45,40 +42,14 @@ def check(what, cond):
     return cond
 
 
-SCRIPT = "tools/patch-winemetal-framegen-live.py"
 wf = (R / "build/obj/build-definition.txt").read_text()
-chain = kit.chain()
-check("the workflow runs the script, after the iOS 26 frame generation patch",
-      SCRIPT in chain and "tools/patch-winemetal-framegen-ios26.py" in chain
-      and chain.index(SCRIPT) > chain.index("tools/patch-winemetal-framegen-ios26.py"))
-check("the workflow runs this check", "tests/host/check-framegen-live.py" in wf)
-if SCRIPT not in chain:
-    print("FAILED: frame generation live control")
-    sys.exit(1)
+check("the build runs this check", "tests/host/check-framegen-live.py" in wf)
 
-stage = kit.Stage(SCRIPT)
+_tmp = tempfile.TemporaryDirectory(prefix="madeira-fgl-")
 if True:
-    t = stage.dir
-    wm = stage.file
+    t = Path(_tmp.name)
     body = kit.body
-    for problem in stage.problems:
-        print("  " + problem)
-    check("the DXMT patch chain before the script applies on the copy (or the copy came patched and the later scripts' hunks undo cleanly)",
-          not stage.problems)
-    check("the script applies (or finds its own work in a tree a build already patched)",
-          stage.first.returncode == 0 and stage.mod.MARKER in stage.after)
-    check("a second run changes nothing", stage.idempotent and "already patched" in stage.second.stdout)
-    if stage.first.returncode:
-        print(stage.first.stdout + stage.first.stderr)
-        print("FAILED: frame generation live control")
-        sys.exit(1)
-    if stage.before is not None:
-        rc, said, untouched = kit.older_tree(SCRIPT, stage.before)
-        check("an older dxmt checkout (frame generation from before the one-layer change) is left as it is, with a line that says so, and is no error",
-              rc == 0 and untouched and "is left out" in said and "::error::" not in said)
-    # ---- 1. exactly its own hunks
-    check("the script changes the file by its own hunks and nothing else (undoing them gives the file before back, byte for byte)", stage.exact())
-    src = stage.after
+    src = kit.source()
 
     # ---- 2. off path, on the source
     enabled = body(src, "static int madeira_fg_enabled(void) {")
@@ -87,7 +58,7 @@ if True:
           and "static _Atomic int g_fgl_want = -1;" in src
           and enabled.index("if (live >= 0) return live;") < enabled.index('getenv("MADEIRA_FRAMEGEN")'))
     reset = body(src, "void madeira_fgl_session_reset(void) {")
-    check("nothing in the patch stores the app's switch but madeira_fgl_set, and the end of a session, back to \"as the game started\"",
+    check("nothing stores the app's switch but madeira_fgl_set, and the end of a session, back to \"as the game started\"",
           src.count("atomic_store_explicit(&g_fgl_want") == 2 and "int madeira_fgl_set(int on) {" in src
           and "atomic_store_explicit(&g_fgl_want, -1, memory_order_relaxed);" in reset)
     # The present-fx keys per session (the port's known gap): their readings, MADEIRA_FRAMEGEN's and the menu's switches go when a session
@@ -123,7 +94,7 @@ if True:
           inner.count("madeira_fg_present_inner0(cb, drawable)") == 1
           and "atomic_load_explicit(&g_fgl_want, memory_order_relaxed) == 1 && ((CAMetalLayer *)drawable.layer).framebufferOnly" in inner)
     report = body(src, "static void madeira_fgl_report(")
-    check("the two-second line is written only where something of the patch is on",
+    check("the two-second line is written only where something of live control is on",
           "if (madeira_fgl_verbose() && (++g_fgl.stat_lines % 2) == 0) {" in report and report.count("dprintf(") == 1)
     inner0 = body(src, "static int madeira_fg_present_inner0(")
     check("the old present function: stall limit, radius, measure and the pair of presents keep their old form without keys",
@@ -131,7 +102,7 @@ if True:
           and "(madeira_fgl_mode() && g_fg.dt > 0.05) ? 10.0f : 6.0f" in inner0
           and "extra = madeira_fgl_measuring() ? nil : [(CAMetalLayer *)drawable.layer nextDrawable];" in inner0
           and "[cb presentDrawable:extra];\n  [cb presentDrawable:drawable atTime:CACurrentMediaTime() + g_fg.dt * 0.5];" in inner0
-          and "int fgl_gen = !have_prev || madeira_fgl_may_generate((CAMetalLayer *)drawable.layer, 3, now);" in inner0)
+          and "int fgl_gen = !have_prev || madeira_fgl_may_generate((CAMetalLayer *)drawable.layer," in inner0)
     idle = body(src, "static void madeira_fgl_idle(void) {")
     check("switched off: the release runs only after the path ran, only while off, and never waits for the lock",
           idle.index("if (!atomic_load_explicit(&g_fgl_ran, memory_order_relaxed) || madeira_fg_enabled()) return;")
@@ -365,14 +336,14 @@ int main(void) {
             print(b.stderr[-3000:])
 
     # ---- 4. compiles for iOS
-    ran, ok_c, err = stage.compile_ios()
+    ran, ok_c, err = kit.compile_ios()
     if not ran:
         print("SKIP: no iOS SDK (xcrun) or no dxmt/include for the compile part")
     else:
-        if not check("the patched winemetal_unix.c compiles for iOS arm64", ok_c):
+        if not check("winemetal_unix.c compiles for iOS arm64", ok_c):
             print("\n".join(l for l in err.splitlines() if "error" in l)[:3000])
         check("no compiler warning names the new code", not any("fgl" in l for l in err.splitlines() if "warning" in l))
-stage.close()
+_tmp.cleanup()
 
 # ---- 6. the app side
 hdr = (R / "app/Madeira/Madeira-Bridging-Header.h").read_text()

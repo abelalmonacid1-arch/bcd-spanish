@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The opt-in D3DKMT adapter (env.MADEIRA_KMT_ADAPTER = 1) and the [vkmt] trace
 (build/win32u-unix/d3dkmt_ios.c, sysparams_ios.c) plus DXGI's UMD version
-(tools/patch-dxgi-umd-version.py); no Wine runs.
+(DXMT's dxgi_adapter.cpp); no Wine runs.
 
 1. Wiring, read from the files: build.sh compiles d3dkmt_ios.c instead of
    upstream d3dkmt.c; the wrapper renames exactly the entry points it wraps and
@@ -17,19 +17,21 @@
 3. The switch, the Metal LUID lookup (fake MTLCreateSystemDefaultDevice /
    objc_msgSend resolved through dlsym, as on the phone) and the dedicated size
    (vram-mb from bcd.cfg / the game file, else 4096 MB) compiled and run.
-4. The DXGI patch on a copy of dxmt/src/dxgi/dxgi_adapter.cpp ($DXMT_SRC,
-   default ./dxmt): applies once, gated by MADEIRA_KMT_ADAPTER, falls back to
-   ~0, refuses moved anchors; with an arm64ec llvm-mingw ($MINGW) it compiles.
-   build-dxgi-dll.sh patches a copy, keeps the plain link on the pristine file,
-   and checks the patch is in the result; the catalog lists the switch off.
+4. DXGI's dxgi_adapter.cpp as build-dxgi-dll.sh builds it ($DXMT_SRC, default
+   the dxmt-dxgi-src worktree, build/src/dxmt-dxgi-src): CheckInterfaceSupport
+   takes the UMD version from the adapter's own KMT handle
+   (KMTQAITYPE_UMD_DRIVER_VERSION) and answers ~0 without one or without a
+   version. build-dxgi-dll.sh links the plain dxgi.dll with dxmt-base's
+   adapter and the shipped one with dxmt-dxgi-src's; the catalog lists the
+   switch off.
 """
 from pathlib import Path
-import fnmatch, os, re, shutil, struct, subprocess, sys, tempfile
+import os, re, struct, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 u = root / "build/win32u-unix"
 wine = Path(os.environ.get("WINE_SRC", root / "wine"))
-dxmt = Path(os.environ.get("DXMT_SRC", root / "dxmt"))
+dxmt = Path(os.environ.get("DXMT_SRC", root / "build/src/dxmt-dxgi-src"))
 ok = True
 
 
@@ -382,95 +384,31 @@ with tempfile.TemporaryDirectory() as t:
 # ---------------------------------------------------------------- 4. DXGI
 adapter = dxmt / "src/dxgi/dxgi_adapter.cpp"
 
-
-def patch(path):
-    r = subprocess.run([sys.executable, str(root / "tools/patch-dxgi-umd-version.py"), str(path)],
-                       capture_output=True, text=True)
-    return r.returncode, r.stdout + r.stderr
-
-
-if adapter.exists() and "UINT64 GetUmdDriverVersion()" in adapter.read_text():
-    # willfaust/dxmt#13 (dxmt db546ee) carries the UMD version lookup itself; the
-    # fork's patch is then a no-op. It reports what the D3DKMT adapter answers and
-    # ~0 without one -- with MADEIRA_KMT_ADAPTER unset win32u has no Madeira adapter
-    # to answer, so other games still see ~0 as before.
-    up = adapter.read_text()
-    cis = up[up.index("CheckInterfaceSupport(const GUID &guid, LARGE_INTEGER *umd_version) final {"):]
-    cis = cis[:cis.index("    return hr;\n  }")]
-    check("upstream CheckInterfaceSupport takes the version from the adapter's own KMT handle",
-          "umd_version->QuadPart = GetUmdDriverVersion();" in cis)
-    helper = up[up.index("UINT64 GetUmdDriverVersion() {"):]
-    helper = helper[:helper.index("\n  }\n")]
-    check("upstream: ~0 without a KMT handle or a version", "return ~0ull;" in helper and "local_kmt_" in helper)
-    check("upstream asks KMTQAITYPE_UMD_DRIVER_VERSION", "KMTQAITYPE_UMD_DRIVER_VERSION" in helper)
-    with tempfile.TemporaryDirectory() as t:
-        cpp = Path(t) / "dxgi_adapter.cpp"
-        shutil.copy(adapter, cpp)
-        rc, out = patch(cpp)
-        check("fork patch is a no-op on the upstream lookup", rc == 0 and cpp.read_text() == up)
-elif not adapter.exists():
-    print("note: %s not checked out (set DXMT_SRC); DXGI patch checks skipped" % adapter)
+if not adapter.exists():
+    print("note: %s not checked out (set DXMT_SRC); DXGI checks skipped" % adapter)
 else:
-    with tempfile.TemporaryDirectory() as t:
-        t = Path(t)
-        cpp = t / "dxgi_adapter.cpp"
-        shutil.copy(adapter, cpp)
-        rc, out = patch(cpp)
-        check("DXGI patch applies", rc == 0 and "UMD version from D3DKMT" in out)
-        src = cpp.read_text()
-        once = src
-        rc, out = patch(cpp)
-        check("second run: already patched, unchanged", rc == 0 and "already patched" in out and cpp.read_text() == once)
-        cis = src[src.index("CheckInterfaceSupport(const GUID &guid, LARGE_INTEGER *umd_version) final {"):]
+    # willfaust/dxmt#13 (dxmt db546ee) carries the UMD version lookup. It reports what
+    # the D3DKMT adapter answers and ~0 without one -- with MADEIRA_KMT_ADAPTER unset
+    # win32u has no Madeira adapter to answer, so other games still see ~0.
+    up = adapter.read_text()
+    check("dxgi_adapter.cpp has the UMD version lookup (GetUmdDriverVersion)", "UINT64 GetUmdDriverVersion() {" in up)
+    if "UINT64 GetUmdDriverVersion() {" in up:
+        cis = up[up.index("CheckInterfaceSupport(const GUID &guid, LARGE_INTEGER *umd_version) final {"):]
         cis = cis[:cis.index("    return hr;\n  }")]
-        check("CheckInterfaceSupport takes the version from the adapter's own KMT handle",
-              "umd_version->QuadPart = madeira_dxgi_umd_version(local_kmt_);" in cis and "QuadPart = ~0ull;" not in cis)
-        check("CheckInterfaceSupport logs its first 4 calls", "madeira_calls.fetch_add(1) < 4" in cis)
-        helper = src[src.index("static UINT64 madeira_dxgi_umd_version("):]
-        helper = helper[:helper.index("\n}\n")]
-        check("without MADEIRA_KMT_ADAPTER, or on failure, ~0 as upstream",
-              "if (!madeira_kmt_adapter_switch())\n    return ~0ull;" in helper
-              and "return (status == 0 && version) ? version : ~0ull;" in helper
-              and 'GetEnvironmentVariableA("MADEIRA_KMT_ADAPTER"' in src)
-        check("asks KMTQAITYPE_UMD_DRIVER_VERSION (18) with an 8-byte buffer",
-              "{kmt, 18 /* KMTQAITYPE_UMD_DRIVER_VERSION */,\n                                          &version, sizeof(version)}" in helper)
-        if hdr.exists():
-            check("18 is KMTQAITYPE_UMD_DRIVER_VERSION in the wine header",
-                  re.search(r"KMTQAITYPE_ADAPTERTYPE = 15,\s*KMTQAITYPE_OUTPUTDUPLCONTEXTSCOUNT,\s*KMTQAITYPE_WDDM_1_2_CAPS,"
-                            r"\s*KMTQAITYPE_UMD_DRIVER_VERSION,", hdr.read_text()) is not None)
-        bad = t / "moved.cpp"
-        bad.write_text(adapter.read_text().replace("umd_version->QuadPart = ~0ull;", "umd_version->QuadPart = 0;"))
-        before = bad.read_text()
-        rc, out = patch(bad)
-        check("moved anchor: exit 1, file untouched, anchor named", rc == 1 and bad.read_text() == before and "anchor for" in out)
-        mingw = os.environ.get("MINGW")
-        cxx = Path(mingw) / "arm64ec-w64-mingw32-clang++" if mingw else shutil.which("arm64ec-w64-mingw32-clang++")
-        if not cxx or not Path(cxx).exists():
-            print("note: no arm64ec llvm-mingw ($MINGW); compile step skipped")
-        else:
-            g = dxmt / "src/dxgi"
-            r = subprocess.run([str(cxx), "-std=c++20", "-O2", "-c", "-o", str(t / "a.o"), str(cpp),
-                                "-I%s" % g, "-I%s" % (dxmt / "src/dxmt"), "-I%s" % (dxmt / "src/util"),
-                                "-I%s" % (dxmt / "src/winemetal"), "-I%s" % (dxmt / "src/airconv"),
-                                "-I%s" % (dxmt / "include"), "-I%s" % (dxmt / "libs"), "-DNOMINMAX",
-                                "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1", "-DDXMT_PAGE_SIZE=4096", "-fblocks",
-                                "-Wno-microsoft-exception-spec"], capture_output=True, text=True)
-            check("patched dxgi_adapter.cpp compiles for arm64ec", r.returncode == 0 and (t / "a.o").exists())
-            if r.returncode:
-                print(r.stderr[-2000:])
+        check("upstream CheckInterfaceSupport takes the version from the adapter's own KMT handle",
+              "umd_version->QuadPart = GetUmdDriverVersion();" in cis)
+        helper = up[up.index("UINT64 GetUmdDriverVersion() {"):]
+        helper = helper[:helper.index("\n  }\n")]
+        check("upstream: ~0 without a KMT handle or a version", "return ~0ull;" in helper and "local_kmt_" in helper)
+        check("upstream asks KMTQAITYPE_UMD_DRIVER_VERSION", "KMTQAITYPE_UMD_DRIVER_VERSION" in helper)
 
 sh = (root / "tools/build-dxgi-dll.sh").read_text()
-check("build-dxgi-dll.sh patches a copy of dxgi_adapter.cpp",
-      'cp "$G/dxgi_adapter.cpp" "$OUT/src/dxgi_adapter.cpp"' in sh
-      and 'tools/patch-dxgi-umd-version.py" "$OUT/src/dxgi_adapter.cpp"' in sh)
-check("the plain (recipe) link keeps the pristine adapter, the shipped one the patched",
-      'compile "$G/dxgi_adapter.cpp" "$OUT/obj/dxgi_adapter_plain.o"' in sh
-      and 'link_dll "$OUT/obj/dxgi_factory_plain.o" "$OUT/plain/dxgi.dll" "$OUT/obj/dxgi_adapter_plain.o"' in sh
-      and 'link_dll "$OUT/obj/dxgi_factory.o" "$OUT/dxgi.dll" "$OUT/obj/dxgi_adapter.o"' in sh)
-check("build-dxgi-dll.sh fails (warns) when the patch is not in the result",
-      'grep -aq "CheckInterfaceSupport: UMD version" "$OUT/dxgi.dll" || fail' in sh)
-check("the new script stays out of the i386 farm's tools/patch-dxmt-*.py cache key",
-      not fnmatch.fnmatch("tools/patch-dxgi-umd-version.py", "tools/patch-dxmt-*.py"))
+check("the plain (recipe) link takes dxmt-base's adapter, the shipped one dxmt-dxgi-src's",
+      'D="$(tools/src.sh dxmt-dxgi-src)"' in sh and 'P="$(tools/src.sh dxmt-base)/src/dxgi"' in sh
+      and 'compile "$P/dxgi_adapter.cpp" "$OUT/obj/dxgi_adapter_plain.o"' in sh
+      and 'compile "$G/dxgi_adapter.cpp" "$OUT/obj/dxgi_adapter.o"' in sh
+      and '"$OUT/plain/dxgi.dll" "$OUT/obj/dxgi_adapter_plain.o"' in sh
+      and '"$OUT/dxgi.dll" "$OUT/obj/dxgi_adapter.o"' in sh)
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("catalog lists env.MADEIRA_KMT_ADAPTER, off by default",
       re.search(r'key: "env.MADEIRA_KMT_ADAPTER".*kind: \.bool, defaultValue: "0"', cat) is not None)

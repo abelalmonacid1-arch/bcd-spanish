@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Russell Barton
-"""env.MADEIRA_WOA_RECHECK = 1 (tools/patch-wine-woa-recheck.py): an infinite RtlWaitOnAddress re-checks its entry every second.
+"""env.MADEIRA_WOA_RECHECK = 1: an infinite RtlWaitOnAddress re-checks its entry every second (the wine submodule's
+dlls/ntdll/sync.c and dlls/ntdll/unix/sync.c, marked "madeira-bcd woa-recheck").
 
 Why: Ubisoft Connect's browser (upc.exe, 32-bit) stopped in 2 of 11 Far Cry 3 starts with threads parked for 80-100 s on
 SRW locks that were free; a waker removes the waiter's entry and then alerts the thread, and an alert that never arrives
 leaves the waiter asleep for good.
 
 Checks:
-  1. the patch (both files) changes the stock text, a second run changes nothing, undoing the edits gives the stock
-     text back, a moved anchor fails;
-  2. RtlWaitOnAddress cut from the patched wine/dlls/ntdll/sync.c with the helper, the queue code and compare_addr, compiled
+  1. both files carry the marker; the unix hunks are in place;
+  2. RtlWaitOnAddress cut from wine/dlls/ntdll/sync.c with the helper, the queue code and compare_addr, compiled
      with -Wall -Wextra -Werror and under ASan + UBSan (NtWaitForAlertByThreadId is a scripted stand-in):
        - an infinite wait passes the slice (exactly -10000001) and nothing else; a wake (entry removed, ALERTED) returns
          STATUS_SUCCESS with no log line;
@@ -19,22 +19,18 @@ Checks:
        - a genuine wait (value equal, entry queued) waits slice after slice and returns only when woken, no log;
        - a wait with a timeout passes the caller's timeout once and returns STATUS_TIMEOUT, entry out of the queue;
        - a value that differs on entry returns at once; the log stops after 32 lines;
-  3. the unix registry lines (patched NtWaitForAlertByThreadId) in a harness: the slices of one park keep its start
-     and count as infinite, another address or a non-slice wait starts a new park; the switch: only 1 turns it on,
-     anything else waits a slice out as the infinite wait it stands for; read at each slice;
-  4. the i386 guard: the PE change is only compiled for __i386__; CI applies the patch before the i386 farm and runs
-     this check; the catalog documents the key (off by default), a list may set it, the session end clears it.
+  3. the unix registry lines (NtWaitForAlertByThreadId in wine/dlls/ntdll/unix/sync.c) in a harness: the slices of one park
+     keep its start and count as infinite, another address or a non-slice wait starts a new park; the switch: only 1 turns
+     it on, anything else waits a slice out as the infinite wait it stands for; read at each slice;
+  4. the i386 guard: the PE change is only compiled for __i386__; the build runs this check; the catalog documents the key
+     (off by default), a list may set it, the session end clears it.
 NOT covered: that the iOS alert path loses an alert (the cause stays open; the log names the class), timing on a device.
-Needs the wine submodule checked out and `cc` on PATH. In CI this runs after the patch step, so patched files are
-first restored to the text before this patch.
+Needs the wine submodule checked out and `cc` on PATH.
 """
 from pathlib import Path
-import importlib.util, os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("woa", root / "tools/patch-wine-woa-recheck.py")
-woa = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(woa)
 pe_path, ux_path = root / "wine/dlls/ntdll/sync.c", root / "wine/dlls/ntdll/unix/sync.c"
 for p in (pe_path, ux_path):
     if not p.is_file():
@@ -50,19 +46,61 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-pe_text, ux_text = pe_path.read_text(), ux_path.read_text()
-pe_stock = woa.unpatch_pe(pe_text) if woa.MARKER in pe_text else pe_text
-ux_stock = woa.unpatch_unix(ux_text) if woa.MARKER in ux_text else ux_text
-pe, ux = woa.patch_pe(pe_stock), woa.patch_unix(ux_stock)
-check("the patch changes both files and adds its marker", pe != pe_stock and ux != ux_stock and woa.MARKER in pe and woa.MARKER in ux)
-check("a second run changes nothing", woa.patch_pe(pe) == pe and woa.patch_unix(ux) == ux)
-check("undoing the edits gives back the text before the patch", woa.unpatch_pe(pe) == pe_stock and woa.unpatch_unix(ux) == ux_stock)
-for name, fn, text, anchor in (("PE", woa.patch_pe, pe_stock, woa.PE_WAIT_OLD), ("unix", woa.patch_unix, ux_stock, woa.UX_REG_OLD)):
-    try:
-        fn(text.replace(anchor, anchor.replace("(", "( ", 1)))
-        check(f"a moved {name} anchor fails", False)
-    except SystemExit:
-        check(f"a moved {name} anchor fails", True)
+MARKER = "madeira-bcd woa-recheck"
+PE_HEAD = """/***********************************************************************
+ *           RtlWaitOnAddress   (NTDLL.@)
+ */
+NTSTATUS WINAPI RtlWaitOnAddress( const void *addr, const void *cmp, SIZE_T size,
+                                  const LARGE_INTEGER *timeout )
+{"""
+PE_WAIT_NEW = """#ifdef __i386__
+    if (!timeout) ret = madeira_woa_wait( queue, &entry, addr, size );   /* madeira-bcd woa-recheck */
+    else
+#endif
+    ret = NtWaitForAlertByThreadId( addr, timeout );
+"""
+UX_HEAD = """NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEGER *timeout )
+{"""
+UX_FIELD_NEW = """    ULONGLONG since;    /* NtQuerySystemTime at park entry */
+    int inf;            /* 1 = INFINITE wait */
+    const void *slice;  /* madeira-bcd woa-recheck: the address whose slice just timed out (the park goes on) */
+} ios_alert_waiters[IOS_ALERT_WAITER_MAX];
+"""
+UX_NORM_NEW = """        int ios_wslot;
+        int ios_woa_slice = timeout && timeout->QuadPart == MADEIRA_WOA_SLICE;   /* madeira-bcd woa-recheck */
+
+        if (ios_woa_slice && !madeira_woa_recheck())
+        {
+            timeout = NULL;   /* madeira-bcd woa-recheck not on: the infinite wait the slice stands for */
+            ios_woa_slice = 0;
+        }
+        if (timeout)
+        {
+            if (timeout->QuadPart == TIMEOUT_INFINITE)
+                timeout = NULL;
+            else
+                end = get_absolute_timeout( timeout );
+        }
+"""
+UX_REG_NEW = """            /* madeira-bcd woa-recheck: the next slice of the same park keeps its start and counts as infinite */
+            if (!ios_woa_slice || ios_alert_waiters[ios_wslot].slice != (address ? address : (const void *)0x1))
+                ios_alert_waiters[ios_wslot].since = ios_wnow.QuadPart;
+            ios_alert_waiters[ios_wslot].inf = !timeout || ios_woa_slice;
+            ios_alert_waiters[ios_wslot].slice = NULL;
+            ios_alert_waiters[ios_wslot].addr = address ? address : (const void *)0x1;
+"""
+UX_TIMEOUT_NEW = """            if (ret == -1 && errno == ETIMEDOUT)
+            {
+                if (ios_wslot >= 0)
+                {
+                    /* madeira-bcd woa-recheck: a slice that timed out leaves its park open for the next slice */
+                    ios_alert_waiters[ios_wslot].slice = ios_woa_slice ? ios_alert_waiters[ios_wslot].addr : NULL;
+                    ios_alert_waiters[ios_wslot].addr = NULL;
+                }
+"""
+
+pe, ux = pe_path.read_text(), ux_path.read_text()
+check("both files carry the marker", MARKER in pe and MARKER in ux)
 
 
 def cut(text, start, end="\n}\n"):
@@ -71,11 +109,13 @@ def cut(text, start, end="\n}\n"):
 
 
 # ---------------------------------------------------------------- 2. the PE side
-fn = cut(pe, woa.PE_HEAD)
-helper = pe[pe.index(woa.PE_HELPER):pe.index(woa.PE_HELPER) + len(woa.PE_HELPER)]
+fn = cut(pe, PE_HEAD)
+_h = pe.index("#ifdef __i386__\n/* " + MARKER)
+helper = pe[_h:pe.index("\n#endif\n", _h) + len("\n#endif\n")]
 check("the PE helper and the call are only compiled for __i386__ (the 32-bit ntdll this build compiles)",
-      helper.startswith("#ifdef __i386__\n") and helper.rstrip().endswith("#endif") and woa.PE_WAIT_NEW.startswith("#ifdef __i386__\n")
-      and woa.PE_WAIT_NEW in fn and fn.count("NtWaitForAlertByThreadId") == 1)
+      helper.startswith("#ifdef __i386__\n") and helper.rstrip().endswith("#endif") and "static NTSTATUS madeira_woa_wait(" in helper
+      and pe.index(helper) < pe.index(PE_HEAD) and PE_WAIT_NEW.startswith("#ifdef __i386__\n")
+      and PE_WAIT_NEW in fn and fn.count("NtWaitForAlertByThreadId") == 1)
 structs = cut(pe, "struct futex_entry\n{", "\n};\n") + cut(pe, "struct futex_queue\n{", "\n};\n")
 spin = cut(pe, "static void spin_lock( LONG *lock )") + cut(pe, "static void spin_unlock( LONG *lock )")
 cmpf = cut(pe, "static BOOL compare_addr( const void *addr, const void *cmp, SIZE_T size )")
@@ -211,9 +251,13 @@ with tempfile.TemporaryDirectory() as tmp:
         check(f"RtlWaitOnAddress with the re-check compiles and behaves as documented, {label}", r is not None and r.returncode == 0, out)
 
 # ---------------------------------------------------------------- 3. the unix registry
-ux_fn = cut(ux, woa.UX_HEAD)
+ux_fn = cut(ux, UX_HEAD)
 check("the unix hunks are inside NtWaitForAlertByThreadId, the field in the registry struct",
-      all(h in ux_fn for h in (woa.UX_NORM_NEW, woa.UX_REG_NEW, woa.UX_TIMEOUT_NEW)) and woa.UX_FIELD_NEW in ux)
+      all(h in ux_fn for h in (UX_NORM_NEW, UX_REG_NEW, UX_TIMEOUT_NEW)) and UX_FIELD_NEW in ux)
+_u = ux.index("/* " + MARKER + " (")
+ux_helper = ux[_u:ux.index("\n}\n", ux.index("static int madeira_woa_recheck(void)", _u)) + 3]
+check("the unix helper (the slice and the switch) comes before NtWaitForAlertByThreadId",
+      "#define MADEIRA_WOA_SLICE (-10000001)" in ux_helper and ux.index(ux_helper) < ux.index(UX_HEAD))
 UXH = r'''
 #include <stdint.h>
 #include <stdio.h>
@@ -226,18 +270,18 @@ static struct { void *tid; const void *addr; ULONGLONG since; int inf; const voi
 static LONGLONG clock_now;
 static void NtQuerySystemTime( LARGE_INTEGER *t ) { t->QuadPart = clock_now; }
 static ULONGLONG get_absolute_timeout( const LARGE_INTEGER *t ) { return (ULONGLONG)(clock_now - t->QuadPart); }
-''' + woa.UX_HELPER + r'''
+''' + ux_helper + r'''
 /* one call of NtWaitForAlertByThreadId's registry part; timed_out: the wait ended by its timeout */
 static void park( const void *address, const LARGE_INTEGER *timeout, int timed_out )
 {
     ULONGLONG end = 0;
     int ios_wslot = 0;
-''' + woa.UX_NORM_NEW.replace("        int ios_wslot;\n", "") + r'''
+''' + UX_NORM_NEW.replace("        int ios_wslot;\n", "") + r'''
     (void)end;
     {
         LARGE_INTEGER ios_wnow;
         NtQuerySystemTime( &ios_wnow );
-''' + woa.UX_REG_NEW + r'''
+''' + UX_REG_NEW + r'''
     }
     if (timed_out)
     {
@@ -298,13 +342,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check("the switch unset: a slice is waited out as an infinite wait (registered as infinite, no slice carried)",
           r is not None and r.returncode == 0, out)
 
-# ---------------------------------------------------------------- 4. CI and the catalog
+# ---------------------------------------------------------------- 4. the build and the catalog
 wf = (root / "build/obj/build-definition.txt").read_text()
-patch_step = "python3 tools/patch-wine-woa-recheck.py wine/dlls/ntdll/sync.c wine/dlls/ntdll/unix/sync.c"
-baked = woa.MARKER in pe_text and woa.MARKER in ux_text
-check("CI has the patch (baked in Wine 12 or applied before ntdll-unix/i386 farm) and runs this check",
-      (baked or (wf.count(patch_step) == 1 and wf.index(patch_step) < wf.index("name: Build ntdll-unix") < wf.index("name: Build i386 farm (WoW64)")))
-      and wf.count("python3 tests/host/check-woa-recheck.py") == 1)
+check("the build runs this check", wf.count("python3 tests/host/check-woa-recheck.py") == 1)
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()

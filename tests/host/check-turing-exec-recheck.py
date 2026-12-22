@@ -3,41 +3,27 @@
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 # Based on the source check by sky9662 (bcd-games #73), adapted 2026-12-02.
-"""Compile the patched executable-range query against a controlled Wine mapping."""
+"""Compile the ARM64EC executable-range query of build/src/fex-xtajit64 (the MADEIRA_FEX_EXEC_RECHECK recheck)
+against a controlled Wine mapping."""
 
 import os
 from pathlib import Path
-import runpy
 import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fex_chain
+
 tracker = "Source/Windows/Common/InvalidationTracker.cpp"
-pin = Path(os.environ.get("FEX_ROOT") or root / "FEX")
-overlay = root / "tools/patch-fex-ios-exec-recheck.py"
-build = (root / "tools/build-xtajit64.sh").read_text()
-assert build.count(f'python3 "$R/tools/{overlay.name}" "$R/FEX/{tracker}"') == 1
-assert tracker in build.split("\ngit -C FEX checkout --", 1)[1].splitlines()[0].split()
+src = (fex_chain.source(root, "ec") / tracker).read_text()
+assert "turing-exec-recheck-v1" in src
 
-if not (pin / tracker).is_file():
-    print("Source wiring PASS. Set FEX_ROOT to run the pinned-source and native tests.")
-    raise SystemExit(0)
-
-patch = runpy.run_path(str(overlay))
-original = subprocess.check_output(["git", "-C", str(pin), "show", f"HEAD:{tracker}"], text=True)
-patched = patch["patched"](original)
-assert patched != original and patch["patched"](patched) == patched
-try:
-    patch["patched"](original.replace(patch["ANCHOR"], ""))
-except ValueError:
-    pass
-else:
-    raise AssertionError("missing patch anchor accepted")
-
-start = patched.index("\nFEXCore::HLE::ExecutableRangeInfo InvalidationTracker::QueryExecutableRange(uint64_t Address)",
-                      patched.index("return QueryExecutableRangeLocked(Address);", patched.index("PromoteDEPRegionLocked(Address)")))
-end = patched.index("\nvoid InvalidationTracker::DetectMonoBackpatcherBlock", start)
-query = patched[start:end].replace("#endif\n#endif\n  const auto XResult", "#endif\n  const auto XResult", 1)
+start = src.index("\nFEXCore::HLE::ExecutableRangeInfo InvalidationTracker::QueryExecutableRange(uint64_t Address)",
+                      src.index("return QueryExecutableRangeLocked(Address);", src.index("PromoteDEPRegionLocked(Address)")))
+end = src.index("\nvoid InvalidationTracker::DetectMonoBackpatcherBlock", start)
+query = src[start:end].replace("#endif\n#endif\n  const auto XResult", "#endif\n  const auto XResult", 1)
 fixture = r'''
 #include <atomic>
 #include <cassert>

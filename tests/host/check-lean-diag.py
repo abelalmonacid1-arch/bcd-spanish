@@ -242,7 +242,7 @@ gen = GEN.read_text(encoding="utf-8")
 cat = CAT.read_text(encoding="utf-8")
 check('"env.MADEIRA_LEAN_DIAG"' in gen and "env.MADEIRA_LEAN_DIAG" in cat, "the catalog documents env.MADEIRA_LEAN_DIAG")
 ci = CI.read_text(encoding="utf-8")
-check("- name: Check lean-diag" in ci and "python3 tests/host/check-lean-diag.py" in ci, "CI runs this check")
+check("## Check lean-diag" in ci and "python3 tests/host/check-lean-diag.py" in ci, "CI runs this check")
 
 if failures:
     print("FAILED: %d" % len(failures))

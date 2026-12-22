@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Exercise BCD_FEX_READFILE_RWX against FEX's own IntervalList, SMC range
-walk, lock ownership check, ReadFile callback and thread-exit callback.
-The OS and code-lock instrumentation are host stand-ins.
+"""Exercise the ARM64EC ReadFile RWX change (built with BCD_FEX_READFILE_RWX=1) in the FEX source the ARM64EC
+module is built from (build/src/fex-xtajit64), against FEX's own IntervalList, SMC range walk, lock ownership
+check, ReadFile callback and thread-exit callback. The OS and code-lock instrumentation are host stand-ins.
 """
 import os
 from pathlib import Path
@@ -14,17 +14,10 @@ import tempfile
 import fex_chain
 
 root = Path(__file__).resolve().parents[2]
-src = Path(os.environ.get("FEX_SRC") or root / "FEX")
-name = "patch-fex-ios-readfile-rwx.py"
-build = (root / "tools/build-xtajit64.sh").read_text()
-assert build.count(f'python3 "$R/tools/{name}" "$R/FEX"\n') == 1
-assert build.index("patch-fex-ios-smc-host-granule.py") < build.index(name) < build.rindex("\nbuild\n")
-assert name not in (root / "tools/build-xtajit-wow64.sh").read_text()
+src = fex_chain.source(root, "ec")
 assert "python3 tests/host/check-fex-readfile-rwx.py" in (root / "build/obj/build-definition.txt").read_text()
 files = ["Source/Windows/Common/InvalidationTracker.h", "Source/Windows/Common/InvalidationTracker.cpp",
          "Source/Windows/ARM64EC/Module.cpp"]
-cleanup = next(line for line in build.splitlines() if line.startswith("git -C FEX checkout -- "))
-assert all(path in cleanup.split() for path in files)
 
 
 def between(text, start, end):
@@ -35,17 +28,6 @@ def between(text, start, end):
 def function(text, start):
     i = text.index(start)
     return text[i:text.index("\n}", i) + 2]
-
-
-def overlay(tree, mode, ok=True):
-    env = dict(os.environ)
-    if mode is None:
-        env.pop("BCD_FEX_READFILE_RWX", None)
-    else:
-        env["BCD_FEX_READFILE_RWX"] = mode
-    result = subprocess.run([sys.executable, root / "tools" / name, tree], env=env, capture_output=True, text=True)
-    assert (result.returncode == 0) == ok, (mode, result.stderr)
-    return [(tree / path).read_text() for path in files]
 
 
 TEST = r"""
@@ -314,21 +296,7 @@ int main() {
 
 with tempfile.TemporaryDirectory() as td:
     tmp = Path(td)
-    tree = fex_chain.copy_sources(src, tmp / "FEX")
-    failed = fex_chain.failures(fex_chain.run_chain(root, "ec", tree, before=name))
-    assert not failed, failed
-    original = [(tree / f).read_text() for f in files]
-    assert overlay(tree, None) == overlay(tree, "0") == original
-    assert overlay(tree, "yes", False) == original
-    (tree / files[1]).write_text(original[1].replace("  Size = End - Address;", "  Size = 0;"))
-    assert overlay(tree, "1", False)[0] == original[0]
-    assert (tree / files[2]).read_text() == original[2]
-    (tree / files[1]).write_text(original[1])
-    changed = overlay(tree, "1")
-    assert overlay(tree, "1") == overlay(tree, "0", False) == changed
-    failed = fex_chain.failures(fex_chain.run_chain(root, "ec", tree, after=name))
-    assert not failed, failed
-    header, tracker, module = [(tree / f).read_text() for f in files]
+    header, tracker, module = [(src / f).read_text() for f in files]
     assert "[readfile-rwx] ARM64EC range history v2" in module
     code = TEST.replace("@OWNED@", between(header, "  class OwnedSharedMutex", "  FEXCore::Context::Context& CTX;"))
     for key in ("HasRWXOverlap", "BeginUntrackedWriteLocked", "ProtectRWXIntervalsInternal"):

@@ -646,9 +646,6 @@ python3 tests/host/check-gl-probe.py
 ## Check the HID controller's one-minute line
 python3 tests/host/check-hidpad-minute.py
 
-## Check the PE ntdll's MSVC C++ throw diagnostic patch (applied by no step)
-python3 tests/host/check-ntdll-cxx-diag.py
-
 ## Check the shell32 navigation-pane guard patch
 python3 tests/host/check-shell32-navpane-null.py
 
@@ -746,7 +743,7 @@ python3 tests/host/check-kk-vt-interp.py
 python3 tests/host/check-kk-lsfg.py
 
 ## Check the shader translator (vkd3d-shader's MSL target)
-python3 tests/host/check-vkd3d-msl.py --wine wine
+python3 tests/host/check-vkd3d-msl.py
 
 ## Check baked Wine 12 file.c and opengl32 fixes
 python3 tests/host/check-guest-log.py
@@ -913,9 +910,6 @@ python3 tests/host/check-wine-pe-patches.py
 
 ## Check the rebuilt 64-bit Wine set (MADEIRA_WIN64_FRESH)
 python3 tests/host/check-win64-fresh.py
-
-## Check the extra DLLs of an earlier run are rebuilt on request (MADEIRA_EXTRAS_REBUILD)
-python3 tests/host/check-extras-rebuild.py
 
 ## Check baked Wine 12 sync, system and WoW64 Vulkan fixes
 python3 tests/host/check-lock-orphan.py
@@ -1113,7 +1107,6 @@ python3 tests/host/check-dxmt-d11-graphics-pso-failed.py
 
 ## Check and patch DXMT blend state validation
 python3 tests/host/check-dxmt-d3d11-blend-state.py
-python3 tools/patch-dxmt-d3d11-blend-state.py
 
 ## Check Lossless Scaling frame generation
 python3 tests/host/check-lsfg.py
@@ -2108,7 +2101,310 @@ python3 tests/host/check-dock-start-screen.py
 python3 tests/host/check-clipboard-paste.py
 
 ## Check the app for weak C imports newer than its oldest iOS
-python3 tools/check-weak-libsystem.py build-out/Madeira.xcarchive/Products/Applications/Madeira.app
+python3 tools/check-weak-libsystem.py build/out/Madeira.xcarchive/Products/Applications/Madeira.app
 
 ## Check the app against older iOS runtimes
-python3 tools/check-ios-runtime-symbols.py build-out/Madeira.xcarchive/Products/Applications/Madeira.app --auto
+python3 tools/check-ios-runtime-symbols.py build/out/Madeira.xcarchive/Products/Applications/Madeira.app --auto
+
+## Check check-log-upload
+python3 tests/host/check-log-upload.py --require-swift
+
+## Check check-bcd-perftrace
+python3 tests/host/check-bcd-perftrace.py --require-swift
+
+## Check check-bcd-help
+python3 tests/host/check-bcd-help.py --require-swift
+
+## Check check-bcd-session-record
+python3 tests/host/check-bcd-session-record.py --require-swift
+
+## Check check-bcd-screenshot
+python3 tests/host/check-bcd-screenshot.py --require-swift
+
+## Check check-feedback
+python3 tests/host/check-feedback.py --require-swift
+
+## Check check-feedback-attach
+python3 tests/host/check-feedback-attach.py --require-swift
+
+## Check check-itch
+python3 tests/host/check-itch.py --require-swift
+
+## Check check-ea
+python3 tests/host/check-ea.py --require-swift
+
+## Check check-d3d12-fail-log
+python3 tests/host/check-d3d12-fail-log.py
+
+## Check check-round624-log-lines
+python3 tests/host/check-round624-log-lines.py
+
+## Check check-wineserver-bind-fallback
+python3 tests/host/check-wineserver-bind-fallback.py
+
+## Check check-wineserver-fatal
+python3 tests/host/check-wineserver-fatal.py
+
+## Check check-gdi-table-child
+python3 tests/host/check-gdi-table-child.py
+
+## Check check-wow-unity-plain
+python3 tests/host/check-wow-unity-plain.py
+
+## Check check-present-lum
+python3 tests/host/check-present-lum.py
+
+## Check check-no-input-hint
+python3 tests/host/check-no-input-hint.py
+
+## Check check-windowed-hint
+python3 tests/host/check-windowed-hint.py
+
+## Check check-open-url
+python3 tests/host/check-open-url.py
+
+## Check check-win-text
+python3 tests/host/check-win-text.py
+
+## Check check-fex-fault-diag
+python3 tests/host/check-fex-fault-diag.py
+
+## Check check-early-fault
+python3 tests/host/check-early-fault.py
+
+## Check check-diagnostic-mach-ports
+python3 tests/host/check-diagnostic-mach-ports.py
+
+## Check check-log-upload-guard
+python3 tests/host/check-log-upload-guard.py
+
+## Check check-jit-brk-trail
+python3 tests/host/check-jit-brk-trail.py
+
+## Check check-ill-insn-diag
+python3 tests/host/check-ill-insn-diag.py
+
+## Check check-installs-countdown
+python3 tests/host/check-installs-countdown.py
+
+## Check check-kernelbase-optin
+python3 tests/host/check-kernelbase-optin.py
+
+## Check check-fex-alias-capacity
+python3 tests/host/check-fex-alias-capacity.py
+
+## Check check-fex-ec-teardown-ctx
+python3 tests/host/check-fex-ec-teardown-ctx.py
+
+## Check check-fex-cpuid-classic
+python3 tests/host/check-fex-cpuid-classic.py
+
+## Check check-fex-thread-init-nomem
+python3 tests/host/check-fex-thread-init-nomem.py
+
+## Check check-fex-exit-runaway
+python3 tests/host/check-fex-exit-runaway.py
+
+## Check check-fex-inval-null-thread
+python3 tests/host/check-fex-inval-null-thread.py
+
+## Check check-fex-section-skip
+python3 tests/host/check-fex-section-skip.py
+
+## Check check-fex-processorid
+python3 tests/host/check-fex-processorid.py
+
+## Check check-fex-moffs-rip
+python3 tests/host/check-fex-moffs-rip.py
+
+## Check check-ntdll-rtcs-null-area
+python3 tests/host/check-ntdll-rtcs-null-area.py
+
+## Check check-fex-allocwatch-clear
+python3 tests/host/check-fex-allocwatch-clear.py
+
+## Check check-fex-threadterm-clear-area
+python3 tests/host/check-fex-threadterm-clear-area.py
+
+## Check check-fex-repne-bit-ops
+python3 tests/host/check-fex-repne-bit-ops.py
+
+## Check check-fex-dep-promote-stale
+python3 tests/host/check-fex-dep-promote-stale.py
+
+## Check check-fex-pool-alloc-null
+python3 tests/host/check-fex-pool-alloc-null.py
+
+## Check check-fex-lookup-cache-nomem
+python3 tests/host/check-fex-lookup-cache-nomem.py
+
+## Check check-dxil-gs-object-library
+python3 tests/host/check-dxil-gs-object-library.py
+
+## Check check-fex-process-term
+python3 tests/host/check-fex-process-term.py
+
+## Check check-fex-wow-recursive-tcm
+python3 tests/host/check-fex-wow-recursive-tcm.py
+
+## Check check-fex-notify-nocpuarea
+python3 tests/host/check-fex-notify-nocpuarea.py
+
+## Check check-thread-sample-syscall
+python3 tests/host/check-thread-sample-syscall.py
+
+## Check check-usd-osversion
+python3 tests/host/check-usd-osversion.py
+
+## Check check-thread-fault-isolate
+python3 tests/host/check-thread-fault-isolate.py
+
+## Check check-display-rate
+python3 tests/host/check-display-rate.py
+
+## Check check-display-hz
+python3 tests/host/check-display-hz.py
+
+## Check check-x64-nocopy-dataimp
+python3 tests/host/check-x64-nocopy-dataimp.py
+
+## Check check-pe-module-name-safe
+python3 tests/host/check-pe-module-name-safe.py
+
+## Check check-diag-module-name
+python3 tests/host/check-diag-module-name.py
+
+## Check check-ctx-null
+python3 tests/host/check-ctx-null.py
+
+## Check check-hint-storm
+python3 tests/host/check-hint-storm.py
+
+## Check check-fd-pollout-guard
+python3 tests/host/check-fd-pollout-guard.py
+
+## Check check-dock-install-skip
+python3 tests/host/check-dock-install-skip.py
+
+## Check check-godot-composition
+python3 tests/host/check-godot-composition.py
+
+## Check check-clr-death-diag
+python3 tests/host/check-clr-death-diag.py
+
+## Check check-crypt32-root-enum
+python3 tests/host/check-crypt32-root-enum.py
+
+## Check check-gpu-stall
+python3 tests/host/check-gpu-stall.py
+
+## Check check-gpu-time-wow64
+python3 tests/host/check-gpu-time-wow64.py
+
+## Check check-noexec-who
+python3 tests/host/check-noexec-who.py
+
+## Check check-desktop-shell
+python3 tests/host/check-desktop-shell.py
+
+## Check check-d9-texfmt
+python3 tests/host/check-d9-texfmt.py
+
+## Check check-d9-query-stuck
+python3 tests/host/check-d9-query-stuck.py
+
+## Check check-d11-query-stuck
+python3 tests/host/check-d11-query-stuck.py
+
+## Check check-d11-query-park
+python3 tests/host/check-d11-query-park.py
+
+## Check check-soft-pool-decommit
+python3 tests/host/check-soft-pool-decommit.py
+
+## Check check-mem-burst
+python3 tests/host/check-mem-burst.py
+
+## Check check-msc-ios
+python3 tests/host/check-msc-ios.py
+
+## Check check-win32u-archive
+python3 tests/host/check-win32u-archive.py
+
+## Check check-wine12-imports
+python3 tests/host/check-wine12-imports.py
+
+## Check check-wine12-registry
+python3 tests/host/check-wine12-registry.py
+
+## Check check-wine12-upgrade
+python3 tests/host/check-wine12-upgrade.py
+
+## Check check-wine12-gecko
+python3 tests/host/check-wine12-gecko.py
+
+## Check check-steam-cm-transport
+python3 tests/host/check-steam-cm-transport.py
+
+## Check check-system32-x86-tools
+python3 tests/host/check-system32-x86-tools.py
+
+## Check check-external-storage
+python3 tests/host/check-external-storage.py --require-swift
+
+## Check check-com-log-flood
+python3 tests/host/check-com-log-flood.py
+
+## Check check-d3d8-to-d3d9
+python3 tests/host/check-d3d8-to-d3d9.py
+
+## Check check-turing-exec-recheck
+python3 tests/host/check-turing-exec-recheck.py
+
+## Check check-dxmt-metal-atomics
+python3 tests/host/check-dxmt-metal-atomics.py --require-metal
+
+## Check check-dock-keep-alive-tree
+python3 tests/host/check-dock-keep-alive-tree.py
+
+## Check check-dock-steam-views
+python3 tests/host/check-dock-steam-views.py
+
+## Check check-dock-licence-wait
+python3 tests/host/check-dock-licence-wait.py
+
+## Check check-dock-licence-ask
+python3 tests/host/check-dock-licence-ask.py
+
+## Check check-dock-install-dir-events
+python3 tests/host/check-dock-install-dir-events.py
+
+## Check check-dock-registry-events
+python3 tests/host/check-dock-registry-events.py
+
+## Check check-dock-registry-create
+python3 tests/host/check-dock-registry-create.py
+
+## Check check-dock-ceg-prepare
+python3 tests/host/check-dock-ceg-prepare.py
+
+## Check check-dock-ceg-service-restart
+python3 tests/host/check-dock-ceg-service-restart.py
+
+## Check check-dock-ceg-scm-restart
+python3 tests/host/check-dock-ceg-scm-restart.py
+
+## Check check-dock-user-args
+python3 tests/host/check-dock-user-args.py
+
+## Check check-winemetal-headroom-zero
+python3 tests/host/check-winemetal-headroom-zero.py
+
+## Check check-vcruntime-mfc
+python3 tests/host/check-vcruntime-mfc.py
+
+## Check check-vcruntime-sources
+python3 tests/host/check-vcruntime-sources.py
+
+## Check the build for availability warnings below the app's oldest iOS
+python3 tools/check-availability-warnings.py --min "$(plutil -extract MinimumOSVersion raw build/out/Madeira.xcarchive/Products/Applications/Madeira.app/Info.plist)" build

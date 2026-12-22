@@ -5,8 +5,9 @@
 """KosmicKrisp in BCD: the third word of a game's `vulkan` line (docs/VULKAN.md).
 
 `vulkan = kosmickrisp` runs Wine's Vulkan on Mesa's KosmicKrisp (gl/libvulkan_kosmickrisp.dylib, Vulkan on Metal 4) instead of MoltenVK.
-The route is Madeira's (pull request #462) and the build profile is the Playport authors' (Madeira's branch playport/kosmickrisp);
-check-playport-mesa-profile.py is Madeira's own check of the two build routes. This file checks BCD's parts:
+The route is Madeira's (pull request #462); the Mesa source is the pinned worktree build/src/mesa-kosmickrisp (build/pins.txt, tools/src.sh):
+Mesa 26.3.0-devel with the Playport authors' changes and BCD's, from the bcd-mesa fork. check-playport-mesa-profile.py checks the
+build route. This file checks BCD's parts:
 
   - nothing changes without the word: the session function still has its one "off" path, MoltenVK's line is untouched, and a library
     this device cannot load (below iOS 26, or no Metal 4 GPU) or that the build does not bundle leaves Vulkan off with a log line;
@@ -15,9 +16,9 @@ check-playport-mesa-profile.py is Madeira's own check of the two build routes. T
     and the session's end removes exactly what was set;
   - the game page offers the driver choice only where the library is bundled and the device can run it; everywhere else the switch of
     build 646 is what it was; the settings catalog lists the word; a downloaded list still may choose only moltenvk;
-  - the build: the wrapper's pins (the Playport profile's Mesa commit is the one fetch-playport.py checks by SHA-256, the release tarball's
-    SHA-256 is Madeira's), 19 + 6 patches, iOS 26.0 as the library's minimum, the OSMesa build's patch folder (its cache key) untouched,
-    CI's three steps with a failure that only warns, the packaging check, the licence text's place and .gitignore.
+  - the build: the pins of the Mesa worktree and of the host libraries of Mesa's kernel compiler (LLVM 22 only), the wrapper's checks
+    of the result, its job limit, iOS 26.0 as the library's minimum, the OSMesa build's own worktree, the make step with a failure
+    that only warns and removes the library, mk/checks.txt, the packaging check, the licence text's place and .gitignore.
 With a built library at app/Madeira/gl/ (a build tree), the packaging rules are run on it too.
 """
 import json
@@ -115,126 +116,54 @@ check("a downloaded list may set vulkan to moltenvk, to kosmickrisp from build 6
 
 mesa = R / "build/mesa-ios"
 wrapper = (mesa / "build-kosmickrisp-bcd.sh").read_text()
-fetch = (mesa / "fetch-playport.py").read_text()
 recipe = (mesa / "build-kosmickrisp.sh").read_text()
-playport = (mesa / "build-playport-kosmickrisp.sh").read_text()
-pin = re.search(r'^PIN = "([0-9a-f]{40})"$', fetch, re.M)
-check("the Playport profile's Mesa is one commit, fetched by SHA-256, and the wrapper and the recipe name the same commit",
-      pin is not None and re.search(r'^SHA256 = "[0-9a-f]{64}"$', fetch, re.M) is not None
-      and f"MESA_PLAYPORT={pin.group(1)}" in wrapper and f"mesa-{pin.group(1)}" in playport
-      and "    return hashlib.sha256(path.read_bytes()).hexdigest()" in fetch
-      and fetch.count('raise SystemExit("Mesa source archive hash mismatch")') == 2)
-check("the release profile's tarball is Mesa 26.2.4 by the SHA-256 Madeira's recipe states",
-      "MESA_RELEASE=26.2.4" in wrapper and "MESA_RELEASE_SHA256=bce5f7fbebb934373b86c999a064d52fb5065878dc57f287f95346648ec832e9" in wrapper
-      and "bce5f7fbebb934373b86c999a064d52fb5065878dc57f287f95346648ec832e9" in recipe
-      and '[ "$got" = "$MESA_RELEASE_SHA256" ] ||' in wrapper)
-check("the host libraries of Mesa's kernel compiler are pinned commits, one translator per LLVM major version, and an unknown LLVM is refused",
-      re.search(r"^SPIRV_TOOLS=[0-9a-f]{40}\b", wrapper, re.M) is not None and re.search(r"^SPIRV_HEADERS=[0-9a-f]{40}\b", wrapper, re.M) is not None
-      and re.search(r"^  21\) TRANSLATOR=[0-9a-f]{40} ;;", wrapper, re.M) is not None and re.search(r"^  22\) TRANSLATOR=[0-9a-f]{40} ;;", wrapper, re.M) is not None
-      and 'BCD pins a SPIRV-LLVM-Translator for LLVM 21 and 22 only" >&2; exit 1 ;;' in wrapper
-      and '[ "$(git -C "$dest" rev-parse HEAD)" = "$commit" ] ||' in wrapper)
-check("the wrapper's default profile is playport, any other word but release is refused, and the result is checked (arm64, iOS 26.0, the two entry points)",
-      'PROFILE="${KK_PROFILE:-playport}"' in wrapper and "playport|release) ;;" in wrapper
-      and '[ "$archs" = arm64 ] ||' in wrapper and '[ "$minos" = 26.0 ] ||' in wrapper
+pins = {l.split()[0]: l.split()[1:] for l in (R / "build/pins.txt").read_text().splitlines() if l.strip() and not l.startswith("#")}
+host_pins = ("spirv-tools", "spirv-headers-tools", "spirv-llvm-translator", "spirv-headers-translator")
+check("build/pins.txt pins the Mesa source to a commit of the bcd-mesa fork, and the four host libraries of Mesa's kernel compiler to commits",
+      pins.get("mesa-kosmickrisp", [""])[0] == "https://github.com/ssig33/bcd-mesa"
+      and all(n in pins and re.fullmatch(r"[0-9a-f]{40}", pins[n][1]) for n in ("mesa-kosmickrisp",) + host_pins),
+      {n: pins.get(n) for n in ("mesa-kosmickrisp",) + host_pins})
+src = R / "build/src/mesa-kosmickrisp"
+if not (src / "src/kosmickrisp/meson.build").is_file():
+    subprocess.run(["bash", str(R / "tools/src.sh"), "mesa-kosmickrisp"], capture_output=True, text=True)
+check("the worktree build/src/mesa-kosmickrisp is Mesa 26.3.0-devel with KosmicKrisp, at the pinned commit",
+      (src / "src/kosmickrisp/meson.build").is_file() and (src / "VERSION").read_text().strip() == "26.3.0-devel"
+      and subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+      == pins.get("mesa-kosmickrisp", ["", ""])[1])
+check("the wrapper builds that worktree, with the shader cache on, and the host libraries from their pinned worktrees",
+      'SRC="$("$R/tools/src.sh" mesa-kosmickrisp)"' in wrapper and 'export KK_MESA_SRC="$SRC"' in wrapper
+      and 'export KK_SHADER_CACHE="${KK_SHADER_CACHE:-enabled}"' in wrapper
+      and all(f'"$R/tools/src.sh" {n})' in wrapper for n in host_pins)
+      and 'SRC="${KK_MESA_SRC:?KK_MESA_SRC names the Mesa source}"' in recipe)
+check("the translator is the one for LLVM 22: another LLVM is refused, and its SPIRV-Headers pin must be the revision it names",
+      '[ "$LLVM_MAJOR" = 22 ] ||' in wrapper and "spirv-headers-tag.conf" in wrapper
+      and '= "$(git -C "$TRANSLATOR_HEADERS" rev-parse HEAD)" ]' in wrapper)
+check("the result is checked (arm64, iOS 26.0, the two entry points), the licence text is Mesa's own, the version file names the commit",
+      '[ "$archs" = arm64 ] ||' in wrapper and '[ "$minos" = 26.0 ] ||' in wrapper
       and "for symbol in _vkGetInstanceProcAddr _vkGetDeviceProcAddr; do" in wrapper
-      and 'cp "$SRC/docs/license.rst" "$R/app/Madeira/licenses/KosmicKrisp-Mesa-license.rst"' in wrapper)
-
-# The fetch paths themselves (U6 counter-review H2), run here on local stand-ins: nothing is fetched from the network.
-import os
-import tempfile
-fn = wrapper[wrapper.index("checkout() {"):]
-fn = fn[:fn.index("\n}\n") + 3]
-with tempfile.TemporaryDirectory(prefix="bcd-kk-fetch-") as tmp:
-    t = Path(tmp)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG")}
-    env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-    def git(*a, cwd=None):
-        return subprocess.run(["git", *a], cwd=cwd, env=env, capture_output=True, text=True)
-    up = t / "upstream"
-    git("init", "-q", str(up))
-    git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=up)
-    commits = []
-    for n in ("one", "two"):
-        (up / "f").write_text(n)
-        git("add", "f", cwd=up)
-        git("commit", "-q", "-m", n, cwd=up)
-        commits.append(git("rev-parse", "HEAD", cwd=up).stdout.strip())
-    def run_checkout(dest, commit):
-        return subprocess.run(["bash", "-c", "set -eu\n" + fn + 'checkout "$1" "$2" "$3"', "x", str(dest), str(up), commit],
-                              env=env, capture_output=True, text=True)
-    fresh = run_checkout(t / "fresh", commits[1])
-    empty = t / "empty"
-    git("init", "-q", str(empty))                     # what a failed fetch left: an empty repository
-    after_empty = run_checkout(empty, commits[1])
-    other = t / "other"
-    run_checkout(other, commits[0])                   # a folder at another commit
-    after_other = run_checkout(other, commits[1])
-    plain = t / "plain"
-    plain.mkdir()
-    (plain / "keep-me").write_text("data")
-    refused = run_checkout(plain, commits[1])
-    check("the wrapper's checkout: a fresh folder is fetched; one an earlier failed fetch left (empty, or at another commit) is fetched again; "
-          "a folder that is not a checkout is refused and kept",
-          fresh.returncode == 0 and git("rev-parse", "HEAD", cwd=t / "fresh").stdout.strip() == commits[1]
-          and after_empty.returncode == 0 and git("rev-parse", "HEAD", cwd=empty).stdout.strip() == commits[1]
-          and after_other.returncode == 0 and git("rev-parse", "HEAD", cwd=other).stdout.strip() == commits[1]
-          and (other / "f").read_text() == "two"
-          and refused.returncode != 0 and (plain / "keep-me").read_text() == "data",
-          [fresh.stderr, after_empty.stderr, after_other.stderr, refused.stderr])
-    # fetch-playport.py with the download replaced: a download that is not the pinned archive leaves neither the archive's name nor
-    # its .part, so the next run fetches again instead of failing on a file an earlier run left.
-    work = t / "playport"
-    stub = ("import runpy, sys, urllib.request\n"
-            "urllib.request.urlretrieve = lambda url, path: open(path, 'wb').write(b'not the pinned archive')\n"
-            "sys.argv = [sys.argv[1], sys.argv[2]]\n"
-            "runpy.run_path(sys.argv[0], run_name='__main__')\n")
-    bad = [subprocess.run([sys.executable, "-I", "-c", stub, str(mesa / "fetch-playport.py"), str(work)], capture_output=True, text=True)
-           for _ in range(2)]
-    check("fetch-playport.py: a wrong download is refused and leaves no archive and no .part, the second time as the first",
-          all(r.returncode != 0 and "hash mismatch" in r.stderr for r in bad) and sorted(x.name for x in work.iterdir()) == [],
-          [r.stderr[-300:] for r in bad] + [sorted(x.name for x in work.iterdir())])
+      and 'cp "$SRC/docs/license.rst" "$R/app/Madeira/licenses/KosmicKrisp-Mesa-license.rst"' in wrapper
+      and "printf 'bcd-mesa-%s profile=playport llvm=%s\\n' \"$(git -C \"$SRC\" rev-parse HEAD)\"" in wrapper)
 check("the wrapper uses at most 4 jobs by default (an 8-core build machine runs it inside the whole build) and gives Mesa's ninja the same",
       'JOBS="${JOBS:-$(n=$(sysctl -n hw.ncpu 2>/dev/null || echo 4); [ "$n" -lt 4 ] && echo "$n" || echo 4)}"\nexport JOBS' in wrapper
       and recipe.count('ninja ${JOBS:+-j "$JOBS"} -C') == 2)
-
-patches = sorted(p.name for p in (mesa / "playport-patches").glob("*.patch"))
-release = sorted(p.name for p in (mesa / "kosmickrisp-patches").glob("*.patch"))
-check("31 Playport patches (0001 to 0019 from 412de5f8; 0020 to 0031, round 669, from 06e83ca5: each by the Playport authors), BCD's 0032 "
-      "(round 669, X-Plane 12's opaque fds, tests/host/check-kk-opaque-fd.py), 0033 (build 673, X-Plane 12's SNORM blending, "
-      "tests/host/check-kk-snorm-blend.py), 0034 (build 674, the refused MSL logged, tests/host/check-kk-msl-fail.py), 0035 "
-      "(build 675, stores to multisampled storage images left out with a key, tests/host/check-kk-ms-store-drop.py), 0036 "
-      "(build 703, Apple frame interpolation in the Metal WSI with a key, tests/host/check-kk-vt-interp.py), 0037 last "
-      "(build 1003, opt-in native Metal Post-FX in the Metal WSI, tests/host/check-postfx.py) "
-      "and the six release patches",
-      [p[:4] for p in patches] == [f"{n:04d}" for n in range(1, 38)]
-      and all("From: The Playport authors <dev@playport.dev>" in (mesa / "playport-patches" / p).read_text().split("\n---\n")[0] for p in patches[:31])
-      and patches[31] == "0032-kk-in-process-opaque-fd-memory-and-semaphores.patch"
-      and patches[32] == "0033-kk-snorm-color-attachments-report-blending.patch"
-      and patches[33] == "0034-kk-log-the-msl-source-metal-refused.patch"
-      and patches[34] == "0035-kk-drop-stores-to-multisampled-storage-images.patch"
-      and patches[35] == "0036-wsi-metal-apple-frame-interpolation-MADEIRA_VT_INTERP.patch"
-      and patches[36] == "0037-wsi-metal-postfx.patch"
-      and all((mesa / "playport-patches" / q).read_text().startswith("From: BCD <190844990+thebcd69@users.noreply.github.com>") for q in patches[31:37])
-      and len(release) == 6 and all(p.startswith("kosmickrisp-ios-000") for p in release), (patches, release))
-check("...the recipe reads the six from their own folder, so the OSMesa build's patch folder (its cache key) holds only its numbered patches",
-      'set -- "$HERE"/kosmickrisp-patches/kosmickrisp-ios-*.patch' in recipe
-      and all(re.match(r"\d{4}-", p.name) for p in (mesa / "patches").glob("*.patch"))
-      and 'for p in "$HERE"/patches/[0-9]*.patch; do' in (mesa / "build.sh").read_text())
+check("the OSMesa build has a worktree of its own (mesa-osmesa), apart from KosmicKrisp's",
+      'SRC="${MESA_SRC:-$("$R/tools/src.sh" mesa-osmesa)}"' in (mesa / "build.sh").read_text()
+      and pins.get("mesa-osmesa", [""])[0] == "https://github.com/ssig33/bcd-mesa")
 cross = (mesa / "kosmickrisp-ios-arm64.cross").read_text()
 check("the library is compiled for iOS 26.0 and later (Metal 4)", cross.count("-miphoneos-version-min=26.0") == 6 and "version-min=1" not in cross)
 
 ci = (R / "build/obj/build-definition.txt").read_text()
-step = ci[ci.index("      - name: Restore KosmicKrisp (Mesa's Vulkan on Metal 4)"):ci.index("      # A game's own *.log lines (errors, GPU / driver / display lines) in the")]
-key = "kosmickrisp-v1-${{ hashFiles('build/mesa-ios/build-kosmickrisp-bcd.sh', 'build/mesa-ios/build-kosmickrisp.sh', 'build/mesa-ios/build-playport-kosmickrisp.sh', 'build/mesa-ios/fetch-playport.py', 'build/mesa-ios/kk-stale-source.sh', 'build/mesa-ios/kosmickrisp-ios-arm64.cross', 'build/mesa-ios/kosmickrisp-patches/*.patch', 'build/mesa-ios/playport-patches/*.patch') }}"
-check("CI: restore, build, save on one key of the scripts and the patches; three named files, no globs (the local runner tests each path)",
-      step.count(key) == 2 and step.count("app/Madeira/gl/libvulkan_kosmickrisp.dylib\n") == 2 and "*" not in "".join(l for l in step.splitlines() if l.strip().startswith("app/Madeira/")), step[:1500])
-check("...a failed build only warns, saves nothing and leaves no older library in the package",
-      "        id: kkbuild\n        if: steps.kkcache.outputs.cache-hit != 'true'\n        continue-on-error: true\n        run: bash build/mesa-ios/build-kosmickrisp-bcd.sh\n" in step
-      and "if: steps.kkcache.outputs.cache-hit != 'true' && steps.kkbuild.outcome == 'success'\n        uses: actions/cache/save@v4" in step
-      and "if: steps.kkcache.outputs.cache-hit != 'true' && steps.kkbuild.outcome != 'success'\n        run: |\n          rm -f app/Madeira/gl/libvulkan_kosmickrisp.dylib" in step)
-check("...the OpenGL libraries' cache key is what it was, and the build routes and this file run in CI",
-      "key: opengl-libs-v1-${{ hashFiles('build/mesa-ios/build.sh', 'build/mesa-ios/ios-arm64.cross', 'build/mesa-ios/patches/*.patch', 'build/moltenvk-ios/build.sh') }}" in ci
-      and "python3 tests/host/check-playport-mesa-profile.py" in ci and "python3 tests/host/check-kosmickrisp.py" in ci)
+step = (R / "mk/steps/2900-kosmickrisp.sh").read_text()
+check("make: mk/steps/2900-kosmickrisp.sh runs the wrapper with LLVM 22, the Mesa and host library pins, the scripts and the cross file as inputs",
+      "bash build/mesa-ios/build-kosmickrisp-bcd.sh" in step and "export KK_LLVM_CONFIG=/opt/homebrew/opt/llvm@22/bin/llvm-config" in step
+      and all(f"pin:{n}" in step for n in ("mesa-kosmickrisp",) + host_pins)
+      and all(f in step for f in ("build/mesa-ios/build-kosmickrisp-bcd.sh", "build/mesa-ios/build-kosmickrisp.sh",
+                                  "build/mesa-ios/kosmickrisp-ios-arm64.cross")), step)
+check("...a failed build only warns and leaves no older library in the package",
+      "# failure: warn" in step and "if ! bash build/mesa-ios/build-kosmickrisp-bcd.sh; then\n    rm -f app/Madeira/gl/libvulkan_kosmickrisp.dylib" in step
+      and "    exit 1\nfi" in step, step)
+check("...and mk/checks.txt runs the build route check and this file",
+      "python3 tests/host/check-playport-mesa-profile.py" in ci and "python3 tests/host/check-kosmickrisp.py" in ci)
 shipped = (R / "tools/check-vulkan-shipped.py").read_text()
 check("the packaging check takes a bundle without the library, and refuses one whose library is not whole",
       'kk_note = "KosmicKrisp is not in this package (vulkan = kosmickrisp stays off)"' in shipped and 'if minos != "26.0":' in shipped
@@ -257,7 +186,7 @@ if lib.is_file():
     check("the library in this tree passes the packaging rules (arm64, iOS 26.0, entry points, version file, licence text)",
           "libvulkan_kosmickrisp" not in "\n".join(l for l in kk.splitlines() if l.startswith("FAIL")), kk)
 else:
-    print("skip the built library is not in this tree (CI's build step makes it)")
+    print("skip the built library is not in this tree (the make step makes it)")
 
 print("FAIL" if failures else "PASS")
 sys.exit(1 if failures else 0)

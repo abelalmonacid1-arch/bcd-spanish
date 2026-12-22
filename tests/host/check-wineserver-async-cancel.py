@@ -2,30 +2,29 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wineserver-async-cancel.py: the wineserver's cancel_process_async no longer touches an async
-that cancel_async already freed (BeamNG.drive, builds 574 and 576: the whole app died in req_cancel_async+0x158).
+"""The wineserver's cancel_process_async no longer touches an async that cancel_async already freed (BeamNG.drive,
+builds 574 and 576: the whole app died in req_cancel_async+0x158). The fix is in the wine submodule's server/async.c,
+marked "madeira-bcd async-cancel-keepalive".
 
 Checks:
-  1. the patch applies once to the pinned server/async.c (when the Wine sources are there), is idempotent, and an
-     anchor that moved is reported by name;
-  2. the REAL async.c, original and patched, compiled on the host into a library (the object layer, the fd layer and
+  1. server/async.c carries each hunk of the fix once; the walk grabs before cancel_async and releases after the async is
+     back on the list; taking the hunks out gives the stock text, and every stock line is kept;
+  2. the REAL async.c, stock and fixed, compiled on the host into a library (the object layer, the fd layer and
      the APC queue are small stand-ins; a freed object is zeroed and kept mapped, as the iOS 26/27 allocator returns
      it) and driven through cancel_process_async, each scenario in a forked child:
        - the APC of the async's thread cannot be queued (iOS: send_thread_signal always fails, nobody else waits): the
-         original dies on the NULL link of list_remove(&async->process_entry), exactly the logged fault; the patched
+         stock one dies on the NULL link of list_remove(&async->process_entry), exactly the logged fault; the fixed
          one finishes, frees the async once, leaves the process list empty, and hands out no cancel handle (there is
          nothing to wait for, so NtCancelIoFileEx returns instead of waiting for a group nobody will complete);
-       - the APC is queued (Linux, or a waiting thread): original and patched print the SAME state before and after
+       - the APC is queued (Linux, or a waiting thread): stock and fixed print the SAME state before and after
          the thread runs the APC (reference count, list membership, cancel group count, handle, signal), so nothing
          changes where cancel already worked;
        - one async queued and one not: the group counts only the pending one and is signalled once, when it ends;
-  3. the workflow applies the patch before the wineserver is built, runs this check, and auto-tune names the crash
-     as fixed in 577.
+  3. the build runs this check, and auto-tune names the crash as fixed in 577.
 Needs a C compiler (cc) and the Wine source tree (BCD_WINE_SRC, or wine/ in the repository, or ~/madeira-bcd/wine).
 """
 from pathlib import Path
 import ctypes
-import importlib.util
 import os
 import shutil
 import subprocess
@@ -42,9 +41,73 @@ def check(what, cond, extra=""):
     ok &= bool(cond)
 
 
-spec = importlib.util.spec_from_file_location("patch_async", root / "tools/patch-wineserver-async-cancel.py")
-patch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(patch)
+MARKER = "madeira-bcd async-cancel-keepalive"
+
+# the fix's hunks in server/async.c: (stock text, fixed text)
+FIELD_OLD = "    unsigned int         is_system :1;    /* background system operation not affecting userspace visible state. */\n"
+FIELD_NEW = FIELD_OLD + (
+    "    unsigned int         completed :1;    /* async_set_result has completed it (" + MARKER + ") */\n")
+INIT_OLD = "    async->is_system     = 0;\n"
+INIT_NEW = INIT_OLD + "    async->completed     = 0;\n"
+DONE_OLD = """        if (!async->signaled)
+        {
+            async->signaled = 1;
+            wake_up( &async->obj, 0 );
+        }
+
+        async_call_completion_callback( async );
+        async_complete_cancel( async );
+"""
+DONE_NEW = """        async->completed = 1;   /* """ + MARKER + """ */
+
+        if (!async->signaled)
+        {
+            async->signaled = 1;
+            wake_up( &async->obj, 0 );
+        }
+
+        async_call_completion_callback( async );
+        async_complete_cancel( async );
+"""
+WALK_OLD = """            if (!async->canceled) cancel_async( async );
+            if (cancel)
+            {
+                assert( !async->async_cancel );
+                async->async_cancel = cancel;
+                cancel->count++;
+            }
+            list_remove( &async->process_entry );
+"""
+WALK_NEW_TAIL = """            grab_object( &async->obj );
+            if (!async->canceled) cancel_async( async );
+            if (cancel && !async->completed)
+            {
+                assert( !async->async_cancel );
+                async->async_cancel = cancel;
+                cancel->count++;
+            }
+            list_remove( &async->process_entry );
+"""
+BACK_OLD = """    LIST_FOR_EACH_ENTRY_SAFE( async, next_async, &tracked, struct async, process_entry )
+    {
+        list_remove( &async->process_entry );
+        list_add_tail( &process->asyncs, &async->process_entry );
+    }
+"""
+BACK_NEW = """    LIST_FOR_EACH_ENTRY_SAFE( async, next_async, &tracked, struct async, process_entry )
+    {
+        list_remove( &async->process_entry );
+        list_add_tail( &process->asyncs, &async->process_entry );
+        release_object( &async->obj );   /* """ + MARKER + """: the keepalive taken above */
+    }
+"""
+
+
+def walk_new(text):
+    """The fixed walk as committed: the comment block that starts with the marker, then the code."""
+    end = text.find(WALK_NEW_TAIL)
+    start = text.rfind("            /* " + MARKER, 0, end) if end >= 0 else -1
+    return text[start:end + len(WALK_NEW_TAIL)] if start >= 0 else None
 
 HARNESS = r'''
 /* Host harness: the real server/async.c, compiled as part of this file, driven through cancel_process_async
@@ -318,25 +381,19 @@ wine = wine_tree()
 if wine is None or not shutil.which("cc"):
     print("SKIP: no Wine source tree or no C compiler (set BCD_WINE_SRC)")
 else:
-    original = (wine / "server/async.c").read_text()
-    if patch.MARKER in original:    # a build clone the workflow already patched: step back to the pinned text
-        for old, new in patch.EDITS:
-            original = original.replace(new, old)
-        check("a tree that is already patched can be stepped back to the pinned text", patch.MARKER not in original)
-    patched = patch.patch(original)
-    check("the patch changes the pinned async.c", patched != original and patch.MARKER in patched)
-    check("a second run changes nothing", patch.patch(patched) == patched)
-    try:
-        patch.patch(original.replace("async->is_system     = 0;", "async->is_system     = 0; /* moved */", 1)
-                    .replace("    unsigned int         is_system :1;", "    unsigned int         is_systemx :1;", 1))
-        check("a moved anchor is reported", False)
-    except ValueError as error:
-        check("a moved anchor is reported by name", "anchor missing" in str(error))
+    patched = (wine / "server/async.c").read_text()
+    walk = walk_new(patched)
+    edits = ((FIELD_OLD, FIELD_NEW), (INIT_OLD, INIT_NEW), (DONE_OLD, DONE_NEW), (WALK_OLD, walk or WALK_NEW_TAIL), (BACK_OLD, BACK_NEW))
+    check("server/async.c carries each hunk of the fix once", walk is not None and all(patched.count(new) == 1 for _, new in edits))
+    original = patched
+    for old, new in edits:
+        original = original.replace(new, old)
+    check("taking the hunks out gives the stock text", MARKER not in original)
     check("the walk grabs before cancel_async and releases after the async is back on the list",
           patched.count("grab_object( &async->obj );") == 1 and
           patched.index("grab_object( &async->obj );") < patched.index("if (!async->canceled) cancel_async( async );") and
           "release_object( &async->obj );   /* madeira-bcd async-cancel-keepalive: the keepalive" in patched)
-    for line in original.splitlines():
+    for line in original.splitlines():   # the fix keeps every stock line
         check_line = line.strip()
         if check_line and check_line not in patched:
             if "if (cancel)" in check_line or "if (!async->canceled) cancel_async( async );" in check_line:
@@ -355,7 +412,7 @@ else:
                                 "-I" + str(t / tag), "-I" + str(wine / "server"), "-I" + str(wine / "include"),
                                 "-I" + str(wine / "include/wine"), "-include", "stdarg.h",
                                 str(t / "harness.c"), "-o", str(t / (tag + ext))], capture_output=True, text=True)
-            check("the harness compiles against the " + tag + " async.c", r.returncode == 0, r.stderr[-1500:])
+            check("the harness compiles against the " + {"orig": "stock", "patched": "fixed"}[tag] + " async.c", r.returncode == 0, r.stderr[-1500:])
             if r.returncode == 0:
                 libs[tag] = ctypes.CDLL(str(t / (tag + ext)))
             sys.stdout.flush()
@@ -368,7 +425,7 @@ else:
                                                   "queued-group", "mixed")} for tag, lib in libs.items()}
             for n in ("drop-single", "drop-group", "drop-two", "mixed"):
                 code, out = res["orig"][n]
-                check("original, " + n + ": dies on the freed async (SIGSEGV/SIGBUS), as the device log does",
+                check("stock, " + n + ": dies on the freed async (SIGSEGV/SIGBUS), as the device log does",
                       code in (-11, -10, 128 + 11, 128 + 10), "%s %s" % (code, out))
             expect = {
                 "drop-single": "count=1 wait_handle=0 freed=1 list_empty=1 sync_signals=0 handles=0",
@@ -377,31 +434,19 @@ else:
             }
             for n, text in expect.items():
                 code, out = res["patched"][n]
-                check("patched, " + n + ": finishes, " + text, code == 0 and out == text, "%s %s" % (code, out))
+                check("fixed, " + n + ": finishes, " + text, code == 0 and out == text, "%s %s" % (code, out))
             code, out = res["patched"]["mixed"]
-            check("patched, mixed: the group counts the pending async only and is signalled once it ends",
+            check("fixed, mixed: the group counts the pending async only and is signalled once it ends",
                   code == 0 and out.splitlines()[0] == "count=2 wait_handle=0x1234 listed0=1 listed1=0 group_count=1 freed=1"
                   and out.splitlines()[1] == "after the APC ran: freed=2 sync_signals=1", "%s %s" % (code, out))
             for n in ("queued-single", "queued-group"):
-                check("original and patched print the same state before and after the APC, " + n + " (nothing changes "
+                check("stock and fixed print the same state before and after the APC, " + n + " (nothing changes "
                       "where cancel worked)", res["orig"][n] == res["patched"][n] and res["patched"][n][0] == 0,
                       "%s vs %s" % (res["orig"][n], res["patched"][n]))
             print("     queued-group state: " + res["patched"]["queued-group"][1].replace("\n", " | "))
 
-import fnmatch
-check("the script's name stays outside the glob tools/patch-wine-*.py, which keys the i386 farm's cache (a server "
-      "patch must not make the farm rebuild)", not fnmatch.fnmatch("patch-wineserver-async-cancel.py", "patch-wine-*.py"))
 wf = (root / "build/obj/build-definition.txt").read_text()
-step = "python3 tools/patch-wineserver-async-cancel.py wine"
-baked = wine is not None and patch.MARKER in (wine / "server/async.c").read_text()
-check("the fix is either baked into Wine 12 server/async.c or patched by the workflow, and CI runs this check",
-      (baked or step in wf) and "python3 tests/host/check-wineserver-async-cancel.py" in wf)
-if step in wf:
-    check("the patch runs before the wineserver is built",
-          wf.index(step) < wf.index("- name: Build wineserver"))
-elif baked:
-    check("the workflow runs this check before Build wineserver",
-          wf.index("python3 tests/host/check-wineserver-async-cancel.py") < wf.index("- name: Build wineserver"))
+check("the build runs this check", "python3 tests/host/check-wineserver-async-cancel.py" in wf)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 rid = rules.find('"id": "wineserver-cancel-async-freed"')
 check("auto-tune names the crash as fixed in 577", rid >= 0 and '"fixedIn": 577' in rules[rid:rid + 400] and

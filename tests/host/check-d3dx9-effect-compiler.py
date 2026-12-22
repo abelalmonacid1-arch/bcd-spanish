@@ -2,23 +2,37 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Verify the D3DX9 effect compiler's outputs and owned preprocessed input."""
+"""Verify the D3DX9 effect compiler in wine/dlls/d3dx9_36/effect.c: its outputs and owned preprocessed input.
+
+The compiler's init function and CompileEffect body are taken from the source and run on the host against stubs."""
 
 import os
 from pathlib import Path
-import runpy
 import subprocess
 import tempfile
 
 
+def function_end(text, start):
+    """Index just past the closing brace of the function whose body opens after `start`."""
+    i = text.index("\n{", start) + 2
+    depth = 1
+    while depth:
+        depth += (text[i] == "{") - (text[i] == "}")
+        i += 1
+    return i
+
+
 root = Path(__file__).resolve().parents[2]
-overlay = runpy.run_path(str(root / "tools/patch-wine-d3dx9-effect-compiler.py"))
 wine = Path(os.environ.get("MADEIRA_WINE_SRC", root / "wine"))
-upstream = wine / "dlls/d3dx9_36/effect.c"
-if upstream.is_file():
-    patched = overlay["patch"](upstream.read_text())
-    assert overlay["patch"](patched) == patched
-    assert 'compiler, messages, srcfile);' in patched
+effect = (wine / "dlls/d3dx9_36/effect.c").read_text()
+assert "madeira-bcd (2026-12-15): D3DX9 effect compiler" in effect
+assert 'compiler, messages, srcfile);' in effect
+start = effect.index("static BOOL bcd_effect_compiler_enabled(void)")
+init_start = effect.index("static HRESULT d3dx9_effect_compiler_init(", start)
+SOURCE_INIT = effect[start:function_end(effect, init_start)]
+compile_start = effect.index("static HRESULT WINAPI ID3DXEffectCompilerImpl_CompileEffect(")
+body_start = effect.index("\n{\n", compile_start) + 3
+COMPILE = effect[body_start:function_end(effect, compile_start) - 2]
 
 types = r'''
 #include <assert.h>
@@ -148,9 +162,9 @@ int main(void)
 with tempfile.TemporaryDirectory(prefix="bcd-d3dx9-effect-") as directory:
     source = Path(directory) / "test.c"
     program = source.with_suffix("")
-    source.write_text(types + overlay["SOURCE_INIT"] + "\n"
+    source.write_text(types + SOURCE_INIT + "\n"
                       "static HRESULT compile(ID3DXEffectCompiler *iface, DWORD flags, ID3DXBuffer **effect, ID3DXBuffer **error_msgs)\n{\n"
-                      + overlay["COMPILE"] + "\n}\n" + cases)
+                      + COMPILE + "\n}\n" + cases)
     subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
                     "-fsanitize=address,undefined", str(source), "-o", str(program)], check=True)
     subprocess.run([str(program)], check=True)

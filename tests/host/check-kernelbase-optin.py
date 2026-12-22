@@ -2,19 +2,20 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""kernelbase-optin.dll: the Wine fork's own kernelbase for the game that lists it (round 624, agent E2 S3; Glyphica).
+"""kernelbase-optin.dll: the Wine fork's kernelbase with the zero-mitigation diagnostic, for the game that lists it (Glyphica).
 
 Glyphica: Typing Survival failed with ChakraCore's fail-fast with env.MADEIRA_ZERO_MITIGATION_POLICY = 1 set (7611AG, build 600;
-J9JDBG, build 623): the key is read by dlls/kernelbase/process.c of the Wine fork, and the shipped arm64ec-windows/kernelbase.dll is
-a prebuilt file CI never rebuilds, without a single "MADEIRA_" string (the 623 IPA's kernelbase.dll has none; its
-kernelbase-fibertrace.dll, built from the tree, has the key). Build 624 builds the tree's kernelbase as kernelbase-optin.dll
-(tools/build-wine-extra-dlls.sh, block ZMP) and the game's list gives it with env.MADEIRA_OPTIN_DLLS = kernelbase.
+J9JDBG, build 623). The shipped arm64ec-windows/kernelbase.dll is built from the Wine fork and reads the key; kernelbase-optin.dll is
+built from the variant worktree build/src/wine-pe-zero-mitigation-diag (build/pins.txt, build/wine12/profiles.py), which also logs
+what GetProcessMitigationPolicy did and exports SetProcessValidCallTargets (ChakraCore looks it up). The game's list gives it with
+env.MADEIRA_OPTIN_DLLS = kernelbase.
 
-Checks: tools/verify-kernelbase-optin.py on the shipped kernelbase.dll (refused: no key; accepted with the key's UTF-16 name; refused
-for another machine); the build block (its switch, only from a kernelbase the pin left as it is, verified before it ships, after the
-fiber-trace block, objects removed); the bridge's opt-in loop links it for the session and skips no kernelbase; in CI the extra DLLs
-are built after the i386-only kernelbase patches are put back; the fork's process.c has the switch inside GetProcessMitigationPolicy
-(WINE_SRC); the list and the auto-tune rule give the DLL together with the key.
+Checks: the shipped kernelbase.dll and kernelbase-optin.dll (both read the key; only the opt-in one has the diagnostic and
+SetProcessValidCallTargets); tools/verify-kernelbase-optin.py (accepts the built kernelbase-optin.dll; refuses a kernelbase without
+the key; accepts the same exports with the key's UTF-16 name; refuses another machine); the build (profiles.py builds the variant
+from its pinned worktree, the Wine 12 PE step names the pin); the bridge's opt-in loop links it for the session and skips no
+kernelbase; the Wine 12 PE profiles are built and staged before verification; the variant's process.c has the switch inside
+GetProcessMitigationPolicy and SetProcessValidCallTargets (WINE_SRC); the list and the auto-tune rule give the DLL together with the key.
 """
 from pathlib import Path
 import json, os, shutil, struct, subprocess, sys, tempfile
@@ -30,27 +31,36 @@ def check(what, cond, detail=''):
 
 
 shipped = root / 'app/Madeira/arm64ec-windows/kernelbase.dll'
+optin = root / 'app/Madeira/arm64ec-windows/kernelbase-optin.dll'
 tool = root / 'tools/verify-kernelbase-optin.py'
 MARK = 'MADEIRA_ZERO_MITIGATION_POLICY'
-if shipped.exists():
+if shipped.exists() and optin.exists():
     data = shipped.read_bytes()
-    check('the shipped kernelbase.dll has no "MADEIRA_" string (the reason for the variant)',
-          b'MADEIRA_' not in data and 'MADEIRA_'.encode('utf-16-le') not in data)
+    odata = optin.read_bytes()
+    key = MARK.encode('utf-16-le')
+    check('the shipped kernelbase.dll and kernelbase-optin.dll both read the key; only kernelbase-optin.dll has the diagnostic and '
+          'SetProcessValidCallTargets (the reason for the variant)',
+          key in data and key in odata and b'ZERO_MITIGATION_POLICY enabled' in odata and b'ZERO_MITIGATION_POLICY enabled' not in data
+          and b'SetProcessValidCallTargets' in odata and b'SetProcessValidCallTargets' not in data)
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
 
         def run(dll):
             return subprocess.run([sys.executable, str(tool), str(dll), str(shipped)], capture_output=True, text=True)
 
+        r = run(optin)
+        check('the verifier accepts the built kernelbase-optin.dll', r.returncode == 0 and 'present' in r.stdout, (r.stdout + r.stderr)[-400:])
+        # the shipped file with the key's UTF-16 name changed: the same exports and machine, no key
+        plain_data = data.replace(key, ('X' + MARK[1:]).encode('utf-16-le'))
         plain = t / 'plain.dll'
-        shutil.copyfile(shipped, plain)
+        plain.write_bytes(plain_data)
         r = run(plain)
-        check('the verifier refuses a kernelbase without the key (the shipped one itself)', r.returncode != 0 and 'no UTF-16' in r.stderr, r.stderr[-400:])
+        check('the verifier refuses a kernelbase without the key', r.returncode != 0 and 'no UTF-16' in r.stderr, r.stderr[-400:])
         marked = t / 'marked.dll'
-        marked.write_bytes(data + MARK.encode('utf-16-le') + b'\0\0')
+        marked.write_bytes(plain_data + key + b'\0\0')
         r = run(marked)
         check('...accepts the same exports with the key\'s UTF-16 name', r.returncode == 0 and 'present' in r.stdout, (r.stdout + r.stderr)[-400:])
-        other = bytearray(data + MARK.encode('utf-16-le'))
+        other = bytearray(data)
         pe = struct.unpack_from('<I', other, 0x3c)[0]
         struct.pack_into('<H', other, pe + 4, 0x8664 if struct.unpack_from('<H', other, pe + 4)[0] != 0x8664 else 0xaa64)
         odd = t / 'other.dll'
@@ -58,22 +68,18 @@ if shipped.exists():
         r = run(odd)
         check('...and refuses another machine', r.returncode != 0 and 'machine' in r.stderr, r.stderr[-400:])
 else:
-    print('skip the verifier on the shipped file: no app/Madeira/arm64ec-windows/kernelbase.dll')
+    print('skip the shipped files and the verifier: no app/Madeira/arm64ec-windows/kernelbase.dll or kernelbase-optin.dll')
 
-sh = (root / 'tools/build-wine-extra-dlls.sh').read_text()
-blk = sh[sh.index('# madeira-bcd: kernelbase-optin.dll (see ZMP above)'):]
-blk = blk[:blk.index('\nfi\n') + 4]
-check('the block: its own switch (MADEIRA_ZMP_BUILD=0 skips it), counted by the "nothing to build" guard',
-      'if [ "${MADEIRA_ZMP_BUILD:-1}" != 0 ] && [ -f "$R/wine/dlls/kernelbase/process.c" ] && [ -f "$SHIP/kernelbase.dll" ]; then\n    ZMP=kernelbase' in sh
-      and '$FBT$ZMP$WER' in sh)
-check('...builds only from a kernelbase the pin left as it is, after the fiber-trace block put its files back',
-      'if git -C "$R/wine" diff --quiet -- dlls/kernelbase; then' in blk
-      and sh.index('# madeira-bcd: kernelbase-fibertrace.dll (see FBT above)') < sh.index('# madeira-bcd: kernelbase-optin.dll (see ZMP above)'))
-check('...strips it like the fiber-trace variant, verifies it, ships it next to the shipped kernelbase.dll, and never replaces that one',
-      '"$MINGW/arm64ec-w64-mingw32-strip" --strip-debug "$SHIP/kernelbase-optin.dll.tmp"' in blk
-      and 'python3 "$R/tools/verify-kernelbase-optin.py" "$SHIP/kernelbase-optin.dll.tmp" "$SHIP/kernelbase.dll"; then' in blk
-      and 'mv "$SHIP/kernelbase-optin.dll.tmp" "$SHIP/kernelbase-optin.dll"' in blk and '"$SHIP/kernelbase.dll"' in blk
-      and 'cp "$kb" "$SHIP/kernelbase.dll' not in blk and blk.count('rm -f "$kb" "$B"/dlls/kernelbase/arm64ec-windows/*.o') == 2)
+profiles = (root / 'build/wine12/profiles.py').read_text()
+pins = (root / 'build/pins.txt').read_text().splitlines()
+step = (root / 'mk/steps/5600-wine-pe.sh').read_text()
+check('the build: profiles.py builds kernelbase-optin.dll from kernelbase.dll\'s process.c and kernelbase.spec of the pinned '
+      'wine-pe-zero-mitigation-diag worktree, and the Wine 12 PE step names the pin',
+      "('kernelbase-optin.dll', 'kernelbase.dll', 'zero-mitigation-diag', 'process.c kernelbase.spec')," in profiles
+      and any(l.split()[:2] == ['wine-pe-zero-mitigation-diag', 'wine'] for l in pins)
+      and 'pin:wine-pe-zero-mitigation-diag' in step and 'bash build/wine12/build-single-engine-pe.sh all' in step)
+check('...and its verification refuses a variant identical to the shipped kernelbase.dll',
+      "require(digest(variant) != digest(default), 'Inactive RC2 profile ' + name)" in profiles)
 
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
 loop = bridge[bridge.index('if (![file hasSuffix:@"-optin.dll"]) continue;'):]
@@ -83,17 +89,18 @@ check('the bridge links any <name>-optin.dll the game lists as <name>.dll (sysx6
       and '[fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil];' in loop)
 
 wf = (root / 'build/obj/build-definition.txt').read_text()
-check('in CI the Wine 12 PE profiles (including kernelbase-optin.dll) are built and staged before verification',
-      wf.index('- name: Build Wine 12 PE modules and profiles (arm64ec, aarch64, i386)') < wf.index('- name: Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS'))
+check('in the build the Wine 12 PE profiles (including kernelbase-optin.dll) are built and staged before verification',
+      wf.index('# == mk/steps/5600-wine-pe.sh') < wf.index('# == mk/steps/5660-stage-pe.sh') < wf.index('# == mk/steps/8800-verify.sh'))
 
-wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
+wine = Path(os.environ.get('WINE_SRC', root / 'build/src/wine-pe-zero-mitigation-diag'))
 pc = wine / 'dlls/kernelbase/process.c'
 if pc.exists():
     src = pc.read_text(errors='replace')
     fn = src[src.index('BOOL WINAPI /* DECLSPEC_HOTPATCH */ GetProcessMitigationPolicy('):]
     fn = fn[:fn.index('\n}\n')]
-    check('the fork\'s process.c reads the key inside GetProcessMitigationPolicy (the code kernelbase-optin.dll carries)',
-          'GetEnvironmentVariableW( L"MADEIRA_ZERO_MITIGATION_POLICY"' in src and 'zero_mitigation_policy_enabled()' in fn)
+    check('the variant\'s process.c reads the key inside GetProcessMitigationPolicy and has SetProcessValidCallTargets (the code kernelbase-optin.dll carries)',
+          'GetEnvironmentVariableW( L"MADEIRA_ZERO_MITIGATION_POLICY"' in src and 'zero_mitigation_policy_enabled()' in fn
+          and 'BOOL WINAPI SetProcessValidCallTargets(' in src)
 else:
     print('skip the Wine source pin: no %s (set WINE_SRC)' % pc)
 
@@ -139,10 +146,12 @@ check('dbgcore is provided by the shipped dbghelp.dll (the bridge\'s link), not 
       _m.shipped_as('dbgcore') == 'dbghelp.dll' and _m.shipped_as('kernelbase') == 'kernelbase-optin.dll' and 'dbgcore' in names
       and r_dbg.returncode == 1 and 'dbghelp.dll is not in' in r_dbg.stdout and 'name dbgcore in' in r_dbg.stdout
       and 'kernelbase-optin.dll is not in' not in r_dbg.stdout, (r_dbg.stdout)[-600:])
-check('CI runs it after the Wine 12 PE farms and profiles are staged (not continue-on-error)',
-      wf.index('- name: Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS') < wf.index('- name: Verify the opt-in DLLs the lists and rules name')
-      and 'python3 tools/check-optin-dlls-shipped.py app/Madeira/arm64ec-windows' in wf
-      and 'continue-on-error' not in wf[wf.index('- name: Verify the opt-in DLLs the lists and rules name'):][:200])
+verify_step = wf[wf.index('# == mk/steps/8800-verify.sh'):]
+verify_step = verify_step[:verify_step.index('\n# == ')]
+check('the build runs it after the Wine 12 PE farms and profiles are staged (a failure stops the build)',
+      wf.index('# == mk/steps/5660-stage-pe.sh') < wf.index('# == mk/steps/8800-verify.sh')
+      and 'python3 tools/check-optin-dlls-shipped.py app/Madeira/arm64ec-windows' in verify_step
+      and '# failure: warn' not in verify_step)
 check('CI runs this check', 'python3 tests/host/check-kernelbase-optin.py' in wf)
 print('PASS: kernelbase-optin' if ok else 'FAIL: kernelbase-optin')
 raise SystemExit(0 if ok else 1)

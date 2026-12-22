@@ -2,22 +2,22 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-dxmt-fullscreen-extent.py: DXMT D3D9 accepts plausible fullscreen extents and garbage refresh rates.
+"""DXMT D3D9 accepts plausible fullscreen extents and garbage refresh rates.
 
 Blur (logs 8XZKXY, S465J5) passes 1160x800@4199012 / 1174409890 (uninitialized stack garbage in
 FullScreen_RefreshRateInHz), and The Secret of Monkey Island: Special Edition (Steam 32360, logs
-0QM8ZF, FTZTQ1) passes 3456x2234@0 from a MacBook Pro Retina Settings.ini; both failed CreateDevice
-with D3DERR_INVALIDCALL (0x8876086c). Checks:
-  - the new isPresentableFullscreenExtent, cut out of the patch and compiled on the host:
+0QM8ZF, FTZTQ1) passes 3456x2234@0 from a MacBook Pro Retina Settings.ini; both would fail CreateDevice
+with D3DERR_INVALIDCALL (0x8876086c) under the strict check. Checks:
+  - isPresentableFullscreenExtent, cut out of the committed dxmt/src/d3d9/d3d9_interface.cpp (DXMT_SRC_DIR,
+    ./dxmt or ~/madeira-bcd/dxmt) and compiled on the host next to STRICT, the strict check that accepts only
+    adapter modes and kPresentableExtents:
     - enumerated adapter modes (1408x648@60, 1160x800@60, 1160x800@0) and kPresentableExtents
       (640x480@0, 1024x768@0, 1280x720@0) return true without logging or reading the environment;
     - Blur's 1160x800@4199012 and 1160x800@1174409890, Monkey Island SE's 3456x2234@0, and boundary
       extents 320x200@60 and 7680x4320@120 return true and log at most 4 "[d3d9-modes]" lines;
     - nonsense extents (0x0, 319x200, 320x199, 7681x4320, 320x4321, 99999x99999) are still rejected;
-    - env.MADEIRA_D3D9_STRICT_MODES=1 restores the exact old answers across every test case;
-  - on a copy of dxmt/src/d3d9/d3d9_interface.cpp (when checked out in dxmt/ or ~/madeira-bcd/dxmt):
-    the patch applies cleanly and idempotently;
-  - CI runs this check and the patch before the i386 farm key.
+    - env.MADEIRA_D3D9_STRICT_MODES=1 gives the strict answers across every test case;
+  - CI runs this check.
 """
 import os
 import pathlib
@@ -28,8 +28,20 @@ import sys
 import tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
-PATCH = R / "tools/patch-dxmt-fullscreen-extent.py"
-p = PATCH.read_text()
+STRICT = """static bool
+isPresentableFullscreenExtent(UINT adapter, UINT width, UINT height, UINT refreshRate) {
+  for (const auto &m : adapterModes(adapter)) {
+    if (m.width != width || m.height != height)
+      continue;
+    if (refreshRate != 0 && refreshRateHzOr60(m) != refreshRate)
+      continue;
+    return true;
+  }
+  return std::any_of(std::begin(kPresentableExtents), std::end(kPresentableExtents), [&](const auto &e) {
+    return e.width == width && e.height == height;
+  });
+}
+"""
 ok = True
 
 
@@ -39,12 +51,26 @@ def check(what, cond, detail=None):
     ok = ok and bool(cond)
 
 
-new_fn = re.search(r'NEW = """(.*?)"""', p, re.S).group(1)
-old_fn = re.search(r'OLD = """(.*?)"""', p, re.S).group(1)
+candidates = [
+    pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt")) / "src/d3d9/d3d9_interface.cpp",
+    pathlib.Path.home() / "madeira-bcd/dxmt/src/d3d9/d3d9_interface.cpp",
+]
+target = next((c for c in candidates if c.is_file()), None)
+new_fn = None
+if target is None:
+    print("skip: dxmt/src/d3d9/d3d9_interface.cpp is not checked out")
+else:
+    m = re.search(r"static bool\nisPresentableFullscreenExtent\(.*?\n}\n", target.read_text(), re.S)
+    check("d3d9_interface.cpp defines isPresentableFullscreenExtent with the [d3d9-modes] fallback",
+          m is not None and "madeira-bcd: [d3d9-modes] non-enumerated fullscreen" in m.group(0))
+    new_fn = m.group(0) if m else None
+old_fn = STRICT
 
 cxx = shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
 if not cxx:
     print("skip: no C++ compiler")
+elif new_fn is None:
+    pass
 else:
     harness = r"""
 #include <algorithm>
@@ -158,34 +184,7 @@ int main() {
             check("enumerated modes, Blur's garbage Hz, Monkey Island's 3456x2234, bounds and strict mode behave as specified",
                   r.returncode == 0 and "harness ok" in r.stdout, r.stdout + r.stderr)
 
-# --- the patch on the pinned source ---------------------------------------------------------------------------
-candidates = [
-    pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt")) / "src/d3d9/d3d9_interface.cpp",
-    pathlib.Path.home() / "madeira-bcd/dxmt/src/d3d9/d3d9_interface.cpp",
-]
-target = next((c for c in candidates if c.is_file()), None)
-if target is None:
-    print("skip: dxmt/src/d3d9/d3d9_interface.cpp is not checked out")
-else:
-    with tempfile.TemporaryDirectory() as t:
-        work = pathlib.Path(t)
-        (work / "dxmt/src/d3d9").mkdir(parents=True)
-        orig = target.read_text()
-        # If the live ~/madeira-bcd copy was already patched, normalize back to OLD for the clean apply test
-        if "madeira-bcd: [d3d9-modes] non-enumerated fullscreen" in orig:
-            orig = orig.replace(new_fn, old_fn)
-        (work / "dxmt/src/d3d9/d3d9_interface.cpp").write_text(orig)
-
-        a = subprocess.run([sys.executable, str(PATCH)], cwd=work, capture_output=True, text=True)
-        check("patch applies cleanly to d3d9_interface.cpp", a.returncode == 0, a.stdout + a.stderr)
-        patched = (work / "dxmt/src/d3d9/d3d9_interface.cpp").read_text()
-        b = subprocess.run([sys.executable, str(PATCH)], cwd=work, capture_output=True, text=True)
-        check("patch is idempotent on a second run", b.returncode == 0 and (work / "dxmt/src/d3d9/d3d9_interface.cpp").read_text() == patched)
-        check("only isPresentableFullscreenExtent changes", patched.replace(new_fn, old_fn) == orig)
-
 wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs check-dxmt-d3d9-fullscreen-extent.py and patch-dxmt-fullscreen-extent.py before the i386 farm key",
-      "check-dxmt-d3d9-fullscreen-extent.py" in wf and "patch-dxmt-fullscreen-extent.py" in wf
-      and wf.index("patch-dxmt-fullscreen-extent.py") < wf.index("id: i386rev"))
+check("CI runs check-dxmt-d3d9-fullscreen-extent.py", "check-dxmt-d3d9-fullscreen-extent.py" in wf)
 
 sys.exit(0 if ok else 1)

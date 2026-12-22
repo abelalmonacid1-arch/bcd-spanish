@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """Opt-in available physical memory (bcd.cfg avail-phys = 1); no Wine runs.
 
-  - tools/patch-wine-avail-phys.py on a copy of wine/dlls/ntdll/unix/system.c:
-    get_performance_info passes freeram through ios_avail_phys right before
-    AvailablePages is set (so TotalCommittedPages agrees with it), on Apple
-    only; a second run changes nothing; a moved anchor is refused with exit 1
-    and the file is left as it was;
+  - wine/dlls/ntdll/unix/system.c: get_performance_info passes freeram
+    through ios_avail_phys right before AvailablePages is set (so
+    TotalCommittedPages agrees with it), on Apple only;
   - ios_avail_phys, cut out of build/ntdll-unix/virtual_ios.c and compiled on
     the host with stubs: off (the default) returns the phone's free memory
     untouched and never asks iOS; on, returns min(headroom, phone's free), and
     the phone's figure when iOS answers 0 or a "no limit" sentinel larger than
     the machine; the config is read once; one log line per band change
     (1000 MB / 400 MB, Chromium's levels), at most 64;
-  - the workflow patches system.c before ntdll-unix is built and runs this
-    test; the catalog lists avail-phys, off by default.
+  - the build runs this test; the catalog lists avail-phys, off by default.
   - madeira-bcd avail-phys-cef-mb (read once with madeira_cfg_int, 0 = off):
     only a Chromium browser (ios_avail_phys_chromium: SocialClubHelper.exe or
     steamwebhelper.exe as the last component of the PEB's image path, any case;
@@ -25,13 +22,10 @@
 The runtime part needs a host C compiler (CC, cc, gcc or clang).
 """
 from pathlib import Path
-import importlib.util, os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
-spec = importlib.util.spec_from_file_location("patch_avail_phys", root / "tools/patch-wine-avail-phys.py")
-patch_mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(patch_mod)
 
 
 def check(what, cond):
@@ -40,46 +34,21 @@ def check(what, cond):
     ok &= bool(cond)
 
 
-def run(path):
-    r = subprocess.run([sys.executable, str(root / "tools/patch-wine-avail-phys.py"), str(path)],
-                       capture_output=True, text=True)
-    return r.returncode, r.stdout + r.stderr
-
-
 system = root / "wine/dlls/ntdll/unix/system.c"
 if not system.exists():
-    print("note: %s not checked out; patch checks skipped" % system)
+    print("note: %s not checked out; system.c checks skipped" % system)
 else:
-    with tempfile.TemporaryDirectory() as t:
-        t = Path(t)
-        c = t / "system.c"
-        original = system.read_text()
-        if patch_mod.MARKER in original:   # the CI checkout is patched in place
-            original = original.replace(patch_mod.NEW, patch_mod.ANCHOR)
-        check("pristine system.c reconstructed", patch_mod.MARKER not in original)
-        c.write_text(original)
-        rc, out = run(c)
-        check("patch applies", rc == 0 and "ios_avail_phys" in out)
-        src = c.read_text()
-        rc, out = run(c)
-        check("second run: idempotent, file unchanged", rc == 0 and "already patched" in out and c.read_text() == src)
-        fn = src[src.index("static void get_performance_info( SYSTEM_PERFORMANCE_INFORMATION *info )"):]
-        fn = fn[:fn.index("\n}\n")]
-        call = fn.index("freeram = ios_avail_phys( freeram );")
-        check("freeram goes through ios_avail_phys after every host read, right before AvailablePages",
-              fn.rindex("freeram =", 0, call) < call and fn.rindex("host_statistics64", 0, call) < call
-              and call < fn.index("info->AvailablePages      = freeram / page_size;")
-              < fn.index("info->TotalCommittedPages = (totalram + totalswap - freeram - freeswap) / page_size;"))
-        block = fn[fn.rindex("#ifdef __APPLE__", 0, call):fn.index("#endif", call)]
-        check("Apple only, declared with the 64-bit prototype",
-              "extern unsigned long long ios_avail_phys( unsigned long long host_free );" in block)
-        check("the patch only adds lines", all(line in src for line in original.splitlines()))
-        bad = t / "moved.c"
-        bad.write_text(original.replace("info->AvailablePages      = freeram / page_size;",
-                                        "info->AvailablePages = freeram / page_size;"))
-        before = bad.read_text()
-        rc, out = run(bad)
-        check("moved anchor: exit 1, file untouched", rc == 1 and bad.read_text() == before and "found 0 times" in out)
+    src = system.read_text()
+    fn = src[src.index("static void get_performance_info( SYSTEM_PERFORMANCE_INFORMATION *info )"):]
+    fn = fn[:fn.index("\n}\n")]
+    call = fn.index("freeram = ios_avail_phys( freeram );")
+    check("freeram goes through ios_avail_phys after every host read, right before AvailablePages",
+          fn.rindex("freeram =", 0, call) < call and fn.rindex("host_statistics64", 0, call) < call
+          and call < fn.index("info->AvailablePages      = freeram / page_size;")
+          < fn.index("info->TotalCommittedPages = (totalram + totalswap - freeram - freeswap) / page_size;"))
+    block = fn[fn.rindex("#ifdef __APPLE__", 0, call):fn.index("#endif", call)]
+    check("Apple only, declared with the 64-bit prototype",
+          "extern unsigned long long ios_avail_phys( unsigned long long host_free );" in block)
 
 # --- ios_avail_phys on the host ---
 v = (root / "build/ntdll-unix/virtual_ios.c").read_text()
@@ -243,14 +212,7 @@ int main(void)
 
 # --- wiring ---
 wf = (root / "build/obj/build-definition.txt").read_text()
-steps = re.findall(r"\n      - name: (.+)", wf)
-p = next((i for i, n in enumerate(steps) if n.startswith("Patch wine with the opt-in available memory")), None)
-b = steps.index("Build ntdll-unix") if "Build ntdll-unix" in steps else None
-baked_avail = system.exists() and patch_mod.MARKER in system.read_text()
-check("workflow runs this test and system.c has avail-phys (baked in Wine 12 or patched before ntdll-unix)",
-      "python3 tests/host/check-avail-phys.py" in wf
-      and (baked_avail or (p is not None and b is not None and p < b
-                           and "python3 tools/patch-wine-avail-phys.py wine/dlls/ntdll/unix/system.c" in wf)))
+check("the build runs this test", "python3 tests/host/check-avail-phys.py" in wf)
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("catalog lists avail-phys, off by default",
       re.search(r'key: "avail-phys".*kind: \.bool, defaultValue: "0"', cat) is not None)

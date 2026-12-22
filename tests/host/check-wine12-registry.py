@@ -2,17 +2,16 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Compare the actual Wine registry writers. No games or live prefixes."""
+"""Compare the actual Wine registry writers: upstream Wine 12.0-rc2's (the wine fork's import commit) and the wine fork's.
+No games or live prefixes."""
 import argparse
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-PORT = ROOT / "build/wine12"
 FILE = Path("server/registry.c")
 
 
@@ -48,29 +47,21 @@ def generate(old, new):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, default=ROOT / "wine",
-                        help="Clean Wine source with the same registry code as 12.0-rc2")
+                        help="The wine fork's checkout (its history has the upstream import commit)")
     parser.add_argument("--prepared", type=Path, help="Also verify a prepared RC2 tree")
     parser.add_argument("--sanitize", action="store_true")
     parser.add_argument("--before", action="store_true", help="Probe the original error path only")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bcd-registry-") as scratch:
         folder = Path(scratch)
-        (folder / FILE.parent).mkdir()
-        shutil.copyfile(args.source / FILE, folder / FILE)
-        cur = (folder / FILE).read_text()
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        env["GIT_CEILING_DIRECTORIES"] = str(folder.parent)
-        if subprocess.run(["git", "apply", "--check", "-R", PORT / "registry-output.patch"],
-                          cwd=folder, env=env, capture_output=True).returncode == 0:
-            new = cur
-            subprocess.run(["git", "apply", "-R", PORT / "registry-output.patch"],
-                           cwd=folder, env=env, check=True)
-            old = (folder / FILE).read_text()
-        else:
-            old = cur
-            subprocess.run(["git", "apply", "--whitespace=error", PORT / "registry-output.patch"],
-                           cwd=folder, env=env, check=True)
-            new = (folder / FILE).read_text()
+        upstream = subprocess.run(["git", "-C", args.source, "log", "-1", "--format=%H", "--grep=^Import upstream Wine 12.0-rc2", "HEAD"],
+                                  env=env, capture_output=True, text=True, check=True).stdout.strip()
+        assert upstream, "no upstream Wine 12.0-rc2 import commit in " + str(args.source)
+        old = subprocess.run(["git", "-C", args.source, "show", upstream + ":" + FILE.as_posix()],
+                             env=env, capture_output=True, text=True, check=True).stdout
+        new = (args.source / FILE).read_text()
+        assert "BCD_REG_PATH" not in old and "BCD_REG_PATH" in new, "the wine fork's registry writer is not the changed one"
         writers = generate(old, new)
         if args.prepared:
             # The surrounding server code differs between releases. Compare the

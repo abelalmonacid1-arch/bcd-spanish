@@ -2,34 +2,33 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Vulkan for 32-bit programs (build 660, docs/VULKAN.md "32-bit programs"): the same `vulkan = moltenvk` key, for an i386 game.
+"""Vulkan for 32-bit programs (build 660): the same `vulkan = moltenvk` key, for an i386 game.
 
 Part A needs only this repository:
   - the wiring: the unix binder gives a 32-bit winevulkan.dll its wow64 table only in a session with the key; the bridge links the
-    two i386 DLLs into syswow64 only then; the i386 farm still ships neither file; the build script, the package check, the CI
-    steps and their order; the page, the catalog and the document say what the code does;
+    two i386 DLLs into syswow64 only then; the i386 farm still ships neither file; the build script, the package check, the build
+    step's check of libntdll_unix.a and the mk/checks.txt block; the page and the catalog say what the code does;
   - the session code itself, compiled from WineProcessBridge.m and run against temporary folders: with the key off nothing is
     linked anywhere and MADEIRA_VULKAN_LIBRARY is not set, a link an earlier session made is removed, the user's own file is not
-    touched; with the key on syswow64 gets exactly the two links, or a log line when the build has no i386 set;
-  - the Wine patch's thunk transform on small samples (addresses converted, numbers kept).
+    touched; with the key on syswow64 gets exactly the two links, or a log line when the build has no i386 set.
 
 Part B needs the wine submodule (WINE_SRC, default <repository>/wine) and, for the harness, the generated Wine headers of a
 configured tree (WINE_GEN_INCLUDE, default <wine>/build-macos/include, which the build has by then):
-  - tools/patch-wine-vulkan-wow64.py on copies: Wine 11.4's files as committed (the counts are checked), a second run, and both
-    orders with tools/patch-wine-vulkan-suboptimal.py, which changes the same win32u file (pristine AND build-patched trees);
+  - Wine's files carry the 32-bit Vulkan change (make_vulkan, vulkan_thunks.c, vulkan_private.h, winevulkan's and win32u's
+    vulkan.c); what is left of UlongToPtr / PtrToUlong in the thunks is only window, module and kernel handles and callback
+    addresses; the `#ifdef _WIN64` blocks (the code of 64-bit callers) use none of the conversions; win32u's vulkan.c also has
+    the suboptimal-swapchain change;
   - the generator: where a Vulkan registry is at hand (BCD_VK_XML / BCD_VK_VIDEO_XML, or toolchains/MoltenVK's Vulkan-Headers),
-    the changed make_vulkan writes exactly what the transform makes of the unchanged one's output, and no other generated file
-    changes (the PE side is untouched);
+    make_vulkan writes thunks that follow the same rules;
   - when an unstripped i386 winevulkan.dll is at hand (BCD_VK32_I386_DLL, or wine/build-i386) with llvm-dwarfdump: the argument
     blocks of the real 32-bit DLL (its debug info) against the layouts the unix thunks read, block by block;
   - the harness (tests/host/vulkan-wow64): winevulkan's unix side and win32u's Vulkan layer as BCD builds them, driven as a
     32-bit program in a guest window 4 GB-aligned above 4 GB, against a stand-in Vulkan library with MoltenVK's memory model, then
     with VK_EXT_map_memory_placed, then with neither (the refusal); and a 64-bit program in the same session, for which nothing
-    may change. --control also builds it with Wine's unchanged thunks and expects the fault that proves the harness can see one.
+    may change.
 
-    python3 tests/host/check-vulkan-wow64.py [--require-wine] [--control] [-v]
+    python3 tests/host/check-vulkan-wow64.py [--require-wine] [-v]
 """
-import importlib.util
 import os
 import re
 import shutil
@@ -42,7 +41,6 @@ root = Path(__file__).resolve().parents[2]
 here = root / "tests/host/vulkan-wow64"
 ok = True
 REQUIRE = "--require-wine" in sys.argv
-CONTROL = "--control" in sys.argv
 VERBOSE = "-v" in sys.argv
 
 
@@ -65,10 +63,6 @@ def function(source, start):
         c += 1
     return source[a:c]
 
-
-spec = importlib.util.spec_from_file_location("patch_wine_vulkan_wow64", root / "tools/patch-wine-vulkan-wow64.py")
-patch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(patch)
 
 # ============================================================================================================== Part A: wiring
 virt = (root / "build/ntdll-unix/virtual_ios.c").read_text()
@@ -124,14 +118,8 @@ check("the package check wants the i386 pair (machine 0x14c) whenever the packag
       and '"i386-windows" / "ntdll.dll"' in shipped)
 
 ci = (root / "build/obj/build-definition.txt").read_text()
-p_step = ci.find("python3 tools/patch-wine-vulkan-wow64.py")
-g_step = ci.find("grep -q wine_vk_client_ptr wine/dlls/winevulkan/vulkan_thunks.c")
-check("CI checks/writes the Wine change before the unix sides are compiled (ntdll-unix holds winevulkan's, win32u-unix the layer's)",
-      0 < (p_step if p_step > 0 else g_step) < ci.find("      - name: Build ntdll-unix\n") < ci.find("      - name: Build win32u-unix\n")
-      and g_step > 0)
-check("...runs this test with the wine tree required, after the generated headers exist and before the unix sides are built",
-      ci.find("      - name: Generate cross-tree headers and patch config.h for iOS SDK\n")
-      < ci.find("python3 tests/host/check-vulkan-wow64.py --require-wine") < ci.find("      - name: Build ntdll-unix\n"))
+check("...mk/checks.txt runs this test with the wine tree required",
+      "\npython3 tests/host/check-vulkan-wow64.py --require-wine\n" in ci)
 check("...and checks the wow64 table is in libntdll_unix.a",
       "opengl32_unix_call_funcs opengl32_unix_call_wow64_funcs winevulkan_unix_call_funcs winevulkan_unix_call_wow64_funcs; do" in ci)
 
@@ -146,11 +134,6 @@ check("the settings catalog's vulkan entry no longer says x64 only, and says wha
       '"vulkan": {"category": "Graphics", "title": "Vulkan for this game", "kind": "choice", "default": "",' in gen
       and "32-bit programs get no Vulkan" not in gen and "placed inside its own" in gen
       and 'ConfigOption(key: "vulkan", title: "Vulkan for this game", kind: .choice, defaultValue: "",' in catalog)
-doc = (root / "docs/VULKAN.md").read_text()
-check("docs/VULKAN.md has the 32-bit section", "## 32-bit programlar" in doc and "VK_EXT_external_memory_host" in doc
-      and "patch-wine-vulkan-wow64.py" in doc and "32-bit programa Vulkan yok" not in doc)
-readme = (root / "app/Madeira/vulkan/README.md").read_text()
-check("the bundle folder's README names both sets", "i386-windows" in readme and "arm64ec-windows" in readme)
 
 # ---- the session code, run
 if shutil.which("clang") and sys.platform == "darwin":
@@ -318,142 +301,51 @@ with tempfile.TemporaryDirectory() as tmp:
           and len(wrong) == 1 and "machine 0x8664, want an i386 image" in wrong[0]
           and len(in_farm) == 1 and "is in the 32-bit farm" in in_farm[0], (no_farm, missing, present, wrong, in_farm))
 
-# ---- the thunk transform on samples
-SAMPLE = '''static NTSTATUS thunk32_vkSample(void *args)
-{
-    struct
-    {
-        PTR32 device;
-        PTR32 pHandle;
-        PTR32 ppData;
-    } *params = args;
-    HANDLE pHandle_host;
-    void *ppData_host;
-    VkDevice pDevice_host;
-
-    out->hwnd = (HWND)UlongToPtr(in->hwnd);
-    out->hinstance = (HINSTANCE)UlongToPtr(in->hinstance);
-    out->handle = (HANDLE)UlongToPtr(in->handle);
-    out->pfnUserCallback = (PFN_vkDebugUtilsMessengerCallbackEXT)UlongToPtr(in->pfnUserCallback);
-    out->name = (LPCWSTR)UlongToPtr(in->name);
-    out->pUserData = UlongToPtr(in->pUserData);
-    out->pData = PtrToUlong(in->pData);
-    for (in_header = UlongToPtr(in->pNext); in_header; in_header = UlongToPtr(in_header->pNext))
-    pHandle_host = UlongToPtr(*(PTR32 *)UlongToPtr(params->pHandle));
-    ppData_host = UlongToPtr(*(PTR32 *)UlongToPtr(params->ppData));
-    pDevice_host = UlongToPtr(*(PTR32 *)UlongToPtr(params->pDevice));
-    x = vulkan_device_from_handle((VkDevice)UlongToPtr(params->device))->p_f((HANDLE)UlongToPtr(params->handle), (const char *)UlongToPtr(params->p));
-    *(PTR32 *)UlongToPtr(params->pHandle) = PtrToUlong(pHandle_host);
-    *(PTR32 *)UlongToPtr(params->ppData) = PtrToUlong(ppData_host);
-    *(PTR32 *)UlongToPtr(params->pDevice) = PtrToUlong(pDevice_host);
-        return (uint64_t) (uintptr_t) vulkan_device_from_handle(((VkDevice) (uintptr_t) handle))->host.device;
-}
-'''
-WANT = '''static NTSTATUS thunk32_vkSample(void *args)
-{
-    struct
-    {
-        PTR32 device;
-        PTR32 pHandle;
-        PTR32 ppData;
-    } *params = args;
-    HANDLE pHandle_host;
-    void *ppData_host;
-    VkDevice pDevice_host;
-
-    out->hwnd = (HWND)UlongToPtr(in->hwnd);
-    out->hinstance = (HINSTANCE)UlongToPtr(in->hinstance);
-    out->handle = (HANDLE)UlongToPtr(in->handle);
-    out->pfnUserCallback = (PFN_vkDebugUtilsMessengerCallbackEXT)UlongToPtr(in->pfnUserCallback);
-    out->name = (LPCWSTR)ios_wow_host_ptr(in->name);
-    out->pUserData = ios_wow_host_ptr(in->pUserData);
-    out->pData = ios_wow_guest_ptr32(in->pData);
-    for (in_header = ios_wow_host_ptr(in->pNext); in_header; in_header = ios_wow_host_ptr(in_header->pNext))
-    pHandle_host = UlongToPtr(*(PTR32 *)ios_wow_host_ptr(params->pHandle));
-    ppData_host = ios_wow_host_ptr(*(PTR32 *)ios_wow_host_ptr(params->ppData));
-    pDevice_host = ios_wow_host_ptr(*(PTR32 *)ios_wow_host_ptr(params->pDevice));
-    x = vulkan_device_from_handle((VkDevice)ios_wow_host_ptr(params->device))->p_f((HANDLE)UlongToPtr(params->handle), (const char *)ios_wow_host_ptr(params->p));
-    *(PTR32 *)ios_wow_host_ptr(params->pHandle) = PtrToUlong(pHandle_host);
-    *(PTR32 *)ios_wow_host_ptr(params->ppData) = ios_wow_guest_ptr32(ppData_host);
-    *(PTR32 *)ios_wow_host_ptr(params->pDevice) = ios_wow_guest_ptr32(pDevice_host);
-        return (uint64_t) (uintptr_t) vulkan_device_from_handle(((VkDevice) wine_vk_client_ptr(handle)))->host.device;
-}
-'''
-got, counts = patch.transform_thunks(SAMPLE)
-check("the thunk transform converts addresses (pointers, strings, dispatchable handles, mappings) and keeps numbers (HWND, HINSTANCE, HANDLE, PFN_*)",
-      got == WANT and counts == {"host": 14, "guest": 3, "kept_host": 6, "kept_guest": 1, "unwrap": 1}, (counts, got))
-
 # ============================================================================================================ Part B: the wine tree
 wine = Path(os.environ.get("WINE_SRC", root / "wine"))
-RELS = [rel for rel, _, _ in patch.FILES]
+RELS = ["dlls/winevulkan/make_vulkan", "dlls/winevulkan/vulkan_thunks.c", "dlls/winevulkan/vulkan_private.h",
+        "dlls/winevulkan/vulkan.c", "dlls/win32u/vulkan.c"]
 have_wine = all((wine / rel).is_file() for rel in RELS)
 if not have_wine:
     if REQUIRE:
         check("the wine tree is there (--require-wine)", False, f"{wine} has no dlls/winevulkan: set WINE_SRC")
     else:
-        print(f"skip the Wine patch, the generator and the harness: no wine tree at {wine} (set WINE_SRC)")
+        print(f"skip the Wine files, the generator and the harness: no wine tree at {wine} (set WINE_SRC)")
     print("PASS" if ok else "FAILED")
     sys.exit(0 if ok else 1)
 
 
-def pristine(rel):
-    """Wine's committed file (the tree itself may already be patched by the build)."""
-    r = subprocess.run(["git", "-C", str(wine), "show", "HEAD:" + rel], capture_output=True, text=True)
-    return r.stdout if r.returncode == 0 and r.stdout else (wine / rel).read_text()
-
-
-def run_script(name, cwd, *args):
-    return subprocess.run([sys.executable, str(root / "tools" / name), *args], cwd=cwd, capture_output=True, text=True)
-
-
+src = {rel: (wine / rel).read_text() for rel in RELS}
 with tempfile.TemporaryDirectory() as tmp_name:
     tmp = Path(tmp_name)
 
-    def tree(name, source=pristine):
-        t = tmp / name / "wine"
-        for rel in RELS:
-            (t / rel).parent.mkdir(parents=True, exist_ok=True)
-            (t / rel).write_text(source(rel))
-        return t.parent
-
-    # ---- the patch on Wine's committed files
-    a = tree("a")
-    already_vk = "wine_vk_client_ptr" in pristine("dlls/winevulkan/vulkan_thunks.c")
-    r1 = run_script("patch-wine-vulkan-wow64.py", a)
-    after1 = {rel: (a / "wine" / rel).read_text() for rel in RELS}
-    r2 = run_script("patch-wine-vulkan-wow64.py", a)
-    check("the Wine patch applies to Wine's committed files (or is already baked in Wine 12) across all five files",
-          r1.returncode == 0 and r1.stdout.count("already there" if already_vk else "32-bit Vulkan change written") == 5, r1.stdout + r1.stderr)
-    check("...a second run changes nothing and only says so",
-          r2.returncode == 0 and r2.stdout.count("already there") == 5 and after1 == {rel: (a / "wine" / rel).read_text() for rel in RELS},
-          r2.stdout + r2.stderr)
-    thunks = after1["dlls/winevulkan/vulkan_thunks.c"]
-    kept = [l.strip() for l in thunks.split("\n") if "UlongToPtr(" in l or "PtrToUlong(" in l]
-    check("...what is left of UlongToPtr / PtrToUlong in the thunks is only window, module and kernel handles and callback addresses",
-          kept and all(re.search(r"\((HWND|HINSTANCE|HANDLE|PFN_\w+)\)UlongToPtr\(", l) or re.match(r"pHandle_host = UlongToPtr\(\*", l)
-                       or re.search(r"= PtrToUlong\(pHandle_host\);$", l) for l in kept), kept[:20])
+    # ---- Wine's files
+    check("Wine's files carry the 32-bit Vulkan change: make_vulkan, vulkan_thunks.c, vulkan_private.h, winevulkan's and win32u's vulkan.c",
+          "wow64_pointee_is_number" in src["dlls/winevulkan/make_vulkan"]
+          and "wine_vk_client_ptr(handle)" in src["dlls/winevulkan/vulkan_thunks.c"]
+          and "wine_vk_client_value" in src["dlls/winevulkan/vulkan_private.h"]
+          and "set_process_callbacks" in src["dlls/winevulkan/vulkan.c"]
+          and "host_alloc" in src["dlls/win32u/vulkan.c"])
+    thunks = src["dlls/winevulkan/vulkan_thunks.c"]
     win64 = lambda text: re.findall(r"#ifdef _WIN64\n.*?\n#endif[^\n]*\n", text, re.S)
-    blocks = win64(thunks)
-    check("...the code of 64-bit callers is byte for byte Wine's: every `#ifdef _WIN64` block (the thunk64 functions, the win64 conversions, the 64-bit table)",
-          len(blocks) >= 700 and blocks == win64(pristine("dlls/winevulkan/vulkan_thunks.c"))
-          and sum("thunk64_" in b.split("\n")[1] for b in blocks) > 600 and any("__wine_unix_call_funcs[]" in b for b in blocks)
-          and "ios_wow_" not in "".join(blocks), len(blocks))
 
-    # ---- with the other script that changes win32u/vulkan.c, both orders; and on the tree as it is now
-    b, c = tree("b"), tree("c")
-    rb = [run_script("patch-wine-vulkan-suboptimal.py", b), run_script("patch-wine-vulkan-wow64.py", b)]
-    rc = [run_script("patch-wine-vulkan-wow64.py", c), run_script("patch-wine-vulkan-suboptimal.py", c)]
-    check("the Wine patch and tools/patch-wine-vulkan-suboptimal.py apply in either order, with the same result",
-          all(r.returncode == 0 for r in rb + rc)
-          and (b / "wine/dlls/win32u/vulkan.c").read_text() == (c / "wine/dlls/win32u/vulkan.c").read_text()
-          and "ignore_host_suboptimal" in (b / "wine/dlls/win32u/vulkan.c").read_text()
-          and "host_alloc" in (b / "wine/dlls/win32u/vulkan.c").read_text(), "\n".join(r.stdout + r.stderr for r in rb + rc))
-    d = tree("d", lambda rel: (wine / rel).read_text())
-    rd = run_script("patch-wine-vulkan-wow64.py", d)
-    check("...and on the tree as it is now (pristine, or already patched by the build): it applies or says it is there",
-          rd.returncode == 0 and rd.stdout.count("\n") == 5
-          and {rel: (d / "wine" / rel).read_text() for rel in RELS if rel != "dlls/win32u/vulkan.c"}
-          == {rel: after1[rel] for rel in RELS if rel != "dlls/win32u/vulkan.c"}, rd.stdout + rd.stderr)
+    def thunk_checks(text, what, host_min):
+        check(f"{what}: the thunks convert guest addresses through ios_wow_host_ptr / ios_wow_guest_ptr32",
+              text.count("ios_wow_host_ptr(") > host_min and "ios_wow_guest_ptr32(" in text, text.count("ios_wow_host_ptr("))
+        kept = [l.strip() for l in text.split("\n") if "UlongToPtr(" in l or "PtrToUlong(" in l]
+        check(f"{what}: what is left of UlongToPtr / PtrToUlong in the thunks is only window, module and kernel handles and callback addresses",
+              kept and all(re.search(r"\((HWND|HINSTANCE|HANDLE|PFN_\w+)\)UlongToPtr\(", l) or re.match(r"pHandle_host = UlongToPtr\(\*", l)
+                           or re.search(r"= PtrToUlong\(pHandle_host\);$", l) for l in kept), kept[:20])
+        blocks = win64(text)
+        check(f"{what}: the code of 64-bit callers uses none of the conversions: every `#ifdef _WIN64` block (the thunk64 functions, the win64 conversions, the 64-bit table)",
+              len(blocks) >= 700
+              and sum("thunk64_" in b.split("\n")[1] for b in blocks) > 600 and any("__wine_unix_call_funcs[]" in b for b in blocks)
+              and "ios_wow_" not in "".join(blocks), len(blocks))
+
+    thunk_checks(thunks, "vulkan_thunks.c", 3000)
+    w32src = src["dlls/win32u/vulkan.c"]
+    check("win32u's vulkan.c has both the 32-bit memory change and the suboptimal-swapchain change",
+          "ignore_host_suboptimal" in w32src and "host_alloc" in w32src)
 
     # ---- the generator
     reg = None
@@ -463,32 +355,22 @@ with tempfile.TemporaryDirectory() as tmp_name:
             break
     video = Path(os.environ.get("BCD_VK_VIDEO_XML", reg.parent / "video.xml")) if reg else None
     if reg and video and video.is_file():
-        outs = {}
-        for which in ("old", "new"):
-            g = tmp / ("gen-" + which)
-            (g / "dlls/winevulkan").mkdir(parents=True)
-            (g / "dlls/vulkan-1").mkdir(parents=True)
-            (g / "include/wine").mkdir(parents=True)
-            src = pristine("dlls/winevulkan/make_vulkan") if which == "old" else after1["dlls/winevulkan/make_vulkan"]
-            (g / "dlls/winevulkan/make_vulkan").write_text(src)
-            shutil.copy(wine / "dlls/winevulkan/winevk.xml", g / "dlls/winevulkan/winevk.xml")
-            r = subprocess.run([sys.executable, "make_vulkan", "-x", str(reg), "-X", str(video)], cwd=g / "dlls/winevulkan", capture_output=True, text=True)
-            outs[which] = (r, {p.relative_to(g).as_posix(): p.read_text() for p in sorted(g.rglob("*")) if p.is_file() and p.name not in ("make_vulkan", "winevk.xml")})
-        if outs["old"][0].returncode != 0:
-            print(f"skip the generator comparison: Wine's make_vulkan cannot read the registry at {reg} ({outs['old'][0].stderr.strip().splitlines()[-1:]})")
+        g = tmp / "gen"
+        (g / "dlls/winevulkan").mkdir(parents=True)
+        (g / "dlls/vulkan-1").mkdir(parents=True)
+        (g / "include/wine").mkdir(parents=True)
+        (g / "dlls/winevulkan/make_vulkan").write_text(src["dlls/winevulkan/make_vulkan"])
+        shutil.copy(wine / "dlls/winevulkan/winevk.xml", g / "dlls/winevulkan/winevk.xml")
+        r = subprocess.run([sys.executable, "make_vulkan", "-x", str(reg), "-X", str(video)], cwd=g / "dlls/winevulkan", capture_output=True, text=True)
+        out = g / "dlls/winevulkan/vulkan_thunks.c"
+        if r.returncode != 0:
+            print(f"skip the generator check: make_vulkan cannot read the registry at {reg} ({r.stderr.strip().splitlines()[-1:]})")
         else:
-            old, new = outs["old"][1], outs["new"][1]
-            t, n = patch.transform_thunks(old.get("dlls/winevulkan/vulkan_thunks.c", ""))
-            baked_host_count = new.get("dlls/winevulkan/vulkan_thunks.c", "").count("ios_wow_host_ptr(")
-            check(f"the changed make_vulkan writes exactly the transform of the unchanged one's vulkan_thunks.c ({n['host']} + {n['guest']} conversions, baked={baked_host_count}, registry {reg.parent.parent.name})",
-                  outs["new"][0].returncode == 0 and t == new.get("dlls/winevulkan/vulkan_thunks.c")
-                  and (baked_host_count > 3000 if already_vk else n["host"] > 3000),
-                  outs["new"][0].stderr[-800:])
-            check("...and no other generated file changes: the PE side (loader thunks, the spec files, vulkan.h) is untouched",
-                  {k: v for k, v in old.items() if not k.endswith("vulkan_thunks.c")} == {k: v for k, v in new.items() if not k.endswith("vulkan_thunks.c")}
-                  and len(old) >= 7, sorted(old))
+            check(f"make_vulkan writes vulkan_thunks.c from the registry at hand ({reg.parent.parent.name})", out.is_file(), r.stderr[-800:])
+            if out.is_file():
+                thunk_checks(out.read_text(), "make_vulkan's output", 2000)
     else:
-        print("skip the generator comparison: no Vulkan registry at hand (BCD_VK_XML, or toolchains/MoltenVK/External/Vulkan-Headers/registry/vk.xml)")
+        print("skip the generator check: no Vulkan registry at hand (BCD_VK_XML, or toolchains/MoltenVK/External/Vulkan-Headers/registry/vk.xml)")
 
     # ---- the harness
     geninc = Path(os.environ.get("WINE_GEN_INCLUDE", wine / "build-macos/include"))
@@ -499,7 +381,7 @@ with tempfile.TemporaryDirectory() as tmp_name:
         else:
             print(f"skip the harness: no generated Wine headers at {geninc} (set WINE_GEN_INCLUDE)")
     else:
-        def build(name, patched=True):
+        def build(name):
             w = tmp / name
             wv = w / "wv"
             t = w / "t"
@@ -507,12 +389,9 @@ with tempfile.TemporaryDirectory() as tmp_name:
             for p in (wv, t / "build/win32u-unix", t / "wine/dlls/win32u", inc):
                 p.mkdir(parents=True)
             (inc / "config.h").write_text("/* the harness's config.h: nothing of the host's configuration matters to these files */\n#define HAVE_CLOCK_GETTIME 1\n")
-            src = after1 if patched else {rel: pristine(rel) for rel in RELS}
             for f in ("vulkan.c", "vulkan_thunks.c", "vulkan_private.h"):
                 (wv / f).write_text(src["dlls/winevulkan/" + f])
-            # win32u's file as the build has it: both scripts applied (the unpatched control keeps only the other one)
-            w32 = (b / "wine/dlls/win32u/vulkan.c").read_text() if patched else pristine("dlls/win32u/vulkan.c")
-            (t / "wine/dlls/win32u/vulkan.c").write_text(w32)
+            (t / "wine/dlls/win32u/vulkan.c").write_text(w32src)
             for f in ("vulkan_ios.c", "vulkan_surface_ios.c", "config_ios.h"):
                 shutil.copy(root / "build/win32u-unix" / f, t / "build/win32u-unix" / f)
             thunk_src = (wv / "vulkan_thunks.c").read_text()
@@ -614,16 +493,6 @@ with tempfile.TemporaryDirectory() as tmp_name:
                   len(both) >= 600 and not bad, [(n, host[n], pe[n]) for n in bad[:3]] or (len(host), len(pe)))
         else:
             print("skip the i386 block layout comparison: no unstripped i386 winevulkan.dll (BCD_VK32_I386_DLL, or wine/build-i386) or no llvm-dwarfdump")
-
-        if CONTROL:
-            w, err = build("control", patched=False)
-            check("control: the harness builds with Wine's unchanged files too", err is None, err)
-            if err is None:
-                code, out, errtext = harness(w, "host")
-                fault = [l for l in out.splitlines() if l.startswith("FAIL fault")]
-                print("     | " + (fault[0] if fault else out.strip().splitlines()[-1] if out.strip() else "(no output)"))
-                check("control: with Wine's unchanged thunks the 32-bit program's first guest pointer faults, and the harness names it",
-                      code == 2 and fault and "a guest pointer that was not converted" in fault[0], out[-1500:])
 
 print("PASS" if ok else "FAILED")
 sys.exit(0 if ok else 1)

@@ -16,8 +16,7 @@ Source contracts (every host):
     request and the rest given back right after it; every pool it returns passes floorAliasChecked,
     which does nothing unless pool-floor = 0; the split regions keep their guards (no gap holding
     the executable window, region C only above it);
-  - build-ipa.yml passes BCD_POOL_BSS_MB to the compiler only when the variable is set and not 0,
-    and runs this check.
+  - mk/checks.txt runs this check.
 
 Compiled (xcrun clang, iOS SDK): JITAllocator.c with and without the define; the default object has
 no __BCDPOOL section or reservation symbol; 1152 gives a zero-fill section of exactly 1152 MB;
@@ -162,12 +161,8 @@ check("the split regions keep their guards: no gap holding the window (B, M), re
       "let gapHitsWindow = aEnd < exeWindow.base + exeWindow.size && best.base > exeWindow.base" in second
       and "guard poolRx >= exeWindow.base + exeWindow.size else {" in low)
 
-# ---- the workflow --------------------------------------------------------------------------------
-check("build-ipa.yml passes BCD_POOL_BSS_MB to the compiler only when it is set and not 0",
-      'if [ -n "${BCD_POOL_BSS_MB:-}" ] && [ "${BCD_POOL_BSS_MB}" != "0" ]; then' in workflow
-      and '"GCC_PREPROCESSOR_DEFINITIONS=\\$(inherited) BCD_POOL_BSS_MB=${BCD_POOL_BSS_MB}"' in workflow
-      and '"${pool_bss[@]}"' in workflow)
-check("build-ipa.yml runs this check", "python3 tests/host/check-pool-reserve.py" in workflow)
+# ---- the checks ----------------------------------------------------------------------------------
+check("mk/checks.txt runs this check", "python3 tests/host/check-pool-reserve.py" in workflow)
 
 # ---- arithmetic: slides, the window, the stack ------------------------------------------------
 # Build 571: __TEXT + __DATA_CONST + __DATA = 0x4914000 (73.1 MB) before __BCDPOOL, __LINKEDIT 0x13f0000.

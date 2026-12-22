@@ -2,20 +2,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""present-fx (tools/patch-winemetal-present-fx.py, env.MADEIRA_PRESENT_FX = 1): winemetal enlarges the picture itself and frame
-generation works on the game's resolution. No Metal device, no Wine, no iPhone.
+"""present-fx (env.MADEIRA_PRESENT_FX = 1, in dxmt/src/winemetal/unix/winemetal_unix.c): winemetal enlarges the picture itself and
+frame generation works on the game's resolution. No Metal device, no Wine, no iPhone.
 
-1. The script applies after the workflow's DXMT chain on a copy of dxmt/src, is idempotent, and changes winemetal_unix.c by exactly
-   its own hunks (on an unpatched submodule and on a tree a build already patched; tests/host/winemetal_fx_kit.py).
+1. The check runs in the build.
 2. Off path, on the source: every hook starts with madeira_pfx_on() (the key) or with a test for a stand-in, and a stand-in can only
    come from madeira_pfx_next, which the nextDrawable hook reaches only with the key; the old lines are all still there.
 3. Behaviour on the host, with stand-ins for the layer, drawables, textures, command buffers and MetalFX's scaler
-   (tests/host/present_fx_harness.m, compiled with the script's own blocks and hook lines): key off = the old order of operations and
-   nothing else; a factor and "to the screen", chosen and changed while the game runs; the real drawable is taken only after the
+   (tests/host/present_fx_harness.m, compiled with present-fx's blocks and hook lines cut from winemetal_unix.c): key off = the old
+   order of operations and nothing else; a factor and "to the screen", chosen and changed while the game runs; the real drawable is taken only after the
    game's buffer is committed; MetalFX, the copy and the bilinear pass each where they belong; a generated frame goes out from a buffer
    of its own before the real frame's drawable is taken; dropped frames; picture slots; a lock that never comes free.
 4. The sizes: the pure functions (factor, "to the screen", the key's values) compiled and run on the host.
-5. The patched file compiles for iOS (arm64, the flags of build/dxmt-ios/build.sh) when xcrun and the SDK are there.
+5. winemetal_unix.c compiles for iOS (arm64, the flags of build/dxmt-ios/build.sh) when xcrun and the SDK are there.
 6. The Direct3D 12 runtime: no scaler of its own with present-fx, `metalfx-upscale = fit` without it; the old values untouched.
 7. The app: what a session's start exports (tests/host/bcd_present_fx_checks.swift), the menu, the catalog, the project.
 SKIP (exit 0) without the dxmt sources.
@@ -45,47 +44,15 @@ def check(what, cond):
     return cond
 
 
-SCRIPT = "tools/patch-winemetal-present-fx.py"
 wf = (R / "build/obj/build-definition.txt").read_text()
-chain = kit.chain()
-check("the workflow runs the script after the frame generation live-control patch and after the pause-while-inactive patch",
-      SCRIPT in chain and chain.index(SCRIPT) > chain.index("tools/patch-winemetal-framegen-live.py")
-      and chain.index(SCRIPT) > chain.index("tools/patch-winemetal-pause-inactive.py"))
-check("the workflow runs this check", "tests/host/check-present-fx.py" in wf)
-if SCRIPT not in chain:
-    print("FAILED: present-fx")
-    sys.exit(1)
-
-stage = kit.Stage(SCRIPT)
-mod = stage.mod
+check("the build runs this check", "tests/host/check-present-fx.py" in wf)
+src = kit.source()
 body = kit.body
-for problem in stage.problems:
-    print("  " + problem)
-check("the DXMT patch chain before the script applies on the copy (or the copy came patched)", not stage.problems)
-check("the script applies (or finds its own work in a tree a build already patched)", stage.first.returncode == 0 and mod.MARKER in stage.after)
-check("a second run changes nothing", stage.idempotent and "already patched" in stage.second.stdout)
-if stage.first.returncode:
-    print(stage.first.stdout + stage.first.stderr)
-    print("FAILED: present-fx")
-    sys.exit(1)
-check("the script changes the file by its own hunks and nothing else (undoing them gives the file before back, byte for byte)", stage.exact())
-bare = kit.undo(stage.before, "tools/patch-winemetal-framegen-live.py") if stage.before is not None else None
-if check("the file before the script, without the live-control patch, for the two cases below", bare is not None):
-    rc, said, untouched = kit.older_tree(SCRIPT, bare)
-    check("an older dxmt checkout (which the live-control patch leaves alone) is left as it is too, with a line that says so, and is no error",
-          rc == 0 and untouched and "is left out" in said and "::error::" not in said)
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / kit.REL).parent.mkdir(parents=True)
-        (Path(tmp) / kit.REL).write_text(bare)
-        p = subprocess.run([sys.executable, str(R / SCRIPT)], cwd=tmp, capture_output=True, text=True)
-        check("on the pin's tree without the live-control patch it is an error by name (the order of the patch steps), and nothing is written",
-              p.returncode == 1 and "patch-winemetal-framegen-live.py has to run first" in p.stdout and (Path(tmp) / kit.REL).read_text() == bare)
-src = stage.after
 
 # ---- 2. off path, on the source
 on = body(src, "static int madeira_pfx_on(void) {")
-check("madeira_pfx_on: the key (read once by madeira_fgl_mode), not the remote Metal path, not after it gave up",
-      "return madeira_fgl_mode() && !wmtr_enabled() && !atomic_load_explicit(&g_pfx_broken, memory_order_relaxed);" in on)
+check("madeira_pfx_on: the key (read once by madeira_fgl_mode) or Post-FX's, not the remote Metal path, not after it gave up",
+      "return (madeira_fgl_mode() || madeira_postfx_env_on()) && !wmtr_enabled() && !atomic_load_explicit(&g_pfx_broken, memory_order_relaxed);" in on)
 check("the key itself is MADEIRA_PRESENT_FX, off without it", 'madeira_fgl_env_int("MADEIRA_PRESENT_FX", 0) > 0 ? 1 : 0' in src)
 # The present-fx keys per session (the port's known gap): the end of a session clears the upscaling reading and a give-up; the app calls it.
 _reset = body(src, "void madeira_pfx_session_reset(void) {")
@@ -209,18 +176,39 @@ int main(void) {
         print("SKIP: the behaviour harness is Objective-C and needs a Mac")
     else:
         h = (R / "tests/host/present_fx_harness.m").read_text()
+        cut = kit.cut
+
+        def from_line(text, needle, end, lines_before=0):
+            """From the start of the line that holds `needle` (or `lines_before` lines earlier) up to and including the first `end` after it."""
+            i = text.index(needle)
+            a = text.rindex("\n", 0, i) + 1
+            for _ in range(lines_before):
+                a = text.rindex("\n", 0, a - 1) + 1
+            return text[a:text.index(end, i) + len(end)]
+
+        # VideoToolbox interpolation's hooks inside present-fx's code, with its key off
+        vti_off = ("static int madeira_vti_want(void) { return 0; }\n"
+                   "static int madeira_vti_poll(struct madeira_pfx_layer *e) { (void)e; return 0; }\n"
+                   "static int madeira_vti_take(id<MTLCommandBuffer> cb, MadeiraPFXDrawable *px) { (void)cb; (void)px; return 0; }\n")
         parts = {
-            "EARLY": mod.EARLY,
-            "BLOCK_E": mod.BLOCK_E,
-            "BLOCK_L": mod.BLOCK_L,
-            "COMMIT": mod.COMMIT,
-            "PRESENT_TOP": mod.PRESENT_TOP[len(mod.A_PRESENT_TOP):],
-            "PRESENT_FG": mod.PRESENT_FG[len(mod.A_PRESENT_FG):],
-            "PRESENT_AFTER": mod.PRESENT_AFTER,
-            "NEXT": mod.NEXT,
-            "SETPROPS": mod.SETPROPS,
-            "GETPROPS": mod.GETPROPS,
-            "CTL": mod.CTL[:-len(mod.A_CTL)],
+            "EARLY": from_line(src, "static _Atomic int g_pfx_pending;\n", "static void madeira_pfx_after_commit(id<MTLCommandBuffer> cb);\n", 1),
+            "BLOCK_E": from_line(src, "). With MADEIRA_PRESENT_FX=1 winemetal enlarges the\n",
+                                 "\n/* madeira-bcd: frame generation, live control: the set of the size before, kept as a spare. */\n")
+                       .rsplit("/* madeira-bcd: frame generation", 1)[0],
+            "BLOCK_L": vti_off + cut(src, "/* madeira-bcd: present-fx: the layers, their pictures, the scaler and the presents. */\n",
+                                     "            atomic_load_explicit(&g_pfx_dropped, memory_order_relaxed));\n}\n"),
+            "COMMIT": cut(src, "  [(id<MTLCommandBuffer>)params->handle commit];\n  if (atomic_load_explicit(&g_pfx_pending",
+                          "    madeira_pfx_after_commit((id<MTLCommandBuffer>)params->handle);\n"),
+            "PRESENT_TOP": cut(src, "  if (madeira_pfx_proxy((id)params->arg) && !g_pfx_tls.deferred) {", "\n  }\n")[:-1],
+            "PRESENT_FG": cut(src, "  if (madeira_pfx_proxy((id)params->arg)) {   /* madeira-bcd: present-fx: the picture goes", "\n  }\n")[:-1],
+            "PRESENT_AFTER": cut(src, "  struct unixcall_generic_obj_obj_double_noret *params = obj;\n  if (madeira_pfx_proxy((id)params->arg0)) {",
+                                 '  madeira_log_present_cadence("presentDrawableAfterMinDuration", params->arg1);\n'),
+            "NEXT": cut(src, "  if (madeira_pfx_on()) {   /* madeira-bcd: present-fx: a picture of the game's size",
+                        "  params->ret = (obj_handle_t)[(CAMetalLayer *)params->handle nextDrawable];\n"),
+            "SETPROPS": cut(src, "    layer.drawableSize = madeira_pfx_layer_size(", "\n"),
+            "GETPROPS": cut(src, "  props->drawable_height = layer.drawableSize.height;\n  props->drawable_width = layer.drawableSize.width;\n  madeira_pfx_virtual_size(",
+                            "&props->drawable_height);   /* madeira-bcd: present-fx: the size the game's side asked for */\n"),
+            "CTL": cut(src, "  case 30: {  /* madeira-bcd: present-fx", "\n    break;\n  }\n"),
         }
         for name, text in parts.items():
             assert h.count(f"/*@{name}@*/") == 1, name
@@ -228,9 +216,11 @@ int main(void) {
         (t / "h.m").write_text(h)
         flags = ["-fno-objc-arc", "-fblocks", "-O1", "-g", "-Wall", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-objc-method-access",
                  "-Wno-incompatible-pointer-types", "-Wno-deprecated-declarations", "-Wno-objc-protocol-method-implementation",
-                 "-framework", "Foundation", "-framework", "QuartzCore", "-framework", "Metal", "-framework", "MetalFX", "-framework", "CoreGraphics"]
+                 "-framework", "Foundation", "-framework", "QuartzCore", "-framework", "Metal", "-framework", "MetalFX", "-framework", "CoreGraphics",
+                 # the app's Post-FX engine, weakly imported: absent here
+                 "-Wl,-U,_bcd_postfx_is_active", "-Wl,-U,_bcd_postfx_encode"]
         b = subprocess.run([cc, "-x", "objective-c", str(t / "h.m"), "-o", str(t / "h")] + flags, capture_output=True, text=True)
-        if check("the script's blocks and hook lines compile on the host with the stand-ins", b.returncode == 0):
+        if check("present-fx's blocks and hook lines compile on the host with the stand-ins", b.returncode == 0):
             for phase, what in ((0, "the key is off"), (1, "upscaling: a factor, to the screen, changed and switched off while the game runs"),
                                 (2, "frame generation with a stand-in"), (3, "a lock that never comes free")):
                 r = subprocess.run([str(t / "h"), str(phase)], capture_output=True, text=True, timeout=180)
@@ -242,14 +232,13 @@ int main(void) {
             print("\n".join(l for l in b.stderr.splitlines() if "error" in l or "Undefined" in l)[:4000])
 
 # ---- 5. compiles for iOS
-ran, ok_c, err = stage.compile_ios()
+ran, ok_c, err = kit.compile_ios()
 if not ran:
     print("SKIP: no iOS SDK (xcrun) or no dxmt/include for the compile part")
 else:
-    if not check("the patched winemetal_unix.c compiles for iOS arm64", ok_c):
+    if not check("winemetal_unix.c compiles for iOS arm64", ok_c):
         print("\n".join(l for l in err.splitlines() if "error" in l)[:3000])
     check("no compiler warning names the new code", not any(("pfx" in l or "PFX" in l) for l in err.splitlines() if "warning" in l))
-stage.close()
 
 # ---- 6. the Direct3D 12 runtime
 d3d12 = (R / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()

@@ -1,26 +1,24 @@
 #!/usr/bin/env python3
-"""IDXGIFactory7 for DXMT's factory (tools/patch-dxgi-factory7.py) and the
-opt-in source build of dxgi.dll around it; no Wine runs.
+"""IDXGIFactory7 in DXMT's factory and the opt-in source build of dxgi.dll
+around it; no Wine runs.
 
-Applies the patch to a copy of dxmt/src/dxgi/dxgi_factory.cpp (or
-$DXMT_SRC/src/dxgi/dxgi_factory.cpp) and checks: the factory derives from
+Reads the committed dxgi_factory.cpp that tools/build-dxgi-dll.sh compiles,
+build/src/dxmt-dxgi-src/src/dxgi/dxgi_factory.cpp (or
+$DXMT_SRC/src/dxgi/dxgi_factory.cpp), and checks: the factory derives from
 IDXGIFactory7 and answers it in QueryInterface, RegisterAdaptersChangedEvent /
-UnregisterAdaptersChangedEvent exist, EnumAdapterByLuid looks the LUID up, the
-"[dxgi-src]" line is logged from CreateDXGIFactory2; a second run changes
-nothing; a source whose anchors moved is refused with exit 1 and left as it
-was. Then the wiring: tools/build-dxgi-dll.sh patches a copy, compares its
-exports with the committed dxgi.dll and ships dxgi-src.dll (never dxgi.dll);
-the workflow builds it before any DXMT patch step and before nvapi64 and the
-IPA, without failing the run; WineProcessBridge.m links it in only for
-env.MADEIRA_DXGI_SRC = 1; the script names stay out of the i386 farm's
-tools/patch-dxmt-*.py cache key. With an arm64ec llvm-mingw ($MINGW, or
-arm64ec-w64-mingw32-clang++ on PATH) it also compiles the patched file.
+UnregisterAdaptersChangedEvent exist and come last in the class, and
+EnumAdapterByLuid looks the LUID up. Then the wiring: tools/build-dxgi-dll.sh
+compares its exports with the committed dxgi.dll and ships dxgi-src.dll (never
+dxgi.dll); a build step (mk/steps) runs it before nvapi64 and before the PE DLLs
+are verified; WineProcessBridge.m links it in only for env.MADEIRA_DXGI_SRC = 1.
+With an arm64ec llvm-mingw ($MINGW, or arm64ec-w64-mingw32-clang++ on PATH) it
+also compiles the file.
 """
 from pathlib import Path
-import fnmatch, os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-dxmt = Path(os.environ.get("DXMT_SRC", root / "dxmt"))
+dxmt = Path(os.environ.get("DXMT_SRC", root / "build/src/dxmt-dxgi-src"))
 factory = dxmt / "src/dxgi/dxgi_factory.cpp"
 ok = True
 
@@ -31,29 +29,13 @@ def check(what, cond):
     ok &= bool(cond)
 
 
-def run(path):
-    r = subprocess.run([sys.executable, str(root / "tools/patch-dxgi-factory7.py"), str(path)],
-                       capture_output=True, text=True)
-    return r.returncode, r.stdout + r.stderr
-
-
 if not factory.exists():
-    print("note: %s not checked out (set DXMT_SRC); patch checks skipped" % factory)
+    print("note: %s not checked out (tools/src.sh dxmt-dxgi-src, or set DXMT_SRC); source checks skipped" % factory)
 else:
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
-        cpp = t / "dxgi_factory.cpp"
-        shutil.copy(factory, cpp)
-        original = cpp.read_text()
-        upstream = "MTLDXGIObject<IDXGIFactory7>" in original and "GetAdapterLuid(device)" in original
-        rc, out = run(cpp)
-        check("patch applies", rc == 0 and "IDXGIFactory7" in out)
+        cpp = factory
         src = cpp.read_text()
-        once = src
-        rc, out = run(cpp)
-        check("second run: idempotent, file unchanged", rc == 0 and cpp.read_text() == once
-              and ("already patched" in out or (upstream and "nothing to do" in out and once == original)))
-
         check("factory derives from IDXGIFactory7", "class MTLDXGIFactory : public MTLDXGIObject<IDXGIFactory7> {" in src
               and "MTLDXGIObject<IDXGIFactory6>" not in src)
         qi = src[src.index("QueryInterface(REFIID riid"):]
@@ -76,21 +58,6 @@ else:
         check("EnumAdapterByLuid matches GetAdapterLuid and creates the adapter",
               "GetAdapterLuid(device)" in lu and "CreateAdapter(device, this" in lu and "QueryInterface(iid, adapter)" in lu
               and "not implemented" not in lu)
-        cf = src[src.index('extern "C" HRESULT __stdcall CreateDXGIFactory2'):]
-        if upstream:
-            check("upstream Factory7 implementation is left byte-for-byte unchanged", src == original)
-        else:
-            check("CreateDXGIFactory2 logs the [dxgi-src] line once",
-                  "madeira_dxgi_src_note(riid);" in cf[:300] and "[dxgi-src] madeira-bcd dxgi.dll from DXMT source" in src
-                  and "noted.exchange(true)" in src)
-
-        bad = t / "moved.cpp"
-        bad.write_text(once.replace("madeira-bcd: IDXGIFactory7", "x")
-                       .replace("MTLDXGIObject<IDXGIFactory7>", "MTLDXGIObject<IDXGIFactory5>"))
-        before = bad.read_text()
-        rc, out = run(bad)
-        check("moved anchors: exit 1, file untouched, anchor named", rc == 1 and bad.read_text() == before and "anchor for" in out)
-
         mingw = os.environ.get("MINGW")
         cxx = Path(mingw) / "arm64ec-w64-mingw32-clang++" if mingw else shutil.which("arm64ec-w64-mingw32-clang++")
         if not cxx or not Path(cxx).exists():
@@ -99,19 +66,16 @@ else:
             u, g = dxmt / "src/util", dxmt / "src/dxgi"
             r = subprocess.run([str(cxx), "-std=c++20", "-O2", "-c", "-o", str(t / "f.o"), str(cpp),
                                 "-I%s" % g, "-I%s" % (dxmt / "src/dxmt"), "-I%s" % u, "-I%s" % (dxmt / "src/winemetal"),
-                                "-I%s" % (dxmt / "src/airconv"), "-I%s" % (dxmt / "include"), "-I%s" % (dxmt / "libs"),
+                                "-I%s" % (dxmt / "src/airconv"), "-I%s" % (dxmt / "include"), "-I%s" % (dxmt / "libs"), "-I%s" % (root / "madeira-d3d12/src/pe"),
                                 "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1", "-DDXMT_PAGE_SIZE=4096",
                                 "-DMADEIRA_DXGI_SRC_REV=\"test\"", "-fblocks", "-Wno-microsoft-exception-spec"],
                                capture_output=True, text=True)
-            check("patched dxgi_factory.cpp compiles for arm64ec", r.returncode == 0 and (t / "f.o").exists())
+            check("dxgi_factory.cpp compiles for arm64ec", r.returncode == 0 and (t / "f.o").exists())
             if r.returncode:
                 print(r.stderr[-2000:])
 
 # --- the build script ---
 sh = (root / "tools/build-dxgi-dll.sh").read_text()
-check("build script patches a copy, never the submodule",
-      'cp "$G/dxgi_factory.cpp" "$OUT/src/dxgi_factory.cpp"' in sh
-      and 'tools/patch-dxgi-factory7.py" "$OUT/src/dxgi_factory.cpp"' in sh)
 check("build script compares its exports with the committed dxgi.dll",
       'exports "$SHIP/dxgi.dll" > "$OUT/exports.upstream"' in sh and 'diff "$OUT/exports.upstream" "$OUT/exports.built"' in sh)
 check("build script checks the unpatched build against upstream's binary",
@@ -121,28 +85,15 @@ check("build script ships dxgi-src.dll and never overwrites dxgi.dll",
 check("build script failures are warnings that leave the bundle alone",
       "::warning::dxgi-src.dll NOT built" in sh and sh.index("fail()") < sh.index('mv -f "$DEST.tmp" "$DEST"'))
 
-# --- the workflow ---
-wf = (root / "build/obj/build-definition.txt").read_text()
-steps = re.findall(r"\n      - name: (.+)", wf)
-idx = {n: i for i, n in enumerate(steps)}
-b = next((i for i, n in enumerate(steps) if n.startswith("Build dxgi-src.dll")), None)
-package = next((i for i, n in enumerate(steps) if n.startswith("Package ") and "unsigned IPA" in n), None)
-check("workflow has the dxgi-src.dll step", b is not None)
-check("workflow has an unsigned IPA packaging step", package is not None)
+# --- the build ---
+steps = sorted((root / "mk/steps").glob("*.sh"))
+def step_of(cmd):
+    return next((f.name for f in steps if cmd in f.read_text()), None)
+b = step_of("bash tools/build-dxgi-dll.sh")
+check("a build step builds dxgi-src.dll", b is not None)
 if b is not None:
-    first_dxmt_patch = min(i for i, n in enumerate(steps) if n.startswith("Patch DXMT") or n.startswith("Patch winemetal")
-                           or n.startswith("Patch airconv"))
-    check("it runs after llvm-mingw and before every DXMT patch step",
-          idx["Install ninja/meson and fetch llvm-mingw"] < b < first_dxmt_patch)
-    check("it runs before nvapi64 derives its import lib and before the IPA is packaged",
-          package is not None and b < idx["Build DXMT nvapi64.dll"] and b < idx["Verify committed PE DLLs"] < package)
-    block = wf[wf.index("- name: " + steps[b]):]
-    block = block[:block.index("\n      - name:", 10)]
-    check("its failure does not fail the run", "continue-on-error: true" in block and "bash tools/build-dxgi-dll.sh" in block)
-check("i386 farm cache key still uses tools/patch-dxmt-*.py, and the new scripts are not in it",
-      "'tools/patch-dxmt-*.py'" in wf
-      and not fnmatch.fnmatch("tools/patch-dxgi-factory7.py", "tools/patch-dxmt-*.py")
-      and not fnmatch.fnmatch("tools/build-dxgi-dll.sh", "tools/patch-dxmt-*.py"))
+    check("it runs before nvapi64 derives its import lib and before the PE DLLs are verified",
+          b < step_of("bash tools/build-dxmt-nvapi.sh") and b < step_of("bash build/verify-pe.sh"))
 
 # --- the app ---
 m = (root / "app/Madeira/WineProcessBridge.m").read_text()

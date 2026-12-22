@@ -40,7 +40,7 @@ lacks the change and is not this checkout's pin):
      option larger than the 256-byte copy is cut to 256 bytes there; a read error in the middle keeps what was read.
   2. The two DONTFRAG queries call the kernel on the caller's buffer first and use a local value only after EFAULT; NtReadFileScatter
      reads through virtual_locked_pread / virtual_locked_read, and BCD's virtual_ios.c has no ios_kw_ helper (the statement above).
-  3. BCD's file.c patch scripts still apply to the changed file, and the CI runs this.
+  3. The build runs this check.
 Needs python3 and a C compiler.
 """
 from pathlib import Path
@@ -328,30 +328,8 @@ if wine:
     check('and in BCD those are Wine\'s stock functions: no RW-alias read (ios_kw_) exists, so a scatter read into RWX memory still fails',
           'ios_kw_' not in virtual_ios and 'ssize_t virtual_locked_pread(' in virtual_ios and 'ssize_t virtual_locked_read(' in virtual_ios)
 
-    # BCD's own scripts on the changed file.c: every one applies to a copy, in the build's order
-    scripts = ['patch-wine-guest-log.py', 'patch-wine-guest-log-tag.py', 'patch-wine-guest-log-service.py', 'patch-wine-guest-log-renpy.py',
-               'patch-wine-guest-log-trace.py', 'patch-wine-guest-log-redact.py', 'patch-wine-guest-log-secrets.py', 'patch-wine-guest-log-ring.py', 'patch-wine-file-trace.py',
-               'patch-wine-file-census.py', 'patch-wine-globalroot.py', 'patch-wine-app-local-dll.py', 'patch-wine-file-info-fstat.py',
-               'patch-wine-hide-host-version-plist.py', 'patch-wine-dir-storm.py', 'patch-wine-file-xattr-one-list.py']
-    tmp = Path(tempfile.mkdtemp(prefix='kernel-writes-rwx-scripts-'))
-    try:
-        copy = tmp / 'file.c'
-        shutil.copy(wine / 'dlls/ntdll/unix/file.c', copy)
-        failed = []
-        for s in scripts:
-            r = subprocess.run([sys.executable, str(root / 'tools' / s), str(copy)], capture_output=True, text=True)
-            if r.returncode:
-                failed.append(s + ': ' + (r.stdout + r.stderr)[-200:])
-        check('BCD\'s %d file.c patch scripts apply to the changed file in the build\'s order' % len(scripts), not failed, '; '.join(failed))
-        once = copy.read_text()
-        for s in scripts:
-            subprocess.run([sys.executable, str(root / 'tools' / s), str(copy)], capture_output=True, text=True)
-        check('and a second run of them changes nothing', copy.read_text() == once)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
 ci = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-kernel-writes-rwx.py' in ci)
+check('the build runs this check', 'python3 tests/host/check-kernel-writes-rwx.py' in ci)
 
 print('PASS: kernel writes into RWX buffers' if ok else 'FAILED: kernel writes into RWX buffers')
 sys.exit(0 if ok else 1)

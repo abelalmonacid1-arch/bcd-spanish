@@ -158,7 +158,6 @@ struct ios_pool_free { size_t off; size_t size; long freed_at; int advised; };
 static struct ios_pool_free ios_pool_freelist[IOS_POOL_FREE_MAX];
 static int ios_pool_free_count;
 static size_t ios_jit_hole_off, ios_jit_hole_end, ios_jit_hole2_off, ios_jit_hole2_end;
-static size_t ios_jit_hole_off_eff, ios_jit_hole_end_eff;
 size_t ios_jit_low_size_global;
 static volatile size_t ios_jit_low_reserved;
 static size_t g_avail;
@@ -179,7 +178,6 @@ int main(int argc, char **argv)
     ios_jit_pool_size_global = 896 * MB;
     ios_jit_hole_off = 0x11d00000; ios_jit_hole_end = 0x14c00000;
     ios_jit_hole2_off = 0x258b8000; ios_jit_hole2_end = 0x25e18000;
-    ios_jit_hole_off_eff = ios_jit_hole_off; ios_jit_hole_end_eff = ios_jit_hole_end;
     ios_jit_low_size_global = 409 * MB;
     ios_jit_low_reserved = 88 * MB;
     jit_pool_offset = 512 * MB;                 /* past the first hole, short of the second */

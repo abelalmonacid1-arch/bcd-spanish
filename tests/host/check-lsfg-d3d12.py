@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Lossless Scaling frame generation for Direct3D 12 games: the bridge in d3d11-src.dll (tools/patch-d3d11-src-lsfg-bridge.py) and
-its caller in madeira_d3d12.c (mad_lsfg_before, mad_lsfg_show). No file of Lossless Scaling, no Metal device, no Wine, no iPhone.
+"""Lossless Scaling frame generation for Direct3D 12 games: the bridge in d3d11-src.dll (src/d3d11/d3d11_lsfg_bridge.cpp of
+build/src/dxmt-d3d11-src) and its caller in madeira_d3d12.c (mad_lsfg_before, mad_lsfg_show). No file of Lossless Scaling, no Metal
+device, no Wine, no iPhone.
 
-1. The bridge script applies to the copy tools/build-d3d11-dll.sh makes (after tools/patch-dxmt-lsfg.py), is idempotent, refuses a tree
-   without d3d11_lsfg.hpp, and is NOT one of the workflow's DXMT patch steps: the dxmt submodule and the 32-bit d3d11.dll never get it.
-2. tools/build-d3d11-dll.sh applies it, compiles the bridge into the patched DLL only, links that DLL with the copy's d3d11.def, and
-   checks the exports: upstream's, plus exactly the bridge's three when it applied.
-3. The patched sources compile for arm64ec when the llvm-mingw toolchain is there.
+1. The dxmt-d3d11-src tree has the bridge and d3d11.def names its three exports after upstream's four; the dxmt submodule (the 32-bit
+   d3d11.dll) has neither.
+2. tools/build-d3d11-dll.sh compiles the bridge into d3d11-src.dll only, links that DLL with dxmt-d3d11-src's d3d11.def, and checks the
+   exports: upstream's, plus exactly the bridge's three.
+3. The bridge's sources compile for arm64ec when the llvm-mingw toolchain is there.
 4. The two sides agree on the frame structure: struct DXMTLsfgFrame (C++, the bridge) and struct lsfg_bridge_frame (C, the Direct3D 12
    runtime) are compiled on the host and compared field by field.
 5. The Direct3D 12 side, cut out of madeira_d3d12.c and run on the host with stand-ins for the Metal calls: without MADEIRA_LSFG_CTL
@@ -18,7 +19,6 @@ its caller in madeira_d3d12.c (mad_lsfg_before, mad_lsfg_show). No file of Lossl
    buffer of its own, after the passes' event, the last one signals "done"; passes that are late are not waited for; no drawable and
    no command buffer never leave the bridge waiting; MetalFX in the swap chain enlarges generated pictures too; one swap chain is
    followed, and the next one after it is released.
-SKIP (exit 0) without the dxmt sources.
 """
 from pathlib import Path
 import os
@@ -32,9 +32,6 @@ R = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import winemetal_fx_kit as kit   # noqa: E402
 
-if not kit.have_sources():
-    print(f"SKIP: no dxmt sources at {kit.SRC} (check out the submodule or set DXMT_SRC_DIR)")
-    sys.exit(0)
 failures = []
 
 
@@ -45,78 +42,54 @@ def check(what, cond):
     return cond
 
 
-SCRIPT = "tools/patch-d3d11-src-lsfg-bridge.py"
-mod = kit.load(SCRIPT)
+def worktree(name):
+    wt = R / "build/src" / name
+    if not (wt / "src").is_dir():
+        subprocess.run(["bash", str(R / "tools/src.sh"), name], check=True, capture_output=True)
+    return wt
+
+
+V = worktree("dxmt-d3d11-src")
+d3d11 = V / "src/d3d11"
 wf = (R / "build/obj/build-definition.txt").read_text()
 sh = (R / "tools/build-d3d11-dll.sh").read_text()
-SRC = kit.SRC
+BRIDGE = (d3d11 / "d3d11_lsfg_bridge.cpp").read_text()
 
+# ---- 1. the sources
+check("this check runs", "python3 tests/host/check-lsfg-d3d12.py" in wf)
+check("dxmt-d3d11-src's d3d11.def exports the three functions after upstream's four",
+      (d3d11 / "d3d11.def").read_text().rstrip().endswith("D3D11On12CreateDevice @24\n    DXMTLsfgBegin\n    DXMTLsfgRun\n    DXMTLsfgAbort"))
+check("the dxmt submodule (the 32-bit d3d11.dll) has no bridge and no bridge exports",
+      not (R / "dxmt/src/d3d11/d3d11_lsfg_bridge.cpp").exists() and "DXMTLsfg" not in (R / "dxmt/src/d3d11/d3d11.def").read_text())
 
-def run(script, cwd, *args):
-    return subprocess.run([sys.executable, str(R / script), *args], cwd=cwd, capture_output=True, text=True)
-
-
-# ---- 1. the script
-check("the bridge script is not a workflow DXMT patch step (the submodule and the 32-bit d3d11.dll never get it), and this check runs",
-      SCRIPT not in kit.chain() and "patch-d3d11-src-lsfg-bridge.py" not in wf and "python3 tests/host/check-lsfg-d3d12.py" in wf)
-with tempfile.TemporaryDirectory() as tmp:
-    t = Path(tmp)
-    root = t / "copy"
-    # madeira-bcd (2026-11-15): the copy holds util and winemetal too (BCD_PATCHES' wsi-tiny-fullscreen and d3d11-fault-info edit them)
-    for part in ("d3d11", "d3d10", "dxmt", "util", "winemetal"):
-        shutil.copytree(SRC / part, root / "dxmt/src" / part)
-    d3d11 = root / "dxmt/src/d3d11"
-    came_patched = (d3d11 / "d3d11_lsfg_bridge.cpp").exists()
-    if not (d3d11 / "d3d11_lsfg.hpp").exists():
-        p0 = run(SCRIPT, root, str(d3d11))
-        check("a tree without d3d11_lsfg.hpp is refused, and left as it was",
-              p0.returncode == 1 and "tools/patch-dxmt-lsfg.py has to run on this tree first" in p0.stdout
-              and not (d3d11 / "d3d11_lsfg_bridge.cpp").exists() and "DXMTLsfgBegin" not in (d3d11 / "d3d11.def").read_text())
-        run("tools/patch-dxmt-context-state-swap.py", root, str(d3d11))
-        listed = re.findall(r'"(patch-dxmt-[a-z0-9-]+\.py)" "', sh)
-        problems = [s for s in listed if run("tools/" + s, root).returncode]
-        check("the copy is brought to the state build-d3d11-dll.sh has it in before the bridge (its BCD_PATCHES)", not problems and (d3d11 / "d3d11_lsfg.hpp").exists())
-    before = {n: (d3d11 / n).read_text() for n in ("d3d11_fence.cpp", "d3d11_fence.hpp", "d3d11.def")}
-    p1 = run(SCRIPT, root, str(d3d11))
-    after = {n: (d3d11 / n).read_text() for n in before}
-    p2 = run(SCRIPT, root, str(d3d11))
-    check("the script applies and a second run changes nothing",
-          p1.returncode == 0 and p2.returncode == 0 and "already patched" in p2.stdout and after == {n: (d3d11 / n).read_text() for n in before}
-          and (d3d11 / "d3d11_lsfg_bridge.cpp").read_text() == mod.BRIDGE)
-    exact = True
-    for name, _, anchor, new, _ in mod.FILES:
-        exact &= after[name].count(new) == 1 and (came_patched or after[name].replace(new, anchor, 1) == before[name])
-    check("the three files are changed by the script's hunks and nothing else", exact)
-    check("d3d11.def exports the three functions after upstream's four",
-          after["d3d11.def"].rstrip().endswith("D3D11On12CreateDevice @24\n    DXMTLsfgBegin\n    DXMTLsfgRun\n    DXMTLsfgAbort"))
-
-    # ---- 3. compiles for arm64ec
-    mingw = next((p for p in (Path(os.environ.get("MINGW", "/nonexistent")), R / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin",
-                              Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin")
-                  if (p / "arm64ec-w64-mingw32-clang++").exists()), None)
-    if not mingw or not (R / "dxmt/include").is_dir():
-        print("SKIP: no llvm-mingw toolchain (MINGW, toolchains/ or the build clone's) for the arm64ec compile part")
-    else:
-        d = R / "dxmt"
-        (t / "gen").mkdir()
-        (t / "gen/version.h").write_text('#define DXMT_VERSION "check"\n')
-        for tu in ("d3d11_lsfg_bridge.cpp", "d3d11_fence.cpp"):
-            c = subprocess.run([str(mingw / "arm64ec-w64-mingw32-clang++"), "-std=c++20", "-O3", "-DNDEBUG", "-Wimplicit-fallthrough",
-                                "-Wno-missing-field-initializers", "-Wno-unused-parameter", "-Wno-cast-function-type", "-Wno-unused-private-field",
-                                "-Wno-microsoft-exception-spec", "-Wno-extern-c-compat", "-Wno-unused-const-variable", "-Wno-missing-braces", "-fblocks",
-                                "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1", "-DDXMT_PAGE_SIZE=4096",
-                                f"-I{d3d11}", f"-I{d}/src/dxgi", f"-I{root}/dxmt/src/dxmt", f"-I{d}/src/airconv", f"-I{d}/src/winemetal", f"-I{d}/src/util",
-                                f"-I{d}/include", f"-I{d}/libs", f"-I{t}/gen", "-fsyntax-only", str(d3d11 / tu)], capture_output=True, text=True)
-            if not check(f"{tu} compiles for arm64ec (C++20, the flags of tools/build-d3d11-dll.sh), without a warning",
-                         c.returncode == 0 and "warning:" not in c.stderr):
-                print("\n".join(l for l in c.stderr.splitlines() if "error" in l or "warning" in l)[:3000])
+# ---- 3. compiles for arm64ec
+mingw = next((p for p in (Path(os.environ.get("MINGW", "/nonexistent")), R / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin",
+                          Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin")
+              if (p / "arm64ec-w64-mingw32-clang++").exists()), None)
+if not mingw or not (V / "include").is_dir():
+    print("SKIP: no llvm-mingw toolchain (MINGW, toolchains/ or the build clone's) for the arm64ec compile part")
+else:
+    d = V
+    t = Path(tempfile.mkdtemp(prefix="lsfg-d3d12-"))
+    (t / "gen").mkdir()
+    (t / "gen/version.h").write_text('#define DXMT_VERSION "check"\n')
+    for tu in ("d3d11_lsfg_bridge.cpp", "d3d11_fence.cpp"):
+        c = subprocess.run([str(mingw / "arm64ec-w64-mingw32-clang++"), "-std=c++20", "-O3", "-DNDEBUG", "-Wimplicit-fallthrough",
+                            "-Wno-missing-field-initializers", "-Wno-unused-parameter", "-Wno-cast-function-type", "-Wno-unused-private-field",
+                            "-Wno-microsoft-exception-spec", "-Wno-extern-c-compat", "-Wno-unused-const-variable", "-Wno-missing-braces", "-fblocks",
+                            "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1", "-DDXMT_PAGE_SIZE=4096",
+                            f"-I{d3d11}", f"-I{d}/src/dxgi", f"-I{d}/src/dxmt", f"-I{d}/src/airconv", f"-I{d}/src/winemetal", f"-I{d}/src/util",
+                            f"-I{d}/include", f"-I{d}/libs", f"-I{t}/gen", "-fsyntax-only", str(d3d11 / tu)], capture_output=True, text=True)
+        if not check(f"{tu} compiles for arm64ec (C++20, the flags of tools/build-d3d11-dll.sh), without a warning",
+                     c.returncode == 0 and "warning:" not in c.stderr):
+            print("\n".join(l for l in c.stderr.splitlines() if "error" in l or "warning" in l)[:3000])
+    shutil.rmtree(t, ignore_errors=True)
 
 # ---- 2. the build recipe
-check("build-d3d11-dll.sh applies the bridge to its copy after the BCD patches, and goes on without it when it does not apply",
-      sh.index('(cd "$OUT/patchroot" && python3 "$R/tools/${BCD_PATCHES[$i]}") || fail') < sh.index('python3 "$R/tools/patch-d3d11-src-lsfg-bridge.py" "$OUT/tree/src/d3d11" || {')
-      and 'LSFG_BRIDGE=0\n    PATCHED_DEF="$D/src/d3d11/d3d11.def"\n    rm -f "$OUT/tree/src/d3d11/d3d11_lsfg_bridge.cpp"' in sh)
-check("the bridge is compiled into the patched DLL only, which is linked with the copy's d3d11.def; the unpatched DLL keeps the submodule's",
-      'job "$OUT/tree" "$OUT/tree/src/d3d11/d3d11_lsfg_bridge.cpp" "$o" d3d11; PATCHED_OBJ+=("$o")' in sh
+check("build-d3d11-dll.sh builds d3d11-src.dll from dxmt-d3d11-src with the bridge and its d3d11.def",
+      'V="$(tools/src.sh dxmt-d3d11-src)"' in sh and 'LSFG_BRIDGE=1\nPATCHED_DEF="$V/src/d3d11/d3d11.def"' in sh)
+check("the bridge is compiled into d3d11-src.dll only, which is linked with dxmt-d3d11-src's d3d11.def; the recipe DLL keeps dxmt-base's",
+      'job "$V" "$V/src/d3d11/d3d11_lsfg_bridge.cpp" "$o" d3d11; PATCHED_OBJ+=("$o")' in sh
       and 'link_dll "$OUT/plain/d3d11.dll" "$OUT/plain/libdxmt.a" "$D/src/d3d11/d3d11.def" "${PLAIN_OBJ[@]}"' in sh
       and 'link_dll "$OUT/d3d11.dll" "$OUT/libdxmt.a" "$PATCHED_DEF" "${PATCHED_OBJ[@]}"' in sh
       and '"$CXX" -shared -o "$out" "$@" "$OUT/obj/version.o" "$def" \\' in sh and "d3d11_lsfg_bridge" not in sh.split("D3D11_SRC=(")[1].split(")")[0])
@@ -124,7 +97,7 @@ check("the exports must still be upstream's, plus exactly the bridge's three wit
       "grep -vxE 'DXMTLsfg(Begin|Run|Abort)' \"$OUT/exports.built.all\" > \"$OUT/exports.built\"" in sh
       and '[ "$BRIDGE_EXPORTS" = 3 ] || fail' in sh and '[ "$BRIDGE_EXPORTS" = 0 ] || fail' in sh
       and 'diff "$OUT/exports.upstream" "$OUT/exports.built" > "$OUT/exports.diff"' in sh
-      and 'LC_ALL=C grep -aqF "[lsfg] (Direct3D 12 bridge)" "$OUT/d3d11.dll" || fail' in sh and "[lsfg] (Direct3D 12 bridge)" in mod.BRIDGE)
+      and 'LC_ALL=C grep -aqF "[lsfg] (Direct3D 12 bridge)" "$OUT/d3d11.dll" || fail' in sh and "[lsfg] (Direct3D 12 bridge)" in BRIDGE)
 
 # ---- 4 and 5. the Direct3D 12 runtime
 d3d12 = (R / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
@@ -149,7 +122,7 @@ else:
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         cstruct = block[block.index("struct lsfg_bridge_frame {"):block.index("};", block.index("struct lsfg_bridge_frame {")) + 2]
-        cppstruct = mod.BRIDGE[mod.BRIDGE.index("struct DXMTLsfgFrame {"):mod.BRIDGE.index("};", mod.BRIDGE.index("struct DXMTLsfgFrame {")) + 2]
+        cppstruct = BRIDGE[BRIDGE.index("struct DXMTLsfgFrame {"):BRIDGE.index("};", BRIDGE.index("struct DXMTLsfgFrame {")) + 2]
         fields = ["size", "width", "height", "dxgi_format", "input_texture", "input_event", "input_value", "count", "reserved",
                   "out_texture", "out_event", "out_value", "done_event", "done_value"]
         dump = lambda ty: "".join(f'  printf("{f} %zu %zu\\n", offsetof({ty}, {f}), sizeof((({ty} *)0)->{f}));\n' for f in fields)
@@ -201,7 +174,7 @@ static void *GetProcAddress(HMODULE m, const char *name) {
   if (!g_have_bridge) return NULL;
   return !strcmp(name, "DXMTLsfgBegin") ? (void *)fake_begin : !strcmp(name, "DXMTLsfgRun") ? (void *)fake_run : !strcmp(name, "DXMTLsfgAbort") ? (void *)fake_abort : NULL;
 }
-/* winemetal's MadeiraCtl (build 707: op 31 marks the next present as a frame made, tools/patch-winemetal-frames-made.py) */
+/* winemetal's MadeiraCtl (build 707: op 31 marks the next present as a frame made) */
 struct madeira_ctl_args { unsigned op, len; unsigned long long ptr, ret; };
 static void MadeiraCtl(struct madeira_ctl_args *a) { if (a->op == 31) op("op 31: the next present is a frame made"); else op("op %u", a->op); }
 /* Metal */

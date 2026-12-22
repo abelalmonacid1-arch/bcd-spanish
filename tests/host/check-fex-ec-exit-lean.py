@@ -1,26 +1,25 @@
 #!/usr/bin/env python3
-"""Check the iOS ARM64EC overlay that adds ExitFunctionECJit, the JIT's lean exit into ARM64EC code.
+"""Check ExitFunctionECJit, the JIT's lean exit into ARM64EC code, in the xtajit64 source (build/src/fex-xtajit64).
 
-Needs the FEX submodule and a host C++ compiler; no Wine, FEX build or game.
-1. Applied after the other ARM64EC overlays in build order, the overlay is
-   idempotent and refuses a moved anchor or a partial overlay.
-2. Module.S: ExitFunctionECJit reads x28 only at the IOS_FRAME_* offsets,
+Needs the xtajit64 worktree and a host C++ compiler; no Wine, FEX build or game.
+1. Module.S: ExitFunctionECJit reads x28 only at the IOS_FRAME_* offsets,
    writes no register but x4, x16, x17 and x23, has no FPCR or TPIDRRO_EL0
    access, stores InSimulation before it loads the doorbell, and branches only
    inside itself, into ExitFunctionEC's translation tail or to the suspend
    point.
-3. CoreState.h compiled on the host for iOS ARM64EC: SuspendDoorbell and the
-   three new fields sit at the offsets Module.S hardcodes and Module.cpp's
-   static_asserts name; every existing field keeps its offset.
-4. With a clang that targets AArch64 and Python's unicorn module (not on the
-   macOS CI runner, where this part is skipped with a note): the patched
-   Module.S is assembled, linked in memory, and ExitFunctionEC and
+2. CoreState.h compiled on the host for iOS ARM64EC: SuspendDoorbell and the
+   three fields IosCpuArea, IosXpCallCount and IosAliasHint (appended after
+   IosEcCodeBitMap) sit at the offsets Module.S hardcodes and Module.cpp's
+   static_asserts name.
+3. With a clang that targets AArch64 and Python's unicorn module (not on the
+   macOS CI runner, where this part is skipped with a note): Module.S is
+   assembled, linked in memory, and ExitFunctionEC and
    ExitFunctionECJit run from the same states (alias hint hits and misses,
    walks, no translation, a retired entry, aligned and misaligned stacks, an
    exit-thunk return, the doorbell): same stop, registers, NZCV and memory
    apart from the call counters and the last-hit pointers; the counts add up
    and the per-thread hit is used.
-5. The frontend: ExitFunctionECJit only without AFP and not with
+4. The frontend: ExitFunctionECJit only without AFP and not with
    MADEIRA_FEX_EC_EXIT_LEAN=0; ThreadInit stores the CPU area in the frame
    before it installs the exit and publishes the frame.
 """
@@ -43,50 +42,21 @@ def load(name, path):
 
 
 ev = load('fexpatch_eval', root / 'tests/host/fexpatch_eval.py')
-overlay = load('ec_exit_lean', root / 'tools/patch-fex-ios-ec-exit-lean.py')
+FEX = root / 'build/src/fex-xtajit64'
 
 CORE_STATE = 'FEXCore/include/FEXCore/Core/CoreState.h'
 ASM = 'Source/Windows/ARM64EC/Module.S'
 MODULE = 'Source/Windows/ARM64EC/Module.cpp'
-assert set(overlay.EDITS) == {CORE_STATE, ASM, MODULE}
+source = {rel: (FEX / rel).read_text() for rel in (CORE_STATE, ASM, MODULE)}
+assert 'ec-exit-lean-v1 madeira-bcd' in source[MODULE]
 
-# 1. The overlay on the output of the overlays before it.
-# Keep the matching historical include tree through the layout compile.
-chain_dir = tempfile.TemporaryDirectory()
-fex, applied = ev.chain_tree(root, chain_dir.name, stop_before='patch-fex-ios-ec-exit-lean.py')
-before = {rel: (fex / rel).read_text() for rel in overlay.EDITS}
-assert 'patch-fex-ios-ec-bitmap-cache.py' in applied and 'patch-fex-ios-ec-ret.py' in applied
-patched = overlay.patch(before)
-assert all(patched[rel] != before[rel] for rel in overlay.EDITS)
-assert overlay.patch(patched) == patched, 'not idempotent'
-for rel, edits in overlay.EDITS.items():
-    for old, new in edits:
-        moved = dict(before)
-        moved[rel] = moved[rel].replace(old, old.replace('\n', '\n ', 1) if '\n' in old else old + ' ', 1)
-        try:
-            overlay.patch(moved)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f'{rel}: moved anchor accepted')
-    if len(edits) > 1:
-        partial = dict(patched)
-        partial[rel] = partial[rel].replace(edits[0][1], edits[0][0], 1)
-        try:
-            overlay.patch(partial)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f'{rel}: partial overlay accepted')
-assert overlay.MARKER in patched[MODULE]
-
-# 2. The stub's text.
-asm = patched[ASM]
-assert before[ASM] in asm.replace(asm[asm.index('#ifdef FEX_IOS_HOST\n// FEXCore::Core::CpuStateFrame offsets'):
-                                     asm.index('  // Called into by FEXCore\n')], ''), 'ExitFunctionEC itself changed'
+# 1. The stub's text.
+asm = source[ASM]
 DEFINES = dict((m.group(1), int(m.group(2), 0)) for m in re.finditer(r'#define (IOS_FRAME_\w+) (\w+)', asm))
-assert set(DEFINES) == {'IOS_FRAME_SUSPEND_DOORBELL', 'IOS_FRAME_CPU_AREA', 'IOS_FRAME_XP_COUNT', 'IOS_FRAME_ALIAS_HINT'}
+assert {'IOS_FRAME_SUSPEND_DOORBELL', 'IOS_FRAME_CPU_AREA', 'IOS_FRAME_XP_COUNT', 'IOS_FRAME_ALIAS_HINT'} <= set(DEFINES)
 stub = asm[asm.index('\nExitFunctionECJit:\n'):asm.index('#endif\n', asm.index('\nExitFunctionECJit:\n'))]
+if '\n.global ' in stub:   # the stubs that follow it (ExitFunctionECJitPool)
+    stub = stub[:stub.index('\n.global ')]
 lines = [l.split('//')[0].strip() for l in stub.split('\n')[2:]]
 lines = [l for l in lines if l]
 labels = {l[:-1] for l in lines if l.endswith(':')}
@@ -108,9 +78,9 @@ for l in code:
         assert target in labels or target in ('2f', 'ios_ec_xlate_hit', 'ios_ec_xlate_done', 'ExitFunctionSuspendPoint'), l
 assert code.index('strb wzr, [x17, #0x0]') < code.index('ldr w17, [x28, #IOS_FRAME_SUSPEND_DOORBELL]') < \
     code.index('cbnz w17, ExitFunctionSuspendPoint'), 'InSimulation is cleared before the doorbell is read'
-assert '\nios_ec_xlate_hit:\n' in before[ASM] and '\nios_ec_xlate_done:\n' in before[ASM]
+assert '\nios_ec_xlate_hit:\n' in asm and '\nios_ec_xlate_done:\n' in asm
 
-# 3. The frame layout, compiled on the host.
+# 2. The frame layout, compiled on the host.
 FIELDS = ('State', 'State.rip', 'State.L1Pointer', 'SuspendDoorbell', 'Pointers', 'Pointers.ExitFunctionEC',
           'IosLastEnterECRip', 'IosGuestBranchHistory', 'IosEcCodeBitMap')
 NEW = ('IosCpuArea', 'IosXpCallCount', 'IosAliasHint')
@@ -120,40 +90,31 @@ layout = r'''
 using Frame = FEXCore::Core::CpuStateFrame;
 int main() {
 ''' + ''.join(f'  std::printf("%zu\\n", offsetof(Frame, {f}));\n' for f in FIELDS) + r'''
-#ifdef NEW_FIELDS
 ''' + ''.join(f'  std::printf("%zu\\n", offsetof(Frame, {f}));\n' for f in NEW) + r'''
-#endif
 }
 '''
-results = {}
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
-    for label, text, extra in (('old', before[CORE_STATE], []), ('new', patched[CORE_STATE], ['-DNEW_FIELDS'])):
-        inc = tmp / label / 'FEXCore/Core'
-        inc.mkdir(parents=True)
-        (inc / 'CoreState.h').write_text(text)
-        (tmp / f'{label}.cpp').write_text(layout)
-        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-w', '-DARCHITECTURE_arm64ec', '-DFEX_IOS_HOST=1', *extra,
-                        '-I', str(tmp / label), '-I', str(fex / 'FEXCore/include'), '-I', str(root / 'FEX/FEXHeaderUtils'),
-                        '-I', str(root / 'FEX/External/fmt/include'), str(tmp / f'{label}.cpp'), '-o', str(tmp / label / 'run')],
-                       check=True)
-        results[label] = [int(x) for x in subprocess.run([str(tmp / label / 'run')], capture_output=True, text=True,
-                                                         check=True).stdout.split()]
-assert results['old'] == results['new'][:len(FIELDS)], 'an existing CpuStateFrame field moved'
-offsets = dict(zip(FIELDS + NEW, results['new']))
+    (tmp / 'layout.cpp').write_text(layout)
+    subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-w', '-DARCHITECTURE_arm64ec', '-DFEX_IOS_HOST=1',
+                    '-I', str(FEX / 'FEXCore/include'), '-I', str(FEX / 'FEXHeaderUtils'),
+                    '-I', str(FEX / 'External/fmt/include'), str(tmp / 'layout.cpp'), '-o', str(tmp / 'run')],
+                   check=True)
+    results = [int(x) for x in subprocess.run([str(tmp / 'run')], capture_output=True, text=True, check=True).stdout.split()]
+offsets = dict(zip(FIELDS + NEW, results))
 assert offsets['IosCpuArea'] == offsets['IosEcCodeBitMap'] + 8, 'the new fields are appended'
 for define, field in (('IOS_FRAME_SUSPEND_DOORBELL', 'SuspendDoorbell'), ('IOS_FRAME_CPU_AREA', 'IosCpuArea'),
                       ('IOS_FRAME_XP_COUNT', 'IosXpCallCount'), ('IOS_FRAME_ALIAS_HINT', 'IosAliasHint')):
     assert DEFINES[define] == offsets[field], (define, DEFINES[define], offsets[field])
     assert f'static_assert(offsetof(FEXCore::Core::CpuStateFrame, {field}) == {offsets[field]}, "{define} in Module.S");' \
-        in patched[MODULE], define
+        in source[MODULE], define
 assert DEFINES['IOS_FRAME_SUSPEND_DOORBELL'] % 4 == 0 and DEFINES['IOS_FRAME_SUSPEND_DOORBELL'] <= 16380
 assert all(DEFINES[d] % 8 == 0 and DEFINES[d] <= 32760 for d in DEFINES if d != 'IOS_FRAME_SUSPEND_DOORBELL')
 for macros in ({'FEX_IOS_HOST': 1}, {'ARCHITECTURE_arm64ec': 1}, {}):
-    text = ev.preprocess(ev.strip_comments(patched[CORE_STATE]), macros)
+    text = ev.preprocess(ev.strip_comments(source[CORE_STATE]), macros)
     assert not any(f in text for f in NEW)
 
-# 4. Both stubs under emulation.
+# 3. Both stubs under emulation.
 emu = load('fexstub_emu', root / 'tests/host/fexstub_emu.py')
 TEXT, STUBS, DATA, FRAME, CPUAREA, TEB, TSD, STACK, JIT = (emu.TEXT, emu.STUBS, emu.DATA, emu.FRAME, emu.CPUAREA,
                                                            emu.TEB, emu.TSD, emu.STACK, emu.JIT)
@@ -294,15 +255,17 @@ else:
     shards, ring, count = calls(symbols['ExitFunctionECJit'], 130)
     assert count == 130 and shards == 128 and ring == [0x7ff100000040 + 16 * 63, 0x7ff100000040 + 16 * 127], (shards, ring)
 
-# 5. The frontend.
-module = patched[MODULE]
+# 4. The frontend.
+module = source[MODULE]
 init = module.index('NTSTATUS ProcessInit() {')
 block = module[module.index('    const char* LeanOpt = getenv("MADEIRA_FEX_EC_EXIT_LEAN");'):]
 block = block[:block.index('    LogMan::Msg::IFmt("FEX: ec-exit-lean-v1 madeira-bcd')]
 assert init < module.index(block) < module.index('  CTX->InitCore();', init)
 thread = module[module.index('NTSTATUS ThreadInit() {'):]
 area = '  Thread->CurrentFrame->IosCpuArea = reinterpret_cast<uint64_t>(CPUArea.Area);\n'
-pick = '  Thread->CurrentFrame->Pointers.ExitFunctionEC = reinterpret_cast<uintptr_t>(IosEcExitLean ? &ExitFunctionECJit : &ExitFunctionEC);\n'
+pick = '  Thread->CurrentFrame->Pointers.ExitFunctionEC = reinterpret_cast<uintptr_t>(IosEcExitLean '
+statement = thread[thread.index(pick):thread.index(';', thread.index(pick))]
+assert 'IosEcExitLean ? &ExitFunctionECJit : &ExitFunctionEC)' in statement, statement
 assert thread.index(area) < thread.index(pick) < thread.index('  CPUArea.StateFrame() = Thread->CurrentFrame;') < \
     thread.index('  CPUArea.Area->SuspendDoorbell = reinterpret_cast<ULONG*>(&Thread->CurrentFrame->SuspendDoorbell);')
 switch = r'''
@@ -331,19 +294,12 @@ with tempfile.TemporaryDirectory() as tmp:
             got = subprocess.run([str(exe), afp], env=env, capture_output=True, text=True, check=True).stdout.strip()
             assert got == (expect if afp == '0' else '0'), (afp, value, got)
 
-# Build wiring: after the EC bitmap cache, before the patched build; the tree is restored.
-build = (root / 'tools/build-xtajit64.sh').read_text()
-apply = 'python3 "$R/tools/patch-fex-ios-ec-exit-lean.py" "$R/FEX"\n'
-assert build.count(apply) == 1
-assert build.index('patch-fex-ios-ec-bitmap-cache.py" "$R/FEX"') < build.index(apply) < build.index('\nbuild\n', build.index(apply))
-restore = [line for line in build.splitlines() if line.startswith('git -C FEX checkout --')]
-assert len(restore) == 1 and all(f' {rel}' in restore[0] for rel in overlay.EDITS), 'every patched file must be restored'
 workflow = (root / 'build/obj/build-definition.txt').read_text()
 assert "b'ec-exit-lean-v1 madeira-bcd' not in module" in workflow
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
-assert '"env.MADEIRA_FEX_EC_EXIT_LEAN"' in catalog and '"tools/patch-fex-ios-ec-exit-lean.py"' in catalog
+assert '"env.MADEIRA_FEX_EC_EXIT_LEAN"' in catalog
 assert 'key: "env.MADEIRA_FEX_EC_EXIT_LEAN"' in (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 
-print(f'lean JIT exit: overlay idempotent after {len(applied)} build overlays, drift refused; stub text and frame offsets '
+print('lean JIT exit: stub text and frame offsets '
       f'checked' + (f'; {emulated} states run through both stubs agree, 130 calls counted' if emulated else '') +
       '; only without AFP, MADEIRA_FEX_EC_EXIT_LEAN=0 keeps ExitFunctionEC')

@@ -5,27 +5,14 @@
 """winemetal describes a failed command buffer so a culprit can be told from a victim (diagnostic, log only; night round 2026-11-11, T3 S14).
 
 Sekiro (FB6729, ZA4PSP, build 630) stalls 10-33 s while every command buffer fails with kIOGPUCommandBufferCallbackErrorInnocentVictim and
-the buffer that caused the recovery is in no log. tools/patch-winemetal-gpu-error-info.py makes _MTLCommandBuffer_error (called once for each
-failed buffer) print "[gpu-error] madeira-bcd #N (victim|other): code= domain= underlying= label= gpu=[,] kernel=[,] thermal= low-power= errors=
-victims= since-first=" for the first 8 errors and every 64th after. This check applies it to a copy of the pinned winemetal_unix.c (or
-$DXMT_SRC_DIR), reads the result, and runs the helper on the host (Objective-C, a fake command buffer, real NSError objects). SKIP of the
-source part when no dxmt sources exist.
+the buffer that caused the recovery is in no log. winemetal's _MTLCommandBuffer_error (called once for each failed buffer) prints
+"[gpu-error] madeira-bcd #N (victim|other): code= domain= underlying= label= gpu=[,] kernel=[,] thermal= low-power= errors= victims=
+since-first=" for the first 8 errors and every 64th after. This check reads dxmt/src/winemetal/unix/winemetal_unix.c (or $DXMT_SRC_DIR's)
+and runs the helper on the host (Objective-C, a fake command buffer, real NSError objects). SKIP of the source part when no dxmt sources
+exist.
 """
 import os, pathlib, shutil, subprocess, sys, tempfile
 
-
-def pinned(p):
-    """The file as the pinned DXMT commit has it. In a build the working copy already carries the workflow's DXMT patches (this one
-    among them), so the patch's own tests (applies once, a moved anchor) are run on the pinned original (night round 2026-11-11)."""
-    try:
-        top = subprocess.run(['git', '-C', str(p.parent), 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip()
-        rel = p.resolve().relative_to(pathlib.Path(top).resolve())
-        text = subprocess.run(['git', '-C', top, 'show', 'HEAD:' + rel.as_posix()], capture_output=True, text=True, check=True).stdout
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        return p
-    q = pathlib.Path(tempfile.mkdtemp(prefix='pinned-')) / p.name
-    q.write_text(text)
-    return q
 
 R = pathlib.Path(__file__).resolve().parents[2]
 ok = True
@@ -40,29 +27,18 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:1500])
 
 
-script = R / 'tools/patch-winemetal-gpu-error-info.py'
-check('the patch script exists', script.exists())
 wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI applies it with the other winemetal patches (not a tools/patch-dxmt-*.py: the i386 farm key is not touched), before the farm key',
-      'python3 tools/patch-winemetal-gpu-error-info.py' in wf
-      and wf.index('python3 tools/patch-winemetal-null-fragment.py') < wf.index('python3 tools/patch-winemetal-gpu-error-info.py') < wf.index('name: i386 farm revision'))
 check('CI runs this check', 'python3 tests/host/check-winemetal-gpu-error-info.py' in wf)
 
 src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src'
 if not (src / 'winemetal/unix/winemetal_unix.c').exists():
     alt = pathlib.Path.home() / 'madeira-bcd/dxmt/src'
     src = alt if (alt / 'winemetal/unix/winemetal_unix.c').exists() else src
-target = pinned(src / 'winemetal/unix/winemetal_unix.c')
+target = src / 'winemetal/unix/winemetal_unix.c'
 if target.exists():
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
-        (t / 'dxmt/src/winemetal/unix').mkdir(parents=True)
-        shutil.copy(target, t / 'dxmt/src/winemetal/unix/winemetal_unix.c')
-        r1 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        check('it applies to the pinned source and a second run says "already patched"',
-              r1.returncode == 0 and 'describes' in r1.stdout and 'already patched' in r2.stdout, r1.stdout + r1.stderr + r2.stdout)
-        s = (t / 'dxmt/src/winemetal/unix/winemetal_unix.c').read_text()
+        s = target.read_text()
         a = s.index('madeira_gpu_error_note(id<MTLCommandBuffer> cb, NSError *err) {')
         helper = s[s.rindex('static void\n', 0, a):s.index('\n}\n', a) + 3]
         fn = s[s.index('_MTLCommandBuffer_error(void *obj) {'):]
@@ -118,16 +94,8 @@ int main(void) { @autoreleasepool {
             check('the first 8 errors are logged, then every 64th (#64, #128, #192 of 202): 11 lines, the last at #192',
                   len(lines) == 11 and ' #64 (' in lines[8] and ' #128 (' in lines[9] and ' #192 (' in lines[10] and ' errors=192 victims=191 ' in lines[10], '\n'.join(lines))
             check('the thermal state and the low-power flag are named', all((' thermal=' in l and ' low-power=' in l) for l in lines))
-        moved = t / 'moved'
-        (moved / 'dxmt/src/winemetal/unix').mkdir(parents=True)
-        mf = moved / 'dxmt/src/winemetal/unix/winemetal_unix.c'
-        mf.write_text(target.read_text().replace('  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle error];\n',
-                                                 '  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle error]; /* x */\n'))
-        r3 = subprocess.run([sys.executable, str(script)], cwd=moved, capture_output=True, text=True)
-        check('a moved anchor refuses the patch and leaves the file alone',
-              r3.returncode != 0 and 'not found exactly once' in r3.stderr and 'madeira-bcd: gpu-error info' not in mf.read_text(), r3.stderr)
 else:
-    print(f'SKIP the patch run: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
+    print(f'SKIP the source part: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
 
 print('PASS: winemetal GPU error info' if ok else 'FAILED: winemetal GPU error info')
 sys.exit(0 if ok else 1)

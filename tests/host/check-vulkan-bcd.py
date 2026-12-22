@@ -10,16 +10,14 @@ session is what it was. Checks:
   - the list policy accepts `vulkan` only as moltenvk; the settings catalog has the key (default off) and its two environment names;
   - the game page has a per-game switch for it (owner 2026-11-09), which writes or removes `vulkan = moltenvk` in the game's own file;
   - Vulkan presents count as frames for BCD's front end (WiniosGL.m), counting only, never waiting;
-  - the bundle folder is git-ignored but its README is tracked, and the Xcode project carries the folder;
-  - CI: Madeira's Wine change is written before win32u is built, the DLLs are built and verified, the tests run, the unix table is checked;
-  - tools/patch-wine-vulkan-suboptimal.py on a copy of Wine's win32u/vulkan.c (when the wine tree is there): applies once, then only says so.
+  - the bundle folder is git-ignored, the build stages the DLLs into it, and the Xcode project carries the folder;
+  - the build: the checks verify Madeira's Wine change in the wine fork, the DLLs are built and verified, the tests run, the unix table is checked;
+  - the wine submodule's win32u/vulkan.c (when the wine tree is there) carries the MADEIRA_VK_HOST_SUBOPTIMAL switch and keeps the
+    client rect check for a real resize.
 """
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
@@ -108,47 +106,37 @@ check("a Vulkan present counts as a frame for the front end: one atomic add, not
 
 ignore = (root / ".gitignore").read_text()
 pbx = (root / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-check("the DLL folder is ignored, the folder's README is tracked, and the app bundles the vulkan folder",
-      "app/Madeira/vulkan/arm64ec-windows/" in ignore and (root / "app/Madeira/vulkan/README.md").is_file()
+stage = (root / "build/wine12/stage-single-engine-pe.py").read_text()
+check("the DLL folder is ignored, the build stages the DLLs into it, and the app bundles the vulkan folder",
+      "app/Madeira/vulkan/arm64ec-windows/" in ignore and "vk = app / 'vulkan' / name" in stage
       and "A1000707 /* vulkan in Resources */" in pbx and 'A2000707 /* vulkan */ = {isa = PBXFileReference; lastKnownFileType = folder; path = vulkan;' in pbx)
 
 ci = (root / "build/obj/build-definition.txt").read_text()
-subopt_check = ci.find("grep -q MADEIRA_VK_HOST_SUBOPTIMAL wine/dlls/win32u/vulkan.c")
-check("CI verifies Wine 12's baked present change before win32u is built",
-      0 < subopt_check < ci.find("      - name: Build win32u-unix\n"))
+subopt_block = ci.find("## Check baked Wine 12 win32u Vulkan and font fixes\n")
+check("the build's checks verify Wine 12's baked present change in the wine fork",
+      0 < subopt_block and "grep -q MADEIRA_VK_HOST_SUBOPTIMAL wine/dlls/win32u/vulkan.c" in ci[subopt_block:ci.find("\n\n", subopt_block)])
 check("CI builds and stages Wine 12 PE + Vulkan DLLs, verifies the pieces after OpenGL's, and runs the Vulkan tests",
       0 < ci.find("bash build/wine12/build-single-engine-pe.sh all") < ci.find("python3 -B build/wine12/stage-single-engine-pe.py")
       and ci.find("python3 tools/check-opengl-shipped.py") < ci.find("python3 tools/check-vulkan-shipped.py")
       and all(("python3 tests/host/%s" % t) in ci for t in ("check-vulkan-opt-in.py", "check-vulkan-surface.py", "check-vk-surface-query.py",
                                                            "check-vulkan-layer-geometry.py", "check-vulkan-bcd.py", "check-unixlib-binder.py")))
-check("CI checks libntdll_unix.a defines winevulkan's unix table and that its objects are not empty",
-      "opengl32_unix_call_funcs opengl32_unix_call_wow64_funcs winevulkan_unix_call_funcs winevulkan_unix_call_wow64_funcs; do" in ci
-      and "opengl32_wgl opengl32_thunks winevulkan_vulkan winevulkan_thunks; do" in ci)
+ntdll_step = ci[ci.find("bash build/ntdll-unix/build.sh"):]
+ntdll_step = ntdll_step[:ntdll_step.find("\n# == ")]
+check("the build checks libntdll_unix.a defines winevulkan's unix table and stops when it does not",
+      "opengl32_unix_call_funcs opengl32_unix_call_wow64_funcs winevulkan_unix_call_funcs winevulkan_unix_call_wow64_funcs; do" in ntdll_step
+      and '[ -z "$MISSING" ] || { echo "::error::libntdll_unix.a defines none of ::$MISSING"; exit 1; }' in ntdll_step)
 
-# the Wine patch, on a copy (never on the tree)
+# the host-suboptimal switch in the wine submodule
 wine = Path(os.environ.get("WINE_SRC", root / "wine"))
 src = wine / "dlls/win32u/vulkan.c"
 if src.is_file():
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
-        (work / "wine/dlls/win32u").mkdir(parents=True)
-        text = src.read_text()
-        if "ignore_host_suboptimal" in text:
-            print("note: the wine tree is patched already; the patch is checked on the text without it is not possible here")
-            check("the patched tree carries the switch", "MADEIRA_VK_HOST_SUBOPTIMAL" in text)
-        else:
-            (work / "wine/dlls/win32u/vulkan.c").write_text(text)
-            r1 = subprocess.run([sys.executable, str(root / "tools/patch-wine-vulkan-suboptimal.py")], cwd=work, capture_output=True, text=True)
-            out = (work / "wine/dlls/win32u/vulkan.c").read_text()
-            r2 = subprocess.run([sys.executable, str(root / "tools/patch-wine-vulkan-suboptimal.py")], cwd=work, capture_output=True, text=True)
-            check("the Wine patch applies to this tree's win32u/vulkan.c and adds the switch",
-                  r1.returncode == 0 and "MADEIRA_VK_HOST_SUBOPTIMAL" in out and out.count("ignore_host_suboptimal()") == 1, r1.stdout + r1.stderr)
-            check("...a second run changes nothing and only says so",
-                  r2.returncode == 0 and "already there" in r2.stdout and (work / "wine/dlls/win32u/vulkan.c").read_text() == out, r2.stdout)
-            check("...and the host result still passes through for a real resize (the client rect check stays)",
-                  "else if (!extents_equals( &swapchain->extents, &client_rect ))" in out and "suboptimal_kept = TRUE;" in out)
+    out = src.read_text()
+    check("Wine's win32u/vulkan.c carries the switch",
+          "MADEIRA_VK_HOST_SUBOPTIMAL" in out and out.count("ignore_host_suboptimal()") == 1)
+    check("...and the host result still passes through for a real resize (the client rect check stays)",
+          "else if (!extents_equals( &swapchain->extents, &client_rect ))" in out and "suboptimal_kept = TRUE;" in out)
 else:
-    print("skip the Wine patch check: no wine tree (set WINE_SRC)")
+    print("skip the Wine switch check: no wine tree (set WINE_SRC)")
 
 print("PASS: Windows Vulkan (BCD's parts)" if ok else "FAILED: Windows Vulkan (BCD's parts)")
 sys.exit(0 if ok else 1)

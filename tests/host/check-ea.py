@@ -7,12 +7,12 @@
 # BCD's machine choice compiled and run.
 # Portions copyright 2026 ft7t8drgwf-wq: code taken from https://github.com/willfaust/Madeira (pull request #523)
 # under GPL-3.0-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
-"""Host checks for the experimental EA store in BCD (docs/EA.md). Never contacts EA.
+"""Host checks for the experimental EA store in BCD. Never contacts EA.
 
 Source checks: licence headers; the files Madeira wrote that BCD did not touch are Madeira's byte for byte; every EA source in the Xcode project;
 the device-only Keychain item; no token or code in a log line; the store OFF unless env.BCD_EA is set, and every hook behind that switch (nothing
 read, fetched, written or listened to while it is off); the start path's one guard; the EA app's environment list and the one that is cleared;
-the local service's port, loopback and answers; the EA constants as Madeira has them; the preview build never compiling an EA type; the docs.
+the local service's port, loopback and answers; the EA constants as Madeira has them; the preview build never compiling an EA type; the third-party notices.
 
 Swift (EARegistry.swift, BCDEAMachine.swift with BCDGPUCards.swift, compiled on the host): the registry writer's lines and escapes, both registry
 views, a value that follows the install folder rewritten and any other kept, a second write changing nothing; and the machine BCD's launch reports
@@ -232,11 +232,7 @@ for name, text in constants:
 icu = re.compile(r'DateFormatter|\.formatted\(|RelativeDateTimeFormatter|DateIntervalFormatter|DateComponentsFormatter|\.dateFormat\b|\.dateStyle\b|\.timeStyle\b')
 require(not [p.name for p in sorted(ea_dir.glob('*.swift')) + written if icu.search(code_of(p.read_text()))], 'no ICU date formatter in the EA code')
 
-# ------------------------------------------------------------------ the docs and notices
-docs = (root / 'docs/EA.md').read_text()
-require('Maxima' in docs and 'GPL-3.0' in docs, 'docs credit Maxima')
-require('tests/host/check-ea-formats.py' in docs and 'tests/host/check-ea.py' in docs, 'docs name both checks')
-require('env.BCD_EA' in docs and 'It is off.' in docs, 'docs say it is off and name the switch')
+# ------------------------------------------------------------------ the notices
 require('SwiftEA' in (root / 'THIRD-PARTY-NOTICES.md').read_text(), 'THIRD-PARTY-NOTICES.md names SwiftEA')
 
 # ------------------------------------------------------------------ compiled Swift

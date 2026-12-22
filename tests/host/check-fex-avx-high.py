@@ -2,32 +2,29 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Run the FEX split-register cache and reconstruction logic against an
-instrumented store sink. This tests IR emission, not Wine or a device JIT.
+"""Run xtajit64's FEX split-register cache and reconstruction logic, as
+committed in build/src/fex-xtajit64, against an instrumented store sink: with
+the per-process opt-in (MADEIRA_WINE12_AVX_STATE=1 on a host with AVX and no
+SVE256) dirty AVX high halves are written back before a guest instruction that
+can fault. Also checks that the distributed module carries no [avx-high]
+probe and that the wow64 build does not get the change. This tests IR
+emission, not Wine or a device JIT.
 """
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 
-import fex_chain
-
 root = Path(__file__).resolve().parents[2]
-src = Path(os.environ.get("FEX_SRC") or root / "FEX")
-name = "patch-fex-ios-avx-high.py"
-script = root / "tools" / name
+src = root / "build/src/fex-xtajit64"
 header = "FEXCore/Source/Interface/Core/OpcodeDispatcher.h"
 core = "FEXCore/Source/Interface/Core/Core.cpp"
 module = "Source/Windows/ARM64EC/Module.cpp"
-build = (root / "tools/build-xtajit64.sh").read_text()
-assert build.count(f'python3 "$R/tools/{name}" "$R/FEX"\n') == 1
-assert name not in (root / "tools/build-xtajit-wow64.sh").read_text()
+context = "FEXCore/Source/Interface/Context/Context.h"
 assert "python3 tests/host/check-fex-avx-high.py" in (root / "build/obj/build-definition.txt").read_text()
-cleanup = next(line for line in build.splitlines() if line.startswith("git -C FEX checkout -- "))
-assert all(path in cleanup.split() for path in (header, core, module))
-assert build.index(name) < build.rindex("\nbuild\n") < build.index(cleanup)
-assert build.index(cleanup) < build.index("xtajit64.dll AVXHigh mismatch") < build.index('cp "$B/Bin/libarm64ecfex.dll" "$SHIP"')
+wow64 = root / "build/src/fex-xtajit-wow64"
+assert "FlushAVXHighForException" not in (wow64 / header).read_text()
+assert "BcdSaveAvxForFaults" not in (wow64 / core).read_text()
 
 
 def between(text, start, end):
@@ -44,6 +41,7 @@ HARNESS = r"""
 #include <cassert>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #undef LOGMAN_THROW_A_FMT
 #define LOGMAN_THROW_A_FMT(expr, ...) assert(expr)
 #ifndef ARRAY_OFFSETOF
@@ -68,6 +66,7 @@ struct Fixture {
   struct { bool SupportsAVX = true, SupportsSVE256 = false; } HostFeatures;
   Core::CpuStateFrame frame {};
   Fixture *OpDispatcher = this;
+  bool BcdSaveAvxForFaults {};
   enum { CFInvertedABI = 0 };
   int stores=0, pairs=0, flags=0, carry=0, guest=-1;
   unsigned touched=0;
@@ -103,6 +102,9 @@ public:
     @BOUNDARY@
   }
   @RECONSTRUCT@
+  void OptIn() {
+    @OPTIN@
+  }
 };
 void test() {
   using Type = X86Tables::DecodedOperand::OpType;
@@ -111,8 +113,18 @@ void test() {
   constexpr uint64_t Other = (1ULL << Fixture::MM0Index) | (1ULL << Fixture::DFIndex);
   constexpr Word Sentinel = ~Word{0};
   unsigned long long singles=0, pairs=0;
+  for (const char* choice : {(const char*)nullptr, "", "0", "11", "yes"}) {
+    Fixture f;
+    if (choice) setenv("MADEIRA_WINE12_AVX_STATE", choice, 1);
+    else unsetenv("MADEIRA_WINE12_AVX_STATE");
+    f.OptIn();
+    assert(!f.BcdSaveAvxForFaults);
+  }
+  setenv("MADEIRA_WINE12_AVX_STATE", "1", 1);
   for (uint64_t mask=0; mask < 65536; ++mask) {
     Fixture f;
+    f.OptIn();
+    assert(f.BcdSaveAvxForFaults);
     auto& cache = f.RegCache;
     Node nodes[16] {};
     cache.Written = (mask << 48) | Other;
@@ -158,6 +170,7 @@ void test() {
     f.RegCache.Written = f.RegCache.Cached = 1ULL << 63;
     f.HostFeatures.SupportsAVX = !(mode & 1);
     f.HostFeatures.SupportsSVE256 = mode & 2;
+    f.OptIn();
     X86Tables::DecodedInst op {};
     op.Dest.Type = Type::GPR;
     f.boundary(&op, mode & 4);
@@ -180,7 +193,9 @@ int main() { FEXCore::IR::test(); }
 
 def exercise(tmp, data, fix):
     h, c = data[header], data[core]
-    text = HARNESS.replace("@CACHE@", between(h, "  static const int GPR0Index", "  void InvalidateReg("))
+    text = HARNESS.replace("@OPTIN@", between(c, "  // BCD AVXHigh 2026-12-16. Opt in per process.",
+                                              "  // Track atomic TSO emulation configuration."))
+    text = text.replace("@CACHE@", between(h, "  static const int GPR0Index", "  void InvalidateReg("))
     text = text.replace("@SIDE@", between(h, "  static bool CanHaveSideEffects(", "  template<typename F>"))
     text = text.replace("@FLUSH@", between(h, "  void FlushRegisterCache(", "  IR::OpSize GetGPROpSize()"))
     text = text.replace("@BOUNDARY@", between(c, "        Thread->OpDispatcher->FlushRegisterCache(true);",
@@ -206,56 +221,14 @@ def exercise(tmp, data, fix):
     subprocess.run([exe], check=True)
 
 
-def run(tree, mode, ok=True, *, stream=False):
-    env = dict(os.environ, BCD_FEX_READFILE_RWX="1" if stream else "0", BCD_RTCS_TRACE="0")
-    if mode is None:
-        env.pop("BCD_FEX_AVXHIGH", None)
-    else:
-        env["BCD_FEX_AVXHIGH"] = mode
-    process = subprocess.run([sys.executable, script, tree], env=env, capture_output=True, text=True)
-    assert (process.returncode == 0) == ok, (mode, process.stderr)
-    return {f: (tree / f).read_text() for f in (header, core, module)}
-
-
+data = {f: (src / f).read_text() for f in (header, core, module, context)}
+assert "[avx-high]" not in data[module]
+assert data[core].count("BcdSaveAvxForFaults") == 2 and "bool BcdSaveAvxForFaults {};" in data[context]
+assert 'Choice[0] == \'1\' && Choice[1] == 0' in data[core]
+assert 'getenv("MADEIRA_WINE12_AVX_STATE")' in data[core]
 with tempfile.TemporaryDirectory() as td:
-    tmp = Path(td)
-    tree = fex_chain.copy_sources(src, tmp / "FEX")
-    failed = fex_chain.failures(fex_chain.run_chain(root, "ec", tree, before=name))
-    assert not failed, failed
-    orig = {f: (tree / f).read_text() for f in (header, core, module)}
-    assert run(tree, None) == run(tree, "0") == orig
-    assert run(tree, "yes", False) == orig
-    # BCD 2026-12-16. Wine 12 compiles an optional correction, with no
-    # instrumented register probe or logging in the distributed DLL.
-    ctx = tree / "FEXCore/Source/Interface/Context/Context.h"
-    saved = ctx.read_text()
-    assert run(tree, "wine12", False) == orig
-    live = run(tree, "wine12", stream=True)
-    assert run(tree, "wine12", stream=True) == live
-    assert run(tree, "1", False) == live and run(tree, "0", False) == live
-    assert live[module] == orig[module] and "[avx-high]" not in live[module]
-    assert live[core].count("BcdSaveAvxForFaults") == 2 and "bool BcdSaveAvxForFaults {};" in ctx.read_text()
-    assert 'Choice[0] == \'1\' && Choice[1] == 0' in live[core]
-    assert 'getenv("MADEIRA_WINE12_AVX_STATE")' in live[core]
-    for f, text in orig.items():
-        (tree / f).write_text(text)
-    ctx.write_text(saved)
-    a = run(tree, "probe")
-    assert run(tree, "probe") == a and run(tree, "1", False) == a
-    assert a[header] == orig[header] and a[core] == orig[core] and "mode=probe case=" in a[module]
-    exercise(tmp, a, False)
-    (tree / module).write_text(orig[module])
-    (tree / core).write_text(orig[core].replace("->_GuestOpcode(", "->MovedGuestOpcode("))
-    assert run(tree, "1", False)[header] == orig[header] and (tree / module).read_text() == orig[module]
-    (tree / core).write_text(orig[core])
-    b = run(tree, "1")
-    assert run(tree, "1") == b and run(tree, "0", False) == b
-    assert b[module] == a[module].replace("mode=probe case=", "mode=1 case=")
-    assert live[header] == b[header]
-    exercise(tmp, b, True)
-    failed = fex_chain.failures(fex_chain.run_chain(root, "ec", tree, after=name))
-    assert not failed, failed
-    print("PASS: FEX ARM64EC split AVXHigh control, writeback and build order")
+    exercise(Path(td), data, True)
+    print("PASS: FEX ARM64EC split AVXHigh opt-in and writeback")
 
 # The workflow restores LLVM-MinGW later. When already available, verify the
 # exact adjacent x64 instructions and the two distinct restart addresses.

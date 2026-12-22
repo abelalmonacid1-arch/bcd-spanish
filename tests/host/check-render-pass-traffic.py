@@ -30,9 +30,9 @@ command lists through a loop that carries the real loop's hooks, and checks:
     whole clear of the aspect, Store otherwise, after the thread's queued
     encode-batch commands went out and before endEncoding; the traffic moves
     to "not stored"; the decision follows a carried pass into the next list;
-  - tools/patch-winemetal-rp-store.py: applies once to winemetal_unix.c,
-    op 24 sits in _madeira_ctl (not forwarded to i386), and its code, compiled
-    with a recording encoder, answers a probe and sets only the actions given;
+  - winemetal (dxmt/src/winemetal/unix/winemetal_unix.c): op 24 sits in
+    _madeira_ctl (not forwarded to i386), and its code, compiled with a
+    recording encoder, answers a probe and sets only the actions given;
   - rp-carry (default off): a pass open at a list end goes on into the next
     list of the same call when that list's first draw has the same targets
     and views and only state (viewport and scissor set again) comes between:
@@ -44,7 +44,7 @@ command lists through a loop that carries the real loop's hooks, and checks:
     (before and after a commit);
 and in the source: where the hooks sit in mad_exec_list and mad_ecl_run,
 DiscardResource is recorded, the perf-log lines, the catalog entries and
-the CI step. Needs clang (or gcc with C23 enums).
+the mk/checks.txt block. Needs clang (or gcc with C23 enums).
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -142,36 +142,25 @@ check("f6-rar: off by default, read once; mode 6 skips the sync only for read-to
 need = func("static void f7_need(struct mad_exec *e, UINT8 cls, const struct mad_resource *r) {")
 check("ml1137 state-aware census: a UAV barrier needs pending blits too (ClearUnorderedAccessView is a blit fill)",
       "cls == BC_RAW_UAV) e->f7_mask |= 1ull << i;" in need and "(cls == BC_RAW_UAV && (e->cenc || e->renc || e->benc))" in need)
-patch = root / "tools/patch-winemetal-rp-store.py"
 wm_src = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
-check("the winemetal patch is applied by CI", "- name: Patch winemetal late render-pass store actions\n        run: python3 tools/patch-winemetal-rp-store.py" in
-      (root / "build/obj/build-definition.txt").read_text())
-patched = None
 if wm_src.exists():
-    with tempfile.TemporaryDirectory(prefix="madeira-rp-store-") as d:
-        t = Path(d) / "dxmt/src/winemetal/unix/winemetal_unix.c"
-        t.parent.mkdir(parents=True)
-        shutil.copy(wm_src, t)
-        r1 = subprocess.run([sys.executable, str(patch)], cwd=d, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(patch)], cwd=d, capture_output=True, text=True)
-        check("the patch applies once and is idempotent", r1.returncode == 0 and r2.returncode == 0 and "already applied" in r2.stdout)
-        patched = t.read_text()
-    ctl = patched[patched.index("static NTSTATUS _madeira_ctl(void *args) {"):]
+    wm = wm_src.read_text()
+    ctl = wm[wm.index("static NTSTATUS _madeira_ctl(void *args) {"):]
     ctl = ctl[:ctl.index("\n}\n") + 3]
     cases = re.findall(r"^\s*case (\d+):", ctl, re.M)
-    wow = patched[patched.index("static NTSTATUS _madeira_ctl_wow64(void *args) {"):]
+    wow = wm[wm.index("static NTSTATUS _madeira_ctl_wow64(void *args) {"):]
     wow = wow[:wow.index("\n}\n") + 3]
     check("op 24 in _madeira_ctl, once, local mode only; the i386 entry does not forward it",
           cases.count("24") == 1 and len(cases) == len(set(cases)) and "wmtr_enabled()" in ctl[ctl.index("case 24:"):]
           and "if (!a->ptr || a->len < sizeof(struct madeira_rp_store_req) || wmtr_enabled()) break;" in ctl
           and "op == 24" not in wow)
-    helper = patched[patched.index("/* madeira-bcd: late render-pass store actions"):patched.index("static NTSTATUS _madeira_ctl(void *args) {")]
+    helper = wm[wm.index("/* madeira-bcd: late render-pass store actions"):wm.index("static NTSTATUS _madeira_ctl(void *args) {")]
     c_code = helper.replace("id<MTLRenderCommandEncoder> enc;", "uintptr_t enc;")
     c_code = c_code.replace("enc = (id<MTLRenderCommandEncoder>)(uintptr_t)r->enc;", "enc = (uintptr_t)r->enc;")
     c_code = c_code.replace("[enc setColorStoreAction:(MTLStoreAction)r->color[i] atIndex:i]", "fake_color(enc, r->color[i], i)")
     c_code = c_code.replace("[enc setDepthStoreAction:(MTLStoreAction)r->depth]", "fake_depth(enc, r->depth)")
     c_code = c_code.replace("[enc setStencilStoreAction:(MTLStoreAction)r->stencil]", "fake_stencil(enc, r->stencil)")
-    check("the patch's code has no Objective-C left after translation", "[enc" not in c_code and "id<" not in c_code)
+    check("winemetal's op 24 code has no Objective-C left after translation", "[enc" not in c_code and "id<" not in c_code)
     wm_harness = r'''
 #include <stdio.h>
 #include <stdint.h>
@@ -205,13 +194,13 @@ int main(void) {
             if out.strip() != "ok":
                 print(out[:2000])
 else:
-    print("note: no dxmt sources; the patch's own checks are skipped")
+    print("note: no dxmt sources; winemetal's op 24 checks are skipped")
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 for key, dflt in (("clear-defer", "1"), ("rp-carry", "0"), ("rp-discard", "0"), ("f6-rar", "0")):
     check(f"catalog lists {key}, default {dflt}",
           re.search(r'key: "%s".*kind: \.bool, defaultValue: "%s"' % (re.escape(key), dflt), cat) is not None)
 wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "- name: Check render-pass traffic\n        run: python3 tests/host/check-render-pass-traffic.py" in wf)
+check("mk/checks.txt runs this check", "## Check render-pass traffic\npython3 tests/host/check-render-pass-traffic.py\n" in wf)
 
 # ---- the code, run ------------------------------------------------------------
 cmd_struct = between("struct mad_cmd {", "\n};\n") + "\n};\n"
@@ -274,7 +263,7 @@ static void *InterlockedCompareExchangePointer(void *volatile *p, void *x, void 
 ''' + eb_enum + r'''
 static int eb_flushed;
 static void mad_eb_flush_cur(int why) { if (why == EBF_OTHER) eb_flushed = 1; }
-/* MadeiraCtl op 24 as tools/patch-winemetal-rp-store.py answers it (op24_ok = 0: a winemetal without it) */
+/* MadeiraCtl op 24 as winemetal answers it (op24_ok = 0: a winemetal without it) */
 static int op24_ok, op24_probes, n24, f24[64]; static struct { UINT64 enc; UINT8 color[8], depth, stencil, pad[6]; } r24[64];
 void MadeiraCtl(struct madeira_ctl_args *a) {
     const UINT8 *p = (const UINT8 *)(uintptr_t)a->ptr;

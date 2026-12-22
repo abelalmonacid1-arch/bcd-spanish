@@ -4,24 +4,23 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """FEX WOW64 module: the global thread map is constructed when its static initialiser had no effect.
 
-tools/patch-fex-ios-wow-threads-ctor.py. The 32-bit programs of the intake from iOS 18 devices (63 GB
+The 32-bit programs of the intake from iOS 18 devices (63 GB
 address map; pes2013, Stick Fight, Dead Space, Terraria, Duck Game, Yume Nikki, Half-Life 2, ...) all
 died in BTCpuThreadInit: `Threads.emplace(...)` on an all-zero std::unordered_map (max_load_factor 0)
 computes ceil((size + 1) / 0) = SIZE_MAX buckets, libc++'s __next_prime throws overflow_error, and the
 throw cannot unwind because the module's thread-local exception state needs the TLS pointer that the
 thread's TEB does not have yet (libwow64fex.dll+0x1b2a48 = __cxa_get_globals, build 574).
 
-Needs the FEX submodule (the pinned Module.cpp): ./FEX, or the directory named by MADEIRA_FEX_DIR.
-  1. The overlay is idempotent, refuses a drifted anchor and a partial state.
-  2. The three edits sit where they must: <new> with the other includes; the state report right after
+Needs the 32-bit module's FEX source (Source/Windows/WOW64/Module.cpp): build/src/fex-xtajit-wow64, or the directory
+named by MADEIRA_FEX_DIR.
+  1. The three changes sit where they must: <new> with the other includes; the state report right after
      InitCRTProcess() (before anything that can fail); the guard right before Threads.emplace, and only
      for max_load_factor() <= 0.
-  3. On the host, with libc++ (Apple clang): the zeroed map really throws from emplace (the module's binary:
+  2. On the host, with libc++ (Apple clang): the zeroed map really throws from emplace (the module's binary:
      overflow_error out of __next_prime; the host's libc++ names its own exception),
      the guard's placement-new makes it work, and an initialised map is not touched by the condition.
 """
 from pathlib import Path
-import importlib.util
 import os
 import shutil
 import subprocess
@@ -37,31 +36,12 @@ def check(what, cond):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location('ctor', root / 'tools/patch-fex-ios-wow-threads-ctor.py')
-overlay = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(overlay)
-
-fex = Path(os.environ.get('MADEIRA_FEX_DIR') or root / 'FEX')
-module_path = fex / overlay.MODULE
+fex = Path(os.environ.get('MADEIRA_FEX_DIR') or root / 'build/src/fex-xtajit-wow64')
+module_path = fex / 'Source/Windows/WOW64/Module.cpp'
 if not module_path.exists():
-    print('note: no FEX submodule (set MADEIRA_FEX_DIR); the overlay checks were not run')
+    print('note: no WOW64 FEX source (set MADEIRA_FEX_DIR); the source checks were not run')
 else:
-    module = module_path.read_text()
-    pinned = overlay.MARKER in module
-    patched = overlay.patch(module)
-    check('the overlay applies (or the pin carries it) and is idempotent', overlay.MARKER in patched and overlay.patch(patched) == patched)
-    if not pinned:
-        def refused(source):
-            try:
-                overlay.patch(source)
-            except ValueError:
-                return True
-            return False
-
-        for anchor, after in overlay.EDITS:
-            check('a changed anchor is refused: ' + anchor.strip().splitlines()[0][:40],
-                  refused(module.replace(anchor, 'changed-anchor', 1)))
-            check('a partial state is refused: ' + anchor.strip().splitlines()[0][:40], refused(patched.replace(after, anchor, 1)))
+    patched = module_path.read_text()
     inc = patched.index('#include <new>')
     check('<new> is included with the other standard headers', inc < patched.index('#include <ntstatus.h>'))
     init = patched.index('void BTCpuProcessInit() {')
@@ -76,17 +56,8 @@ else:
     check('the guard constructs the map in place with the same type',
           '::new (static_cast<void*>(&Threads)) std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*>();' in patched
           and 'std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*> Threads;' in patched)
-    check('nothing else in the file changed', patched.count('wow64-ctor-guard v1') == 3 and patched.count('Threads.emplace(') == 1)
-    check('the WOW64 build applies the overlay and restores the file', 'patch-fex-ios-wow-threads-ctor.py'
-          in (root / 'build/fex-wow64/build.sh').read_text())
-    ci = (root / 'tools/build-xtajit-wow64.sh').read_text()
-    check('the CI xtajit build (tools/build-xtajit-wow64.sh) applies the overlay after its two required patches, '
-          'without letting a drifted anchor cost them',
-          ci.index('patch-fex-ios-teb-tsd.py') < ci.index('patch-fex-ios-wow-threads-ctor.py') < ci.index('trap restore EXIT')
-          and '|| echo "::warning::the thread-map guard was not applied' in ci)
-    check('...and restores Module.cpp with the other two files',
-          'checkout -- "$CPUIDF" Source/Windows/Common/Priv.h Source/Windows/WOW64/Module.cpp' in ci)
-    check('the CI workflow builds xtajit.dll with that script', 'bash tools/build-xtajit-wow64.sh'
+    check('the three changes, and one emplace', patched.count('wow64-ctor-guard v1') == 3 and patched.count('Threads.emplace(') == 1)
+    check('the build makes xtajit.dll with tools/build-xtajit-wow64.sh', 'bash tools/build-xtajit-wow64.sh'
           in (root / 'build/obj/build-definition.txt').read_text())
 
 # --- the failure and the guard on the host ----------------------------------------
@@ -111,7 +82,7 @@ int main() {
   std::printf("zeroed map: max_load_factor=%g, emplace %s%s%s\n", zero, threw ? "throws" : "works", threw == 1 ? ": " : "", what);
 
   std::memset(storage, 0, sizeof storage);
-  if (m->max_load_factor() <= 0.0f) ::new (static_cast<void*>(m)) Map();   // the overlay's guard
+  if (m->max_load_factor() <= 0.0f) ::new (static_cast<void*>(m)) Map();   // the module's guard
   for (unsigned long i = 1; i <= 40; i++) m->emplace(i, nullptr);
   if (m->size() != 40 || m->find(17) == m->end() || m->max_load_factor() != 1.0f) { std::puts("FAIL guarded map"); return 1; }
 

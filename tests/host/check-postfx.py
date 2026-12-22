@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Verify Native Metal Post-FX + .cube 3D LUT model, Objective-C Metal shader/encoder, UI hooks, and winemetal patch."""
+"""Verify Native Metal Post-FX + .cube 3D LUT model, Objective-C Metal shader/encoder, UI hooks, and the Post-FX hooks of KosmicKrisp
+(build/src/mesa-kosmickrisp, src/vulkan/wsi/wsi_common_metal_vti.m) and winemetal (dxmt/src/winemetal/unix/winemetal_unix.c)."""
 
 from pathlib import Path
 import re
@@ -205,59 +206,42 @@ check("Madeira-Bridging-Header.h imports BCDPostFXEngine.h", '#import "BCDPostFX
 gl = (APP / "Winios/WiniosGL.m").read_text()
 check("WiniosGL.m routes active Post-FX and keeps original fallback",
       "bcd_postfx_is_active()" in gl and "bcd_postfx_encode(" in gl and "[enc setRenderPipelineState:p->pipeline];" in gl)
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI workflow checks and patches winemetal postfx after frames-made",
-      wf.index("tools/patch-winemetal-frames-made.py") < wf.index("tests/host/check-postfx.py") < wf.index("tools/patch-winemetal-postfx.py"))
 
-# 3b. KosmicKrisp 0037 patch check + iOS 26 arm64 compile.
-p36 = R / "build/mesa-ios/playport-patches/0036-wsi-metal-apple-frame-interpolation-MADEIRA_VT_INTERP.patch"
-p37 = R / "build/mesa-ios/playport-patches/0037-wsi-metal-postfx.patch"
-check("KosmicKrisp 0037-wsi-metal-postfx.patch exists in playport-patches", p37.is_file())
-if p36.is_file() and p37.is_file():
+# 3b. KosmicKrisp's Post-FX hooks (build/src/mesa-kosmickrisp) + iOS 26 arm64 compile.
+kk = R / "build/src/mesa-kosmickrisp"
+if not (kk / "src").is_dir():
+    subprocess.run(["bash", str(R / "tools/src.sh"), "mesa-kosmickrisp"], capture_output=True, text=True)
+wsi = kk / "src/vulkan/wsi"
+vti = wsi / "wsi_common_metal_vti.m"
+check("KosmicKrisp's wsi_common_metal_vti.m is in build/src/mesa-kosmickrisp", vti.is_file())
+if vti.is_file():
     with tempfile.TemporaryDirectory(prefix="bcd-postfx-kk-") as tmp:
         kt = Path(tmp)
-        wsi = kt / "src/vulkan/wsi"
-        wsi.mkdir(parents=True)
-        diff36 = p36.read_text().split("\n---\n", 1)[1]
-        for fname in ("wsi_common_metal_vti.h", "wsi_common_metal_vti.m", "wsi_common_metal_lsfg.h"):
-            part = diff36[diff36.index(f"diff --git a/src/vulkan/wsi/{fname} b/src/vulkan/wsi/{fname}"):]
-            nxt = part.find("\ndiff --git ", 1)
-            part = part if nxt < 0 else part[:nxt + 1]
-            body = part[part.index("\n@@ "):]
-            (wsi / fname).write_text("\n".join(l[1:] for l in body.split("\n")[2:] if l.startswith("+")) + "\n")
-        pr = subprocess.run(["patch", "-p1", "-i", str(p37)], cwd=kt, capture_output=True, text=True)
-        check("0037-wsi-metal-postfx.patch applies cleanly after 0036", pr.returncode == 0, pr.stdout + pr.stderr)
-        kk_vti_after = (wsi / "wsi_common_metal_vti.m").read_text()
+        kk_vti = vti.read_text()
         check("KosmicKrisp Post-FX is inert without MADEIRA_POSTFX=1 and wraps both generated and game frames",
-              'getenv("MADEIRA_POSTFX")' in kk_vti_after
-              and "kk_postfx_wanted()" in kk_vti_after
-              and "kk_postfx_encode(g, st->_texture, d.texture)" in kk_vti_after)
+              'getenv("MADEIRA_POSTFX")' in kk_vti
+              and "kk_postfx_wanted()" in kk_vti
+              and "kk_postfx_encode(g, st->_texture, d.texture)" in kk_vti)
         sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
         if sdk and clang:
             kc = subprocess.run([clang, "-c", "-arch", "arm64", "-isysroot", sdk, "-miphoneos-version-min=26.0",
                                  "-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations",
-                                 "-I", str(wsi), str(wsi / "wsi_common_metal_vti.m"), "-o", str(kt / "vti.o")],
+                                 "-I", str(wsi), str(vti), "-o", str(kt / "vti.o")],
                                 capture_output=True, text=True)
-            check("patched KosmicKrisp wsi_common_metal_vti.m compiles warning-free for iOS 26 arm64 (no ARC)",
+            check("KosmicKrisp wsi_common_metal_vti.m compiles warning-free for iOS 26 arm64 (no ARC)",
                   kc.returncode == 0, kc.stderr)
 
-# 4. Winemetal postfx patch verification when dxmt/src exists.
-SCRIPT = "tools/patch-winemetal-postfx.py"
+# 4. Winemetal's Post-FX hooks in the committed source.
 if kit.have_sources():
-    stage = kit.Stage(SCRIPT)
-    check("patch-winemetal-postfx.py applies cleanly after chain",
-          not stage.problems and stage.first.returncode == 0 and stage.mod.MARKER in stage.after,
-          str(stage.problems))
-    check("patch-winemetal-postfx.py is idempotent and exact-reversible",
-          stage.idempotent and stage.exact())
+    src = kit.source()
+    check("winemetal_unix.c carries the Post-FX hooks", "madeira-bcd: postfx" in src)
     # Verify zero-touch when MADEIRA_POSTFX is unset and bcd_postfx_is_active() is 0.
-    src = stage.after
     check("winemetal Post-FX is gated behind madeira_postfx_active() / MADEIRA_POSTFX",
           'getenv("MADEIRA_POSTFX")' in src and "!madeira_postfx_active()" in src
           and "!madeira_fgl_mode() && !madeira_postfx_active()" in src
           and "atomic_store_explicit(&g_postfx_env, -1, memory_order_relaxed);" in src)
 else:
-    print(f"note: no dxmt sources at {kit.SRC}; winemetal patch hunks skipped")
+    print(f"note: no dxmt sources at {kit.SRC}; winemetal checks skipped")
 
 print("FAILED: postfx" if failures else "PASS: postfx")
 sys.exit(1 if failures else 0)

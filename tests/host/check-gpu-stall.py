@@ -2,36 +2,27 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Just Cause 3's world stall, made readable (round 624, agent D2 S15; tools/patch-winemetal-gpu-stall.py); no Wine, no Metal.
+"""Just Cause 3's world stall, made readable (round 624, agent D2 S15); no Wine, no Metal.
 
-The patch adds MADEIRA_GPU_TRACE=slow=<ms>,S,N (the frame trace starts after 3 presents in a row more than <ms> apart) and
-MADEIRA_GPU_STALL_MS=<ms> (a command buffer unfinished <ms> after its commit is named once per stall, then how long it waited to be
-scheduled and how long the GPU ran it). This test copies dxmt/src as committed into a temporary tree, runs every dxmt / airconv /
-winemetal patch the workflow runs before it, this one twice, then every one after it, and checks:
-  - it applies once, then says "already patched"; the later patches still apply;
-  - a moved anchor fails by name and leaves the file alone;
-  - the code it adds, cut from the patched file and compiled as Objective-C on the host with a fake command buffer and a fake
-    clock: the old trace form T,S,N works as before; slow mode ignores a single long gap, starts a trace on the third slow present
-    in a row, keeps 60 s between traces and starts the value dumps with the first trace; off for an empty, zero or unreadable value;
-    the stall watch is off (no thread, no handler) outside 100-60000 ms, names the oldest unfinished buffer once per stall with its
-    state, prints the scheduled/GPU split when that buffer completes, counts what the 256 slots cannot hold;
-  - the workflow runs it after the GPU trace patch and before winemetal is built; the list policy takes the new switch.
+winemetal (dxmt/src/winemetal/unix/winemetal_unix.c) has MADEIRA_GPU_TRACE=slow=<ms>,S,N (the frame trace starts after 3 presents in
+a row more than <ms> apart) and MADEIRA_GPU_STALL_MS=<ms> (a command buffer unfinished <ms> after its commit is named once per stall,
+then how long it waited to be scheduled and how long the GPU ran it). Checks:
+  - the buffer is tracked before its commit, the remote path untouched;
+  - that code, cut from the file and compiled as Objective-C on the host with a fake command buffer and a fake clock: the old trace
+    form T,S,N works as before; slow mode ignores a single long gap, starts a trace on the third slow present in a row, keeps 60 s
+    between traces and starts the value dumps with the first trace; off for an empty, zero or unreadable value; the stall watch is
+    off (no thread, no handler) outside 100-60000 ms, names the oldest unfinished buffer once per stall with its state, prints the
+    scheduled/GPU split when that buffer completes, counts what the 256 slots cannot hold;
+  - CI runs this check; the list policy takes the new switch.
 SKIP (exit 0) when no dxmt sources are available.
 """
-import importlib.util
-import io
 import os
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-
-_spec = importlib.util.spec_from_file_location("dxmt_base", pathlib.Path(__file__).resolve().parent / "dxmt_base.py")
-dxmt_base = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(dxmt_base)
 
 R = pathlib.Path(__file__).resolve().parents[2]
 src = pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt")) / "src"
@@ -45,12 +36,6 @@ def check(what, cond, detail=""):
 
 
 wf = (R / "build/obj/build-definition.txt").read_text()
-scripts = re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf)
-me = "tools/patch-winemetal-gpu-stall.py"
-check("the workflow runs the patch after the GPU trace patch and before winemetal is built",
-      me in scripts and "tools/patch-winemetal-gpu-trace.py" in scripts
-      and scripts.index(me) == scripts.index("tools/patch-winemetal-gpu-trace.py") + 1
-      and wf.index("python3 " + me) < wf.index("name: Build dxmt-ios"))
 check("CI runs this check", "python3 tests/host/check-gpu-stall.py" in wf)
 pol = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
 check("the list policy takes MADEIRA_GPU_STALL_MS, a whole number from 100 to 60000",
@@ -63,60 +48,12 @@ if not (src / "winemetal" / "unix" / "winemetal_unix.c").is_file():
 
 with tempfile.TemporaryDirectory() as tmp:
     t = pathlib.Path(tmp)
-    arc = subprocess.run(["git", "-C", str(src.parent), "archive", "--format=tar", dxmt_base.rev(src.parent), "src"],
-                         capture_output=True)
-    if arc.returncode == 0 and arc.stdout:
-        (t / "dxmt").mkdir()
-        with tarfile.open(fileobj=io.BytesIO(arc.stdout)) as tf:
-            try:
-                tf.extractall(t / "dxmt", filter="data")
-            except TypeError:
-                tf.extractall(t / "dxmt")
-    else:
-        shutil.copytree(src, t / "dxmt/src")
-    (t / "build").mkdir()
-    shutil.copy(R / "build/madeira_cfg.h", t / "build/madeira_cfg.h")
-    shutil.copytree(R / "research/remote-metal", t / "research/remote-metal")
-    wm = t / "dxmt/src/winemetal/unix/winemetal_unix.c"
-    for s in scripts[:scripts.index(me)]:
-        p = subprocess.run([sys.executable, str(R / s)], cwd=t, capture_output=True, text=True)
-        if p.returncode:
-            check(f"earlier patch {s} applies", False, (p.stdout + p.stderr).strip())
-    before = wm.read_text()
-    p1 = subprocess.run([sys.executable, str(R / me)], cwd=t, capture_output=True, text=True)
-    p2 = subprocess.run([sys.executable, str(R / me)], cwd=t, capture_output=True, text=True)
-    check("applies once, then says already patched",
-          p1.returncode == 0 and "gpu-stall patched" in p1.stdout and p2.returncode == 0 and "already patched" in p2.stdout,
-          p1.stdout + p1.stderr + p2.stdout + p2.stderr)
-    after = wm.read_text()
-    later_ok = True
-    for s in scripts[scripts.index(me) + 1:]:
-        p = subprocess.run([sys.executable, str(R / s)], cwd=t, capture_output=True, text=True)
-        if p.returncode:
-            later_ok = False
-            check(f"later patch {s} still applies", False, (p.stdout + p.stderr).strip())
-    check("every later dxmt/airconv/winemetal patch still applies", later_ok)
-
-    spec = importlib.util.spec_from_file_location("gpu_stall_patch", R / me)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    undone = after
-    for _, old, new in reversed(mod.PAIRS):
-        undone = undone.replace(new, old, 1)
-    check("nothing else in the file changed (undoing the insertions gives the file back)", undone == before)
+    after = (src / "winemetal" / "unix" / "winemetal_unix.c").read_text()
     commit = after[after.index("static NTSTATUS\n_MTLCommandBuffer_commit(void *obj) {"):]
     commit = commit[:commit.index("\n}\n")]
     check("the buffer is tracked before its commit (Metal takes handlers only before it), the remote path untouched",
           commit.index("madeira_gs_track((id<MTLCommandBuffer>)params->handle);") < commit.index("[(id<MTLCommandBuffer>)params->handle commit];")
           and commit.index("return STATUS_SUCCESS;\n  }") < commit.index("madeira_gs_track("))
-
-    # a moved anchor fails by name, the file unchanged
-    wm.write_text(before.replace("    madeira_gt_full_left--;\n    madeira_gt_next_full = now + 60.0;\n",
-                                 "    madeira_gt_full_left -= 1;\n    madeira_gt_next_full = now + 60.0;\n", 1))
-    moved = wm.read_text()
-    p3 = subprocess.run([sys.executable, str(R / me)], cwd=t, capture_output=True, text=True)
-    check("a moved anchor fails by name, file unchanged",
-          p3.returncode != 0 and "full-trace trigger" in p3.stdout + p3.stderr and wm.read_text() == moved, p3.stdout + p3.stderr)
 
     def cut(start, end_marker, text=after):
         a = text.index(start)
@@ -237,7 +174,7 @@ int main(int argc, char **argv) {
     b = subprocess.run([cc, "-x", "objective-c", "-fblocks", "-Wall", "-Wno-unused-function",
                         "-Wno-unused-variable", "-framework", "Foundation", "-o", str(t / "h"), str(t / "h.m")],
                        capture_output=True, text=True)
-    check("the added code compiles as Objective-C on the host (fake command buffer, fake clock)", b.returncode == 0,
+    check("the code compiles as Objective-C on the host (fake command buffer, fake clock)", b.returncode == 0,
           b.stderr[-2500:])
     if b.returncode == 0:
         def run(*args):

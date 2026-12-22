@@ -2,26 +2,25 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-vkd3d-point-ident.py: Wine's HLSL compiler reads `point` as a name unless a type or a modifier follows it (round 630, O3 S19).
+"""Wine's HLSL compiler reads `point` as a name unless a type or a modifier follows it (round 630, O3 S19).
 
 S.T.A.L.K.E.R. Clear Sky (RVFPNE): "E5000: syntax error, unexpected KW_POINT" in a Direct3D 9 shader that names a variable `point`.
 
 Checks:
-  - CI applies the patch before the i386 farm is built and runs this check;
-  - Wine source (wine/ of this tree, WINE_SRC, or ~/madeira-bcd/wine; skipped without it): on a copy of vkd3d-shader's hlsl.l the patch
-    replaces the one keyword rule by a keyword rule that needs white space and a letter or underscore after `point`, and a name rule
-    whose action is the {IDENTIFIER} rule's (without its ConstantBuffer test); a second run changes nothing; a moved rule refuses it;
-    flex turns the patched lexer into a scanner with no warning;
+  - CI runs this check;
+  - Wine source (wine/ of this tree, WINE_SRC, or ~/madeira-bcd/wine; skipped without it): vkd3d-shader's hlsl.l has, instead of the one
+    stock keyword rule, a keyword rule that needs white space and a letter or underscore after `point`, and a name rule (ahead of the
+    {IDENTIFIER} rule) whose action is the {IDENTIFIER} rule's without its ConstantBuffer test; flex turns it into a scanner with no warning;
   - the compiler itself (the Mac: a C compiler, flex, and the parser files of the full tree's i386 build): vkd3d-shader is built twice on
-    the host, with the original and the patched lexer, and eleven shaders are compiled with both: `point` as a variable, a parameter, a
-    vertex input, a struct member, in Shader Model 2, 3 and 4, and before "=" on the next line, compile only with the patch; the
-    geometry-shader keyword (space, new line, a modifier after it), identifiers that start with "point" and a shader without the word
-    give the same bytes with both;
+    the host, with the stock keyword rule put back and with the tree's lexer, and eleven shaders are compiled with both: `point` as a
+    variable, a parameter, a vertex input, a struct member, in Shader Model 2, 3 and 4, and before "=" on the next line, compile only with
+    the tree's lexer; the geometry-shader keyword (space, new line, a modifier after it), identifiers that start with "point" and a shader
+    without the word give the same bytes with both;
   - the auto-tune rule names the error and the fixture is there.
 """
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-import importlib.util, os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -33,14 +32,11 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location("pointident", root / "tools/patch-wine-vkd3d-point-ident.py")
-P = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(P)
+FILE = "libs/vkd3d/libs/vkd3d-shader/hlsl.l"
+STOCK_RULE = "point                   {return KW_POINT;               }\n"
 
 wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check before the i386 farm is built",
-      "python3 tests/host/check-vkd3d-point-ident.py" in wf
-      and wf.index("python3 tests/host/check-vkd3d-point-ident.py") < wf.index("      - name: Build i386 farm (WoW64)\n"))
+check("CI runs this check", "python3 tests/host/check-vkd3d-point-ident.py" in wf)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 rb = rules[rules.index('"id": "hlsl-point-keyword-name"'):]
 rb = rb[:rb.index("\n    },\n")]
@@ -49,64 +45,36 @@ check("the auto-tune rule names the error (fixed in 630) and its fixture is ther
       and (root / "tests/fixtures/autotune/stalker-clear-sky-hlsl-point-2026-10-30.expect").is_file())
 
 cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]
-wine = next((c for c in cands if c and (c / P.FILE).is_file()), None)
+wine = next((c for c in cands if c and (c / FILE).is_file()), None)
 if not wine:
     print("skip: no Wine tree here (wine/, WINE_SRC or ~/madeira-bcd/wine); the CI and the Mac run the source part")
     print("PASS: `point` is a name unless a type follows it" if ok else "FAILED: vkd3d point-ident")
     sys.exit(0 if ok else 1)
 
-lex = (wine / P.FILE).read_text()
-orig_lex = lex
-wine12_point_block = (
+lex = (wine / FILE).read_text()
+point_block = (
     "point/({WS}|{NEWLINE})+[A-Za-z_] {return KW_POINT;}\n"
     "point                   {\n"
     "                            struct hlsl_ctx *ctx = yyget_extra(yyscanner);\n"
     "                            return resolve_identifier(ctx, yytext, &yylval->identifier);\n"
     "                        }\n"
 )
-baked_rc2 = P.MARKER not in lex and wine12_point_block in lex
-if P.MARKER in lex:
-    print("note: the Wine tree is already patched; the original lexer is rebuilt from it for the comparison")
-    orig_lex = lex.replace(P.NEW, P.OLD, 1)
-elif baked_rc2:
-    print("note: the Wine 12 tree already carries the baked point-ident rule; reconstructing original for flex/compiler comparison")
-    orig_lex = lex.replace(wine12_point_block, "point                   {return KW_POINT;               }\n", 1)
+ident_head = "(::)?{IDENTIFIER}(::{IDENTIFIER})* {\n"
+check("the keyword rule needs white space and a letter or underscore after `point`; a name rule follows; the stock rule is gone",
+      lex.count(point_block) == 1 and STOCK_RULE not in lex and ident_head in lex
+      and lex.index(point_block) < lex.index(ident_head))
+patched = lex
+orig_lex = lex.replace(point_block, STOCK_RULE, 1)
+ident = lex[lex.index(ident_head):]
+ident = ident[:ident.index("\n                        }\n")]
+name = lex[lex.index("point                   {\n"):]
+name = name[:name.index("\n                        }\n")]
+strip = lambda block: [l.strip() for l in block.splitlines()[1:] if l.strip() and not l.strip().startswith(("/*", "*"))]
+ident_body = [l for l in strip(ident) if "ConstantBuffer" not in l and l != "return KW_CONSTANTBUFFER;"]
+check("the name rule's action is the {IDENTIFIER} rule's, without its ConstantBuffer test", strip(name) == ident_body,
+      (strip(name), ident_body))
 with tempfile.TemporaryDirectory(prefix="madeira-vkd3d-point-") as tmp:
     tmp = Path(tmp)
-    if baked_rc2:
-        patched = lex
-        check("baked Wine 12 lexer has the split point keyword rule and resolve_identifier name rule before IDENTIFIER",
-              lex.count("point/({WS}|{NEWLINE})+[A-Za-z_] {return KW_POINT;}\n") == 1
-              and P.OLD not in lex
-              and lex.index("point/({WS}") < lex.index("point                   {\n") < lex.index("(::)?{IDENTIFIER}"))
-    else:
-        tree = tmp / "w"
-        (tree / Path(P.FILE).parent).mkdir(parents=True)
-        t = tree / P.FILE
-        t.write_text(orig_lex)
-        script = str(root / "tools/patch-wine-vkd3d-point-ident.py")
-        r1 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        patched = t.read_text()
-        r2 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        check("it applies once; a second run says so and changes nothing",
-              r1.returncode == 0 and r2.returncode == 0 and "already in" in r2.stdout and t.read_text() == patched and P.MARKER in patched,
-              r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-        check("the keyword rule needs white space and a letter or underscore after `point`; the old rule is gone",
-              "point/({WS}|{NEWLINE})+[A-Za-z_] {return KW_POINT;      }\n" in patched and P.OLD not in patched
-              and patched.index("point/({WS}") < patched.index("point                   {\n") < patched.index("{IDENTIFIER}            {"))
-        ident = patched[patched.index("{IDENTIFIER}            {\n"):]
-        ident = ident[:ident.index("\n                        }\n")]
-        name = patched[patched.index("point                   {\n"):]
-        name = name[:name.index("\n                        }\n")]
-        strip = lambda block: [l.strip() for l in block.splitlines()[1:] if l.strip() and not l.strip().startswith(("/*", "*"))]
-        ident_body = [l for l in strip(ident) if "ConstantBuffer" not in l and l != "return KW_CONSTANTBUFFER;"]
-        check("the name rule's action is the {IDENTIFIER} rule's, without its ConstantBuffer test", strip(name) == ident_body,
-              (strip(name), ident_body))
-        t.write_text(orig_lex.replace(P.OLD, P.OLD.replace("{return KW_POINT;", "{ return KW_POINT;"), 1))
-        r3 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        check("a moved rule refuses the patch and leaves the file alone",
-              r3.returncode != 0 and "keyword rule" in r3.stderr and P.MARKER not in t.read_text(), r3.stderr)
-
     flex = shutil.which("flex")
     cc = shutil.which("cc") or shutil.which("clang")
     gen_src = wine / "build-i386/libs/vkd3d/libs/vkd3d-shader"
@@ -253,7 +221,7 @@ int main(void)
                            for w, e in exes.items()}
                     o, p = res["orig"], res["patched"]
                     names = (0, 1, 2, 3, 8, 10)
-                    check("`point` as a variable, parameter, input, member (SM2/3/4) and before \"=\" compiles only with the patch",
+                    check("`point` as a variable, parameter, input, member (SM2/3/4) and before \"=\" compiles only with the tree's lexer",
                           all(o[n][1] != "0" and p[n][1] == "0" for n in names), [(o[n], p[n]) for n in names])
                     same = (4, 5, 6, 7, 9)
                     check("the geometry-shader keyword, identifiers that start with point and a plain shader: the same bytes",

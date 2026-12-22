@@ -3,15 +3,15 @@
 winemetal compiles copies of them on its queues; no Metal, no Wine.
 
 madeira-d3d12 (bcd.cfg / a game's config pso-warm = N) sends every lazy
-pipeline to winemetal at creation (MadeiraCtl op 10), and
-tools/patch-winemetal-pso-warm.py makes winemetal build it with DXMT's own
+pipeline to winemetal at creation (MadeiraCtl op 10), and winemetal
+(dxmt/src/winemetal/unix/winemetal_unix.c) builds it with DXMT's own
 builder on one of N utility queues and release it at once, so only Metal's
 cached compile stays (first draws: 35-47 ms new, 0.3-0.5 ms cached; GTA V
 Enhanced, builds 447-451). Checks:
-  - the patch applies once to winemetal_unix.c after the GPU fault patch (ops
-    8 and 9; build 452 failed on a second case 8), puts op 10 in _madeira_ctl
-    with no case value twice, and the i386 entry still forwards op 7 only;
-  - the patch's own code, compiled against a fake GCD that runs blocks at once:
+  - dxmt/src/winemetal/unix/winemetal_unix.c has op 10 in _madeira_ctl with no
+    case value twice (ops 8 and 9 are the GPU fault ones), and the i386 entry
+    still forwards op 7 only;
+  - the warm-up code, compiled against a fake GCD that runs blocks at once:
     off (pso-warm unset) answers 0 and builds nothing; with pso-warm = 2 a
     render, a render + vertex descriptor and a compute request each answer 1,
     reach the matching DXMT builder with a COPY of the info (and the vertex
@@ -19,37 +19,19 @@ Enhanced, builds 447-451). Checks:
     built pipeline, and leave every retain balanced; bad requests answer 0;
     the [pso-warm] line splits compiled ones from cache hits;
   - madeira_d3d12.c sends both lazy kinds (render at its lazy point, compute
-    with the descriptor mad_cpso_realize builds) and stops when op 10 answers 0;
-  - build-ipa.yml runs the patch.
+    with the descriptor mad_cpso_realize builds) and stops when op 10 answers 0.
 Needs python3 and a C compiler with -fblocks (clang).
 """
 from pathlib import Path
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-patch = root / 'tools/patch-winemetal-pso-warm.py'
-fault_patch = root / 'tools/patch-dxmt-gpu-fault-info.py'   # runs earlier in build-ipa.yml
 wm_src = root / 'dxmt/src/winemetal/unix/winemetal_unix.c'
 d3d12 = (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-
-# --- the patch on a copy of winemetal_unix.c --------------------------------
-with tempfile.TemporaryDirectory(prefix='madeira-pso-warm-') as directory:
-    tree = Path(directory)
-    target = tree / 'dxmt/src/winemetal/unix/winemetal_unix.c'
-    target.parent.mkdir(parents=True)
-    shutil.copy(wm_src, target)
-    fault = subprocess.run(['python3', str(fault_patch)], cwd=tree, capture_output=True, text=True)
-    assert fault.returncode == 0, fault.stdout + fault.stderr
-    first = subprocess.run(['python3', str(patch)], cwd=tree, capture_output=True, text=True)
-    assert first.returncode == 0, first.stdout + first.stderr
-    second = subprocess.run(['python3', str(patch)], cwd=tree, capture_output=True, text=True)
-    assert second.returncode == 0 and 'already applied' in second.stdout, second.stdout + second.stderr
-    patched = target.read_text()
+patched = wm_src.read_text()
 
 ctl = patched[patched.index('static NTSTATUS _madeira_ctl(void *args) {'):]
 ctl = ctl[:ctl.index('\n}\n') + 3]
@@ -59,12 +41,12 @@ assert len(cases) == len(set(cases)), f'_madeira_ctl has a case value twice: {so
 wow = patched[patched.index('static NTSTATUS _madeira_ctl_wow64(void *args) {'):]
 wow = wow[:wow.index('\n}\n') + 3]
 assert 'a->op == 7' in wow and 'op == 10' not in wow, 'the i386 entry must not forward op 10'
-print('PASS: the patch applies once after the GPU fault patch, op 10 lives in _madeira_ctl, no case twice, the i386 entry forwards op 7 only')
+print('PASS: op 10 lives in _madeira_ctl, no case twice, the i386 entry forwards op 7 only')
 
-# --- the patch's code, run --------------------------------------------------
+# --- the warm-up code, run --------------------------------------------------
 helpers = patched[patched.index('/* madeira-bcd: pipeline cache warm-up'):patched.index('static NTSTATUS _madeira_ctl(void *args) {')]
-# Other patches (sc-native, rp-store, ...) put their own blocks between this one and _madeira_ctl: stop at the next patch's block.
-_next = re.search(r'/\* madeira-bcd: [^\n]*tools/patch-(?!winemetal-pso-warm)', helpers[1:])
+# Other blocks (sc-native, rp-store, ...) sit between this one and _madeira_ctl: stop at the next madeira-bcd block.
+_next = re.search(r'\n/\* madeira-bcd: ', helpers[1:])
 if _next:
     helpers = helpers[:_next.start() + 1]
 case = ctl[ctl.index('  case 10: {'):]
@@ -245,7 +227,3 @@ realize_cs = realize_cs[:realize_cs.index('\n}\n')]
 assert 'memset(&ci, 0, sizeof ci);' in realize_cs and 'ci.compute_function = p->vs_fn;' in realize_cs
 print('PASS: madeira_d3d12.c sends render pipelines at their lazy point and compute ones with mad_cpso_realize\'s '
       'descriptor, and stops when op 10 answers 0')
-
-steps = re.findall(r'python3 (tools/patch-winemetal-[\w.-]+\.py)', workflow)
-assert 'tools/patch-winemetal-pso-warm.py' in steps, 'build-ipa.yml does not run the patch'
-print('PASS: build-ipa.yml runs tools/patch-winemetal-pso-warm.py')

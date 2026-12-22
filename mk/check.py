@@ -31,10 +31,12 @@ def checks():
 
 
 def definition():
-    """build/obj/build-definition.txt: the whole build definition (Makefile, mk/*.sh, the steps, the checks) in one file, the text
+    """build/obj/build-definition.txt: the whole build definition (Makefile, mk/*.sh, the steps, the scripts only
+    the steps run, the checks) in one file, the text
     the checks read when they ask whether the build runs something."""
     parts = ["Makefile", "mk/env.sh", "mk/archive.sh", "mk/install.sh"]
     parts += sorted("mk/steps/" + f for f in os.listdir(os.path.join(ROOT, "mk", "steps")) if f.endswith(".sh"))
+    parts += ["build/verify-pe.sh", "build/vcruntime/fetch.sh", "build/wine-macos/config-ios.h"]
     parts.append("mk/checks.txt")
     os.makedirs(os.path.join(ROOT, "build", "obj"), exist_ok=True)
     with open(os.path.join(ROOT, "build", "obj", "build-definition.txt"), "w") as out:

@@ -22,7 +22,10 @@ This test (Linux or macOS, needs a configured Wine tree for the generated header
   1. Source checks that the change is keyed: the FFmpeg configuration is LGPL and has exactly the new
      components; the WMV transform is reached only through the 64-bit table's create entry; the wow64 table
      and every other module's binding are as they were; winedmo is bound for 64-bit callers only;
-     the build scripts compile and archive both files, ship the DLLs and apply the patch.
+     the build scripts compile and archive both files; build/wine12/modules.tsv ships the DLLs and the PE
+     build verifies mfasfsrcsnk.dll; the ASF byte stream handler
+     (dlls/mfsrcsnk/media_source.c of build/src/wine-pe-mfasfsrcsnk-winedmo, which mfasfsrcsnk.dll is built
+     from) uses the demuxer without the registry key, logs its choice, and changes three lines of Wine's file.
   2. The pixel conversions (wmv_convert) against an independent reference, every format, odd sizes, a 2D
      buffer's pitch, bottom-up rows, padding and cropping.
   3. The transform, through the 64-bit unix call entries the way video_decoder.c / wg_sample.c drive them:
@@ -123,41 +126,38 @@ check("winedmo_unixlib_ios.c is compiled with its own unixlib.h and archived",
 check("the winedmo unix side defines static GUIDs only (no initguid.h: a global GUID would clash in the archive)",
       "initguid.h" not in dmo and "DEFINE_GUID" not in dmo)
 
-extra = (root / "tools/build-wine-extra-dlls.sh").read_text()
-optin = re.search(r'OPTIN_WANT="([^"]*)"', extra).group(1).split()
-want = extra[extra.index('WANT="'):]
-want = want[:want.index('"\n', 6)].split()
-check("OPTIN_WANT ships mfasfsrcsnk, wmvdecod and wmadmod as opt-in files", {"mfasfsrcsnk", "wmvdecod", "wmadmod"} <= set(optin))
+rows = [l.split("\t") for l in (root / "build/wine12/modules.tsv").read_text().splitlines() if l and not l.startswith("#")]
+ec = {r[1].lower(): r[2] for r in rows if r[0] == "arm64ec"}
+optin = {n[:-len("-optin.dll")] for n in ec if n.endswith("-optin.dll")}
+want = {n[:-len(".dll")] for n in ec if n.endswith(".dll") and not n.endswith("-optin.dll")}
+check("the arm64ec farm (build/wine12/modules.tsv) ships mfasfsrcsnk, wmvdecod and wmadmod as opt-in files",
+      {"mfasfsrcsnk", "wmvdecod", "wmadmod"} <= optin
+      and all(ec[n + "-optin.dll"] == "dlls/%s/arm64ec-windows/%s.dll" % (n, n) for n in ("mfasfsrcsnk", "wmvdecod", "wmadmod")))
 check("winedmo is built as a plain DLL (nothing shipped imports it) and is not opt-in", "winedmo" in want and "winedmo" not in optin)
-check("none of the opt-in names is in the plain list (shipped under its own name)", not ({"mfasfsrcsnk", "wmvdecod", "wmadmod"} & set(want)))
-check("the build applies and restores the mfasfsrcsnk patch and verifies the DLL before it ships",
-      'python3 "$R/tools/patch-wine-mfasfsrcsnk-winedmo.py" "$R/wine"' in extra and
-      'git -C "$R/wine" checkout -- dlls/mfsrcsnk/media_source.c' in extra and
-      'patch-wine-mfasfsrcsnk-winedmo.py" --verify "$f"' in extra)
+check("none of the opt-in names is in the plain list (shipped under its own name)", not ({"mfasfsrcsnk", "wmvdecod", "wmadmod"} & want))
+pe_sh = (root / "build/wine12/build-single-engine-pe.sh").read_text()
+check("the PE build compiles mfasfsrcsnk from the wine-pe-mfasfsrcsnk-winedmo worktree and verifies the arm64ec DLL",
+      'ASF="$(cd "$R" && tools/src.sh wine-pe-mfasfsrcsnk-winedmo)"' in pe_sh
+      and 'python3 -B "$asf_tool" dlls/mfasfsrcsnk/arm64ec-windows/mfasfsrcsnk.dll' in pe_sh
+      and 'asf_tool="$R/tools/verify-wine-mfasfsrcsnk-winedmo.py"' in pe_sh)
 check("the keyed bridge needs no change: it links every shipped *-optin.dll a game lists",
       'hasSuffix:@"-optin.dll"' in (root / "app/Madeira/WineProcessBridge.m").read_text())
 
-# the patch script applies and is idempotent on Wine's source, and does what it says
-patch_py = root / "tools/patch-wine-mfasfsrcsnk-winedmo.py"
-with tempfile.TemporaryDirectory() as tmp:
-    d = Path(tmp) / "dlls/mfsrcsnk"
-    d.mkdir(parents=True)
-    orig = (wine / "dlls/mfsrcsnk/media_source.c").read_text()
-    (d / "media_source.c").write_text(orig)
-    r1 = subprocess.run([sys.executable, str(patch_py), tmp], capture_output=True, text=True)
-    patched = (d / "media_source.c").read_text()
-    r2 = subprocess.run([sys.executable, str(patch_py), tmp], capture_output=True, text=True)
-    check("the patch applies to Wine's media_source.c and a second run changes nothing",
-          r1.returncode == 0 and "patched" in r1.stdout and r2.returncode == 0 and "already patched" in r2.stdout and
-          (d / "media_source.c").read_text() == patched, )
-    fn = patched[patched.index("static BOOL use_gst_byte_stream_handler(void)"):]
-    fn = fn[:fn.index("\n}\n")]
-    check("without the registry key the demuxer is used (return FALSE), the key still decides when it is set",
-          fn.rstrip().endswith("return FALSE;") and "return !result;" in fn)
-    check("the handler says which handler it chose and why, as ERR lines the app's WINEDEBUG shows",
-          patched.count('ERR("[mfasfsrcsnk] madeira-bcd:') == 2 and "mfasfsrcsnk-winedmo-v1 madeira-bcd" in patched)
-    changed = [l for l in orig.splitlines() if l not in patched.splitlines()]
-    check("only the three intended lines of Wine's file change", len(changed) == 3)
+# the ASF byte stream handler mfasfsrcsnk.dll is built from (the worktree build/src/wine-pe-mfasfsrcsnk-winedmo)
+mf_tree = root / "build/src/wine-pe-mfasfsrcsnk-winedmo"
+if not (mf_tree / "dlls/mfsrcsnk/media_source.c").is_file():
+    subprocess.run(["bash", str(root / "tools/src.sh"), mf_tree.name], check=True, capture_output=True)
+patched = (mf_tree / "dlls/mfsrcsnk/media_source.c").read_text()
+orig = subprocess.run(["git", "-C", str(mf_tree), "show", "HEAD^:dlls/mfsrcsnk/media_source.c"],
+                      capture_output=True, text=True, check=True).stdout
+fn = patched[patched.index("static BOOL use_gst_byte_stream_handler(void)"):]
+fn = fn[:fn.index("\n}\n")]
+check("without the registry key the demuxer is used (return FALSE), the key still decides when it is set",
+      fn.rstrip().endswith("return FALSE;") and "return !result;" in fn)
+check("the handler says which handler it chose and why, as ERR lines the app's WINEDEBUG shows",
+      patched.count('ERR("[mfasfsrcsnk] madeira-bcd:') == 2 and "mfasfsrcsnk-winedmo-v1 madeira-bcd" in patched)
+changed = [l for l in orig.splitlines() if l not in patched.splitlines()]
+check("only the three intended lines of Wine's file change", len(changed) == 3)
 
 # ------------------------------------------------------------------ 2. host FFmpeg
 tarball = os.environ.get("MADEIRA_FFMPEG_TARBALL") or str(root / "build/ffmpeg/src/ffmpeg-7.1.5.tar.xz")

@@ -6,8 +6,7 @@
 # Copyright 2026 thebcd69 (BCD) for the adaptation.
 # Portions copyright 2026 intraducine and David Brookes: code taken from https://github.com/willfaust/Madeira (pull request #464)
 # under GPL-3.0-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
-"""External drives (Settings › Storage › External drives; ExternalDrives.swift and ExternalStorage.swift, from Madeira #464;
-docs/EXTERNAL-STORAGE.md).
+"""External drives (Settings › Storage › External drives; ExternalDrives.swift and ExternalStorage.swift, from Madeira #464).
 
 Part 1 reads the sources (any host):
   - Both files are in the Xcode project once; the bookmarks are full ones (no .minimalBookmark anywhere: a minimal bookmark is
@@ -21,7 +20,7 @@ Part 1 reads the sources (any host):
 Part 2 (macOS with swift; --require-swift makes it mandatory, as CI does) compiles production code against temporary folders
 under AddressSanitizer: Madeira's guards (registrations, mappings, identity markers, paths, libraryfolders.vdf, install
 targets, uninstall), BCD's legacy decision (legacyPlan) and the library's move of the earlier folder's games (rebaseExternal).
-Host checks do not prove a physical drive: the device list in docs/EXTERNAL-STORAGE.md does.
+Host checks do not prove a physical drive.
 Run: python3 tests/host/check-external-storage.py [--require-swift]
 """
 import argparse
@@ -250,10 +249,7 @@ check("picking a drive again opens its registration (its games keep their place)
       "if let earlier = try reopen(url, bookmark: bookmark) {" in drives
       and "if let id = folder.libraryID { return (try? ExternalStorageIdentity.verify(id, root: url)) != nil }" in drives)
 
-# Docs and CI.
-doc = read("docs/EXTERNAL-STORAGE.md")
-check("docs/EXTERNAL-STORAGE.md credits Madeira #464 and the earlier PR",
-      "#464" in doc and "Pardoxum" in doc and "thebcd69/bcd-games#12" in doc)
+# CI.
 ci = read("build/obj/build-definition.txt")
 check("CI runs this check", "python3 tests/host/check-external-storage.py --require-swift" in ci)
 

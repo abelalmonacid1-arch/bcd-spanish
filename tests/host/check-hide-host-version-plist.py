@@ -2,24 +2,24 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-hide-host-version-plist.py: Windows programs do not see the iOS host's SystemVersion.plist; no Wine runs.
+"""Windows programs do not see the iOS host's SystemVersion.plist; no Wine runs.
 
 Ren'Py 6.99 (Doki Doki Literature Club 45E18B, 86QH9P; Coming Out on Top NQZKVF) stopped at start-up: Python's platform.mac_ver()
 found /System/Library/CoreServices/SystemVersion.plist through Wine's "absolute /path is a Unix path" rule and called os.uname(),
 which Python for Windows lacks (agent O1 S14, round 630).
 
-1. Applies the patch to a copy of the wine checkout's dlls/ntdll/unix/file.c ($WINE_SRC, ./wine or ~/madeira-bcd/wine): once,
-   then "already patched"; the helper sits before get_nt_and_unix_names and the call in its \\??\\unix\\ branch, after the
-   separators are turned and before find_drive_nt_root, returning "not found" with the name already handed to the caller.
+1. In the wine checkout's dlls/ntdll/unix/file.c ($WINE_SRC, ./wine or ~/madeira-bcd/wine): the helper ios_hidden_host_file sits
+   once before get_nt_and_unix_names and the call in its \\??\\unix\\ branch, after the separators are turned and before
+   find_drive_nt_root, returning "not found" with the name already handed to the caller.
 2. Compiles the helper: that exact path (in any case) is hidden; its folder, its neighbours, a longer name and other host paths
    are not.
+3. CI runs this check.
 A host without a wine checkout says so and passes (CI and the Mac run it).
 """
 from pathlib import Path
-import os, subprocess, sys, tempfile, shutil
+import os, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-patch = root / "tools/patch-wine-hide-host-version-plist.py"
 ok = True
 
 
@@ -30,13 +30,7 @@ def check(what, cond, detail=""):
 
 
 wf = (root / "build/obj/build-definition.txt").read_text()
-real_early = root / "wine/dlls/ntdll/unix/file.c"
-baked = real_early.exists() and "static BOOL ios_hidden_host_file(" in real_early.read_text()
-check("the fix is baked in Wine 12 or applied by the workflow, and CI runs this check",
-      "python3 tests/host/check-hide-host-version-plist.py" in wf and (
-          baked or ("python3 tests/host/check-hide-host-version-plist.py\n          python3 tools/patch-wine-hide-host-version-plist.py wine/dlls/ntdll/unix/file.c" in wf
-                    and wf.index("tools/patch-wine-file-info-fstat.py wine/dlls") < wf.index("tools/patch-wine-hide-host-version-plist.py wine/dlls")
-                    < wf.index("bash build/ntdll-unix/build.sh"))))
+check("CI runs this check", "python3 tests/host/check-hide-host-version-plist.py" in wf)
 
 candidates = [Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, root / "wine", Path.home() / "madeira-bcd/wine"]
 real = next((c / "dlls/ntdll/unix/file.c" for c in candidates if c and (c / "dlls/ntdll/unix/file.c").exists()), None)
@@ -46,13 +40,7 @@ if real is None:
     sys.exit(0 if ok else 1)
 
 with tempfile.TemporaryDirectory(prefix="madeira-hide-plist-") as tmp:
-    copy = Path(tmp) / "file.c"
-    shutil.copy(real, copy)
-    r1 = subprocess.run([sys.executable, str(patch), str(copy)], capture_output=True, text=True)
-    r2 = subprocess.run([sys.executable, str(patch), str(copy)], capture_output=True, text=True)
-    check("the patch applies once, then says it is already in",
-          ("applied to" in r1.stdout or "already patched" in r1.stdout) and "already patched" in r2.stdout, r1.stdout + r1.stderr)
-    src = copy.read_text()
+    src = real.read_text()
     fn = src[src.index("NTSTATUS get_nt_and_unix_names( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nt_name,"):]
     fn = fn[:fn.index("\n}\n")]
     branch = fn[fn.index("unix_prefixW, ARRAY_SIZE(unix_prefixW) ))"):fn.index("    else\n    {")]

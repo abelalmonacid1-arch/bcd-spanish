@@ -7,7 +7,8 @@
 Resonance (A82ECP: HID DualSense mode without a controller, a pointer on a letterboxed picture) and Devil May Cry 5 (7VHWKC, C6MW97: "freeze" comments
 with a healthy log) left no trace of what the game did with the pad. build/wineserver/hidpad_ios.c now counts the game's ReadFile calls and the time of the
 last one, and once a minute (30 lines at most, only after the game opened the device) logs `[hid-pad] ml2101 minute #N: opens=.. read-requests=.. (+..)
-reports-delivered=.. (+..) last-read-request=never|N ms ago pad=connected|none packet=.. (+..)`. Checks: CI runs this check; the read counter and its time stamp
+reports-delivered=.. (+..) last-read-request=never|N ms ago pad=connected|none packet=.. (+..)`, followed by `[hid-raw] minute #N: listeners=..
+wm-input-sent=.. not-sent=..`. Checks: CI runs this check; the read counter and its time stamp
 are the first statements of the read handler; the timer starts when the device is created (HID mode only: the XInput wineserver is exactly as before) and
 re-arms itself; the real function, cut from hidpad_ios.c and run on the host with stubs: a device nobody opened prints nothing; after opens the line has the
 exact numbers and the per-minute deltas; `pad=none` when the app has no controller connected; the thirty-first minute prints nothing; the timer is re-armed
@@ -59,6 +60,8 @@ struct hidpad_device
     unsigned int read_requests, stats_lines, stats_requests, stats_reads, stats_packet;
     timeout_t last_read_request;
     struct timeout_user *stats_timer;
+    int raw_listeners;
+    unsigned int raw_sent, raw_failed;
 };
 struct winios_hidpad { uint32_t packet; uint8_t connected; };
 static timeout_t monotonic_time;
@@ -78,7 +81,7 @@ int main(int argc, char **argv)
     case 0: hidpad_stats(&d); printf("rearms=%d\n", rearms); break;                                    /* never opened */
     case 1:
         d.opens = 1; d.read_requests = 14976; d.reads = 14975; d.last_read_request = 100 * (timeout_t)TICKS_PER_SEC; monotonic_time = d.last_read_request + 30000;
-        pad_packet = 5120;
+        pad_packet = 5120; d.raw_listeners = 1; d.raw_sent = 676;
         hidpad_stats(&d);
         d.read_requests += 100; d.reads += 90; monotonic_time += 600000000; pad_packet += 7;
         hidpad_stats(&d);
@@ -98,16 +101,23 @@ with tempfile.TemporaryDirectory() as tmp:
         def run(mode):
             p = subprocess.run([str(t / "h"), str(mode)], capture_output=True, text=True)
             return p.stdout.splitlines(), p.stderr.splitlines()
+        def pad_lines(e):
+            return [l for l in e if l.startswith("[hid-pad]")]
         o, e = run(0)
         check("a device nobody opened prints nothing and the timer is re-armed", e == [] and o == ["rearms=1"], (o, e))
         o, e = run(1)
+        check("each minute line is followed by the raw-input line: listeners, WM_INPUT reports sent and not sent",
+              e[1::2] == ["[hid-raw] minute #%d: listeners=1 wm-input-sent=676 not-sent=0" % n for n in (1, 2)], e)
+        e = pad_lines(e)
         check("after opens: the exact numbers (cumulative and per minute), the age of the last read request, the pad state and packet",
               e[0] == "[hid-pad] ml2101 minute #1: opens=1 read-requests=14976 (+14976) reports-delivered=14975 (+14975) last-read-request=3 ms ago pad=connected packet=5120 (+5120)"
               and e[1] == "[hid-pad] ml2101 minute #2: opens=1 read-requests=15076 (+100) reports-delivered=15065 (+90) last-read-request=60003 ms ago pad=connected packet=5127 (+7)", e)
         o, e = run(2)
+        e = pad_lines(e)
         check("a device opened but never read, with no controller connected: last-read-request=never, pad=none",
               e == ["[hid-pad] ml2101 minute #1: opens=2 read-requests=0 (+0) reports-delivered=0 (+0) last-read-request=never pad=none packet=3 (+3)"], e)
         o, e = run(3)
+        e = pad_lines(e)
         check("30 lines at most (the 31st minute prints nothing); the timer is re-armed every minute", len(e) == 30 and o == ["rearms=35 lines=30"], (len(e), o))
 
     xcrun = shutil.which("xcrun")

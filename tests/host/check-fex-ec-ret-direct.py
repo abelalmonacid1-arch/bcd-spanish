@@ -1,28 +1,30 @@
 #!/usr/bin/env python3
-"""Check the overlay that lets RetToEntryThunk enter the JIT without its own EC code bitmap test.
+"""Check that RetToEntryThunk enters the JIT without its own EC code bitmap test (committed ARM64EC FEX sources).
 
-Needs the FEX submodule and a host C++ compiler; no Wine, FEX build or game.
-1. Applied after the other ARM64EC overlays in build order, the overlay is
-   idempotent and refuses a moved anchor or a partial overlay.
-2. Module.S: RetToEntryThunk tests IosRetToJit right after `mov x9, lr` and
-   otherwise falls into the unchanged check_target_ec; IosRetToJit is a word
-   of Module.S's own 8-byte aligned .data, which Module.cpp only declares.
-3. With a clang that targets AArch64 and Python's unicorn module (not on the
-   macOS CI runner, where this part is skipped with a note): the patched and
-   the unpatched Module.S run RetToEntryThunk for x64 and ARM64EC return
-   addresses. Switched off, the patched stub reaches the same stop (EnterEC
-   or ExitFunctionEC) with the same registers and memory as the unpatched one.
-   Switched on, an x64 address reaches EnterEC in the same state with fewer
-   instructions, and an ARM64EC address reaches EnterEC too (the dispatcher's
-   loop top then sends it to ExitFunctionEC) with the same x9, sp and LR.
-4. The frontend reads MADEIRA_FEX_EC_RET_DIRECT before any thread runs: unset
+Reads build/src/fex-xtajit64 (tests/host/fex_chain.py) and needs a host C++ compiler; no Wine, FEX build or game.
+1. Module.S: RetToEntryThunk tests IosRetToJit right after `mov x9, lr` and
+   otherwise falls into check_target_ec; IosRetToJit is a word of Module.S's
+   own 8-byte aligned .data, which Module.cpp only declares (marker
+   ec-ret-direct-v1).
+2. With a clang that targets AArch64 and Python's unicorn module (where they
+   are missing this part is skipped with a note): the committed Module.S and
+   the same file without the IosRetToJit test and word run RetToEntryThunk for
+   x64 and ARM64EC return addresses. Switched off, the stub reaches the same
+   stop (EnterEC or ExitFunctionEC) with the same registers and memory as the
+   one without the test. Switched on, an x64 address reaches EnterEC in the
+   same state with fewer instructions, and an ARM64EC address reaches EnterEC
+   too (the dispatcher's loop top then sends it to ExitFunctionEC) with the
+   same x9, sp and LR.
+3. The frontend reads MADEIRA_FEX_EC_RET_DIRECT before any thread runs: unset
    or anything but "0" enables, "0" keeps the test.
+4. The catalog entry.
 """
 from pathlib import Path
 import importlib.util
 import os
 import re
 import struct
+import sys
 import subprocess
 import tempfile
 
@@ -36,43 +38,27 @@ def load(name, path):
     return module
 
 
-ev = load('fexpatch_eval', root / 'tests/host/fexpatch_eval.py')
 emu = load('fexstub_emu', root / 'tests/host/fexstub_emu.py')
-overlay = load('ec_ret_direct', root / 'tools/patch-fex-ios-ec-ret-direct.py')
+sys.path.insert(0, str(root / 'tests/host'))
+import fex_chain
 
 ASM = 'Source/Windows/ARM64EC/Module.S'
 MODULE = 'Source/Windows/ARM64EC/Module.cpp'
-assert set(overlay.EDITS) == {ASM, MODULE}
+MARKER = 'ec-ret-direct-v1 madeira-bcd'
 
-# 1. The overlay on the output of the overlays before it.
-with tempfile.TemporaryDirectory() as tmp:
-    fex, applied = ev.chain_tree(root, tmp, stop_before='patch-fex-ios-ec-ret-direct.py')
-    before = {rel: (fex / rel).read_text() for rel in overlay.EDITS}
-assert 'patch-fex-ios-ec-exit-lean.py' in applied and 'patch-fex-ios-alias-xlate-bounds.py' in applied
-patched = overlay.patch(before)
-assert all(patched[rel] != before[rel] for rel in overlay.EDITS)
-assert overlay.patch(patched) == patched, 'not idempotent'
-for rel, edits in overlay.EDITS.items():
-    for old, new in edits:
-        moved = dict(before)
-        moved[rel] = moved[rel].replace(old, old.replace('\n', '\n ', 1), 1)
-        try:
-            overlay.patch(moved)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f'{rel}: moved anchor accepted')
-    partial = dict(patched)
-    partial[rel] = partial[rel].replace(edits[0][1], edits[0][0], 1)
-    try:
-        overlay.patch(partial)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError(f'{rel}: partial overlay accepted')
-assert overlay.MARKER in patched[MODULE]
+fex = fex_chain.source(root, 'ec')
+patched = {rel: (fex / rel).read_text() for rel in (ASM, MODULE)}
+assert MARKER in patched[MODULE]
 
-# 2. The text.
+# Module.S without the IosRetToJit word and test: the baseline the emulation compares with.
+DATA = ('\n// Read by RetToEntryThunk below; ARM64EC/Module.cpp sets it at process init.\n.data\n.balign 8\n.globl IosRetToJit\n'
+        'IosRetToJit:\n  .word 0\n.text\n')
+TEST = re.compile(r'(\nRetToEntryThunk:\n  mov x9, lr\n)#ifdef FEX_IOS_HOST\n(?:  //[^\n]*\n)*  adrp x16, IosRetToJit\n'
+                  r'  ldr w16, \[x16, #:lo12:IosRetToJit\]\n  cbnz w16, enter_jit\n#endif\n')
+assert patched[ASM].count(DATA) == 1 and len(TEST.findall(patched[ASM])) == 1, 'the IosRetToJit word and test in Module.S'
+before = {ASM: TEST.sub(r'\1', patched[ASM].replace(DATA, '\n', 1))}
+
+# 1. The text.
 asm = patched[ASM]
 ret = asm[asm.index('\nRetToEntryThunk:\n'):asm.index('\ncheck_target_ec:\n')]
 code = [l.split('//')[0].strip() for l in ret.split('\n')]
@@ -86,7 +72,7 @@ assert data and asm.index('#ifdef FEX_IOS_HOST') < data.start() < asm.index('\nD
 module = patched[MODULE]
 assert 'extern "C" uint32_t IosRetToJit;' in module and not re.search(r'\buint32_t IosRetToJit\s*[={]', module)
 
-# 3. Both versions under emulation.
+# 2. Both versions under emulation.
 emulated = 0
 if emu.missing():
     print('note: ' + emu.missing() + ' unavailable; the emulation of RetToEntryThunk is skipped (the text checks above ran)')
@@ -150,7 +136,7 @@ else:
                 assert old[4] - on[4] == 8, (old[4], on[4])  # net of the flag test
             emulated += 1
 
-# 4. The frontend switch.
+# 3. The frontend switch.
 init = module.index('NTSTATUS ProcessInit() {')
 block = module[module.index('    const char* RetDirectOpt = getenv("MADEIRA_FEX_EC_RET_DIRECT");'):]
 block = block[:block.index('    LogMan::Msg::IFmt("FEX: ec-ret-direct-v1 madeira-bcd')]
@@ -178,20 +164,12 @@ with tempfile.TemporaryDirectory() as tmp:
         got = subprocess.run([str(exe)], env=env, capture_output=True, text=True, check=True).stdout.strip()
         assert got == expect, (value, got)
 
-# Build wiring: after the alias bounds, before the patched build; the tree is restored.
-build = (root / 'tools/build-xtajit64.sh').read_text()
-apply = 'python3 "$R/tools/patch-fex-ios-ec-ret-direct.py" "$R/FEX"\n'
-assert build.count(apply) == 1
-assert build.index('patch-fex-ios-alias-xlate-bounds.py" "$R/FEX"') < build.index(apply) < build.index('\nbuild\n', build.index(apply))
-restore = [line for line in build.splitlines() if line.startswith('git -C FEX checkout --')]
-assert len(restore) == 1 and all(f' {rel}' in restore[0] for rel in overlay.EDITS), 'every patched file must be restored'
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-assert "b'ec-ret-direct-v1 madeira-bcd' not in module" in workflow
+# 4. The catalog entry.
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
-assert '"env.MADEIRA_FEX_EC_RET_DIRECT"' in catalog and '"tools/patch-fex-ios-ec-ret-direct.py"' in catalog
+assert '"env.MADEIRA_FEX_EC_RET_DIRECT"' in catalog
 assert 'key: "env.MADEIRA_FEX_EC_RET_DIRECT"' in (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 
-print(f'EC return direct: overlay idempotent after {len(applied)} build overlays, drift refused; RetToEntryThunk text '
+print(f'EC return direct: RetToEntryThunk text '
       'checked' + (f'; {emulated} return addresses run through the old and new stub: switched off identical, switched on '
-                   'the same EnterEC state 8 instructions sooner than unpatched' if emulated else '') +
+                   'the same EnterEC state 8 instructions sooner than without the test' if emulated else '') +
       '; MADEIRA_FEX_EC_RET_DIRECT=0 keeps the test')

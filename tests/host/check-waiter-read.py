@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Exercise the monitor's fault-safe reads against real protected/unmapped pages.
 
-On this host a signal-guarded copy models Mach's fault-safe copy. The compiled
-production helper must reject failed/short reads without changing its output.
-The patch is applied twice to a temporary Wine source copy, leaving the pin
-unchanged. Needs a Linux host, Python and a C compiler; no Wine or game binary.
+On this host a signal-guarded copy models Mach's fault-safe copy. ios_alert_waiter_read, cut from
+wine/dlls/ntdll/unix/sync.c and compiled here, must reject failed/short reads without changing its output,
+and ios_alert_waiter_dump must read both monitor sites through it. Needs Python and a C compiler; no Wine
+or game binary.
 """
 from pathlib import Path
 import os
@@ -13,25 +13,10 @@ import tempfile
 
 
 root = Path(__file__).resolve().parents[2]
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-sync_text = (root / 'wine/dlls/ntdll/unix/sync.c').read_text()
-assert ('static int ios_alert_waiter_read(' in sync_text) or (
-    workflow.index('python3 tools/patch-wine-waiter-read.py') < workflow.index('bash build/ntdll-unix/build.sh')
-), 'waiter-read must be baked into wine/ or patched before ntdll compilation'
+patched = (root / 'wine/dlls/ntdll/unix/sync.c').read_text()
 
 with tempfile.TemporaryDirectory(prefix='madeira-waiter-read-') as name:
     folder = Path(name)
-    source = folder / 'sync.c'
-    source.write_text((root / 'wine/dlls/ntdll/unix/sync.c').read_text())
-    script = str(root / 'tools/patch-wine-waiter-read.py')
-    # The wine pin carries the reads itself since the 2026-10-15 upstream merge
-    # (willfaust/wine#35): then the patch leaves the file as it is.
-    pinned = 'static int ios_alert_waiter_read(' in source.read_text()
-    for expected in (('already patched', 'already patched') if pinned else ('patched', 'already patched')):
-        result = subprocess.run(['python3', script, str(source)], check=True,
-                                capture_output=True, text=True)
-        assert result.stdout.strip() == expected, result.stdout
-    patched = source.read_text()
     start = patched.index('static int ios_alert_waiter_read( void *out, const void *addr, size_t size )\n{')
     helper = patched[start:patched.index('\n}', start) + 2]
     start = patched.index('void ios_alert_waiter_dump(void)')
@@ -40,16 +25,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-waiter-read-') as name:
     assert 'ios_alert_waiter_read( w, (void *)row, sizeof(w) )' in dump
     assert 'ios_alert_waiter_read( &w0, (void *)al, sizeof(w0) )' in dump
     assert 'ios_alert_waiter_read( &w1, (void *)(al + 4), sizeof(w1) )' in dump
-
-    # A moved anchor must fail without partially changing the target (only
-    # testable on a pin without the reads).
-    if not pinned:
-        broken = folder / 'broken.c'
-        before = (root / 'wine/dlls/ntdll/unix/sync.c').read_text().replace(
-            'void ios_alert_waiter_dump(void)', 'void changed_waiter_dump(void)')
-        broken.write_text(before)
-        result = subprocess.run(['python3', script, str(broken)], capture_output=True, text=True)
-        assert result.returncode and broken.read_text() == before
 
     code = r'''
 #define _GNU_SOURCE
@@ -137,5 +112,4 @@ int main(void)
     subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra', '-Werror',
                     '-fsanitize=address,undefined', '-g', str(driver), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
-    print('PASS: patch is idempotent, ' + ('the wine pin already carries it' if pinned else 'refuses moved anchors')
-          + ' and protects both monitor read sites')
+    print('PASS: the fault-safe read protects both monitor read sites')

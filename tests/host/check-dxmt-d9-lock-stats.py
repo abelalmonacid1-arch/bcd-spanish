@@ -5,27 +5,14 @@
 """DXMT Direct3D 9: pixel statistics of an A8R8G8B8 write at UnlockRect, log only (night round 2026-11-11, G1 S2).
 
 Requiem: Avenging Angel (K21Z9Y, H3RW0Y) shows black rectangles where UI sprites should be; the open question is whether the Glide wrapper
-writes black data or the draw turns good data black. tools/patch-dxmt-d9-lock-stats.py logs, with DXMT_DUMP_D9_SHADER set, one
-[d9-stat] line for each of the first 400 writes of a 1024-pixel-or-larger A8R8G8B8/X8R8G8B8 rect, read from the CPU mirror before the
-upload. This check applies it to a copy of the pinned d3d9_surface.cpp (or $DXMT_SRC_DIR), reads the result, and runs the block as plain
-C++ on a fake surface: the counts and the FNV-1a hash against the same numbers computed here in Python, the pitch handling, the gates
-(key, size, format, read-only, cap) and that nothing is written to the surface. SKIP of the source part when no dxmt sources exist.
+writes black data or the draw turns good data black. DXMT's d3d9_surface.cpp logs, with DXMT_DUMP_D9_SHADER set, one [d9-stat] line for
+each of the first 400 writes of a 1024-pixel-or-larger A8R8G8B8/X8R8G8B8 rect, read from the CPU mirror before the upload. This check reads
+the block from dxmt/src/d3d9/d3d9_surface.cpp (or $DXMT_SRC_DIR) and runs it as plain C++ on a fake surface: the counts and the FNV-1a hash
+against the same numbers computed here in Python, the pitch handling, the gates (key, size, format, read-only, cap) and that nothing is
+written to the surface. SKIP of the source part when no dxmt sources exist.
 """
 import os, pathlib, random, shutil, struct, subprocess, sys, tempfile
 
-
-def pinned(p):
-    """The file as the pinned DXMT commit has it. In a build the working copy already carries the workflow's DXMT patches (this one
-    among them), so the patch's own tests (applies once, a moved anchor) are run on the pinned original (night round 2026-11-11)."""
-    try:
-        top = subprocess.run(['git', '-C', str(p.parent), 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip()
-        rel = p.resolve().relative_to(pathlib.Path(top).resolve())
-        text = subprocess.run(['git', '-C', top, 'show', 'HEAD:' + rel.as_posix()], capture_output=True, text=True, check=True).stdout
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        return p
-    q = pathlib.Path(tempfile.mkdtemp(prefix='pinned-')) / p.name
-    q.write_text(text)
-    return q
 
 R = pathlib.Path(__file__).resolve().parents[2]
 ok = True
@@ -40,28 +27,18 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:1500])
 
 
-script = R / 'tools/patch-dxmt-d9-lock-stats.py'
-check('the patch script exists', script.exists())
 wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI applies it before the i386 farm key (a tools/patch-dxmt-*.py: the farm key hashes it)',
-      'python3 tools/patch-dxmt-d9-lock-stats.py' in wf and wf.index('python3 tools/patch-dxmt-d9-lock-stats.py') < wf.index('name: i386 farm revision'))
 check('CI runs this check', 'python3 tests/host/check-dxmt-d9-lock-stats.py' in wf)
 
 src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src'
 if not (src / 'd3d9/d3d9_surface.cpp').exists():
     alt = pathlib.Path.home() / 'madeira-bcd/dxmt/src'
     src = alt if (alt / 'd3d9/d3d9_surface.cpp').exists() else src
-target = pinned(src / 'd3d9/d3d9_surface.cpp')
+target = src / 'd3d9/d3d9_surface.cpp'
 if target.exists():
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
-        (t / 'dxmt/src/d3d9').mkdir(parents=True)
-        shutil.copy(target, t / 'dxmt/src/d3d9/d3d9_surface.cpp')
-        r1 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        check('it applies to the pinned source and a second run says "already patched"',
-              r1.returncode == 0 and 'patched' in r1.stdout and 'already patched' in r2.stdout, r1.stdout + r1.stderr + r2.stdout)
-        s = (t / 'dxmt/src/d3d9/d3d9_surface.cpp').read_text()
+        s = target.read_text()
         fn = s[s.index('MTLD3D9Surface::UnlockRect() {'):]
         fn = fn[:fn.index('\n}\n')]
         a = fn.index('/* madeira-bcd: d9-lock-stats')
@@ -172,16 +149,8 @@ int main(int argc, char **argv) {
             out = run(black, 64, 64, 0, 0, pitch, reps=450)
             check('the first 400 writes are logged and no more; the surface is not changed (xor of the bytes as before)',
                   out.count('[d9-stat]') == 400 and '#400 ' in out and '#401 ' not in out and 'xor=0' in out, out[-300:])
-        moved = t / 'moved'
-        (moved / 'dxmt/src/d3d9').mkdir(parents=True)
-        mf = moved / 'dxmt/src/d3d9/d3d9_surface.cpp'
-        mf.write_text(target.read_text().replace('  d9LogLockPolicy(m_desc, m_locked_w, m_locked_h, m_locked_readonly, m_locked_no_dirty_update, defer_no_dirty);',
-                                                 '  d9LogLockPolicy(m_desc, m_locked_w, m_locked_h, m_locked_readonly, m_locked_no_dirty_update, defer_no_dirty, 0);'))
-        r3 = subprocess.run([sys.executable, str(script)], cwd=moved, capture_output=True, text=True)
-        check('a moved anchor refuses the patch and leaves the file alone',
-              r3.returncode != 0 and 'not found exactly once' in r3.stderr and 'madeira-bcd: d9-lock-stats' not in mf.read_text(), r3.stderr)
 else:
-    print(f'SKIP the patch run: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
+    print(f'SKIP the source part: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
 
 print('PASS: DXMT D3D9 lock statistics' if ok else 'FAILED: DXMT D3D9 lock statistics')
 sys.exit(0 if ok else 1)

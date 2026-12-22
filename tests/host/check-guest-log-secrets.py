@@ -2,29 +2,23 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-guest-log-secrets.py: the [guest-log] mirror never copies a password=, token= or secret= value (build 632; log only).
+"""The [guest-log] mirror never copies a password=, token= or secret= value (build 632; log only).
 
 A launcher's own log can print a one-use sign-in value on a logged command line (the Epic launcher: -AUTH_PASSWORD=<exchange code>), and
 with env.MADEIRA_GUEST_LOG = all the mirror copied such lines into the session log a Send Log uploads. No log of the archive holds one today
 (only Chromium pipe tokens, crashpad annotations, .NET PublicKeyToken= and empty accessToken= values), so this is defence in depth. The
-code is the second half of upstream Madeira's wine commit ac5faff18; the [DISPLAY] half is tools/patch-wine-guest-log-tag.py already, and
-the commit as a whole would stop BCD's tag, service and account-name scripts from applying (checked below).
+code is the second half of upstream Madeira's wine commit ac5faff18, in the wine submodule's dlls/ntdll/unix/file.c.
 
-Checks: (a) on a copy of the Wine fork's file.c, BCD's mirror scripts in the workflow's order (base, tag, service, Ren'Py, trace,
-account names) and then this one apply, this one once ("already patched" the second time), and it is refused by name before the account-name
-patch and when the line print moved; (b) the whole patched mirror is compiled on the host and driven with real files: a command line with
--AUTH_PASSWORD=, token=, Secret= and password= in one line has every value replaced by <redacted> while the rest of the line stays; the
-value ends at a space, a tab, a double quote or an ampersand; a line without such a key is printed as before; a secret in the part of a
-line that would be cut at 300 bytes is still gone; the account-name cut still works on the same line; (c) the helper alone: capacity
-and NUL termination, a key at the very end of the line, an empty value, UTF-8 bytes pass through; (d) the workflow runs it after the
-account-name patch; (e) upstream's commit, applied to the fork whole, does break the tag, service and account-name scripts (the reason this
-is a script and not a fork commit).
+Checks: (a) file.c defines the helper ios_guest_log_secrets once and the mirror's line print calls it; (b) the whole mirror is compiled
+on the host and driven with real files: a command line with -AUTH_PASSWORD=, token=, Secret= and password= in one line has every value
+replaced by <redacted> while the rest of the line stays; the value ends at a space, a tab, a double quote or an ampersand; a line without
+such a key is printed as before; a secret in the part of a line that would be cut at 300 bytes is still gone; the account-name cut still
+works on the same line; (c) the helper alone: capacity and NUL termination, a key at the very end of the line, an empty value, UTF-8
+bytes pass through; (d) CI runs this check.
 """
 from pathlib import Path
-import importlib.util
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,31 +33,26 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location('secrets_patch', root / 'tools/patch-wine-guest-log-secrets.py')
-sp = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(sp)
-
-chain = ['patch-wine-guest-log', 'patch-wine-guest-log-tag', 'patch-wine-guest-log-service', 'patch-wine-guest-log-renpy',
-         'patch-wine-guest-log-trace', 'patch-wine-guest-log-redact']
-secrets = root / 'tools/patch-wine-guest-log-secrets.py'
+MARKER = 'madeira-bcd: [guest-log] secrets redacted'
 wf = (root / 'build/obj/build-definition.txt').read_text()
-step = 'python3 tools/patch-wine-guest-log-secrets.py wine/dlls/ntdll/unix/file.c'
-real_early = root / 'wine/dlls/ntdll/unix/file.c'
-baked_secrets = real_early.is_file() and sp.MARKER in real_early.read_text()
-check('the fix is baked in Wine 12 or applied by the workflow, and CI runs this check',
-      'python3 tests/host/check-guest-log-secrets.py' in wf and (
-          baked_secrets or ('python3 tests/host/check-guest-log-secrets.py\n          ' + step in wf
-                            and wf.index('python3 tools/patch-wine-guest-log-redact.py wine/dlls/ntdll/unix/file.c') < wf.index(step)
-                            < wf.index('python3 tools/patch-wine-file-trace.py wine/dlls/ntdll/unix/file.c'))))
+check('CI runs this check', 'python3 tests/host/check-guest-log-secrets.py' in wf)
 
 real = root / 'wine/dlls/ntdll/unix/file.c'
 if not real.is_file():
     print('SKIP: no wine sources (check out the submodule)')
     print('PASS' if ok else 'FAIL')
     raise SystemExit(0 if ok else 1)
+after = real.read_text()
+
+# (a) the helper and its call
+check('file.c defines ios_guest_log_secrets once and calls it once',
+      after.count('static unsigned int ios_guest_log_secrets(') == 1 and after.count('ios_guest_log_secrets(') == 2)
+h0 = after.find('/* ' + MARKER)
+h1 = after.index('\n}\n', after.index('static unsigned int ios_guest_log_secrets(', h0)) + 3 if h0 >= 0 else 0
+check('the helper sits after its marker comment', h0 >= 0, '')
 
 # (c) the helper alone
-helper = sp.HELPER
+helper = after[h0:h1] + '\n'
 code = r'''
 #include <stdio.h>
 #include <string.h>
@@ -131,52 +120,7 @@ with tempfile.TemporaryDirectory() as t:
               '&; other text, UTF-8 and key-less lines are unchanged; the buffer limit is kept', run.returncode == 0 and 'RESULT OK' in run.stdout,
               run.stdout + run.stderr[-1500:])
 
-    # (a) the scripts in the workflow's order on a copy of the fork's file.c
-    f = t / 'file.c'
-    raw_real = real.read_text()
-    # Undo ring + secrets if already baked into Wine 12 so every apply/refuse/diff test runs cleanly.
-    rp_spec = importlib.util.spec_from_file_location('ring_p', root / 'tools/patch-wine-guest-log-ring.py')
-    rp_mod = importlib.util.module_from_spec(rp_spec); rp_spec.loader.exec_module(rp_mod)
-    start_text = raw_real
-    for _what, old_, new_ in reversed(rp_mod.EDITS):
-        start_text = start_text.replace(new_, old_)
-    start_text = start_text.replace(sp.HELPER, '')
-    for _what, old_, new_ in reversed(sp.EDITS):
-        start_text = start_text.replace(new_, old_)
-    f.write_text(start_text)
-    bad = []
-    for s_ in chain:
-        r = subprocess.run([sys.executable, str(root / 'tools' / (s_ + '.py')), str(f)], capture_output=True, text=True)
-        if r.returncode:
-            bad.append(s_ + ': ' + (r.stdout + r.stderr).strip()[-150:])
-    check('the base mirror, tag, service, Ren\'Py, trace and account-name scripts apply on the fork\'s file.c (or are in already)', not bad, bad)
-    before = f.read_text()
-
-    # A file without the account-name patch must be refused by name.
-    pre = t / 'pre.c'
-    pre_text = before.replace('madeira-bcd: [guest-log] account names redacted', 'madeira-bcd: [guest-log] redact absent')
-    pre.write_text(pre_text)
-    r = subprocess.run([sys.executable, str(secrets), str(pre)], capture_output=True, text=True)
-    check('without the account-name patch it is refused by name and the file is not written',
-          r.returncode != 0 and 'redact.py first' in (r.stdout + r.stderr) and pre.read_text() == pre_text, r.stdout + r.stderr)
-    moved = t / 'moved.c'
-    moved.write_text(before.replace('int redacted = ios_guest_log_redact( (const char *)text + start, &shown );',
-                                    'int redacted = other_redact( (const char *)text + start, &shown );'))
-    r = subprocess.run([sys.executable, str(secrets), str(moved)], capture_output=True, text=True)
-    check('a moved line print is refused by name and nothing is written',
-          r.returncode != 0 and 'the line print' in (r.stdout + r.stderr) and 'ios_guest_log_secrets' not in moved.read_text(), r.stdout + r.stderr)
-    r1 = subprocess.run([sys.executable, str(secrets), str(f)], capture_output=True, text=True)
-    r2 = subprocess.run([sys.executable, str(secrets), str(f)], capture_output=True, text=True)
-    after = f.read_text()
-    check('applies once, then says it is already patched', r1.returncode == 0 and 'applied' in r1.stdout and r2.returncode == 0
-          and 'already patched' in r2.stdout and after == sp.apply(before), r1.stdout + r1.stderr + r2.stdout)
-    undone = after.replace(sp.HELPER, '')
-    for what, old_, new_ in sp.EDITS:
-        undone = undone.replace(new_, old_)
-    check('only the locals, the helper and the line print change (undoing them gives the file before back)',
-          after.count('ios_guest_log_secrets(') == 2 and after.count('static unsigned int ios_guest_log_secrets(') == 1 and undone == before)
-
-    # (b) the whole patched mirror, compiled and driven
+    # (b) the whole mirror, compiled and driven
     region = after[after.index('/* guest-log-test:begin'):after.index('/* guest-log-test:end */')]
     harness = r'''
 #define _GNU_SOURCE
@@ -228,7 +172,7 @@ int main( int argc, char **argv )
     mexe = t / 'm'
     cc = subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wno-unused-function', '-fsanitize=address,undefined', '-o', str(mexe), str(hc)],
                         capture_output=True, text=True)
-    check('the whole patched mirror compiles on the host (-Wall, AddressSanitizer; no incompatible pointer for the account-name call)',
+    check('the whole mirror compiles on the host (-Wall, AddressSanitizer; no incompatible pointer for the account-name call)',
           cc.returncode == 0 and 'warning' not in cc.stderr, cc.stderr[-2000:])
     if cc.returncode == 0:
         d = tempfile.mkdtemp(dir=t)
@@ -252,22 +196,6 @@ int main( int argc, char **argv )
         check('no secret value reaches the log anywhere', not any(s_ in r.stderr for s_ in ('exch4ngecode123', 'abcDEF987', 'zzz9', 'hunter2', 'withquote', 'leakedtoken1', 'ABCDEFGHIJKLMNOP', 'firstsecret')),
               r.stderr[-800:])
 
-    # (e) upstream's commit applied to the fork whole breaks three of BCD's scripts (why this is a script)
-    up = t / 'upstream.c'
-    shutil.copy(real, up)
-    cheat = subprocess.run(['git', '-C', str(root / 'wine'), 'show', 'HEAD:dlls/ntdll/unix/file.c'], capture_output=True, text=True)
-    text = up.read_text()
-    old_keep = '    char lower[320];\n    size_t i;\n'
-    if old_keep in text:
-        # the effect of the commit on the lines BCD's scripts anchor on, enough to show the clash
-        up.write_text(text.replace(old_keep, '    char lower[320], *tag;\n    size_t i;\n').replace('    char decoded[4096];\n', '    char decoded[4096], clean[4096 + 16];\n'))
-        clash = []
-        for s_ in ('patch-wine-guest-log-tag', 'patch-wine-guest-log-service'):
-            r = subprocess.run([sys.executable, str(root / 'tools' / (s_ + '.py')), str(up)], capture_output=True, text=True)
-            clash.append(r.returncode != 0)
-        check('with upstream\'s edit of ios_guest_log_keep and of the mirror\'s locals in the fork, the tag and service scripts no longer apply', all(clash), clash)
-    else:
-        print('note: the fork already carries a different ios_guest_log_keep; the clash check is skipped')
 
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

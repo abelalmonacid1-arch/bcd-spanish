@@ -2,26 +2,22 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-guest-log-redact.py: the [guest-log] mirror never copies the player's account names; no Wine runs.
+"""The [guest-log] mirror in Wine's ntdll never copies the player's account names; no Wine runs.
 
 Rockstar's launcher.log names the player's accounts ("Steam user: <name>", "Saved profile for <name>", "Signed in online to
 profile: <name>", "Gamer:"<name>"[handle=SC <number>]"), and with env.MADEIRA_GUEST_LOG = all the mirror copied them into the
 session log a Send Log uploads (agent R, round 630).
 
-1. Applies the mirror's patches in the workflow's order (mirror, tag, service, Ren'Py, trace) and then this one to a copy of the
-   wine checkout's dlls/ntdll/unix/file.c ($WINE_SRC, ./wine, or ~/madeira-bcd/wine): once, then "already patched"; the line
-   print is the only call site that changes.
-2. Compiles the patched helper and checks: each account line is cut right after its word (nothing of the name is left), the
+1. Reads the committed dlls/ntdll/unix/file.c of the wine checkout ($WINE_SRC, ./wine, or ~/madeira-bcd/wine): the line
+   print calls ios_guest_log_redact and ends a cut line with <account name removed>.
+2. Compiles that helper and checks: each account line is cut right after its word (nothing of the name is left), the
    earliest word wins, other lines are untouched, and a line shorter than a word cannot match.
 A host without a wine checkout says so and passes (CI and the Mac run it).
 """
 from pathlib import Path
-import os, re, subprocess, sys, tempfile, shutil
+import os, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-chain = ["patch-wine-guest-log.py", "patch-wine-guest-log-tag.py", "patch-wine-guest-log-service.py",
-         "patch-wine-guest-log-renpy.py", "patch-wine-guest-log-trace.py"]
-redact = root / "tools/patch-wine-guest-log-redact.py"
 ok = True
 
 
@@ -32,12 +28,7 @@ def check(what, cond, detail=""):
 
 
 wf = (root / "build/obj/build-definition.txt").read_text()
-real_early = root / "wine/dlls/ntdll/unix/file.c"
-baked = real_early.exists() and "static int ios_guest_log_redact(" in real_early.read_text()
-check("the fix is baked in Wine 12 or applied by the workflow, and CI runs this check",
-      "python3 tests/host/check-guest-log-redact.py" in wf and (
-          baked or ("python3 tests/host/check-guest-log-redact.py\n          python3 tools/patch-wine-guest-log-redact.py wine/dlls/ntdll/unix/file.c" in wf
-                    and wf.index("tools/patch-wine-guest-log-trace.py wine/dlls") < wf.index("tools/patch-wine-guest-log-redact.py wine/dlls"))))
+check("CI runs this check", "python3 tests/host/check-guest-log-redact.py" in wf)
 
 candidates = [Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, root / "wine", Path.home() / "madeira-bcd/wine"]
 real = next((c / "dlls/ntdll/unix/file.c" for c in candidates if c and (c / "dlls/ntdll/unix/file.c").exists()), None)
@@ -47,20 +38,7 @@ if real is None:
     sys.exit(0 if ok else 1)
 
 with tempfile.TemporaryDirectory(prefix="madeira-guest-log-redact-") as tmp:
-    copy = Path(tmp) / "file.c"
-    shutil.copy(real, copy)
-    for script in chain:
-        r = subprocess.run([sys.executable, str(root / "tools" / script), str(copy)], capture_output=True, text=True)
-        check("%s applies (or is already in): %s" % (script, (r.stdout + r.stderr).strip()[-120:]), r.returncode == 0)
-    before = copy.read_text()
-    r1 = subprocess.run([sys.executable, str(redact), str(copy)], capture_output=True, text=True)
-    r2 = subprocess.run([sys.executable, str(redact), str(copy)], capture_output=True, text=True)
-    after = copy.read_text()
-    check("the patch applies once, then says it is already in",
-          ("applied to" in r1.stdout or "already patched" in r1.stdout) and "already patched" in r2.stdout, r1.stdout + r1.stderr)
-    if "applied to" in r1.stdout:
-        check("only the helper and the line print change",
-              after.count("ios_guest_log_redact(") == 2 and after.replace("<account name removed>", "").count("[truncated]") == before.count("[truncated]"))
+    after = real.read_text()
     start = after.index("static int ios_guest_log_redact( const char *line, size_t *shown )")
     helper = after[start:after.index("\n}\n", start) + 3]
     call = after[after.index("int redacted = ios_guest_log_redact("):]

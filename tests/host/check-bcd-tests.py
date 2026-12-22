@@ -21,11 +21,11 @@ Checks:
      PASS/FAIL checks and one RESULT line, installs the crash line, and that the shared log helper writes one line to stderr (the way a Windows
      program's output reaches BCD's session log, like dxtest.h's and tests/x86/hello-x86.c) and to a .log file in the temp folder (what the
      session log's [guest-log] mirror reads).
-  4. With llvm-mingw: every program builds under -Wall -Wextra -Werror; the tracked binary is what the source builds to (apart from the PE time
+  4. With llvm-mingw: every program builds under -Wall -Wextra -Werror; the binary in app/Madeira is what the source builds to (apart from the PE time
      stamps); the PE is the right machine, a GUI program, large-address-aware when 32-bit, with imports of Windows' own DLLs only (and none of
      the graphics DLLs a test wants to load at run time); the programs build to the same bytes twice.
-  5. Where they go: tools/build-dx-tests.sh builds each, the 64-bit ones are tracked in app/Madeira/arm64ec-windows and the 32-bit ones in
-     app/Madeira/i386-windows, the Start menu names them (BCDStartMenu.c), the workflow runs this check.
+  5. Where they go: tools/build-dx-tests.sh builds each, the prebuilt seed (build/prebuilt-seed.txt) carries the 64-bit ones in
+     app/Madeira/arm64ec-windows and the 32-bit ones in app/Madeira/i386-windows, the Start menu names them (BCDStartMenu.c), the workflow runs this check.
 """
 import hashlib
 import os
@@ -583,12 +583,12 @@ try:
     # A program started from the Start menu has no standard error (shell32 passes CREATE_NEW_CONSOLE, kernelbase then passes no standard
     # handles and a GUI program gets no console), so the session log gets its lines through the [guest-log] mirror of a *.log file, which
     # copies only the lines that say one of a few words. The lines that matter must say one of them.
-    mirror = (R / "tools/patch-wine-guest-log.py").read_text()
+    mirror = (R / "wine/dlls/ntdll/unix/file.c").read_text()
     words = re.search(r"static const char \*const words\[\] =\s*\{(.*?)\};", mirror, re.S)
     words = re.findall(r'"([^"]+)"', words.group(1)) if words else []
     def mirrored(line):
         return any(w in line.lower() for w in words)
-    check("the mirror's word list was read from tools/patch-wine-guest-log.py (error, fail, exception, gpu, driver, adapter, display, ...)", {"error", "fail", "exception", "adapter", "display"} <= set(words), words)
+    check("the mirror's word list was read from wine/dlls/ntdll/unix/file.c (error, fail, exception, gpu, driver, adapter, display, ...)", {"error", "fail", "exception", "adapter", "display"} <= set(words), words)
     sample = {
         "the RESULT line, PASS or FAIL": "[bcd-test] sound (64-bit): RESULT PASS (14 of 14 checks passed, 0 failed): 3.00 s of audio played in 3.02 s",
         "a FAIL check line": "[bcd-test] video (32-bit): FAIL raw video output accepted: none of NV12, YUY2, RGB32, I420, YV12",
@@ -718,7 +718,7 @@ try:
     base_ok = re.compile(r"^(kernel32|user32|gdi32|api-ms-win-crt-[a-z-]+-l1-1-0)\.dll$")
     for exe, (src, arch, folder, extra) in PROGRAMS.items():
         path = APP / folder / exe
-        check("%s is tracked in app/Madeira/%s" % (exe, folder), path.is_file())
+        check("%s is in app/Madeira/%s" % (exe, folder), path.is_file())
         if not path.is_file():
             continue
         machine, subsystem, chars, imports, data = pe_info(path)
@@ -756,10 +756,14 @@ try:
               re.search(r"build_one %s +%s +%s +\"\$%s\"" % (arch, re.escape(exe), re.escape(src), "SHIP32" if arch == "i686" else "SHIP"), script) is not None)
     check("the script checks the PE it built (machine 0x14c for 32-bit, large-address-aware) and keeps the tracked program when a build fails", "0x14c" in script and "large-address-aware" in script
           and "keeping the tracked test" in script and 'check_pe "$OUT/$name" "$machine"' in script)
-    gi = (R / ".gitignore").read_text()
-    check(".gitignore lets the 32-bit test programs through", "!app/Madeira/i386-windows/*-test-x86.exe" in gi)
-    tracked = sh(["git", "-C", str(R), "ls-files", "app/Madeira/i386-windows"]).stdout.split()
-    check("the 32-bit test programs are tracked", all(("app/Madeira/i386-windows/" + e) in tracked for e, v in PROGRAMS.items() if v[1] == "i686"), tracked)
+    seed = dict(l.split("=", 1) for l in (R / "build/prebuilt-seed.txt").read_text().splitlines() if re.match(r"(url|sha256)=", l))
+    archive = Path(os.environ.get("BCD_PREBUILT_CACHE", Path.home() / ".cache/bcd-prebuilt")) / ("%s-%s" % (seed["sha256"], seed["url"].rsplit("/", 1)[1]))
+    if archive.is_file():
+        listed = sh(["tar", "-tJf", str(archive)]).stdout.split()
+        want = ["app/Madeira/%s/%s" % (v[2], e) for e, v in PROGRAMS.items()]
+        check("the prebuilt seed carries the test programs in their folders", all(w in listed for w in want), [w for w in want if w not in listed])
+    else:
+        note("the prebuilt seed is not in %s: its list of programs was not read" % archive.parent)
     wf = (R / "build/obj/build-definition.txt").read_text()
     check("the workflow builds the test programs with tools/build-dx-tests.sh and runs this check", "bash tools/build-dx-tests.sh" in wf and "tests/host/check-bcd-tests.py" in wf)
     pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()

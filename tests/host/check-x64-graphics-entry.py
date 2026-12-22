@@ -4,12 +4,12 @@
 """Check opt-in graphics wrappers and the linked ARM64EC entry-point ABI.
 
 Without arguments, exercise the production switch and argument forwarding on
-the host. --factory/--d3d12 also inspect the actual linked DLLs: x64 entries,
+the host, and the x64 entry factory (MTLDXGIHookFactory) as dxmt/src/dxgi/dxgi_factory.cpp
+has it. --factory/--d3d12 also inspect the actual linked DLLs: x64 entries,
 native targets, code-map classification and the factory's COM vtable slots.
 """
 from pathlib import Path
 import argparse
-import importlib.util
 import os
 import re
 import struct
@@ -154,24 +154,15 @@ class PE:
 
 
 def host_checks():
-    spec = importlib.util.spec_from_file_location('factory_patch', ROOT / 'tools/patch-dxgi-x64-entry.py')
-    patcher = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(patcher)
-    original = (ROOT / 'dxmt/src/dxgi/dxgi_factory.cpp').read_text()
-    patched = patcher.patch(original)
-    assert patcher.patch(patched) == patched, 'factory patch not idempotent'
-    if patched == original:
-        # dxmt 128b297 (the 2026-10-15 upstream merge) carries the x64 entries
-        # itself (willfaust/dxmt#29): the patch leaves the factory as it is.
-        print('PASS factory patch: the dxmt pin carries the x64 entries; left as it is')
-    else:
-        try:
-            patcher.patch(original.replace('new MTLDXGIFactory(Flags)', 'new OtherFactory(Flags)'))
-        except ValueError:
-            pass
-        else:
-            raise AssertionError('changed factory allocation was silently accepted')
-        print('PASS factory patch: idempotent and rejects an incompatible source')
+    factory_src = (ROOT / 'dxmt/src/dxgi/dxgi_factory.cpp').read_text()
+    begin = factory_src.index('/* madeira x64 graphics factory begin */')
+    end = factory_src.index('/* madeira x64 graphics factory end */') + len('/* madeira x64 graphics factory end */\n')
+    factory = factory_src[begin:end]
+    assert 'madeira_graphics_entry.h"' in factory_src, 'factory: madeira_graphics_entry.h not included'
+    assert 'const bool patchable = mad_x64_graphics_entry_enabled();' in factory_src \
+        and 'auto* hook_factory = new MTLDXGIHookFactory(Flags);' in factory_src \
+        and 'factory = new MTLDXGIFactory(Flags);' in factory_src, 'factory: the hook factory is not opt-in'
+    print('PASS factory source: the x64 entry factory is in dxgi_factory.cpp and instantiated only when enabled')
 
     native = (ROOT / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
     wrappers = []
@@ -402,7 +393,7 @@ class IDXGIFactory7 {
 public:
 '''
         decls = re.findall(r'MAD_X64_GRAPHICS_ENTRY\s+(HRESULT STDMETHODCALLTYPE\s+(\w+)\([^;]*?\)) override;',
-                           patcher.FACTORY)
+                           factory)
         by_method = {name: decl for decl, name in decls}
         for slot in range(32):
             if slot == 2:
@@ -418,7 +409,7 @@ class MTLDXGIFactory : public IDXGIFactory7 {
 public:
   explicit MTLDXGIFactory(UINT) {}
 };
-''' + patcher.FACTORY + r'''
+''' + factory + r'''
 static void **table(IDXGIFactory7 *p) {
     void **vptr; __builtin_memcpy(&vptr, (void *)p, sizeof(vptr)); return vptr;
 }

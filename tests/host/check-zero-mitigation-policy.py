@@ -25,7 +25,7 @@ What this checks:
      the program beside ChakraCore.dll; the policy takes it (0 or 1) and the standard list does not have it.
   3. Auto-tune: the rule chakracore-cfg-policy-failfast adds the line after that crash only (stage 2 at most, the exit c0000602 and ChakraCore's
      frames), once (noRetry), never when the line is already in force; its fixture proposes the line, no other fixture matches it.
-  4. Nothing else sets it: no app code, no launcher entry, no other list; the settings catalog knows the key; the CI runs this check.
+  4. Nothing else sets it: no tracked app or build source, no launcher entry, no other list; the settings catalog knows the key; the CI runs this check.
 Needs python3 and a C compiler.
 """
 from pathlib import Path
@@ -314,18 +314,18 @@ for _f in matching:
           exp['outcome'] == 'crashed' and exp['stage'] == 2 and exp['next'] == [LINE, KB])
 
 # ---------------------------------------------------------------- 4. nothing else sets it; the catalog and the CI know it
+# the tracked sources (the build's worktrees, objects and output under build/ are not sources)
 users = []
-for sub in ('app', 'build', 'tools', 'madeira-d3d12', 'madeira-dock'):
-    base = root / sub
-    if not base.is_dir():
-        continue
-    for p in base.rglob('*'):
-        if p.is_file() and p.suffix in ('.swift', '.m', '.mm', '.c', '.h', '.cpp', '.py', '.sh', '.json') and NAME in p.read_text(errors='ignore'):
-            users.append(str(p.relative_to(root)))
+tracked = subprocess.run(['git', '-C', str(root), 'ls-files', '--recurse-submodules', '--', 'app', 'build', 'tools', 'madeira-d3d12', 'madeira-dock'],
+                         capture_output=True, text=True, check=True).stdout.splitlines()
+for rel in tracked:
+    p = root / rel
+    if p.is_file() and p.suffix in ('.swift', '.m', '.mm', '.c', '.h', '.cpp', '.py', '.sh', '.json') and NAME in p.read_text(errors='ignore'):
+        users.append(rel)
 allowed = {'app/Madeira/GameRecommendationsList.swift', 'app/Madeira/ConfigCatalog.generated.swift', 'app/Madeira/AutoTuneRules.generated.swift',
            'build/tools/autotune_rules.py', 'build/tools/gen-config-catalog.py',
-           # round 624 (agent E2 S3): the build of kernelbase-optin.dll and its check name the switch they ship
-           'tools/build-wine-extra-dlls.sh', 'tools/verify-kernelbase-optin.py',
+           # round 624 (agent E2 S3): the check of kernelbase-optin.dll names the switch it ships
+           'tools/verify-kernelbase-optin.py',
            # round 630 (agent U S2): the bridge adds the opt-in kernelbase when the key is 1
            'app/Madeira/WineProcessBridge.m',
            # night round 2026-11-11 (G5 S7): the script that makes the opt-in kernelbase log what the policy function did

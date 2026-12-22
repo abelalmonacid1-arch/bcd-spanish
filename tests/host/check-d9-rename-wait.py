@@ -11,7 +11,8 @@ stale contents"): the main menu showed broken geometry. Now the refresh first wa
 (MTLD3D9Device::drainForDynamicRename) and tries again; with nothing to recycle the store goes into the
 current generation, which no unfinished draw reads after the wait. These are source invariants: the wait
 runs only after a failed rename, DXMT_D9_RENAME_WAIT=0 keeps the old behaviour, and the drain has the
-shape of the readback drains (submit, CPU fence, GPU wait, rings trimmed). Needs the dxmt submodule.
+shape of the readback drains (submit, CPU fence, GPU wait, rings trimmed). The index and vertex buffers'
+range refreshes (DXMT_D9_IB_RANGE=1, DXMT_D9_VB_RANGE=1) wait the same way. Needs the dxmt submodule.
 """
 from pathlib import Path
 import re
@@ -61,11 +62,12 @@ for cls in ("MTLD3D9VertexBuffer", "MTLD3D9IndexBuffer"):
           f"{cls}: the stale draw is left only when the wait is refused (DXMT_D9_RENAME_WAIT=0 or a dead device)")
     check(b.count("m_device->drainForDynamicRename()") == 1, f"{cls}: one wait per refresh")
 
-# madeira-bcd (round 624): in CI this runs after tools/patch-dxmt-d9-ib-range.py, which adds the index buffer's range refresh
-# (env DXMT_D9_IB_RANGE=1): a third failed-rename path with the same wait, retry, in-place store and stale-draw fallback. The vertex
-# buffer's range refresh of tools/patch-dxmt-d9-vb-range.py (env DXMT_D9_VB_RANGE=1, Resident Evil 4) is a fourth, the same way.
-ranged = [(cls, key) for cls, key in (("MTLD3D9IndexBuffer", "DXMT_D9_IB_RANGE"), ("MTLD3D9VertexBuffer", "DXMT_D9_VB_RANGE"))
-          if cls + "::refreshRange(uint32_t lo, uint32_t hi) {" in buf]
+# The index buffer's range refresh (env DXMT_D9_IB_RANGE=1) and the vertex buffer's (env DXMT_D9_VB_RANGE=1, Resident Evil 4) are a
+# third and a fourth failed-rename path with the same wait, retry, in-place store and stale-draw fallback.
+ranged = (("MTLD3D9IndexBuffer", "DXMT_D9_IB_RANGE"), ("MTLD3D9VertexBuffer", "DXMT_D9_VB_RANGE"))
+for cls, key in ranged:
+    check(cls + "::refreshRange(uint32_t lo, uint32_t hi) {" in buf, f"{cls} has its range refresh ({key})")
+ranged = [(cls, key) for cls, key in ranged if cls + "::refreshRange(uint32_t lo, uint32_t hi) {" in buf]
 for cls, key in ranged:
     r = body(buf, cls + "::refreshRange(uint32_t lo, uint32_t hi) {")
     first = r.index("renameDynamicBuffer(")
@@ -76,7 +78,7 @@ for cls, key in ranged:
 callers = re.findall(r"drainForDynamicRename\(\)", buf + dev)
 n_paths = 2 + len(ranged)
 check(len(re.findall(r"m_device->drainForDynamicRename\(\)", buf)) == n_paths and len(callers) == n_paths + 1,
-      "the wait is called only from the failed-rename paths (the two whole refreshes, each range refresh when patched) and defined once")
+      "the wait is called only from the failed-rename paths (the two whole refreshes and the two range refreshes) and defined once")
 
 d = body(dev, "MTLD3D9Device::drainForDynamicRename() {")
 check('env::getEnvVar("DXMT_D9_RENAME_WAIT") != "0"' in d and "if (!enabled)\n    return false;" in d,

@@ -2,19 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-dir-storm.py: [dir-slow] / [dir-storm] name where a process spends its time listing directories (night round 2026-11-11, A2 S4;
+"""[dir-slow] / [dir-storm] name where a process spends its time listing directories (night round 2026-11-11, A2 S4;
 Spec Ops: The Line 0TF6NN, 82Y3VH: the Steam Client Service's thread sits at 95 % CPU in NtQueryDirectoryFile and no log says which directory).
 
-Checks: CI runs this check and then the patch (after the other file.c patches, before the ntdll unix library is built); the patch applies to a copy
-of the CI-patched dlls/ntdll/unix/file.c once, then says "already patched"; an anchor that moved fails by name and leaves the file alone; the hooks
-are WINE_IOS only, the timing starts after dir_mutex is taken and the note runs before it is released, and nothing else changed; the real helper,
-cut from the patched file and compiled on the host with a controllable clock and a real directory below ".../dosdevices/c:/", prints exactly the
+Checks: CI runs this check; the switch is in the settings catalog (default on); in the wine tree's
+dlls/ntdll/unix/file.c the hooks are WINE_IOS only, the timing starts after dir_mutex is taken and the note runs before it is released; the real
+helper, cut from file.c and compiled on the host with a controllable clock and a real directory below ".../dosdevices/c:/", prints exactly the
 documented lines: a [dir-storm] line for a ten-second window with 2 s or more in listings (24 at most), a [dir-slow] line for one listing of 500 ms
 or more (12 at most), nothing for a quiet window, and the directory as the Windows drive sees it; MADEIRA_DIR_STORM=0 switches it off; with the iOS
-SDK (the Mac) the patched file passes `clang -fsyntax-only` with the ntdll unix build's own flags. SKIP of the file part (exit 0) without a wine tree.
+SDK (the Mac) file.c passes `clang -fsyntax-only` with the ntdll unix build's own flags, with no diagnostic about the census. SKIP of the file part
+(exit 0) without a wine tree.
 """
 from pathlib import Path
-import importlib.util
 import os
 import re
 import shutil
@@ -23,6 +22,8 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
+MARKER = "madeira-bcd: [dir-storm]"
+FILE = "dlls/ntdll/unix/file.c"
 ok = True
 
 
@@ -32,28 +33,15 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location("dirstorm", root / "tools/patch-wine-dir-storm.py")
-P = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(P)
-
 wf = (root / "build/obj/build-definition.txt").read_text()
-real_early = root / "wine" / P.FILE
-baked = real_early.is_file() and P.MARKER in real_early.read_text()
-if baked:
-    check("Wine 12 carries the directory-listing census and CI runs this check before Build ntdll-unix",
-          wf.index("python3 tests/host/check-wine-dir-storm.py") < wf.index("      - name: Build ntdll-unix\n"))
-else:
-    step = wf.index("      - name: Patch wine with the directory-listing census\n")
-    check("CI runs this check and then the patch on file.c, after the other file.c patches and before the ntdll unix library is built",
-          "python3 tests/host/check-wine-dir-storm.py\n          python3 tools/patch-wine-dir-storm.py wine/dlls/ntdll/unix/file.c\n" in wf[step:step + 500]
-          and wf.index("python3 tools/patch-wine-hide-host-version-plist.py wine/dlls/ntdll/unix/file.c") < step < wf.index("      - name: Build ntdll-unix\n"))
+check("CI runs this check", "python3 tests/host/check-wine-dir-storm.py" in wf)
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 i = cat.find('"env.MADEIRA_DIR_STORM"')
 check("the switch is in the settings catalog (default on)", i > 0 and '"default": "1"' in cat[i:i + 700])
 
 wine = None
 for cand in (root / "wine", Path(os.environ.get("WINE_SRC", "/nonexistent")), Path.home() / "madeira-bcd/wine"):
-    if (cand / P.FILE).is_file():
+    if (cand / FILE).is_file():
         wine = cand
         break
 if not wine:
@@ -61,40 +49,19 @@ if not wine:
     print("PASS: directory storm census (static part)" if ok else "FAIL: directory storm census")
     sys.exit(0 if ok else 1)
 
-pristine = (wine / P.FILE).read_text()
-if P.MARKER in pristine:
-    print("SKIP: the wine tree is already patched; the checks need the unpatched file")
-    print("PASS: directory storm census (static part)" if ok else "FAIL: directory storm census")
-    sys.exit(0 if ok else 1)
+patched = (wine / FILE).read_text()
+check("file.c carries the directory-listing census", MARKER in patched)
 with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)
-    f = t / "w" / P.FILE
-    f.parent.mkdir(parents=True)
-    f.write_text(pristine)
-    script = str(root / "tools/patch-wine-dir-storm.py")
-    p1 = subprocess.run([sys.executable, script, str(t / "w")], capture_output=True, text=True)
-    patched = f.read_text()
-    p2 = subprocess.run([sys.executable, script, str(f)], capture_output=True, text=True)
-    check("applies once (the Wine directory or the file as argument), then says already patched",
-          p1.returncode == 0 and "patched" in p1.stdout and p2.returncode == 0 and "already patched" in p2.stdout and f.read_text() == patched,
-          p1.stdout + p1.stderr + p2.stdout + p2.stderr)
     fn = patched[patched.index("NTSTATUS WINAPI NtQueryDirectoryFile("):]
     fn = fn[:fn.index("\n}\n")]
     check("the timing starts after dir_mutex is taken, the note runs before it is released (data still valid), all of it WINE_IOS only",
           fn.index("mutex_lock( &dir_mutex );") < fn.index("madeira_ds_t0 = mach_absolute_time()") < fn.index("madeira_ds_note(")
           < fn.index("ios_dir_read_trace( status, io, data );") < fn.index("mutex_unlock( &dir_mutex );")
           and fn.count("#ifdef WINE_IOS") == fn.count("#endif") and fn.count("madeira_ds") == 6, fn.count("madeira_ds"))
-    strip = patched
-    strip = strip.replace(P.HELPER, "").replace(P.LOCALS_NEW, P.LOCALS_OLD).replace(P.START_NEW, P.START_OLD).replace(P.END_NEW, P.END_OLD)
-    check("nothing else changed", strip == pristine)
-    f.write_text(pristine.replace("    BOOL by_path = FALSE;\n\n    TRACE(\"(%p", "    BOOL by_path = FALSE;\n\n    TRACE( \"(%p", 1))
-    moved = f.read_text()
-    p3 = subprocess.run([sys.executable, script, str(t / "w")], capture_output=True, text=True)
-    check("a moved anchor fails by name and leaves the file alone",
-          p3.returncode != 0 and "local declarations" in p3.stderr and f.read_text() == moved, p3.stdout + p3.stderr)
 
     cc = shutil.which("cc")
-    helper = patched[patched.index("#ifdef WINE_IOS\n/* " + P.MARKER):]
+    helper = patched[patched.index("#ifdef WINE_IOS\n/* " + MARKER):]
     helper = helper[:helper.index("#endif\n\n") + len("#endif\n")]
     harness = r'''
 #define WINE_IOS 1
@@ -158,7 +125,7 @@ int main(int argc, char **argv)
 '''
     (t / "h.c").write_text(harness.replace("@HELPER@", helper))
     b = subprocess.run([cc, "-std=gnu11", "-Wall", "-Wno-unused-function", "-o", str(t / "h"), str(t / "h.c")], capture_output=True, text=True)
-    check("the inserted helper compiles on the host", b.returncode == 0, b.stderr[-1500:])
+    check("the helper compiles on the host", b.returncode == 0, b.stderr[-1500:])
     if b.returncode == 0:
         d = t / "dosdevices" / "c:" / "windows" / "system32"
         d.mkdir(parents=True)
@@ -192,8 +159,7 @@ int main(int argc, char **argv)
     if not xcrun or not (wine / "build-macos/include/config.h").is_file():
         print("SKIP: the iOS-SDK syntax check needs Xcode and the full tree's wine/build-macos/include (the Mac)")
     else:
-        src = t / "file.c"
-        src.write_text(patched)
+        src = wine / FILE
         sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
         nb = root / "build/ntdll-unix"
         wb = wine / "build-macos"
@@ -206,12 +172,9 @@ int main(int argc, char **argv)
                '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', "-DWINE_UNIX_LIB", "-DWINE_IOS=1", "-Dget_thread_context=ntdll_get_thread_context",
                "-Dset_thread_context=ntdll_set_thread_context", "-Wall", str(src)]
         r = subprocess.run(cmd, capture_output=True, text=True)
-        mine = [l for l in r.stderr.splitlines() if ("warning:" in l or "error:" in l) and "madeira_ds" in r.stderr]
-        base = subprocess.run(cmd[:-1] + [str(t / "base.c")], capture_output=True, text=True) if (t / "base.c").write_text(pristine) else None
-        n_new = len([l for l in r.stderr.splitlines() if "warning:" in l or "error:" in l])
-        n_old = len([l for l in base.stderr.splitlines() if "warning:" in l or "error:" in l])
-        check("the patched file passes clang -fsyntax-only with the ntdll unix build's flags: no error and no warning the unpatched file lacks",
-              r.returncode == 0 and "error:" not in r.stderr and n_new == n_old, (n_new, n_old, r.stderr[-800:]))
+        mine = [l for l in r.stderr.splitlines() if ("warning:" in l or "error:" in l) and "madeira_ds" in l]
+        check("file.c passes clang -fsyntax-only with the ntdll unix build's flags: no error and no warning about the census",
+              r.returncode == 0 and "error:" not in r.stderr and not mine, r.stderr[-800:])
 
 print("PASS: directory storm census" if ok else "FAIL: directory storm census")
 sys.exit(0 if ok else 1)

@@ -293,8 +293,9 @@ gi = (R / ".gitignore").read_text()
 check(".gitignore lets the one tracked 32-bit program through, after the farm's rule", gi.index("app/Madeira/i386-windows/*") < gi.index("!app/Madeira/i386-windows/bcd-systest-x86.exe")
       and "build/systests/" in gi)
 wf = (R / "build/obj/build-definition.txt").read_text()
-check("the workflow runs this check, builds the programs after the i386 farm, and checks the host status",
-      "tests/host/check-systests.py" in wf and "tools/build-systests.sh" in wf and wf.index("Build i386 farm (WoW64)") < wf.index("tools/build-systests.sh")
+check("the build runs this check, builds the programs after the i386 farm, and checks the host status",
+      "tests/host/check-systests.py" in wf and "bash tools/build-systests.sh" in wf
+      and wf.index("# == mk/steps/5640-i386-farm.sh") < wf.index("bash tools/build-systests.sh")
       and "tests/host/check-host-status.py" in wf)
 bs = (R / "tools/build-systests.sh").read_text()
 check("the build script keeps the tracked programs when a build fails (a warning, exit 0) and checks the PE headers",

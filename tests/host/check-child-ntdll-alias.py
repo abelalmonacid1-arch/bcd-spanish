@@ -5,8 +5,8 @@ Compiles the production alias-push code from build/ntdll-unix/virtual_ios.c
 (ios_jit_add_mapping, unixcall_ios_push_jit_aliases and its helpers, the
 callback drop in ios_jit_reclaim_process, ios_patch_rtl_pc_to_file_header_current)
 against a model of FEX's alias table (FEX/Source/Windows/ARM64EC/IosJitAlias.cpp:
-one entry per PE range, an add overlapping an entry's PE or (with
-tools/patch-fex-ios-alias-retire-jit.py) JIT range retires it, reverse
+one entry per PE range, an add overlapping an entry's PE or JIT range
+retires it, reverse
 translation walks oldest-first) with one table per emulator, as on the device
 where every x64 pseudo-process loads its own libarm64ecfex.dll.
 
@@ -58,16 +58,9 @@ assert child.index('ios_jit_copy_module_for_child(pLdrInitializeThunk, child_peb
     < child.index('ios_patch_rtl_pc_to_file_header_current( pLdrInitializeThunk )') \
     < child.index('server_init_process_done();'), 'child copy must be patched before the child runs'
 
-# The FEX build patch that retires dead entries on a reused JIT range applies
-# to the pinned FEX and is wired into the xtajit64 build.
-assert 'patch-fex-ios-alias-retire-jit.py' in (root / 'tools/build-xtajit64.sh').read_text()
-with tempfile.TemporaryDirectory(prefix='madeira-alias-retire-') as d:
-    cpp = Path(d) / 'IosJitAlias.cpp'
-    cpp.write_text((root / 'FEX/Source/Windows/ARM64EC/IosJitAlias.cpp').read_text())
-    for _ in range(2):
-        subprocess.run(['python3', str(root / 'tools/patch-fex-ios-alias-retire-jit.py'), str(cpp)], check=True,
-                       capture_output=True)
-    assert '(jb < JitBase + Size && JitBase < jb + sz)' in cpp.read_text()
+# xtajit64's alias table retires dead entries on a reused JIT range.
+assert '(jb < JitBase + Size && JitBase < jb + sz)' in \
+    (root / 'build/src/fex-xtajit64/Source/Windows/ARM64EC/IosJitAlias.cpp').read_text()
 
 # The callback drop runs before the pool is reclaimed.
 reclaim = function(native, 'void ios_jit_reclaim_process( void *peb )')
@@ -300,7 +293,7 @@ int main( int argc, char **argv )
         assert( fex_rev( svc_table, 0x1a1800010ull ) == 0x7318000010ull );
         cur_peb = OTHER;
         /* build 376: a dead exe's entry, then a new image on its reused JIT range
-         * (tools/patch-fex-ios-alias-retire-jit.py): the new one wins */
+         * (retired by IosJitAlias.cpp): the new one wins */
         fex_add( svc_table, 0x1231e0000ull, 0x1c0000000ull, 0x1b0000 );
         fex_add( svc_table, 0x73e8af0000ull, 0x1c0000000ull - 0x2000, 0xe0000 );
         assert( fex_rev( svc_table, 0x1c001878aull - 0x2000 ) == 0x73e8b0878aull );

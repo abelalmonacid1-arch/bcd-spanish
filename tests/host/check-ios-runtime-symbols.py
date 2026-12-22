@@ -7,7 +7,7 @@
 tools/check-ios-runtime-symbols.py checks every system import of the app's Mach-O files against the dyld shared caches of older
 iOS simulator runtimes, read by tools/dyld_cache_exports.py.
 
-  1. CI: the step runs on the archived app after the weak C import check, before packaging, with --auto;
+  1. mk/checks.txt runs it on the archived app (build/out/Madeira.xcarchive) with --auto;
   2. the cache reader: the export trie walk on a hand-made trie (names at every terminal node, nested edges);
   3. the install-path names dyld_info prints ("from libSystem", "from SwiftUI");
   4. on a Mac with an older iOS runtime installed and the release IPAs at hand: 0.1.665 and 0.1.682 have no error (the simulator
@@ -39,12 +39,10 @@ def load(name, path):
 
 
 ci = (R / "build/obj/build-definition.txt").read_text()
-step = ("      - name: Check the app against older iOS runtimes\n"
-        "        run: python3 tools/check-ios-runtime-symbols.py build-out/Madeira.xcarchive/Products/Applications/Madeira.app --auto\n")
-check("CI: the runtime check runs on the archived app after the weak C import check, before packaging",
-      step in ci and ci.index("      - name: Check the app for weak C imports newer than its oldest iOS\n") < ci.index(step)
-      < ci.index("      - name: Package the BCD unsigned IPA"))
-check("CI runs this check", "python3 tests/host/check-ios-runtime-symbols.py" in ci)
+step = ("## Check the app against older iOS runtimes\n"
+        "python3 tools/check-ios-runtime-symbols.py build/out/Madeira.xcarchive/Products/Applications/Madeira.app --auto\n")
+check("mk/checks.txt runs the runtime check on the archived app (build/out, made by make build) with --auto", step in ci)
+check("mk/checks.txt runs this check", "python3 tests/host/check-ios-runtime-symbols.py" in ci)
 
 dce = load("dyld_cache_exports", R / "tools/dyld_cache_exports.py")
 

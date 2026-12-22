@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Apple frame interpolation in KosmicKrisp's present (builds 703-705; build/mesa-ios/playport-patches/0036-*.patch).
+"""Apple frame interpolation in KosmicKrisp's present (builds 703-705), in the pinned Mesa worktree build/src/mesa-kosmickrisp
+(build/pins.txt, tools/src.sh; the bcd-mesa fork's commit "wsi/metal: Apple frame interpolation").
 
-Checks, on the code the patch adds (taken out of the patch itself):
-  1. the patch: BCD's, last in the series, it touches only the Metal WSI and its two build files, and without MADEIRA_VT_INTERP
-     the swapchain is made and presented as before (framebufferOnly as before, wsi_metal_layer_present as before);
+Checks, on the worktree's code:
+  1. the Metal WSI (wsi_common_metal.c), KosmicKrisp's queue and the two build files: without MADEIRA_VT_INTERP the swapchain is
+     made and presented as before (framebufferOnly as before, wsi_metal_layer_present as before); the module's rules (no wait on
+     the game's thread, the worker's drawables, the stand-ins, the queues) and the app's four exported functions;
   2. the plain C rules, compiled on the host: the key, how many pictures the screen can show, when each goes out, the formats;
   3. the module compiles for iOS 26 (arm64, the iPhone SDK) with -Wall -Wextra and no warning, and exports the app's four
      functions;
@@ -19,7 +21,7 @@ Checks, on the code the patch adds (taken out of the patch itself):
        - a game whose GPU is 150 ms behind (X-Plane 12's flight on build 704, where one frame in five got its picture): every
          frame gets its picture, at its place, and the game keeps its pace; the switch off there too;
      (skipped where this Mac has no Metal 4 or VideoToolbox's processor says no);
-  5. wiring: the series check, the app (start rule, status, switch, the end of a session), the docs and CI.
+  5. wiring: the app (start rule, status, switch, the end of a session), the make step that builds the worktree, and mk/checks.txt.
 
     tests/host/check-kk-vt-interp.py [--require-run]   --require-run: fail instead of skipping part 4
 """
@@ -51,76 +53,50 @@ def skip(what):
         print("SKIP " + what)
 
 
-series = R / "build/mesa-ios/playport-patches"
-patch_path = next(iter(sorted(series.glob("0036-*.patch"))), None)
-check("0036 is in the Playport series", patch_path is not None and patch_path.name == "0036-wsi-metal-apple-frame-interpolation-MADEIRA_VT_INTERP.patch")
-if patch_path is None:
+KK = R / "build/src/mesa-kosmickrisp"
+if not (KK / "src").is_dir():
+    subprocess.run(["bash", str(R / "tools/src.sh"), "mesa-kosmickrisp"], capture_output=True, text=True)
+check("the pinned Mesa worktree build/src/mesa-kosmickrisp is there", (KK / "src/vulkan/wsi/wsi_common_metal_vti.m").is_file())
+if not (KK / "src/vulkan/wsi/wsi_common_metal_vti.m").is_file():
     sys.exit(1)
-patch = patch_path.read_text()
-head, diff = patch.split("\n---\n", 1)
-check("BCD's patch, with its message", head.startswith("From: BCD <190844990+thebcd69@users.noreply.github.com>\nSubject: [PATCH] wsi/metal: Apple frame interpolation"))
-files = re.findall(r"^diff --git a/(\S+) b/", diff, re.M)
-check("it touches the Metal WSI, its two build files and KosmicKrisp's queue only",
-      sorted(files) == ["src/kosmickrisp/vulkan/kk_queue.c", "src/vulkan/meson.build", "src/vulkan/wsi/meson.build",
-                        "src/vulkan/wsi/wsi_common_metal.c", "src/vulkan/wsi/wsi_common_metal_lsfg.h", "src/vulkan/wsi/wsi_common_metal_lsfg.m",
-                        "src/vulkan/wsi/wsi_common_metal_vti.h", "src/vulkan/wsi/wsi_common_metal_vti.m"], files)
-names = sorted(p.name for p in series.glob("*.patch"))
-check("the last patch of the series (only 0037 Post-FX may follow)",
-      names[-1] == patch_path.name or names[-2:] == [patch_path.name, "0037-wsi-metal-postfx.patch"], names[-2:])
 
 
 def new_file(name):
-    """The content of a file the patch adds."""
-    part = diff[diff.index(f"diff --git a/{name} b/{name}"):]
-    nxt = part.find("\ndiff --git ", 1)
-    part = part if nxt < 0 else part[:nxt + 1]
-    body = part[part.index("\n@@ "):]
-    lines = body.split("\n")[2:]
-    return "\n".join(l[1:] for l in lines if l.startswith("+")) + "\n"
-
-
-def hunks(name):
-    part = diff[diff.index(f"diff --git a/{name} b/{name}"):]
-    nxt = part.find("\ndiff --git ", 1)
-    return part if nxt < 0 else part[:nxt + 1]
+    return (KK / name).read_text()
 
 
 vti_m, vti_h = new_file("src/vulkan/wsi/wsi_common_metal_vti.m"), new_file("src/vulkan/wsi/wsi_common_metal_vti.h")
 lsfg_m, lsfg_h = new_file("src/vulkan/wsi/wsi_common_metal_lsfg.m"), new_file("src/vulkan/wsi/wsi_common_metal_lsfg.h")   # tests/host/check-kk-lsfg.py
-metal_c = hunks("src/vulkan/wsi/wsi_common_metal.c")
-added = [l[1:] for l in metal_c.split("\n") if l.startswith("+") and not l.startswith("+++")]
-removed = [l[1:] for l in metal_c.split("\n") if l.startswith("-") and not l.startswith("---")]
+metal_c = new_file("src/vulkan/wsi/wsi_common_metal.c")
 check("wsi_common_metal.c: only with the key are drawables readable and stand-ins acquired; a drawable is acquired, waited on and presented as before",
-      sorted(removed) == sorted(["      CAMetalDrawable *drawable = wsi_metal_layer_acquire_drawable(chain->surface->pLayer);",
-                                 "      wsi_metal_layer_add_presented_handler(", "         image->drawable, wsi_metal_present_complete, chain->present_info,",
-                                 "         present_id);", "      wsi_metal_layer_present(&image->drawable);", "   const bool framebuffer_only = !wsi_device->sw;"])
-      and "   const bool framebuffer_only = !wsi_device->sw && !wsi_metal_vti_wanted();" in added
-      and "   chain->vti = !wsi_device->sw && wsi_metal_vti_wanted();   /* madeira-bcd: MADEIRA_VT_INTERP (framebufferOnly is off then too) */" in added
-      and "      if (chain->vti) {" in added and "      if (!drawable && vti_status == 0)" in added
-      and "         drawable = wsi_metal_layer_acquire_drawable(chain->surface->pLayer);" in added
-      and "         wsi_metal_layer_add_presented_handler(" in added and "         wsi_metal_layer_present(&image->drawable);" in added
-      and "   const bool vti_stand_in = !wsi_chain->wsi->sw && wsi_metal_vti_is_stand_in(image->drawable);" in added
-      and added.count("         wsi_metal_vti_unpresented(image->drawable);   /* madeira-bcd: a stand-in goes back to its ring */") == 2
-      and '#include "wsi_common_metal_vti.h"' in added, (added, removed))
-queue_c = hunks("src/kosmickrisp/vulkan/kk_queue.c")
-q_added = [l[1:] for l in queue_c.split("\n") if l.startswith("+") and not l.startswith("+++")]
+      "   const bool framebuffer_only = !wsi_device->sw;" not in metal_c
+      and "      CAMetalDrawable *drawable = wsi_metal_layer_acquire_drawable(chain->surface->pLayer);" not in metal_c
+      and "   const bool framebuffer_only = !wsi_device->sw && !wsi_metal_vti_wanted();" in metal_c
+      and "   chain->vti = !wsi_device->sw && wsi_metal_vti_wanted();   /* madeira-bcd: MADEIRA_VT_INTERP (framebufferOnly is off then too) */" in metal_c
+      and "      if (chain->vti) {" in metal_c and "      if (!drawable && vti_status == 0)" in metal_c
+      and "         drawable = wsi_metal_layer_acquire_drawable(chain->surface->pLayer);" in metal_c
+      and "         wsi_metal_layer_add_presented_handler(" in metal_c and "         wsi_metal_layer_present(&image->drawable);" in metal_c
+      and "   const bool vti_stand_in = !wsi_chain->wsi->sw && wsi_metal_vti_is_stand_in(image->drawable);" in metal_c
+      and metal_c.count("         wsi_metal_vti_unpresented(image->drawable);   /* madeira-bcd: a stand-in goes back to its ring */") == 2
+      and '#include "wsi_common_metal_vti.h"' in metal_c)
+queue_c = new_file("src/kosmickrisp/vulkan/kk_queue.c")
 check("kk_queue.c: a stand-in is neither waited for nor signalled as a drawable; a drawable is, as before",
-      "      if (cmd_buffer->drawable && !stand_in) {" in q_added and "         if (!stand_in)" in q_added
-      and "bool wsi_metal_vti_is_stand_in(void *drawable);" in q_added
-      and "            mtl_command_queue_signal_drawable(queue->mtl_handle," in q_added, q_added)
+      "      if (cmd_buffer->drawable && !stand_in) {" in queue_c and "         if (!stand_in)" in queue_c
+      and "bool wsi_metal_vti_is_stand_in(void *drawable);" in queue_c
+      and "            mtl_command_queue_signal_drawable(queue->mtl_handle," in queue_c)
 check("the build files: the new file and the three frameworks it calls",
-      "+  files_vulkan_wsi += files('wsi_common_metal.c', 'wsi_common_metal_layer.m', 'wsi_common_metal_vti.m', 'wsi_common_metal_lsfg.m')"
-      in hunks("src/vulkan/wsi/meson.build")
-      and "+    modules : ['QuartzCore', 'Metal', 'CoreGraphics', 'CoreVideo', 'CoreMedia', 'VideoToolbox']" in hunks("src/vulkan/meson.build"))
+      "  files_vulkan_wsi += files('wsi_common_metal.c', 'wsi_common_metal_layer.m', 'wsi_common_metal_vti.m', 'wsi_common_metal_lsfg.m')"
+      in new_file("src/vulkan/wsi/meson.build")
+      and "    modules : ['QuartzCore', 'Metal', 'CoreGraphics', 'CoreVideo', 'CoreMedia', 'VideoToolbox']" in new_file("src/vulkan/meson.build"))
 want = vti_m[vti_m.index("static int kk_vti_want(void) {"):]
 want = want[:want.index("\n}\n")]
 acquire = vti_m[vti_m.index("wsi_metal_vti_acquire(void *mtl4_queue, const void *metal_layer"):]
 acquire = acquire[:acquire.index("\n}\n")]
 present = vti_m[vti_m.index("wsi_metal_vti_present(void *mtl4_queue, void *drawable_ptr, void (*handler)"):]
 present = present[:present.index("\n}\n")]
-check("without the key (or Lossless Scaling's): wanted is false, and the acquire gives no stand-in before it looks at anything",
+check("without the key (or Lossless Scaling's or Post-FX's): wanted is false, and the acquire gives no stand-in before it looks at anything",
       'kk_vti_parse(getenv("MADEIRA_VT_INTERP"))' in want
-      and "   return kk_vti_want() != 0 || wsi_metal_lsfg_wanted();" in vti_m
+      and "   return kk_vti_want() != 0 || wsi_metal_lsfg_wanted() || kk_postfx_wanted();" in vti_m
       and acquire.index("if (!wsi_metal_vti_wanted() || !metal_layer || width < 640 || height < 360) return NULL;") < acquire.index("@autoreleasepool"))
 check("a swapchain made before the key (framebufferOnly) or a format the passes do not take gets drawables as before",
       "if (layer.framebufferOnly || !kk_vti_layer_format(fmt, &linear)) return NULL;" in acquire)
@@ -313,11 +289,6 @@ int main(void) {
                       r5.stdout + r5.stderr[-600:])
 
 # 5. wiring
-kk = (R / "tests/host/check-kosmickrisp.py").read_text()
-check("the series check knows 0036", "0036-wsi-metal-apple-frame-interpolation-MADEIRA_VT_INTERP.patch" in kk and ("range(1, 37)" in kk or "range(1, 38)" in kk))
-readme = (series / "README.md").read_text()
-check("the series' README says what 0036 is, stand-ins included", "0036-wsi-metal-apple-frame-interpolation-MADEIRA_VT_INTERP.patch" in readme
-      and "stand-in" in readme)
 plain = (R / "app/Madeira/BCDVTInterp.swift").read_text()
 live = (R / "app/Madeira/BCDVTInterpLive.swift").read_text()
 check("the app: a KosmicKrisp game starts it without the live present path",
@@ -328,10 +299,11 @@ check("the app: status, switch and the session's end also reach KosmicKrisp's co
       and 'kosmickrisp("madeira_kk_vti_why", KKWhy.self)' in live and 'kosmickrisp("madeira_kk_vti_session_ended", KKEnded.self)?()' in live
       and "dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)" in live)
 wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check before KosmicKrisp is built", "python3 tests/host/check-kk-vt-interp.py" in wf
-      and wf.index("python3 tests/host/check-kk-vt-interp.py") < wf.index("bash build/mesa-ios/build-kosmickrisp-bcd.sh"))
-doc = (R / "docs/VULKAN.md").read_text()
-check("docs/VULKAN.md has the section", "Apple frame interpolation" in doc and "0036" in doc)
+step = (R / "mk/steps/2900-kosmickrisp.sh").read_text()
+check("make: mk/steps/2900-kosmickrisp.sh builds KosmicKrisp with the mesa-kosmickrisp pin as an input",
+      "pin:mesa-kosmickrisp" in step and "bash build/mesa-ios/build-kosmickrisp-bcd.sh" in step
+      and 'SRC="$("$R/tools/src.sh" mesa-kosmickrisp)"' in (R / "build/mesa-ios/build-kosmickrisp-bcd.sh").read_text())
+check("mk/checks.txt runs this check", "python3 tests/host/check-kk-vt-interp.py" in wf)
 
 print("PASS: Apple frame interpolation in KosmicKrisp" if ok else "FAIL: Apple frame interpolation in KosmicKrisp")
 sys.exit(0 if ok else 1)

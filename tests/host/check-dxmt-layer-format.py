@@ -2,30 +2,28 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-dxmt-layer-format.py: CAMetalLayer never gets a format it refuses.
+"""DXMT's presenter: CAMetalLayer never gets a format it refuses.
 
 Warcraft III (32-bit D3D9, build 559, log war3.exe 2026-10-16 22:24:07) made
 an 800x600 R5G6B5 device; the first Present set B5G6R5Unorm on the layer and
 the app ended: "'CAMetalLayerInvalid', reason: 'invalid pixel format 40'".
 
 Checks:
-  - madeira_layer_format, cut out of the patch and run on the host against
-    winemetal.h's enum (or the same values when dxmt is not checked out):
+  - madeira_layer_format, cut out of the committed dxmt/src/dxmt/dxmt_presenter.cpp
+    and run on the host against winemetal.h's enum:
     - the layer formats (BGRA8, RGBA16F, RGB10A2, BGR10A2, the XR formats,
       their sRGB forms) pass unchanged, swizzle bits included
       (D3D9 X8R8G8B8 is BGRX8Unorm), so a chain that worked is unchanged;
     - Invalid (LEGO City Undercover BHZRNE, build 600), B5G6R5 (R5G6B5),
       BGR5A1 (X1R5G5B5 / A1R5G5B5), A1BGR5, ABGR4 and RGBA8 become BGRA8Unorm;
     - at most 4 log lines;
-  - on a copy of dxmt/src/dxmt/dxmt_presenter.cpp (when checked out): the
-    patch applies, a second run changes nothing, it only adds lines and the
-    one changed line, and the present pipeline still takes its format from
-    layer_props_.pixel_format, the field the layer gets;
-  - CI runs this check and the patch before the i386 farm key and the DXMT
-    builds.
+  - the present pipeline takes its format from layer_props_.pixel_format,
+    the field the layer gets;
+  - the source of the 64-bit d3d11-src.dll (build/src/dxmt-d3d11-src) has the
+    same presenter fix (LEGO City Undercover X025QA, round 660);
+  - CI runs this check.
 The host run is skipped when no C++ compiler is found.
 """
-import difflib
 import os
 import pathlib
 import re
@@ -35,8 +33,6 @@ import sys
 import tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
-PATCH = R / "tools/patch-dxmt-layer-format.py"
-p = PATCH.read_text()
 ok = True
 
 
@@ -45,9 +41,6 @@ def check(what, cond):
     print(("ok   " if cond else "FAIL ") + what)
     ok = ok and bool(cond)
 
-
-new_fn = re.search(r'NEW_FN = """(.*?)"""', p, re.S).group(1)
-fn = new_fn[new_fn.index("static WMTPixelFormat"):new_fn.index("\nbool\nPresenter::")]
 
 src = pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt")) / "src"
 header = src / "winemetal/winemetal.h"
@@ -58,6 +51,9 @@ fallback = {"Invalid": 0, "B5G6R5Unorm": 40, "A1BGR5Unorm": 41, "ABGR4Unorm": 42
             "RGBA8Unorm": 70, "BGRA8Unorm": 80, "BGRA8Unorm_sRGB": 81, "RGB10A2Unorm": 90, "BGR10A2Unorm": 94,
             "RGBA16Float": 115, "BGRA10_XR": 552, "BGRA10_XR_sRGB": 553, "BGR10_XR": 554, "BGR10_XR_sRGB": 555}
 vals = dict(fallback)
+presenter = src / "dxmt/dxmt_presenter.cpp"
+pres = presenter.read_text()
+fn = pres[pres.index("static WMTPixelFormat\nmadeira_layer_format"):pres.index("\nbool\nPresenter::changeLayerProperties")]
 if header.is_file():
     h = header.read_text()
     for n in names:
@@ -121,56 +117,18 @@ int main() {
             check("layer formats pass unchanged; Invalid, 16-bit, 4444 and RGBA8 become BGRA8Unorm; 4 log lines at most",
                   r.returncode == 0)
 
-presenter = src / "dxmt/dxmt_presenter.cpp"
-if not presenter.is_file():
-    print(f"SKIP patch run: no dxmt sources at {src}")
-else:
-    with tempfile.TemporaryDirectory() as tmp:
-        t = pathlib.Path(tmp)
-        (t / "dxmt/src/dxmt").mkdir(parents=True)
-        shutil.copy(presenter, t / "dxmt/src/dxmt/dxmt_presenter.cpp")
-        before = presenter.read_text()
-        already = "madeira-bcd: layer-safe format" in before
-        first = subprocess.run([sys.executable, str(PATCH)], cwd=t, capture_output=True, text=True)
-        first_bytes = (t / "dxmt/src/dxmt/dxmt_presenter.cpp").read_bytes()
-        second = subprocess.run([sys.executable, str(PATCH)], cwd=t, capture_output=True, text=True)
-        runs = [first, second]
-        after = (t / "dxmt/src/dxmt/dxmt_presenter.cpp").read_text()
-        check("the patch applies", runs[0].returncode == 0 and "madeira-bcd: layer-safe format" in after)
-        check("a second run changes nothing", runs[1].returncode == 0 and "already patched" in runs[1].stdout
-              and (t / "dxmt/src/dxmt/dxmt_presenter.cpp").read_bytes() == first_bytes)
-        if not already:
-            removed = [l for l in difflib.ndiff(before.splitlines(), after.splitlines()) if l.startswith("- ")]
-            check("it only adds lines and changes the one assignment",
-                  removed == ["-   layer_props_.pixel_format = Forget_sRGB(format);"])
-        check("the layer and the present pipeline take the same field",
-              "layer_props_.pixel_format = madeira_layer_format(Forget_sRGB(format));" in after
-              and "present_pipeline.colors[0].pixel_format = layer_props_.pixel_format;" in after)
-        anchor = "  switch ((uint32_t)ORIGINAL_FORMAT(format)) {\n"
-        legacy = after.replace(anchor, anchor + "  case WMTPixelFormatInvalid:\n", 1)
-        target = t / "dxmt/src/dxmt/dxmt_presenter.cpp"
-        target.write_text(legacy)
-        upgrade = subprocess.run([sys.executable, str(PATCH)], cwd=t, capture_output=True, text=True)
-        check("an older already-patched source is upgraded without changing supported formats",
-              upgrade.returncode == 0 and target.read_text() == after)
-        repeat = subprocess.run([sys.executable, str(PATCH)], cwd=t, capture_output=True, text=True)
-        check("the upgrade is idempotent", repeat.returncode == 0 and target.read_text() == after)
+check("the layer and the present pipeline take the same field",
+      "layer_props_.pixel_format = madeira_layer_format(Forget_sRGB(format));" in pres
+      and "present_pipeline.colors[0].pixel_format = layer_props_.pixel_format;" in pres)
 
 wf = (R / "build/obj/build-definition.txt").read_text()
-step = wf.find("run: python3 tools/patch-dxmt-layer-format.py")
-check("CI runs this check before the patch",
-      0 < wf.find("python3 tests/host/check-dxmt-layer-format.py") < step)
-check("CI patches before the i386 farm key and the native DXMT build",
-      0 < step < wf.find("- name: i386 farm revision") and step < wf.find("bash build/dxmt-ios/build.sh"))
+check("CI runs this check", "python3 tests/host/check-dxmt-layer-format.py" in wf)
 
 # Round 660 (M002): a 64-bit Direct3D 11 game gets the fix only through d3d11-src.dll (LEGO City Undercover X025QA ended with format 0 on
-# build 653, the 32-bit DLLs having had the fix since build 559): BCD_PATCHES names the script with its marker, and the IPA is refused
-# when no 64-bit d3d11.dll carries the marker.
-sh = (R / "tools/build-d3d11-dll.sh").read_text()
-check("tools/build-d3d11-dll.sh applies it to d3d11-src.dll and requires its marker in the result",
-      '"patch-dxmt-layer-format.py" "[layer-format] madeira-bcd: back buffer format "' in sh[sh.index("BCD_PATCHES=("):sh.index("SHIP_HAS_BCD=1")])
-loop = wf[wf.index('for m in "[copy-structure-count] skipped #"'):]
-check("the IPA check refuses a package whose 64-bit d3d11.dll lacks it", '"[layer-format] madeira-bcd: back buffer format "' in loop[:loop.index("; do")])
+# build 653, the 32-bit DLLs having had the fix since build 559).
+d11 = (R / "build/src/dxmt-d3d11-src/src/dxmt/dxmt_presenter.cpp").read_text()
+check("d3d11-src.dll's source has the same presenter fix",
+      fn in d11 and "layer_props_.pixel_format = madeira_layer_format(Forget_sRGB(format));" in d11)
 
 print("PASS: dxmt layer format" if ok else "FAILED: dxmt layer format")
 sys.exit(0 if ok else 1)

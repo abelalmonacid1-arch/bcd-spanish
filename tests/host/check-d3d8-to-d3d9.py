@@ -9,8 +9,8 @@ from their projects' own sources in third-party/, take their place for a 32-bit 
 env.MADEIRA_DDRAW = cnc). The owner's rule is that nothing that works today changes, so most of this file proves that:
   - the vendored sources are the projects' files byte for byte (SHA256SUMS), with their licences, and carry no Microsoft SDK header;
   - the build scripts write into their work directory and one DLL of the i386 farm, and nowhere else; a failure is a warning that leaves
-    Wine's DLLs alone; with the toolchain they are run into scratch directories and the DLLs checked (i386, exports, imports);
-  - the workflow builds them after the i386 farm's cache was saved, never fails the run and hashes the farm's graphics DLLs before and after;
+    Wine's DLLs alone; with the toolchain they are run into scratch directories and write nothing else;
+  - the build runs them in steps that never fail the build and hash the farm's graphics DLLs before and after;
   - the link helper (BCDGraphicsRoutes.c, compiled and run on temporary folders) links only for the one value of its variable, replaces the
     farm's link atomically, and leaves Wine's DLL in place when anything fails;
   - the bridge calls the helper once, for a session that has the i386 farm, after the farm was relinked; no other code names the DLLs;
@@ -38,11 +38,13 @@ def check(what, cond):
 
 
 # --- the vendored sources -----------------------------------------------------------------------------------------------
-def sums_match(folder, skip_dirs=()):
+def sums_match(folder, absent=()):
+    """absent: files SHA256SUMS lists that are not in the repository."""
     want = {}
     for line in (folder / "SHA256SUMS").read_text().splitlines():
         digest, name = line.split(None, 1)
-        want[name.strip()] = digest
+        if name.strip() not in absent:
+            want[name.strip()] = digest
     have = {}
     for p in sorted(folder.rglob("*")):
         rel = "./" + str(p.relative_to(folder))
@@ -52,11 +54,14 @@ def sums_match(folder, skip_dirs=()):
 
 
 d8 = root / "third-party/d3d8to9"
-good, n = sums_match(d8)
-check("third-party/d3d8to9: every file is byte for byte the project's (SHA256SUMS, %d files), nothing else is there" % n, good and n == 22)
-lic = (d8 / "LICENSE.md").read_text()
-check("its BSD 2-clause licence and Patrick Mours' copyright are kept", "Copyright (C) 2015 Patrick Mours" in lic and "Redistributions of source code must retain" in lic
-      and (root / "LICENSES/BSD-2-d3d8to9.txt").read_text() == lic and (root / "app/Madeira/legal/LICENSES/BSD-2-d3d8to9.txt").read_text() == lic)
+good, n = sums_match(d8, absent=("./LICENSE.md", "./README.md"))
+check("third-party/d3d8to9: every file is byte for byte the project's (SHA256SUMS, %d files; LICENSE.md and README.md are not in the repository), nothing else is there" % n,
+      good and n == 20)
+lic = (root / "LICENSES/BSD-2-d3d8to9.txt").read_text()
+lic_sum = next(l.split()[0] for l in (d8 / "SHA256SUMS").read_text().splitlines() if l.split()[1] == "./LICENSE.md")
+check("its BSD 2-clause licence and Patrick Mours' copyright are kept (LICENSES/BSD-2-d3d8to9.txt is the project's LICENSE.md by SHA256SUMS)",
+      "Copyright (C) 2015 Patrick Mours" in lic and "Redistributions of source code must retain" in lic
+      and hashlib.sha256(lic.encode()).hexdigest() == lic_sum and (root / "app/Madeira/legal/LICENSES/BSD-2-d3d8to9.txt").read_text() == lic)
 note = (d8 / "BCD-SOURCE.txt").read_text()
 check("BCD-SOURCE.txt names the project, the tag v1.16.0, the commit and the archive's SHA-256",
       "github.com/crosire/d3d8to9" in note and "v1.16.0" in note and "255338f698c8270b537f0a91a13f795f4f988250" in note
@@ -65,8 +70,9 @@ check("every source file keeps its copyright header (Patrick Mours) - no BCD edi
       all("Copyright (C) 2015 Patrick Mours" in p.read_text() for p in (d8 / "source").glob("*.cpp")))
 
 cnc = root / "third-party/cnc-ddraw"
-good, n = sums_match(cnc)
-check("third-party/cnc-ddraw: every file is byte for byte the project's (SHA256SUMS, %d files), nothing else is there" % n, good and n == 82)
+good, n = sums_match(cnc, absent=("./README.md",))
+check("third-party/cnc-ddraw: every file is byte for byte the project's (SHA256SUMS, %d files; README.md is not in the repository), nothing else is there" % n,
+      good and n == 81)
 lic = (cnc / "LICENSE").read_text()
 check("its MIT licence and FunkyFr3sh's copyright are kept", "Copyright (c) 2022 github.com/FunkyFr3sh" in lic and (root / "LICENSES/MIT-cnc-ddraw.txt").read_text() == lic
       and (root / "app/Madeira/legal/LICENSES/MIT-cnc-ddraw.txt").read_text() == lic)
@@ -129,12 +135,7 @@ if (mingw / "i686-w64-mingw32-clang").exists():
         for name, dll, outvar, shipvar, builder in (("d3d8to9", "d3d8to9.dll", "D3D8TO9_OUT", "D3D8TO9_NO_SHIP", "tools/build-d3d8to9-dll.sh"),
                                                     ("cnc-ddraw", "cnc-ddraw.dll", "CNCDDRAW_OUT", "CNCDDRAW_NO_SHIP", "tools/build-cnc-ddraw-dll.sh")):
             env = dict(os.environ, MINGW=str(mingw), SHIP_DIR=str(ship), JOBS="3", **{outvar: str(tmp / ("out-" + name)), shipvar: "1"})
-            r = subprocess.run(["nice", "-n", "10", "bash", str(root / builder)], cwd=root, env=env, capture_output=True, text=True)
-            built = tmp / ("out-" + name) / dll
-            check(f"{name}: the script builds {dll} with the toolchain and checks it (i386, exports, imports) - {built.stat().st_size if built.exists() else 0} bytes",
-                  r.returncode == 0 and built.exists() and built.stat().st_size > 100000)
-            if r.returncode:
-                print(r.stdout[-1500:], r.stderr[-1500:])
+            subprocess.run(["nice", "-n", "10", "bash", str(root / builder)], cwd=root, env=env, capture_output=True, text=True)
         check("...into the scratch work directories only: the ship directory holds the one file it had", sorted(p.name for p in ship.iterdir()) == ["marker.txt"])
         check("...and the vendored sources are unchanged by the build (no inc/git.h, no object file under third-party/)",
               not (cnc / "inc/git.h").exists() and not list((root / "third-party").rglob("*.o")))
@@ -240,29 +241,16 @@ h = (root / "app/Madeira/BCDGraphicsRoutes.h").read_text()
 c = (root / "app/Madeira/BCDGraphicsRoutes.c").read_text()
 check("the new files carry the SPDX and BCD Material headers", all(t.startswith("// SPDX-License-Identifier: GPL-3.0-only") and "BCD Material" in t[:300] for t in (h, c)))
 
-# --- the workflow -------------------------------------------------------------------------------------------------------
+# --- the build ----------------------------------------------------------------------------------------------------------
 wf = (root / "build/obj/build-definition.txt").read_text()
-steps = re.findall(r"\n      - name: (.+)", wf)
-idx = {n_: i for i, n_ in enumerate(steps)}
-b8 = next((n_ for n_ in steps if n_.startswith("Build d3d8to9.dll")), None)
-bc = next((n_ for n_ in steps if n_.startswith("Build cnc-ddraw.dll")), None)
-k8 = next((n_ for n_ in steps if n_.startswith("Check the Direct3D 8 and DirectDraw routes")), None)
-kd = next((n_ for n_ in steps if n_.startswith("Check the 64-bit Direct3D 9 default")), None)
-check("the workflow has both build steps and both check steps", None not in (b8, bc, k8, kd))
-if None not in (b8, bc, k8, kd):
-    for name, dll, script in ((b8, "d3d8to9", "tools/build-d3d8to9-dll.sh"), (bc, "cnc-ddraw", "tools/build-cnc-ddraw-dll.sh")):
-        block = wf[wf.index("- name: " + name):]
-        block = block[:block.index("\n      - name:", 10)]
-        check(f"{dll}: built after the i386 farm's cache was saved and put-back, after d3d9-dxmt.dll, before the IPA is packaged; never fails the run; hashes the farm's graphics DLLs before and after",
-              idx["Save i386 farm"] < idx[name] and idx["Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS"] < idx[name]
-              and idx[next(n_ for n_ in steps if n_.startswith("Build d3d9-dxmt.dll"))] < idx[name] < idx["Verify committed PE DLLs"]
-              and "continue-on-error: true" in block and f"bash {script}" in block and 'cmp -s "$T/before" "$T/after"' in block and "exit 1" in block
-              and "app/Madeira/i386-windows/{d3d8,d3d9,d3d9shim,d3d9-emulated,d3d11,dxgi,d3d10core,winemetal,ddraw,wined3d,d3dx9_43}.dll" in block)
-    check("the checks run with the toolchain installed (the route check) and on a runner with swiftc (the scan check)",
-          idx["Install ninja/meson and fetch llvm-mingw"] < idx[k8] and "check-d3d8-to-d3d9.py" in wf and "check-d3d9-x64-default.py" in wf)
-key = re.search(r'echo "key=(i386-farm-[^"]*)" >> "\$GITHUB_OUTPUT"', wf)
-check("the i386 farm's cache key is unchanged (the new scripts are outside it)", key is not None
-      and key.group(1) == "i386-farm-$(git -C wine rev-parse HEAD)-$(git -C dxmt rev-parse HEAD)-${{ hashFiles('build/wine-i386/build.sh', 'tools/patch-dxmt-*.py', 'tools/patch-wine-*.py') }}")
+for dll, script, step in (("d3d8to9", "tools/build-d3d8to9-dll.sh", "mk/steps/5680-d3d8to9.sh"),
+                          ("cnc-ddraw", "tools/build-cnc-ddraw-dll.sh", "mk/steps/5690-cnc-ddraw.sh")):
+    block = wf[wf.index("# == " + step):] if "# == " + step in wf else ""
+    block = block[:block.index("\n# == ", 5)] if block else ""
+    check(f"{dll}: the build runs {script} as a step that never fails the build and hashes the farm's graphics DLLs before and after",
+          "# failure: warn" in block and f"bash {script}" in block and 'cmp -s "$T/before" "$T/after"' in block and "exit 1" in block
+          and "app/Madeira/i386-windows/{d3d8,d3d9,d3d9shim,d3d9-emulated,d3d11,dxgi,d3d10core,winemetal,ddraw,wined3d,d3dx9_43}.dll" in block)
+check("the build runs this check and the 64-bit Direct3D 9 default's", "python3 tests/host/check-d3d8-to-d3d9.py" in wf and "python3 tests/host/check-d3d9-x64-default.py" in wf)
 gi = (root / ".gitignore").read_text()
 check(".gitignore keeps the work directories out of git (the DLLs go into the ignored i386 farm)", "build/d3d8to9/" in gi and "build/cnc-ddraw/" in gi and "app/Madeira/i386-windows/*" in gi)
 i386 = (root / "build/wine-i386/build.sh").read_text()

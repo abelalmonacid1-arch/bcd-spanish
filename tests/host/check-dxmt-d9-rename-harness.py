@@ -10,10 +10,12 @@ buffers) are cut out of d3d9_buffer.cpp and run under ASan/UBSan against a fake 
 that succeeds or is abandoned, a direct-mapped buffer, a clean one, a locked one. tests/host/check-d9-rename-wait.py reads the same
 code as source invariants; this runs it.
 
-The harness cuts the pinned source, so it runs on the files of the submodule's commit (git show HEAD:...), not on the working tree:
-the workflow's tools/patch-dxmt-d9-ib-range.py adds census and range calls to the same two functions, which the fake device does not
-have. SKIP (exit 0) without a dxmt git checkout, the harness or a C++ compiler."""
+The harness runs on the files of the submodule's commit (git show HEAD:...). The same two functions also carry the
+DXMT_D9_IB_RANGE / DXMT_D9_VB_RANGE census and range calls (census::bufferRefresh, m_range.onWholeStored behind
+d9ib/d9vb::rangeRefreshEnabled()), which the fake device does not have; those lines are cut out of the copy the harness reads.
+SKIP (exit 0) without a dxmt git checkout, the harness or a C++ compiler."""
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -52,7 +54,15 @@ with tempfile.TemporaryDirectory() as tmp:
     (t / "tests/d3d9").mkdir(parents=True)
     (t / "src/d3d9").mkdir(parents=True)
     (t / "tests/d3d9/check_dynamic_rename_wait.py").write_bytes(harness)
-    (t / "src/d3d9/d3d9_buffer.cpp").write_bytes(buffer_cpp)
+    # the range refreshes' census and range calls, which the harness's fake device does not have
+    text = buffer_cpp.decode()
+    text, n_census = re.subn(r"\n *census::bufferRefresh\(census::kRefresh(?:Vb|Ib)Whole, m_size\);", "", text)
+    text, n_range = re.subn(r"\n *if \(d9(?:ib|vb)::rangeRefreshEnabled\(\)\)\n *m_range\.onWholeStored\(m_writeLocked, m_size\);", "", text)
+    if n_census != 2 or n_range != 2:
+        print(f"FAIL expected the census and range calls in both refreshWholeMirror (census {n_census}, range {n_range})")
+        print("FAILED: dxmt-d9-rename-harness")
+        sys.exit(1)
+    (t / "src/d3d9/d3d9_buffer.cpp").write_text(text)
     r = subprocess.run([sys.executable, str(t / "tests/d3d9/check_dynamic_rename_wait.py")], capture_output=True, text=True)
     print((r.stdout + r.stderr).strip()[-3000:])
     if r.returncode != 0 or "PASS" not in r.stdout:

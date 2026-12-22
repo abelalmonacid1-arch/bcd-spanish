@@ -9,8 +9,7 @@ Behaviour (swiftc; --require-swift makes its absence a failure):
     the 99th and 99.9th percentile frames, the worst frame, stalls kept apart, the peak, the heat reached, the API), reading it back,
     the marker rules (one question per marker, in front or in the background, never for an old or future marker, never when turned off),
     and the screenshot's rules (size, file name, which log a picture belongs to);
-  - the line the app writes is read by the two readers the lead uses: tools/log-facts.py (its card says how the session ran) and the
-    scanner behind `pull-logs.py --replay` (AutoTuneCore.swift: whole numbers; nothing decides by them).
+  - the line the app writes is read by the replay's scanner (AutoTuneCore.swift: whole numbers; nothing decides by them).
 
 Source (every host):
   1. The recorder reads the frame statistics once, at the end and when the app goes to the background; it samples nothing while the game
@@ -25,7 +24,6 @@ Source (every host):
   check-bcd-session-record.py [--require-swift]
 """
 import argparse
-import importlib.util
 import json
 import re
 import shutil
@@ -211,28 +209,12 @@ else:
         b = subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-o", str(exe), str(APP / "BCDSessionCore.swift"),
                             str(R / "tests/host/bcd_session_checks.swift")], capture_output=True, text=True)
         check(b.returncode == 0, "the session core and its checks compile on the host", b.stderr[-1500:])
-        line = ""
         if b.returncode == 0:
             r = subprocess.run([str(exe)], capture_output=True, text=True)
             oks = [l for l in r.stdout.splitlines() if l.startswith("ok")]
             bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL") or l.startswith("     ")]
             check(r.returncode == 0 and oks, f"the session rules: {len(oks)} checks", "\n      ".join(bad[:12]))
-            line = next((l[len("note: "):] for l in r.stdout.splitlines() if l.startswith("note: [session]")), "")
 
-        # tools/log-facts.py reads the line the app writes
-        spec = importlib.util.spec_from_file_location("log_facts", R / "tools/log-facts.py")
-        facts = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(facts)
-        parsed = facts.parse_session("[21:05:03.123] [INFO] " + line) if line else None
-        check(parsed is not None and parsed.get("avg") == "58.7" and parsed.get("low1") == "41.2" and parsed.get("low01") == "22.5"
-              and parsed.get("stalls") == "2/14s" and parsed.get("api") == "D3D11/64" and parsed.get("game") == "Hollow Knight" and parsed.get("thermal") == "fair",
-              "log-facts.py reads the line the app writes, field for field", str(parsed))
-        words = facts.session_words(parsed or {})
-        check("20 min played" in words and "58.7 FPS avg" in words and "1% low 41.2" in words and "0.1% low 22.5" in words and "worst 215ms" in words
-              and "stalls 2/14s" in words and "peak 3412MB of 5800MB" in words and "thermal fair" in words and "API D3D11/64" in words and "cap 60" in words,
-              "... and says it in words", words)
-        check(facts.parse_session("[session] the last session of X did not end cleanly (in front); asking") is None
-              and facts.parse_session("[present] count=3") is None, "... and nothing else is a summary")
         log = [
             "[bcd] library launch Hollow Knight: x",
             "[session] length=300s partial=1 play=250s frames=15000 avg=60.0 low1=50.0 worst=40ms stalls=0/0s peak=2000MB limit=5800MB thermal=nominal lpm=0 game=Hollow Knight",
@@ -240,11 +222,8 @@ else:
             "[session] the last session of Old Game did not end cleanly (in front); asking whether to send its log",
             "[screenshot] saved Hollow Knight 2026-10-25 21.05.03.jpg 1864x860 412 KB photos=asked black=0",
         ]
-        found, unclean, shots = facts.session_facts(log)
-        check(len(found) == 2 and len(unclean) == 1 and shots == 1 and found[-1][1].get("partial") is None and found[0][1].get("partial") == "1",
-              "log-facts.py finds the partial and the whole summary, the unclean-close line and the screenshots", f"{found} {unclean} {shots}")
 
-        # the scanner behind `pull-logs.py --replay`
+        # the replay's scanner
         replay = t / "replay"
         b = subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-o", str(replay), str(APP / "AutoTuneCore.swift"),
                             str(APP / "AutoTuneRules.generated.swift"), str(R / "tests/host/autotune_replay.swift")], capture_output=True, text=True)

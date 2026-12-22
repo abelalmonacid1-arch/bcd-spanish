@@ -5,11 +5,13 @@
 """libbcd-dxbc-msl: Wine's vkd3d-shader, DXBC compute shader -> Metal Shading Language (build/vkd3d-msl, round 2026-11-22).
 
 Lossless Scaling's frame generation shaders are DXBC (cs_5_0), read on the device out of the person's own Lossless.dll and
-translated there by this library. This check builds it from Wine's libs/vkd3d plus BCD's patch and BCD's front door, and proves:
+translated there by this library. This check builds it from Wine's libs/vkd3d with BCD's vkd3d change committed (the pinned worktree
+build/src/wine-vkd3d-msl, build/pins.txt) and BCD's front door, and proves:
 
-  1. build/vkd3d-msl/build.sh builds the macOS variant (and the iOS one when an iPhone SDK is present) from a copy of the tree, with
-     no bison, flex, Homebrew or network; the licence and the source note come out beside the dylib; the dylib exports exactly
-     bcd_dxbc_to_msl and bcd_dxbc_free, links only libSystem and carries no build-machine path.
+  1. the make step mk/steps/2950-dxbc-msl.sh builds the pinned worktree; build/vkd3d-msl/build.sh builds the macOS variant (and the
+     iOS one when an iPhone SDK is present) from the tree, with no bison, flex, Homebrew or network; the licence and the source
+     note (naming the tree's commit) come out beside the dylib; the dylib exports exactly bcd_dxbc_to_msl and bcd_dxbc_free, links
+     only libSystem, carries no build-machine path and has the MSL target and BCD's additions.
   2. Two compute shaders this check assembles itself, as DXBC bytes with the right checksum (nothing from Lossless.dll is kept in
      the repository), translate to MSL with `kernel void shader_entry(`, the documented bindings (CBV b0-15 -> descriptors[0-15],
      SRV t0-31 -> [16-47], UAV u0-31 -> [48-79], sampler s0-15 -> [80-95]) and the thread group they declare; the Metal compiler of
@@ -23,7 +25,8 @@ translated there by this library. This check builds it from Wine's libs/vkd3d pl
      thread groups are reported, and the MSL is compared byte for byte with <dir>/../lsfg-out/<id>.metal (or
      <dir>/../../lsfg-out, or --lsfg-out), made by build/vkd3d-msl/host/xlate.c, when that folder exists.
 
-SKIP (exit 0) when there is no Wine tree with libs/vkd3d (--wine, $WINE_SRC, ./wine or ~/madeira-bcd/wine) or no Mac toolchain.
+The tree is --wine, $WINE_SRC or build/src/wine-vkd3d-msl (checked out with tools/src.sh when missing).
+SKIP (exit 0) when there is no such tree with libs/vkd3d or no Mac toolchain.
 """
 import argparse
 import math
@@ -56,13 +59,16 @@ def finish():
 
 
 ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-ap.add_argument("--wine", help="Wine's tree (default: $WINE_SRC, ./wine, ~/madeira-bcd/wine)")
+ap.add_argument("--wine", help="Wine's tree (default: $WINE_SRC, build/src/wine-vkd3d-msl)")
 ap.add_argument("--lsfg-dir", help="a folder of <id>.dxbc files (the owner's, local only)")
 ap.add_argument("--lsfg-out", help="the folder of <id>.metal files xlate.c made for those (default: next to --lsfg-dir)")
 args = ap.parse_args()
 
 # ------------------------------------------------------------------------------------------------------------ the tree and tools
-candidates = [Path(p) for p in (args.wine, os.environ.get("WINE_SRC")) if p] + [R / "wine", Path.home() / "madeira-bcd/wine"]
+PINNED = R / "build/src/wine-vkd3d-msl"
+if not args.wine and not os.environ.get("WINE_SRC") and not (PINNED / "libs/vkd3d").is_dir():
+    subprocess.run(["bash", str(R / "tools/src.sh"), "wine-vkd3d-msl"], capture_output=True, text=True)
+candidates = [Path(p) for p in (args.wine, os.environ.get("WINE_SRC")) if p] + [PINNED]
 wine = next((p for p in candidates if (p / "libs/vkd3d/libs/vkd3d-shader/msl.c").is_file()), None)
 if wine is None:
     print("SKIP: no Wine tree with libs/vkd3d (use --wine <dir> or $WINE_SRC)")
@@ -432,9 +438,12 @@ def harness_run(harness, dylib, out, files, timeout=300, scribble=True):
 
 try:
     # --------------------------------------------------------------------------------------------------------- 1. the builds
-    check("the build script, the patch, BCD's file and the stubs are there",
-          all((HERE / n).is_file() for n in ("build.sh", "bcd_dxbc_msl.c", "host/hlsl_stubs.c", "host/windows.h", "host/host-config.h"))
-          and len(list(HERE.glob("0001-*.patch"))) == 1)
+    check("the build script, BCD's file and the stubs are there",
+          all((HERE / n).is_file() for n in ("build.sh", "bcd_dxbc_msl.c", "host/hlsl_stubs.c", "host/windows.h", "host/host-config.h")))
+    step = (R / "mk/steps/2950-dxbc-msl.sh").read_text()
+    check("make: mk/steps/2950-dxbc-msl.sh builds the iOS variant from the pinned worktree, with the pin as an input, and only warns when it fails",
+          'bash build/vkd3d-msl/build.sh "$(tools/src.sh wine-vkd3d-msl)" app/Madeira/gl ios' in step
+          and "pin:wine-vkd3d-msl" in step and "# failure: warn" in step)
     src = (HERE / "bcd_dxbc_msl.c").read_text()
     check("bcd_dxbc_msl.c carries the LGPL header (it links into the LGPL library)",
           src.startswith("// SPDX-License-Identifier: LGPL-2.1-or-later\n// Copyright 2026 thebcd69 (BCD)\n"))
@@ -456,8 +465,8 @@ try:
     top = run(["git", "-C", wine, "rev-parse", "--show-toplevel"])
     own_repo = top.returncode == 0 and Path(top.stdout.strip()).resolve() == wine.resolve()   # not a folder inside some other repository
     head = run(["git", "-C", wine, "rev-parse", "HEAD"]).stdout.strip() if own_repo else ""
-    check("...the source note is one line naming vkd3d's source, the Wine commit, the patch and BCD's files",
-          len(note.strip().splitlines()) == 1 and "libs/vkd3d" in note and "0001-" in note and "bcd_dxbc_msl.c" in note
+    check("...the source note is one line naming vkd3d's source, the Wine commit and BCD's files",
+          len(note.strip().splitlines()) == 1 and "libs/vkd3d" in note and "https://github.com/ssig33/bcd-wine" in note and "bcd_dxbc_msl.c" in note
           and (not head or head in note), note)
 
     variants = [("macOS", dylib)]

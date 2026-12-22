@@ -36,8 +36,9 @@ Checks:
   4. textually: Present paces after its timing and never for DXGI_PRESENT_TEST;
      the counter block's first 20 fields match ios_xp_pe and fps_cap follows
      them; the xprobe writes the cap only into a block that long and only when
-     armed; the winemetal patch runs in CI after the GPU trace patch, applies
-     to winemetal_unix.c once and is idempotent; catalog and CI step.
+     armed; winemetal's presentDrawable (dxmt/src/winemetal/unix/
+     winemetal_unix.c) calls ios_fps_cap_dxmt_pace once, after reading the
+     mode, before frame generation; catalog and the mk/checks.txt block.
 """
 from pathlib import Path
 import os
@@ -45,14 +46,10 @@ import re
 import subprocess
 import sys
 import tempfile
-import importlib.util as _ilu
-_spec = _ilu.spec_from_file_location("dxmt_base", __import__("pathlib").Path(__file__).resolve().parent / "dxmt_base.py")
-dxmt_base = _ilu.module_from_spec(_spec); _spec.loader.exec_module(dxmt_base)
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "build/ntdll-unix/server_ios.c"
 D3D = ROOT / "madeira-d3d12/src/pe/madeira_d3d12.c"
-PATCH = ROOT / "tools/patch-winemetal-fps-cap.py"
 WM = ROOT / "dxmt/src/winemetal/unix/winemetal_unix.c"
 CAT = ROOT / "app/Madeira/ConfigCatalog.generated.swift"
 GEN = ROOT / "build/tools/gen-config-catalog.py"
@@ -362,39 +359,20 @@ check(xprobe.index("ios_fps_gov_step(") > xprobe.index("ios_power_gov_step(") an
 check('if (ios_xp_pe_block && ios_xp_pe_len >= sizeof(pe)) { memcpy( &pe, (void *)(uintptr_t)ios_xp_pe_block, sizeof(pe) ); }' in xprobe,
       "the [xp] line still reads the same 20 fields")
 ci = CI.read_text(encoding="utf-8")
-p_wm = ci.find("python3 tools/patch-winemetal-fps-cap.py")
-check(p_wm > ci.find("python3 tools/patch-winemetal-gpu-trace.py") > 0, "CI applies the winemetal patch after the GPU trace patch")
 if WM.is_file():
-    # CI runs this check after every winemetal patch step: start from the file as committed
-    _wm_git = subprocess.run(["git", "-C", str(ROOT / "dxmt"), "show",
-                              dxmt_base.rev(ROOT / "dxmt") + ":src/winemetal/unix/winemetal_unix.c"],
-                             capture_output=True, text=True)
-    WM_TEXT = _wm_git.stdout if _wm_git.returncode == 0 and _wm_git.stdout else WM.read_text()
-    with tempfile.TemporaryDirectory(prefix="madeira-fps-wm-") as tmp:
-        t = Path(tmp)
-        (t / "dxmt/src/winemetal/unix").mkdir(parents=True)
-        (t / "dxmt/src/winemetal/unix/winemetal_unix.c").write_text(WM_TEXT)
-        r1 = subprocess.run([sys.executable, str(PATCH)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(PATCH)], cwd=t, capture_output=True, text=True)
-        out = (t / "dxmt/src/winemetal/unix/winemetal_unix.c").read_text()
-        fn = func_body(out, "_MTLCommandBuffer_presentDrawable(void *obj)")
-        check(r1.returncode == 0 and "frame cap patched" in r1.stdout and r2.returncode == 0 and "already patched" in r2.stdout,
-              "the winemetal patch applies once and is idempotent")
-        check(fn.count("ios_fps_cap_dxmt_pace()") == 1 and fn.index("ios_fps_cap_dxmt_pace()") < fn.index("madeira_fg_enabled()")
-              and fn.index("ios_fps_cap_dxmt_pace()") > fn.index("int mode = g_madeira_vsync_mode;"),
-              "presentDrawable calls ios_fps_cap_dxmt_pace once, after reading the mode, before frame generation")
-        (t / "dxmt/src/winemetal/unix/winemetal_unix.c").write_text(WM_TEXT.replace("int mode = g_madeira_vsync_mode;", "int mode = 1;"))
-        r3 = subprocess.run([sys.executable, str(PATCH)], cwd=t, capture_output=True, text=True)
-        check(r3.returncode != 0 and "anchor" in r3.stderr, "a moved anchor fails the patch by name")
+    fn = func_body(WM.read_text(), "_MTLCommandBuffer_presentDrawable(void *obj) {")
+    check(fn.count("ios_fps_cap_dxmt_pace()") == 1 and fn.index("ios_fps_cap_dxmt_pace()") < fn.index("madeira_fg_enabled()")
+          and fn.index("ios_fps_cap_dxmt_pace()") > fn.index("int mode = "),
+          "presentDrawable calls ios_fps_cap_dxmt_pace once, after reading the mode, before frame generation")
 else:
-    print("SKIP winemetal patch application: no dxmt sources (check out the submodule)")
+    print("SKIP winemetal presentDrawable: no dxmt sources (check out the submodule)")
 gen = GEN.read_text(encoding="utf-8")
 cat = CAT.read_text(encoding="utf-8")
 for key in ("env.MADEIRA_FPS_CAP", "env.MADEIRA_FPS_GOV_MW"):
     check(('"%s"' % key) in gen and key in cat, "the catalog documents %s" % key)
 for key in ("env.MADEIRA_FPS_GOV_BAND_MJ", "env.MADEIRA_FPS_GOV_MIN", "env.MADEIRA_FPS_GOV_MAX"):
     check(key in cat, "the catalog lists %s" % key)
-check("- name: Check fps-gov" in ci and "python3 tests/host/check-fps-gov.py" in ci, "CI runs this check")
+check("## Check fps-gov\npython3 tests/host/check-fps-gov.py\n" in ci, "mk/checks.txt runs this check")
 
 if failures:
     print("FAILED: %d" % len(failures))

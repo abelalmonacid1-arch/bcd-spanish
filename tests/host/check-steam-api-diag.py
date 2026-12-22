@@ -20,13 +20,13 @@ Checks, on the real region of thread_ios.c compiled on the host against stand-in
 
 Build 580: a 64-bit (ARM64EC) process handles OutputDebugString inside the PE ntdll, so none of the Rockstar launcher
 logs (RGM16D, 0YZKW6) carried the report. ios_steam_api_dbg_hook (same region) is called by unixcall_wine_dbg_write
-(tools/patch-ntdll-unix-dbg-write-hook.py, debug.c) with every line the PE ntdll writes, after the write. Checked here:
+(wine/dlls/ntdll/unix/debug.c) with every line the PE ntdll writes, after the write. Checked here:
   - it reacts to the PE ntdll's own line about steam_api's message and to nothing else (other lines, other functions,
     the 32-bit path's "[steam-api]" lines, short and long lines, the message in another function's line);
   - the report it runs is the same text, raw on stderr (no ERR_ prefix), at most twice per session together with the
     32-bit path, and the hook cannot re-enter itself;
-  - the patch script applies once to the pinned Wine source (when checked out: set MADEIRA_WINE_SRC to use another
-    checkout), keeps the write and its return value, and the hook sits after the write.
+  - in the committed Wine source (when checked out: set MADEIRA_WINE_SRC to use another checkout), unixcall_wine_dbg_write
+    keeps the write and its return value, and the hook sits after the write.
 """
 from pathlib import Path
 import re, subprocess, sys, tempfile
@@ -71,32 +71,15 @@ check("the hook only reads the bytes it is handed, writes nothing, and cannot re
 check("the 32-bit path (NtRaiseException) keeps its ERR_ lines: raw output only while the hook runs",
       "#define SD_ERR( ... ) do { if (ios_sd_raw) dprintf( 2, __VA_ARGS__ ); else ERR_(seh)( __VA_ARGS__ ); } while (0)" in region
       and "ERR_(seh)( \"[steam-api]" not in region)
-check("the patch script is in the workflow, before ntdll-unix is built",
-      "python3 tools/patch-ntdll-unix-dbg-write-hook.py wine/dlls/ntdll/unix/debug.c" in workflow
-      and workflow.index("python3 tools/patch-ntdll-unix-dbg-write-hook.py") < workflow.index("name: Build ntdll-unix"))
-import os, shutil
+import os
 wine_dbg = Path(os.environ.get("MADEIRA_WINE_SRC", str(root / "wine"))) / "dlls/ntdll/unix/debug.c"
 if wine_dbg.is_file():
-    with tempfile.TemporaryDirectory() as t:
-        d = Path(t) / "debug.c"
-        shutil.copy(wine_dbg, d)
-        pp = root / "tools/patch-ntdll-unix-dbg-write-hook.py"
-        already = "madeira-bcd: ios_steam_api_dbg_hook" in d.read_text()   # the workflow patched the tree before this run
-        r1 = subprocess.run([sys.executable, str(pp), str(d)], capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(pp), str(d)], capture_output=True, text=True)
-        check("the patch applies once to the Wine source and is idempotent" + (" (the tree was patched already)" if already else ""),
-              r1.returncode == 0 and r2.returncode == 0 and "already patched" in r2.stdout
-              and (("already patched" in r1.stdout) if already else ("applied" in r1.stdout)))
-        text = d.read_text()
-        fn = text[text.index("NTSTATUS unixcall_wine_dbg_write( void *args )"):]
-        fn = fn[:fn.index("\n}\n")]
-        check("the write comes first and its return value is returned; the hook is called after it, for WINE_IOS only",
-              fn.index("int ret = write( 2, params->str, params->len );") < fn.index("ios_steam_api_dbg_hook( params->str, params->len );")
-              < fn.index("return ret;") and "#ifdef WINE_IOS" in fn and "#else\n    return write( 2, params->str, params->len );\n#endif" in fn)
-        bad = d.parent / "bad.c"
-        bad.write_text(wine_dbg.read_text().replace("unixcall_wine_dbg_write", "something_else").replace("madeira-bcd: ios_steam_api_dbg_hook", "x"))
-        r3 = subprocess.run([sys.executable, str(pp), str(bad)], capture_output=True, text=True)
-        check("a moved anchor fails by name", r3.returncode != 0 and "anchor" in (r3.stdout + r3.stderr))
+    text = wine_dbg.read_text()
+    fn = text[text.index("NTSTATUS unixcall_wine_dbg_write( void *args )"):]
+    fn = fn[:fn.index("\n}\n")]
+    check("the write comes first and its return value is returned; the hook is called after it, for WINE_IOS only",
+          fn.index("int ret = write( 2, params->str, params->len );") < fn.index("ios_steam_api_dbg_hook( params->str, params->len );")
+          < fn.index("return ret;") and "#ifdef WINE_IOS" in fn and "#else\n    return write( 2, params->str, params->len );\n#endif" in fn)
 else:
     print("SKIP: no wine sources (check out the submodule, or set MADEIRA_WINE_SRC)")
 

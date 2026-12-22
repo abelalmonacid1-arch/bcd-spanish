@@ -58,7 +58,7 @@ check("cache found in file.c", "static int dircache_find(" in cut and "void made
 check("locked with pthread_mutex_lock only",
       cut.count("pthread_mutex_lock( &dircache_mutex )") == 3 and not re.search(r"(?<!pthread_)mutex_lock\(", cut))
 
-# the real find_file_in_dir: in the build tools/patch-wine-file-census.py puts a timing wrapper of the same name in front of it
+# the real find_file_in_dir: the [file-census] timing wrapper of the same name comes before it in file.c
 ffd = ""
 i = src.find("static NTSTATUS find_file_in_dir(")
 while i >= 0:

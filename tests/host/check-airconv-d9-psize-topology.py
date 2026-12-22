@@ -2,25 +2,22 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-airconv-d9-psize-topology.py: DXMT Direct3D 9 vertex shaders that write the point size (night round 2026-11-11, G1 S6).
+"""DXMT Direct3D 9 vertex shaders that write the point size, in dxmt/src/airconv/dxso_compile.cpp (night round 2026-11-11, G1 S6).
 
 Alan Wake (778A58, build 634; A6232G, build 625: 67 pipelines a run) failed pipelines with AGX's "Vertex shader writes point size but
-inputPrimitiveTopology is MTLPrimitiveTopologyClassTriangle": dxso_compile.cpp defined the AIR [[point_size]] output of every vertex
-shader that declares dcl_psize / writes oPts, whatever the draw's topology. The converter's `vs_inject_point_size` (true only for a
-point-list draw, d3d9_point_size.hpp) now gates the output. Checks, on a copy of dxmt/src (or $DXMT_SRC_DIR/src):
-  - CI runs this check and the patch with the other airconv patches; the auto-tune rule is fixed in 652 and its fixture is there;
-  - the patch applies, a second run changes nothing, each of the three anchors refuses it when it moves, and only those three places
-    change;
+inputPrimitiveTopology is MTLPrimitiveTopologyClassTriangle" when the AIR [[point_size]] output was defined for every vertex shader that
+declares dcl_psize / writes oPts, whatever the draw's topology. The converter's `vs_inject_point_size` (true only for a point-list draw,
+d3d9_point_size.hpp) gates the output. Checks, on dxmt/src (or $DXMT_SRC_DIR/src):
+  - the build runs this check; the auto-tune rule is fixed in 652 and its fixture is there;
+  - both DefineOutput(OutputPointSize) places are gated by vs_inject_point_size and the oPts slot exists whenever the shader writes psize;
   - with a host LLVM (LLVM_CONFIG, or Homebrew's llvm): a harness hand-assembles a vs_3_0 (dcl_psize o1; mov o1, c0.x), a vs_2_0 (mov
     oPts, c0) and a vertex shader without psize, builds the vertex function with compile_dxso for both variants (inject point size
-    off = a triangle draw, on = a point-list draw) against the unpatched and the patched converter, and asserts: unpatched, the
-    triangle variant of a psize shader HAS the air.point_size output (the bug); patched it has none, the oPts slot is still there for
-    the shader's stores and the point-list variant is the same IR as before; a shader without psize is the same IR in every case.
-    LLVM 22 differs from the LLVM 15 airconv is built against; the check applies host-only shims to ITS COPY (setOpaquePointers, Triple,
-    enumerate by value, attributes that are gone) and skips the IR part when the harness does not build.
+    off = a triangle draw, on = a point-list draw), and asserts: the triangle variant of a psize shader has no air.point_size output and
+    still has the oPts slot for the shader's stores; the point-list variant has the output; a shader without psize has it only in the
+    injecting variant. LLVM 22 differs from the LLVM 15 airconv is built against; the check applies host-only shims to ITS COPY
+    (setOpaquePointers, Triple, enumerate by value, attributes that are gone) and skips the IR part when the harness does not build.
 SKIP (exit 0) of the source part when no dxmt sources are available.
 """
-import difflib
 import os
 import pathlib
 import re
@@ -40,11 +37,7 @@ def check(what, cond, detail=""):
 
 
 wf = (R / "build/obj/build-definition.txt").read_text()
-step = wf.find("      - name: Patch airconv D3D9 point size in triangle pipelines\n")
-check("CI runs this check and the patch, after the DEC3N patch, with the other native converter patches",
-      "python3 tests/host/check-airconv-d9-psize-topology.py" in wf and step > 0
-      and "run: python3 tools/patch-airconv-d9-psize-topology.py" in wf[step:step + 200]
-      and step > wf.index("run: python3 tools/patch-airconv-dec3n.py"))
+check("the build runs this check", "python3 tests/host/check-airconv-d9-psize-topology.py" in wf)
 rules = (R / "build/tools/autotune_rules.py").read_text()
 rb = rules[rules.index('"id": "dxmt-d3d9-psize-triangle"'):] if '"id": "dxmt-d3d9-psize-triangle"' in rules else ""
 rb = rb[:rb.index("\n    },\n")] if rb else ""
@@ -65,10 +58,12 @@ if not (src / FILE).is_file():
     print(f"SKIP: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)")
     print("PASS: DXMT D3D9 point size topology" if ok else "FAILED: DXMT D3D9 point size topology")
     sys.exit(0 if ok else 1)
-if "madeira-bcd: d9-psize-topology" in (src / FILE).read_text():
-    print("note: the dxmt tree is already patched; only the static checks ran")
-    print("PASS: DXMT D3D9 point size topology" if ok else "FAILED: DXMT D3D9 point size topology")
-    sys.exit(0 if ok else 1)
+text = (src / FILE).read_text()
+check("both DefineOutput(OutputPointSize) places are gated by vs_inject_point_size; the oPts slot exists whenever the shader writes psize",
+      "madeira-bcd: d9-psize-topology" in text
+      and text.count("if (oPts_used && vs_inject_point_size)\n        oPts_arg_idx = (int)sig.DefineOutput(air::OutputPointSize{});") == 2
+      and "if (oPts_used)\n        oPts_arg_idx = (int)sig.DefineOutput(air::OutputPointSize{});" not in text
+      and text.count("if (is_vertex && (oPts_arg_idx >= 0 || oPts_used)) {") == 1)
 
 HARNESS = r'''
 #include "dxso_compile.hpp"
@@ -133,34 +128,7 @@ def shim_for_llvm22(a):
 
 with tempfile.TemporaryDirectory(prefix="madeira-psize-") as tmp:
     t = pathlib.Path(tmp)
-    for v in ("old", "new"):
-        shutil.copytree(src / "airconv", t / v / "airconv")
-    script = str(R / "tools/patch-airconv-d9-psize-topology.py")
-    before = (t / "new/airconv/dxso_compile.cpp").read_text()
-    runs = [subprocess.run([sys.executable, script, str(t / "new/airconv/dxso_compile.cpp")], capture_output=True, text=True) for _ in range(2)]
-    after = (t / "new/airconv/dxso_compile.cpp").read_text()
-    check("the patch applies; a second run says it is already in and changes nothing",
-          runs[0].returncode == 0 and runs[1].returncode == 0 and "already in" in runs[1].stdout
-          and "madeira-bcd: d9-psize-topology" in after and after != before, runs[0].stdout + runs[0].stderr + runs[1].stdout)
-    ops = [o for o in difflib.SequenceMatcher(None, before.splitlines(), after.splitlines(), autojunk=False).get_opcodes() if o[0] != "equal"]
-    check("only the three places change: both DefineOutput(OutputPointSize) guards and the slot condition",
-          len(ops) == 3 and after.count("if (oPts_used && vs_inject_point_size)") == 2
-          and after.count("if (is_vertex && (oPts_arg_idx >= 0 || oPts_used)) {") == 1
-          and before.count("if (oPts_used)\n        oPts_arg_idx = (int)sig.DefineOutput(air::OutputPointSize{});") == 2, ops)
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("psize_patch", script)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)   # the script only acts under __main__
-    for n, (old, _) in enumerate(mod.PAIRS, 1):
-        moved = t / f"moved{n}"
-        shutil.copytree(src / "airconv", moved / "airconv")
-        mf = moved / "airconv/dxso_compile.cpp"
-        text = mf.read_text()
-        assert text.count(old) == 1
-        mf.write_text(text.replace(old, old.replace("oPts", "oPtz", 1), 1))
-        r = subprocess.run([sys.executable, script, str(mf)], capture_output=True, text=True)
-        check(f"a moved anchor {n} refuses the patch and leaves the file alone",
-              r.returncode != 0 and "not found exactly once" in r.stderr and "madeira-bcd: d9-psize-topology" not in mf.read_text(), r.stderr)
+    shutil.copytree(src / "airconv", t / "cur" / "airconv")
 
     llvm_config = os.environ.get("LLVM_CONFIG") or next(
         (p for p in ("/usr/local/opt/llvm/bin/llvm-config", "/opt/homebrew/opt/llvm/bin/llvm-config") if os.path.isfile(p)), None)
@@ -175,7 +143,7 @@ with tempfile.TemporaryDirectory(prefix="madeira-psize-") as tmp:
         libs = subprocess.run([llvm_config, "--ldflags", "--libs", "core", "support", "bitwriter"], capture_output=True, text=True).stdout.split()
         (t / "harness.cpp").write_text(HARNESS)
         exes = {}
-        for v in ("old", "new"):
+        for v in ("cur",):
             a = t / v / "airconv"
             shim_for_llvm22(a)
             inc = [f"-I{a}", f"-I{src.parent / 'libs'}", f"-I{src / 'winemetal'}", f"-I{headers}", f"-I{headers.parent / 'windows'}",
@@ -201,24 +169,22 @@ with tempfile.TemporaryDirectory(prefix="madeira-psize-") as tmp:
                 exes[v] = None
                 bad = next(e for e in errs if "error" in e)
                 print(f"skip: the IR harness did not build against this LLVM ({v}): " + next(l for l in bad.splitlines() if "error" in l)[:200])
-        if exes.get("old") and exes.get("new"):
-            def ir(v, name, inject):
+        if exes.get("cur"):
+            def ir(name, inject):
                 hexf = t / (re.sub(r"\W", "_", name) + ".hex")
                 hexf.write_text(BYTECODE[name])
-                return subprocess.run([str(exes[v]), str(hexf), str(inject)], capture_output=True, text=True)
-            got = {(v, n, i): ir(v, n, i) for v in ("old", "new") for n in BYTECODE for i in (0, 1)}
-            check("the harness compiles every vertex shader in every build (the IR verifies apart from LLVM 22's attribute complaints)",
+                return subprocess.run([str(exes["cur"]), str(hexf), str(inject)], capture_output=True, text=True)
+            got = {(n, i): ir(n, i) for n in BYTECODE for i in (0, 1)}
+            check("the harness compiles every vertex shader in both variants (the IR verifies apart from LLVM 22's attribute complaints)",
                   all(r.returncode == 0 and "define" in r.stdout for r in got.values()), [(k, r.stderr[:200]) for k, r in got.items() if r.returncode])
             for name in ("vs_3_0 psize", "vs_2_0 psize"):
-                o0, n0, o1, n1 = got[("old", name, 0)], got[("new", name, 0)], got[("old", name, 1)], got[("new", name, 1)]
-                check(f"{name}, triangle draw (inject off): unpatched has the point_size output (the AGX refusal); patched has none and keeps the oPts slot",
-                      "air.point_size" in o0.stdout and "air.point_size" not in n0.stdout and "%oPts = alloca" in n0.stdout)
-                check(f"{name}, point-list draw (inject on): the same IR before and after, point_size present",
-                      o1.stdout == n1.stdout and "air.point_size" in n1.stdout)
-            plain0, plain1 = got[("old", "vs_3_0 plain", 0)], got[("old", "vs_3_0 plain", 1)]
-            check("a vertex shader without psize: the same IR before and after in both variants; point_size only in the injecting one",
-                  plain0.stdout == got[("new", "vs_3_0 plain", 0)].stdout and plain1.stdout == got[("new", "vs_3_0 plain", 1)].stdout
-                  and "air.point_size" not in plain0.stdout and "air.point_size" in plain1.stdout)
+                n0, n1 = got[(name, 0)], got[(name, 1)]
+                check(f"{name}, triangle draw (inject off): no point_size output, the oPts slot is kept",
+                      "air.point_size" not in n0.stdout and "%oPts = alloca" in n0.stdout)
+                check(f"{name}, point-list draw (inject on): point_size present", "air.point_size" in n1.stdout)
+            plain0, plain1 = got[("vs_3_0 plain", 0)], got[("vs_3_0 plain", 1)]
+            check("a vertex shader without psize: point_size only in the injecting variant",
+                  "air.point_size" not in plain0.stdout and "air.point_size" in plain1.stdout)
 
 print("PASS: DXMT D3D9 point size topology" if ok else "FAILED: DXMT D3D9 point size topology")
 sys.exit(0 if ok else 1)

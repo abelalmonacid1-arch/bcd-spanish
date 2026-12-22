@@ -21,8 +21,9 @@ is a committed binary BCD never replaces.
 Checks: the function cut from the Wine fork's kernelbase/thread.c and compiled on the host with fake calls: a valid processor succeeds and
 fills "previous" (group 0, the old number, reserved 0), "previous" may be NULL, a NULL pointer / a group other than 0 / a number at
 MAXIMUM_PROCESSORS or above fail with ERROR_INVALID_PARAMETER without calling SetThreadIdealProcessor, a failing SetThreadIdealProcessor
-makes it fail and leaves "previous" alone; the stub is gone and SetThreadIdealProcessor is unchanged; BCD's kernelbase-fibertrace script
-still applies on the patched thread.c; with the repo's llvm-mingw (when present) the file compiles for i686 and x86_64.
+makes it fail and leaves "previous" alone; the stub is gone and SetThreadIdealProcessor is unchanged; the kernelbase-fibertrace variant
+(build/src/wine-pe-kernelbase-fibertrace) has the same function; with the repo's llvm-mingw (when present) the file compiles for i686
+and x86_64.
 """
 from pathlib import Path
 import os
@@ -124,18 +125,10 @@ int main(void)
             check('valid processors succeed and fill "previous"; NULL / group / number errors are ERROR_INVALID_PARAMETER with no inner call; a failing '
                   'inner call fails it and leaves "previous" alone', run.returncode == 0 and 'RESULT OK' in run.stdout, run.stdout + run.stderr[-1500:])
 
-        # BCD's kernelbase build-time script still applies on the patched file
-        w = Path(t) / 'wine'
-        files = ('dlls/kernelbase/kernelbase.h', 'dlls/kernelbase/thread.c', 'dlls/kernelbase/debug.c', 'dlls/kernelbase/file.c', 'dlls/kernelbase/sync.c')
-        for rel in files:
-            (w / rel).parent.mkdir(parents=True, exist_ok=True)
-            (w / rel).write_text((root / 'wine' / rel).read_text())
-        r1 = subprocess.run([sys.executable, str(root / 'tools/patch-wine-kernelbase-fibertrace.py'), str(w)], capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(root / 'tools/patch-wine-kernelbase-fibertrace.py'), str(w)], capture_output=True, text=True)
-        check('tools/patch-wine-kernelbase-fibertrace.py applies on the patched thread.c, once',
-              r1.returncode == 0 and 'patched' in r1.stdout and r2.returncode == 0 and 'already' in r2.stdout, r1.stdout + r1.stderr + r2.stdout)
-        check('and SetThreadIdealProcessorEx is the same after it (the script does not touch it)',
-              func in (w / 'dlls/kernelbase/thread.c').read_text())
+        # the kernelbase-fibertrace variant (build/src/wine-pe-kernelbase-fibertrace) carries the same function
+        variant = root / 'build/src/wine-pe-kernelbase-fibertrace/dlls/kernelbase/thread.c'
+        check('the kernelbase-fibertrace variant has the same SetThreadIdealProcessorEx',
+              variant.is_file() and func in variant.read_text())
 
         tc = root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin'
         if (tc / 'i686-w64-mingw32-clang').exists() and (root / 'wine/build-macos/include').is_dir():

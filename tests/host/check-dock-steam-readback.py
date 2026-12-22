@@ -5,25 +5,21 @@
 """Madeira Dock reads the published Steam values back while the game starts; two opt-in experiments (round 624, Steam 113).
 
 The Rockstar Launcher's SteamAPI_Init found no running Steam in 39 of 187 Rockstar Dock sessions (error 113; 5T9WRM, AX6XNN) while
-the Dock reported a clean launch. tools/patch-dock-steam-readback.py makes the host report what the Launcher would find: the
+the Dock reported a clean launch. The host (madeira-dock/src/launch.c, the submodule) reports what the Launcher would find: the
 three published values read back (launch-discovery-readback), the wait loop's longest gap (launch-loop-gap-ms), the same 5 s after
 the game runs; env.MADEIRA_DOCK_PUMP_MS and env.MADEIRA_DOCK_REASSERT are experiments, off unless set.
 
 Checks:
-  1. The three Dock patches apply in the workflow's order to a copy of madeira-dock/src/launch.c (this checkout's submodule or
-     ~/madeira-bcd's), twice; a moved anchor fails by name and changes nothing.
-  2. The patched source: the readback state is declared before the first `goto done`; the loop work is in the LAUNCH loop (the CEG
+  1. The source: the readback state is declared before the first `goto done`; the loop work is in the LAUNCH loop (the CEG
      loop keeps its own 50 ms sleep); both launch-loop sleeps go through dock_sleep_ms; readbacks after publishing and after the
      request; the writes are counted before launch-discovery-restored.
-  3. The helpers compiled on the host against stand-ins for the registry and environment calls: the readback bits, the
+  2. The helpers compiled on the host against stand-ins for the registry and environment calls: the readback bits, the
      reassertion writes only a changed value of the ones the host published, the sleep is 50 ms without the key or with a bad
      value and the key's value only for 20 s after the request.
-  4. The whole host compiles with build/madeira-dock/build.sh's flags (warnings are errors), where llvm-mingw is at hand.
-  5. Wiring: the workflow applies the patch in the Dock build step (warning only on failure) and runs this check; the app logs the
-     four new fields; the settings catalog knows both keys.
+  3. The whole host compiles with build/madeira-dock/build.sh's flags (warnings are errors), where llvm-mingw is at hand.
+  4. The CI runs this check; the app logs the four new fields; the settings catalog knows both keys.
 """
 from pathlib import Path
-import importlib.util
 import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
@@ -36,60 +32,32 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-script = root / 'tools/patch-dock-steam-readback.py'
-chain = [root / 'tools/patch-dock-game-scm.py', root / 'tools/patch-dock-keep-alive.py', script]
-dock = next((d for d in (root / 'madeira-dock', Path('~/madeira-bcd/madeira-dock').expanduser()) if (d / 'src/launch.c').is_file()), None)
-if dock is None:
-    print('skip the Dock source is not at hand (madeira-dock submodule)')
-else:
-    orig = (dock / 'src/launch.c').read_text()
-    pre = 'madeira-bcd: launch-discovery-readback' in orig
-    with tempfile.TemporaryDirectory() as td:
-        t = Path(td)
-        shutil.copytree(dock / 'src', t / 'src')
-        lc = t / 'src/launch.c'
-        outs = []
-        for rnd in (1, 2):
-            for s in chain:
-                r = subprocess.run([sys.executable, str(s), str(lc)], capture_output=True, text=True)
-                outs.append((rnd, s.name, r.returncode, (r.stdout + r.stderr).strip()))
-        check('the three Dock patches apply in the workflow order, and a second round says "already patched"',
-              all(rc == 0 for _, _, rc, _ in outs) and all(o == 'already patched' for rnd, _, _, o in outs if rnd == 2)
-              and (pre or [o for rnd, n, _, o in outs if rnd == 1 and n == script.name] == ['patched']), outs)
-        p = lc.read_text()
-        fn = p[p.index('int sh_launch(HMODULE module, void *engine, void *client_user,'):]
-        fn = fn[:fn.index('\n#else\n')]
-        decl = fn.index('uint64_t dock_last_turn = 0, dock_max_gap = 0, dock_last_readback = 0, dock_running_at = 0;')
-        check('the readback state is declared before the first goto done of sh_launch', decl < fn.index('goto done;'))
-        loop = fn[fn.index('    result = 44;\n    while (!InterlockedCompareExchange(&interrupted, 0, 0)) {\n'):fn.index('\ndone:\n')]
-        check('the loop work sits at the top of the launch wait loop and reads back only until the game runs (at most 40 times)',
-              loop.index('/* madeira-bcd: launch-discovery-readback, the loop gap and the experiments */') < loop.index('for (unsigned batch = 0;')
-              and 'if (!seen_running && dock_readbacks < 40 && now - dock_last_readback >= 1000) {' in loop)
-        check('both sleeps of the launch loop go through dock_sleep_ms; the CEG loop keeps its plain 50 ms sleep',
-              loop.count('o->sleep_ms(dock_sleep_ms(o, begin));') == 2 and 'o->sleep_ms(50)' not in loop and p.count('o->sleep_ms(50);') == 1)
-        check('read back after publishing and after the launch request; the writes are counted before launch-discovery-restored',
-              'o->event("launch-client-discovery-published", 1);\n    o->event("launch-discovery-readback", dock_readback(values));' in p
-              and 'o->event("launch-request-submitted", call != 0);\n    dock_last_readback = o->now_ms();\n    o->event("launch-discovery-readback", dock_readback(values));' in p
-              and p.index('o->event("launch-discovery-reasserted", dock_reasserted);') < p.index('o->event("launch-discovery-restored", restored);'))
-        check('the experiments do nothing unless set: the reassertion only with MADEIRA_DOCK_REASSERT = 1, before the game runs',
-              'if (dock_reassert_on && !seen_running) dock_reasserted += dock_reassert(values);' in loop
-              and "return GetEnvironmentVariableW(L\"MADEIRA_DOCK_REASSERT\", text, 4) == 1 && text[0] == L'1';" in p)
-        # A moved anchor.
-        bad = t / 'bad.c'
-        bad.write_text(orig.replace('    result = 44;\n', '    result =  44;\n'))
-        before = bad.read_text()
-        r = subprocess.run([sys.executable, str(script), str(bad)], capture_output=True, text=True)
-        check('a moved anchor fails by name and changes nothing', pre or (r.returncode != 0 and 'anchor not found exactly once (the top of the launch wait loop)'
-              in r.stderr and bad.read_text() == before), r.stdout + r.stderr)
-        # ---------------------------------------------------------------- 3. the helpers on the host
-        helpers = p[p.index('/* madeira-bcd: launch-discovery-readback (round 624'):p.index('static volatile LONG interrupted;')]
-        # Night round 2026-11-11: in a build the Dock tree already carries tools/patch-dock-steam-views.py, whose helpers sit in the same
-        # place and need more of Windows than this harness gives; they have their own check (check-dock-steam-views.py).
-        _sv = importlib.util.spec_from_file_location('steam_views', root / 'tools/patch-dock-steam-views.py')
-        _svm = importlib.util.module_from_spec(_sv)
-        _sv.loader.exec_module(_svm)
-        helpers = helpers.replace(_svm.HELPERS, '')
-        harness = r'''
+dock = root / 'madeira-dock'
+lc = dock / 'src/launch.c'
+with tempfile.TemporaryDirectory() as td:
+    t = Path(td)
+    p = lc.read_text()
+    fn = p[p.index('int sh_launch(HMODULE module, void *engine, void *client_user,'):]
+    fn = fn[:fn.index('\n#else\n')]
+    decl = fn.index('uint64_t dock_last_turn = 0, dock_max_gap = 0, dock_last_readback = 0, dock_running_at = 0;')
+    check('the readback state is declared before the first goto done of sh_launch', decl < fn.index('goto done;'))
+    loop = fn[fn.index('    result = 44;\n    while (!InterlockedCompareExchange(&interrupted, 0, 0)) {\n'):fn.index('\ndone:\n')]
+    check('the loop work sits at the top of the launch wait loop and reads back only until the game runs (at most 40 times)',
+          loop.index('/* madeira-bcd: launch-discovery-readback, the loop gap and the experiments */') < loop.index('for (unsigned batch = 0;')
+          and 'if (!seen_running && dock_readbacks < 40 && now - dock_last_readback >= 1000) {' in loop)
+    check('both sleeps of the launch loop go through dock_sleep_ms; the CEG loop keeps its plain 50 ms sleep',
+          loop.count('o->sleep_ms(dock_sleep_ms(o, begin));') == 2 and 'o->sleep_ms(50)' not in loop and p.count('o->sleep_ms(50);') == 1)
+    check('read back after publishing and after the launch request; the writes are counted before launch-discovery-restored',
+          'o->event("launch-client-discovery-published", 1);\n    o->event("launch-discovery-readback", dock_readback(values));' in p
+          and 'o->event("launch-request-submitted", call != 0);\n    dock_last_readback = o->now_ms();\n    o->event("launch-discovery-readback", dock_readback(values));' in p
+          and p.index('o->event("launch-discovery-reasserted", dock_reasserted);') < p.index('o->event("launch-discovery-restored", restored);'))
+    check('the experiments do nothing unless set: the reassertion only with MADEIRA_DOCK_REASSERT = 1, before the game runs',
+          'if (dock_reassert_on && !seen_running) dock_reasserted += dock_reassert(values);' in loop
+          and "return GetEnvironmentVariableW(L\"MADEIRA_DOCK_REASSERT\", text, 4) == 1 && text[0] == L'1';" in p)
+    # ---------------------------------------------------------------- 2. the helpers on the host
+    helpers = p[p.index('/* madeira-bcd: launch-discovery-readback (round 624'):p.index('/* madeira-bcd: steam-views-v1 (')]
+    # The steam-views helpers that follow need more of Windows than this harness gives; check-dock-steam-views.py checks them.
+    harness = r'''
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -155,43 +123,38 @@ int main(int argc, char **argv)
     return 0;
 }
 '''
-        cc = shutil.which('cc') or shutil.which('clang')
-        if cc:
-            (t / 'h.c').write_text(harness)
-            b = subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-o', str(t / 'h'), str(t / 'h.c')],
-                               capture_output=True, text=True)
-            check('the helpers compile on the host (C11, warnings are errors)', b.returncode == 0, b.stderr)
-            if b.returncode == 0:
-                reg = subprocess.run([str(t / 'h'), 'reg'], capture_output=True, text=True).stdout.splitlines()
-                check('readback bits: 7 intact, 6 after the pid changed, 11 when SteamPID cannot be read, 10 with no pid key as well',
-                      reg[0] == 'intact=7 pid_changed=6 steampid_gone=11 no_key=10', reg)
-                check('the reassertion writes nothing while the values are intact, rewrites exactly the changed ones it published, '
-                      'and never a value it did not publish', reg[1] == 'reassert_intact=0 reassert_two=2 pid=52 steampid=52 not_ours=0 active=1234 writes=2', reg)
-                check('MADEIRA_DOCK_REASSERT acts on the exact value 1 only', reg[2] == 'wanted1=1 wanted0=0 wanted11=0 wanted_unset=0', reg)
-                sl = {v: subprocess.run([str(t / 'h'), v], capture_output=True, text=True).stdout.strip() for v in ('-', '10', '1', '50', '0', '51', 'abc')}
-                check('the loop sleeps 50 ms without the key or with a value outside 1..50, and the key\'s value only for the first 20 s',
-                      sl == {'-': '50 50 50', '10': '10 10 50', '1': '1 1 50', '50': '50 50 50', '0': '50 50 50', '51': '50 50 50', 'abc': '50 50 50'}, sl)
-        else:
-            print('skip the host compile: no C compiler')
-        # ---------------------------------------------------------------- 4. the whole host
-        mingw = next((m for m in (root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin',
-                                  Path('~/madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin').expanduser())
-                      if (m / 'x86_64-w64-mingw32-clang').exists()), None)
-        if mingw:
-            b = subprocess.run([str(mingw / 'x86_64-w64-mingw32-clang'), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-cast-function-type',
-                                '-static', '-Wl,--strip-all', '-Wl,--no-insert-timestamp', '-o', str(t / 'dockhost.exe')]
-                               + sorted(str(f) for f in (t / 'src').glob('*.c')) + ['-ladvapi32'], capture_output=True, text=True)
-            check('the patched host compiles with build/madeira-dock/build.sh\'s flags (warnings are errors)', b.returncode == 0, b.stderr[-1500:])
-        else:
-            print('skip the Dock compile: no llvm-mingw at hand')
+    cc = shutil.which('cc') or shutil.which('clang')
+    if cc:
+        (t / 'h.c').write_text(harness)
+        b = subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-o', str(t / 'h'), str(t / 'h.c')],
+                           capture_output=True, text=True)
+        check('the helpers compile on the host (C11, warnings are errors)', b.returncode == 0, b.stderr)
+        if b.returncode == 0:
+            reg = subprocess.run([str(t / 'h'), 'reg'], capture_output=True, text=True).stdout.splitlines()
+            check('readback bits: 7 intact, 6 after the pid changed, 11 when SteamPID cannot be read, 10 with no pid key as well',
+                  reg[0] == 'intact=7 pid_changed=6 steampid_gone=11 no_key=10', reg)
+            check('the reassertion writes nothing while the values are intact, rewrites exactly the changed ones it published, '
+                  'and never a value it did not publish', reg[1] == 'reassert_intact=0 reassert_two=2 pid=52 steampid=52 not_ours=0 active=1234 writes=2', reg)
+            check('MADEIRA_DOCK_REASSERT acts on the exact value 1 only', reg[2] == 'wanted1=1 wanted0=0 wanted11=0 wanted_unset=0', reg)
+            sl = {v: subprocess.run([str(t / 'h'), v], capture_output=True, text=True).stdout.strip() for v in ('-', '10', '1', '50', '0', '51', 'abc')}
+            check('the loop sleeps 50 ms without the key or with a value outside 1..50, and the key\'s value only for the first 20 s',
+                  sl == {'-': '50 50 50', '10': '10 10 50', '1': '1 1 50', '50': '50 50 50', '0': '50 50 50', '51': '50 50 50', 'abc': '50 50 50'}, sl)
+    else:
+        print('skip the host compile: no C compiler')
+    # ---------------------------------------------------------------- 3. the whole host
+    mingw = next((m for m in (root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin',
+                              Path('~/madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin').expanduser())
+                  if (m / 'x86_64-w64-mingw32-clang').exists()), None)
+    if mingw:
+        b = subprocess.run([str(mingw / 'x86_64-w64-mingw32-clang'), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-cast-function-type',
+                            '-static', '-Wl,--strip-all', '-Wl,--no-insert-timestamp', '-o', str(t / 'dockhost.exe')]
+                           + sorted(str(f) for f in (dock / 'src').glob('*.c')) + ['-ladvapi32'], capture_output=True, text=True)
+        check('the host compiles with build/madeira-dock/build.sh\'s flags (warnings are errors)', b.returncode == 0, b.stderr[-1500:])
+    else:
+        print('skip the Dock compile: no llvm-mingw at hand')
 
-# ---------------------------------------------------------------- 5. wiring
+# ---------------------------------------------------------------- 4. the CI, the app and the catalog
 wf = (root / 'build/obj/build-definition.txt').read_text()
-step = wf[wf.index('- name: Build Madeira Dock host'):]
-step = step[:step.index('bash build/madeira-dock/build.sh')]
-check('the Dock build step applies it after the keep-alive patch, warning only on failure',
-      step.index('patch-dock-keep-alive.py') < step.index('python3 tools/patch-dock-steam-readback.py madeira-dock/src/launch.c || echo "::warning::')
-      if 'patch-dock-steam-readback.py' in step else False)
 check('the CI runs this check', 'python3 tests/host/check-dock-steam-readback.py' in wf)
 dk = (root / 'app/Madeira/MadeiraDock.swift').read_text()
 allowed = dk[dk.index('static let reportAllowed: Set<String> = ['):]

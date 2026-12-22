@@ -5,19 +5,20 @@
 """Stores to multisampled storage images in KosmicKrisp for X-Plane 12 (build 675; env.MADEIRA_KK_MS_STORE_DROP = 1).
 
 The owner's X-Plane 12 test on build 674 (2026-11-19 19:51, iPhone18,2) stopped on VK_ERROR_INVALID_SHADER_NV from
-vkCreateComputePipelines. Build 674's [kk-msl-fail] log (playport patch 0034) showed the refused shader: a compute pass that reads
+vkCreateComputePipelines. Build 674's [kk-msl-fail] log showed the refused shader: a compute pass that reads
 a multisampled HDR image and, only where a component is infinite, clamps it to +-65504 and writes it back. Metal has no writable
-multisampled texture. build/mesa-ios/playport-patches/0035 binds such an image read-only and leaves the stores and fences on it
-out, with MADEIRA_KK_MS_STORE_DROP=1 only.
+multisampled texture. BCD's change in KosmicKrisp's compiler/nir_to_msl.c (the pinned Mesa worktree build/src/mesa-kosmickrisp,
+build/pins.txt, tools/src.sh) binds such an image read-only and leaves the stores and fences on it out, with MADEIRA_KK_MS_STORE_DROP=1
+only.
 
-  1. the patch: BCD's header, one file (compiler/nir_to_msl.c), nothing of the emitter taken out; every added branch sits behind
-     the key (the texture type, the store, the fence);
-  2. the key and the decision (both functions cut out of the patch and compiled on the host with stand-ins): unset, "0", "10",
+  1. nir_to_msl.c: every branch of the change sits behind the key (the texture type, the store, the fence); the headers getenv and
+     fprintf need are included;
+  2. the key and the decision (the functions cut out of nir_to_msl.c and compiled on the host with stand-ins): unset, "0", "10",
      " 1" and "" are off, "1" is on and logs [kk-ms-store-drop] once; only a multisampled image's store or fence is left out, the
      first eight left-out stores are logged;
   3. Metal itself (when xcrun metal is here): a kernel of BCD's own that writes a texture2d_ms_array does not compile, the same
      kernel with the image read-only and the store left out does;
-  4. the list policy, the catalog, the X-Plane 12 row, the auto-tune rule with its fixture, the patch notes and CI.
+  4. the list policy, the catalog, the X-Plane 12 row, the auto-tune rule with its fixture, and mk/checks.txt.
 """
 import json
 import os
@@ -29,7 +30,8 @@ import tempfile
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[2]
-P = R / "build/mesa-ios/playport-patches/0035-kk-drop-stores-to-multisampled-storage-images.patch"
+KK = R / "build/src/mesa-kosmickrisp"
+P = KK / "src/kosmickrisp/compiler/nir_to_msl.c"
 failures = 0
 
 
@@ -40,24 +42,17 @@ def check(cond, what, detail=""):
         failures += 1
 
 
-# ---- 1. the patch ------------------------------------------------------------------------------------------------------
+# ---- 1. nir_to_msl.c ---------------------------------------------------------------------------------------------------
+if not P.exists():
+    subprocess.run(["bash", str(R / "tools/src.sh"), "mesa-kosmickrisp"], capture_output=True, text=True)
 text = P.read_text() if P.exists() else ""
-check(P.exists(), "the patch is build/mesa-ios/playport-patches/0035-kk-drop-stores-to-multisampled-storage-images.patch")
-head, _, body = text.partition("\n---\n")
-body = body.split("\n-- \n")[0]   # the signature after "-- " is no part of the diff
-check(head.startswith("From: BCD <190844990+thebcd69@users.noreply.github.com>") and "MADEIRA_KK_MS_STORE_DROP=1" in head,
-      "BCD's header names the key", head[:300])
-files = re.findall(r"^diff --git a/(\S+) b/", body, re.M)
-check(files == ["src/kosmickrisp/compiler/nir_to_msl.c"], "one file: src/kosmickrisp/compiler/nir_to_msl.c", files)
-removed = [l[1:] for l in body.splitlines() if l.startswith("-") and not l.startswith("---")]
-added = [l[1:] for l in body.splitlines() if l.startswith("+") and not l.startswith("+++")]
-check(removed == [], "nothing of the emitter is taken out", removed)
-helper = "\n".join(added)
+check(P.exists(), "nir_to_msl.c is in the pinned worktree build/src/mesa-kosmickrisp")
+helper = text
 m1 = re.search(r"static bool\nkk_ms_store_drop_enabled\(void\)\n\{.*?\n\}\n", helper, re.S)
 m2 = re.search(r"static bool\nkk_ms_store_dropped\(nir_intrinsic_instr \*instr\)\n\{.*?\n\}\n", helper, re.S)
 m3 = re.search(r"static bool\nkk_ms_image\(nir_intrinsic_instr \*instr\)\n\{.*?\n\}\n", helper, re.S)
 check(m1 is not None and m2 is not None and m3 is not None,
-      "kk_ms_store_drop_enabled(), kk_ms_image() and kk_ms_store_dropped() are in the patch", helper[:600])
+      "kk_ms_store_drop_enabled(), kk_ms_image() and kk_ms_store_dropped() are in nir_to_msl.c")
 fn1 = m1.group(0) if m1 else ""
 fn2 = m2.group(0) if m2 else ""
 fn3 = m3.group(0) if m3 else ""
@@ -67,16 +62,16 @@ check("kk_ms_image(instr)" in fn2 and "kk_ms_store_drop_enabled()" in fn2 and "G
       and "nir_src_as_intrinsic(instr->src[0])" in fn3 and "nir_intrinsic_load_texture_handle_kk" in fn3,
       "only a multisampled image is ever left out, judged by the image handle's dimension (build 675: the fence that "
       "kk_nir_lower_textures adds has none of its own)", fn2 + fn3)
-check(re.search(r"\n\+      if \(nir_intrinsic_image_dim\(instr\) == GLSL_SAMPLER_DIM_MS &&\n\+          access\[0\] && "
-                r"kk_ms_store_drop_enabled\(\)\) \{\n\+         access = \", access::read\";\n\+         coherent = \"\";\n\+      \}\n",
-                body) is not None,
+check(re.search(r"\n      if \(nir_intrinsic_image_dim\(instr\) == GLSL_SAMPLER_DIM_MS &&\n          access\[0\] && "
+                r"kk_ms_store_drop_enabled\(\)\) \{\n         access = \", access::read\";\n         coherent = \"\";\n      \}\n",
+                text) is not None,
       "the texture type: a multisampled storage image is read-only (no coherence) with the key, untouched without it")
 for case in ("nir_intrinsic_bindless_image_store", "nir_intrinsic_bindless_image_fence_kk"):
-    blk = body[body.find("   case " + case):][:500]
-    check(re.search(r"P_INDENT\(ctx\);\n\+      if \(kk_ms_store_dropped\(instr\)\) \{\n\+         P\(ctx, \"/\* madeira-bcd: .*?\*/\\n\"\);\n"
-                    r"\+         break;\n\+      \}\n", blk) is not None,
+    blk = text[text.find("   case " + case):][:500]
+    check(re.search(r"P_INDENT\(ctx\);\n      if \(kk_ms_store_dropped\(instr\)\) \{\n         P\(ctx, \"/\* madeira-bcd: .*?\*/\\n\"\);\n"
+                    r"         break;\n      \}\n", blk) is not None,
           f"{case}: left out (a comment in the MSL) only when kk_ms_store_dropped() says so", blk[:400])
-check("#include <stdio.h>" in helper and "#include <stdlib.h>" in helper, "nir_to_msl.c gets the headers getenv and fprintf need")
+check("#include <stdio.h>" in helper and "#include <stdlib.h>" in helper, "nir_to_msl.c includes the headers getenv and fprintf need")
 
 # ---- 2. compiled on the host -------------------------------------------------------------------------------------------
 cc = os.environ.get("CC", "cc")
@@ -179,7 +174,7 @@ kernel void clamp_inf(uint3 id [[thread_position_in_grid]], @TEX@ img [[texture(
                                        capture_output=True, text=True)
         check(res["rw"].returncode != 0 and "texture2d_ms_array" in res["rw"].stderr,
               "Metal refuses a kernel that writes a texture2d_ms_array (what X-Plane's pass asks for)", res["rw"].stderr[-600:])
-        check(res["ro"].returncode == 0, "...and compiles it with the image read-only and the store left out (what 0035 emits)",
+        check(res["ro"].returncode == 0, "...and compiles it with the image read-only and the store left out (what the change emits)",
               res["ro"].stderr[-600:])
 
 # ---- 4. the rest of the wiring -------------------------------------------------------------------------------------------
@@ -190,8 +185,8 @@ check('"MADEIRA_KK_MS_STORE_DROP",' in swift and 'case "MADEIRA_KK_MS_STORE_DROP
 gen = (R / "build/tools/gen-config-catalog.py").read_text()
 m = re.search(r'"env\.MADEIRA_KK_MS_STORE_DROP": \{(.*?)\},\n', gen, re.S)
 check(m is not None and '"kind": "bool"' in m.group(1) and '"default": "0"' in m.group(1)
-      and "0035-kk-drop-stores-to-multisampled-storage-images.patch" in m.group(1) and "[kk-ms-store-drop]" in m.group(1),
-      "the catalog has the key: a switch, off by default, its source the patch, its log line named")
+      and "[kk-ms-store-drop]" in m.group(1),
+      "the catalog has the key: a switch, off by default, its log line named")
 cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check('key: "env.MADEIRA_KK_MS_STORE_DROP"' in cat, "...and the generated catalog carries it")
 lst = json.loads((R / "recommended/recommendations.json").read_text())
@@ -214,12 +209,8 @@ exp = json.loads(fx.with_suffix(".expect").read_text()) if fx.with_suffix(".expe
 check(fx.with_suffix(".log").exists() and exp.get("matched") == ["xplane-kk-ms-store-drop"]
       and exp.get("next") == ["env.MADEIRA_KK_MS_STORE_DROP = 1"] and exp.get("outcome") == "crashed",
       "its fixture (the owner's log) matches it alone and proposes the line", exp)
-readme = (R / "build/mesa-ios/playport-patches/README.md").read_text()
-check("0035-kk-drop-stores-to-multisampled-storage-images.patch" in readme and "MADEIRA_KK_MS_STORE_DROP=1" in readme,
-      "the patch notes describe 0035")
 wf = (R / "build/obj/build-definition.txt").read_text()
-check("python3 tests/host/check-kk-ms-store-drop.py" in wf and "'build/mesa-ios/playport-patches/*.patch'" in wf,
-      "CI runs this check, and the KosmicKrisp cache key covers the patch folder")
+check("python3 tests/host/check-kk-ms-store-drop.py" in wf, "mk/checks.txt runs this check")
 
 print(("PASS" if not failures else "FAILED") + ": KosmicKrisp multisampled storage stores (env.MADEIRA_KK_MS_STORE_DROP)")
 sys.exit(1 if failures else 0)

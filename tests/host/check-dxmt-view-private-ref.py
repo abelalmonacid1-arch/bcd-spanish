@@ -6,28 +6,15 @@
 
 Hatred (Unreal Engine 4.10, PKJ7ZW, build 630) stops itself with "D3D11Viewport.cpp:(198): BackBuffer->GetResource() has 3 refs, expected
 1": DXMT's RTV and SRV keep a PUBLIC `Com<RESOURCE_IMPL> resource;`, which raises the count AddRef/Release report. Windows' views (and
-DXVK's, Com<T, false>) do not count. tools/patch-dxmt-view-private-ref.py (opt-in, default off) turns the reference the view just took
-into a private one in the constructor and back before the member lets go in the destructor. This check applies it to a copy of the pinned
-d3d11_resource.hpp (or $DXMT_SRC_DIR), reads the result, and runs the constructor and destructor bodies it added as plain C++ on the host
-against DXMT's real com_object.hpp / com_pointer.hpp: with the key on a view leaves the resource's public count where it was (the game's one
-reference), the resource stays alive when the game lets go before the view does and dies with the last view, and the log line shows the
-counts; with the key off (the default) the counts are what they are today. SKIP of the source part when no dxmt sources exist.
+DXVK's, Com<T, false>) do not count. With the key (opt-in, default off) d3d11_resource.hpp turns the reference the view just took into a
+private one in the constructor and back before the member lets go in the destructor. This check reads d3d11_resource.hpp in the source
+d3d11-src.dll is built from (build/src/dxmt-d3d11-src, or $DXMT_SRC_DIR) and runs the constructor and destructor bodies as plain C++ on
+the host against DXMT's real com_object.hpp / com_pointer.hpp: with the key on a view leaves the resource's public count where it was (the
+game's one reference), the resource stays alive when the game lets go before the view does and dies with the last view, and the log line
+shows the counts; with the key off (the default) every view adds a public reference. SKIP of the source part when no dxmt sources exist.
 """
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
-
-def pinned(p):
-    """The file as the pinned DXMT commit has it. In a build the working copy already carries the workflow's DXMT patches (this one
-    among them), so the patch's own tests (applies once, a moved anchor) are run on the pinned original (night round 2026-11-11)."""
-    try:
-        top = subprocess.run(['git', '-C', str(p.parent), 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip()
-        rel = p.resolve().relative_to(pathlib.Path(top).resolve())
-        text = subprocess.run(['git', '-C', top, 'show', 'HEAD:' + rel.as_posix()], capture_output=True, text=True, check=True).stdout
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        return p
-    q = pathlib.Path(tempfile.mkdtemp(prefix='pinned-')) / p.name
-    q.write_text(text)
-    return q
 
 R = pathlib.Path(__file__).resolve().parents[2]
 ok = True
@@ -42,28 +29,18 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:1500])
 
 
-script = R / 'tools/patch-dxmt-view-private-ref.py'
-check('the patch script exists', script.exists())
 wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI applies it before the i386 farm key', 'python3 tools/patch-dxmt-view-private-ref.py' in wf
-      and wf.index('python3 tools/patch-dxmt-view-private-ref.py') < wf.index('name: i386 farm revision'))
 check('CI runs this check', 'python3 tests/host/check-dxmt-view-private-ref.py' in wf)
 
-src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src'
+src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'build/src/dxmt-d3d11-src')) / 'src'
 if not (src / 'd3d11/d3d11_resource.hpp').exists():
     alt = pathlib.Path.home() / 'madeira-bcd/dxmt/src'
     src = alt if (alt / 'd3d11/d3d11_resource.hpp').exists() else src
-target = pinned(src / 'd3d11/d3d11_resource.hpp')
+target = src / 'd3d11/d3d11_resource.hpp'
 if target.exists():
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
-        (t / 'dxmt/src/d3d11').mkdir(parents=True)
-        shutil.copy(target, t / 'dxmt/src/d3d11/d3d11_resource.hpp')
-        r1 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        check('it applies to the pinned header and a second run says "already patched"',
-              r1.returncode == 0 and 'patched' in r1.stdout and 'already patched' in r2.stdout, r1.stdout + r1.stderr + r2.stdout)
-        h = (t / 'dxmt/src/d3d11/d3d11_resource.hpp').read_text()
+        h = target.read_text()
         cls = h[h.index('class TResourceViewBase'):h.index('#pragma region Resource Factory')]
         check('the key is read once, off unless set to something other than 0 (env.MADEIRA_VIEW_PRIVATE_REF)',
               'env::getEnvVar("MADEIRA_VIEW_PRIVATE_REF")' in h and '!env_v.empty() && env_v != "0"' in h and 'static const bool on = []' in h)
@@ -77,7 +54,7 @@ if target.exists():
               'MadeiraViewRefLogCount()' in cls and 'if (n <= 6)' in cls and '"[view-ref] madeira-bcd #"' in cls and 'public_after + 1, "->"' in cls)
         check('the resource member is still the public Com<> it was (nothing changes without the key)',
               'Com<typename tag::RESOURCE_IMPL> resource;' in cls and 'Com<typename tag::RESOURCE_IMPL, false>' not in cls)
-        # --- the host model: the bodies the patch added, against the real Com / ComObject
+        # --- the host model: the bodies of the change, against the real Com / ComObject
         a = cls.index('/* madeira-bcd: views hold their resource privately: the public reference')
         ctor = cls[a:cls.index('~TResourceViewBase()')].rstrip()
         ctor = ctor[:ctor.rindex('}')]            # the constructor's own closing brace
@@ -167,19 +144,12 @@ int main() {
             check('key on: the first views are logged with the public count before -> after and the private count',
                   'ERR [view-ref] madeira-bcd #1 kind=RTV resource=' in on and 'public=2->1 private=2' in on
                   and 'ERR [view-ref] madeira-bcd #2 kind=SRV resource=' in on and 'public=2->1 private=3' in on, on)
-        moved = t / 'moved'
-        (moved / 'dxmt/src/d3d11').mkdir(parents=True)
-        mf = moved / 'dxmt/src/d3d11/d3d11_resource.hpp'
-        mf.write_text(target.read_text().replace('  strong ref to resource\n', '  strong reference to the resource\n'))
-        r3 = subprocess.run([sys.executable, str(script)], cwd=moved, capture_output=True, text=True)
-        check('a moved anchor refuses the patch and leaves the file alone',
-              r3.returncode != 0 and 'not found exactly once' in r3.stderr and 'madeira-bcd: views hold their resource privately' not in mf.read_text(), r3.stderr)
 else:
-    print(f'SKIP the patch run: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
+    print(f'SKIP the source part: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
 
 sh = (R / 'tools/build-d3d11-dll.sh').read_text()
-check('d3d11-src.dll is built with the patch and refused without it (a 64-bit game takes it with env.MADEIRA_D3D11_SRC = 1)',
-      '"patch-dxmt-view-private-ref.py" "[view-ref] madeira-bcd #"' in sh)
+check('d3d11-src.dll is refused without the [view-ref] marker (a 64-bit game takes it with env.MADEIRA_D3D11_SRC = 1)',
+      '"[view-ref] madeira-bcd #"' in sh)
 check('the IPA is refused when no 64-bit d3d11.dll carries the patch',
       '"[view-ref] madeira-bcd #"' in wf[wf.index('for m in "[copy-structure-count] skipped #"'):][:900])
 rules = (R / 'build/tools/autotune_rules.py').read_text()

@@ -2,26 +2,25 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-xaudio2-callbacks.py: xaudio2 engine callbacks published before their count, opt-in (round 630, agent O3 S5).
+"""xaudio2 engine callbacks published before their count, opt-in (wine/dlls/xaudio2_7/xaudio_dll.c; round 630, agent O3 S5).
 
 Skyrim (93EMSH): RegisterForCallbacks raised the count before the array existed; FAudio's audio thread read the count with a NULL array.
 
 Checks:
-  - Wine source (wine/ of this tree, WINE_SRC, or ~/madeira-bcd/wine; that part is skipped without it): on a copy of
-    dlls/xaudio2_7/xaudio_dll.c the patch adds the key helper and the snapshot once before the engine callbacks, puts a keyed
-    branch in front of each of the three callback loops (the old loop stays as it was, after it) and in front of RegisterForCallbacks'
-    count/realloc/store (which stays as it was); in the keyed branch the array is published before the count with a barrier between
-    them, the old array is not freed, and the passes read the count, a barrier, then the array; a second run changes nothing; a moved
-    anchor refuses it and leaves the file alone; with the llvm-mingw toolchain of the full tree, the patched file compiles for i386
-    (xaudio2_6, as Skyrim loads it) with no warning;
+  - Wine source (wine/ of this tree, WINE_SRC, or ~/madeira-bcd/wine; that part is skipped without it): dlls/xaudio2_7/xaudio_dll.c
+    has the key helper and the snapshot once before the engine callbacks, a keyed branch in front of each of the three callback loops
+    (the plain loop stays after it) and in front of RegisterForCallbacks' count/realloc/store (which stays after it); in the keyed
+    branch the array is published before the count with a barrier between them, the old array is not freed, and the passes read the
+    count, a barrier, then the array; with the llvm-mingw toolchain of the full tree, the file compiles for i386 (xaudio2_6, as Skyrim
+    loads it) with no warning;
   - a model (C, built on the host) of the two publish orders with the audio thread's pass run between every pair of the writer's
     stores: the old order lets a pass see a count of 1 with no array (the crash), the keyed order never does, and every pass that sees
     the new count calls the new callback;
   - the key is in the settings catalog, off by default; the auto-tune rule proposes it for a 32-bit NULL fault inside xaudio2 and
-    stops once "[xaudio2-cb]" is in the log; CI applies the patch before the i386 farm and runs this check.
+    stops once "[xaudio2-cb]" is in the log; CI runs this check.
 """
 from pathlib import Path
-import importlib.util, os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -33,39 +32,40 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location("xa2patch", root / "tools/patch-wine-xaudio2-callbacks.py")
-P = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(P)
+MARKER = "madeira-bcd: xaudio2 engine callbacks"
+FILE = "dlls/xaudio2_7/xaudio_dll.c"
+HELPERS_ANCHOR = "/* Engine Callbacks */\n"
+LOOPS = [
+    ("    for(i = 0; i < This->ncbs && This->cbs[i]; ++i)\n"
+     "        IXAudio2EngineCallback_OnProcessingPassStart(This->cbs[i]);\n", "OnProcessingPassStart"),
+    ("    for(i = 0; i < This->ncbs && This->cbs[i]; ++i)\n"
+     "        IXAudio2EngineCallback_OnProcessingPassEnd(This->cbs[i]);\n", "OnProcessingPassEnd"),
+    ("    for(i = 0; i < This->ncbs && This->cbs[i]; ++i)\n"
+     "        IXAudio2EngineCallback_OnCriticalError(This->cbs[i], error);\n", "OnCriticalError"),
+]
+WRITER_OLD = ("    This->ncbs++;\n"
+              "    This->cbs = realloc(This->cbs, This->ncbs * sizeof(*This->cbs));\n"
+              "\n"
+              "    This->cbs[i] = pCallback;\n")
 
 wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check before the i386 farm is built",
-      "python3 tests/host/check-xaudio2-callbacks.py" in wf
-      and wf.index("python3 tests/host/check-xaudio2-callbacks.py") < wf.index("      - name: Build i386 farm (WoW64)\n"))
+check("CI runs this check", "python3 tests/host/check-xaudio2-callbacks.py" in wf)
 
 cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]
-wine = next((c for c in cands if c and (c / P.FILE).is_file()), None)
+wine = next((c for c in cands if c and (c / FILE).is_file()), None)
 if not wine:
     print("skip: no Wine tree here (wine/, WINE_SRC or ~/madeira-bcd/wine); the CI and the Mac run the source part")
 else:
-    src = (wine / P.FILE).read_text()
-    if P.MARKER in src:
-        print("note: the Wine tree is already patched; the checks run on it as it is")
+    once = (wine / FILE).read_text()
     with tempfile.TemporaryDirectory(prefix="madeira-xa2-") as tmp:
         tree = Path(tmp)
-        (tree / "dlls/xaudio2_7").mkdir(parents=True)
-        t = tree / P.FILE
-        t.write_text(src)
-        r1 = subprocess.run([sys.executable, str(root / "tools/patch-wine-xaudio2-callbacks.py"), str(tree)], capture_output=True, text=True)
-        once = t.read_text()
-        r2 = subprocess.run([sys.executable, str(root / "tools/patch-wine-xaudio2-callbacks.py"), str(tree)], capture_output=True, text=True)
-        check("it applies once; a second run says so and changes nothing",
-              r1.returncode == 0 and r2.returncode == 0 and "already in" in r2.stdout and t.read_text() == once and P.MARKER in once,
-              r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-        pristine = once if P.MARKER not in src else None
         check("the helpers sit once, right before the engine callbacks",
-              once.count("static BOOL xa2_callback_order(void)") == 1 and once.count(P.HELPERS + P.HELPERS_ANCHOR) == 1)
-        for old, call in P.LOOPS:
-            name = call.split("_")[1].split("(")[0]
+              once.count("static BOOL xa2_callback_order(void)") == 1 and once.count("static UINT32 xa2_callbacks_snapshot(") == 1
+              and once.count(HELPERS_ANCHOR) == 1
+              and once.index("static BOOL xa2_callback_order(void)") < once.index("static UINT32 xa2_callbacks_snapshot(")
+              < once.index(HELPERS_ANCHOR)
+              and "\n}\n\n" + HELPERS_ANCHOR in once[once.index("static UINT32 xa2_callbacks_snapshot("):])
+        for old, name in LOOPS:
             fn = once[once.index("static void FAUDIOCALL XA2ECB_" + name + "("):]
             fn = fn[:fn.index("\n}\n")]
             check(f"XA2ECB_{name}: the keyed branch reads a snapshot and returns; the old loop follows unchanged",
@@ -73,12 +73,12 @@ else:
                   and fn.index("return;") < fn.index(old.rstrip("\n")) and fn.endswith(old.rstrip("\n")))
         reg = once[once.index("static HRESULT WINAPI IXAudio2Impl_RegisterForCallbacks("):]
         reg = reg[:reg.index("\n}\n")]
-        kb = reg[reg.index("if (xa2_callback_order())"):reg.index(P.WRITER_OLD)]
+        kb = reg[reg.index("if (xa2_callback_order())"):reg.index(WRITER_OLD)]
         check("RegisterForCallbacks: the keyed branch fills a new array, publishes it, then the count, with a barrier between",
               kb.index("cbs[i] = pCallback;") < kb.index("MemoryBarrier();") < kb.index("&This->cbs = cbs;")
               < kb.rindex("MemoryBarrier();") < kb.index("&This->ncbs = i + 1;") < kb.index("return S_OK;")
               and "realloc" not in kb and "free(" not in kb)
-        check("the old count/realloc/store stays as it was, after the keyed branch", reg.count(P.WRITER_OLD) == 1)
+        check("the old count/realloc/store stays as it was, after the keyed branch", reg.count(WRITER_OLD) == 1)
         snap = once[once.index("static UINT32 xa2_callbacks_snapshot("):]
         snap = snap[:snap.index("\n}\n")]
         check("a pass reads the count, a barrier, then the array; a missing array is no callbacks",
@@ -89,11 +89,6 @@ else:
               'GetEnvironmentVariableW( L"MADEIRA_XAUDIO2_CALLBACK_ORDER", value, ARRAY_SIZE(value) );' in key
               and "(len == 1 && value[0] == '1')" in key and "SetLastError( err );" in key
               and "InterlockedCompareExchange( &enabled, on, -1 ) == -1 && on" in key and key.count("[xaudio2-cb]") == 1)
-        if pristine:
-            t.write_text(src.replace("    This->ncbs++;\n    This->cbs = realloc(", "    This->ncbs += 1;\n    This->cbs = realloc(", 1))
-            r3 = subprocess.run([sys.executable, str(root / "tools/patch-wine-xaudio2-callbacks.py"), str(tree)], capture_output=True, text=True)
-            check("a moved anchor refuses the patch and leaves the file alone",
-                  r3.returncode != 0 and "RegisterForCallbacks" in r3.stderr and P.MARKER not in t.read_text(), r3.stderr)
 
         tc = Path(os.environ.get("MINGW_BIN", Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"))
         cc = tc / "i686-w64-mingw32-gcc"
@@ -104,8 +99,8 @@ else:
             # (objidlbase.h ...); every later build has them, as the Intel VM always did.
             print("skip: Wine's i386 headers are not generated yet (wine/build-i386/include) for the i386 compile")
         else:
-            (tree / "patched.c").write_text(once)
-            args = [str(cc), "-D__STDC__", "-c", "-o", str(tree / "x.o"), str(tree / "patched.c"),
+            (tree / "xaudio_dll.c").write_text(once)
+            args = [str(cc), "-D__STDC__", "-c", "-o", str(tree / "x.o"), str(tree / "xaudio_dll.c"),
                     "-I" + str(wine / "dlls/xaudio2_6"), "-I" + str(wine / "dlls/xaudio2_7"), "-I" + str(wine / "include"),
                     "-I" + str(wine / "include/msvcrt"), "-I" + str(wine / "libs/faudio/include"), "-D_UCRT", "-D__WINESRC__",
                     "-DXAUDIO2_VER=6", "-D__WINE_PE_BUILD", "-Wall", "-target", "i686-windows", "--no-default-config",
@@ -114,7 +109,7 @@ else:
             built = [d for d in (wine / "build-i386/dlls/xaudio2_6", wine / "build-i386/include") if d.is_dir()]
             args[7:7] = ["-I" + str(d) for d in built]
             r = subprocess.run(args, capture_output=True, text=True)
-            check("the patched file compiles for i386 (xaudio2_6) with no warning", r.returncode == 0 and "warning" not in r.stderr,
+            check("xaudio_dll.c compiles for i386 (xaudio2_6) with no warning", r.returncode == 0 and "warning" not in r.stderr,
                   r.stderr[-1200:])
 
 # ---- the publish orders, as the audio thread can see them ---------------------------------------------------------
@@ -184,9 +179,8 @@ else:
 
 # ---- the key in the catalog and in auto-tune ----------------------------------------------------------------------
 cat_py = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the settings catalog knows the key, off by default, from the patch",
-      re.search(r'"env\.MADEIRA_XAUDIO2_CALLBACK_ORDER": \{[^}]*"kind": "bool", "default": "0"[^}]*'
-                r'"sources": \["tools/patch-wine-xaudio2-callbacks\.py"\]', cat_py, re.S) is not None)
+check("the settings catalog knows the key, off by default",
+      re.search(r'"env\.MADEIRA_XAUDIO2_CALLBACK_ORDER": \{[^}]*"kind": "bool", "default": "0"', cat_py, re.S) is not None)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 rb = rules[rules.index('"id": "xaudio2-callbacks-null"'):]
 rb = rb[:rb.index("\n    },\n")]

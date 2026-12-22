@@ -8,10 +8,10 @@ The crash reports (iPadOS 26.6.2, iPad Air M1, SideStore): SIGSEGV at address 0 
 server_init_process <- __wine_main, on every game launch. Wine's configure, run against the iOS 27 SDK, defined HAVE_PIPE2; pipe2()
 exists only from iOS 27, so the app imported it weakly and called NULL on older systems.
 
-  1. CI undefines HAVE_PIPE2 in the iOS config.h (with the iOS SDK fixups), and both server_ios.c and process_ios.c only call
-     pipe2() under HAVE_PIPE2;
+  1. build/wine-macos/config-ios.h, which the wine-macos build step appends to the iOS config.h, undefines HAVE_PIPE2, and both
+     server_ios.c and process_ios.c only call pipe2() under HAVE_PIPE2;
   2. tools/check-weak-libsystem.py: the dyld_info parser on fixture lines (pipe2 caught, the known names and Swift/UIKit weak
-     imports let through); CI runs it on the archived app before packaging;
+     imports let through); mk/checks.txt runs it on the archived app (build/out/Madeira.xcarchive);
   3. on a Mac with the release IPAs at hand (~/madeira-local/state/release): 0.1.665 passes, 0.1.682 fails on pipe2.
 
 0.1.712 crashed at launch on iOS 27.2 beta 24B5089g (2026-11-24): the back-deploy thunk of Foundation's Date <= asks for iOS 27.2,
@@ -40,20 +40,22 @@ def check(what, cond, detail=""):
 
 
 ci = (R / "build/obj/build-definition.txt").read_text()
-fix = ci.index('echo "/* iOS SDK fixups appended by CI */"')
-check("CI: HAVE_PIPE2 undefined among the iOS config.h fixups, with the reason",
-      'echo "#undef HAVE_PIPE2"' in ci and fix < ci.index('echo "#undef HAVE_PIPE2"') < ci.index('} >> "$CFG"', fix)
-      and "every game" in ci[fix:ci.index('echo "#undef HAVE_PIPE2"')])
+fixups = (R / "build/wine-macos/config-ios.h").read_text()
+undef = fixups.find("#undef HAVE_PIPE2")
+check("build/wine-macos/config-ios.h undefines HAVE_PIPE2, with the reason",
+      undef > 0 and "every game" in fixups[:undef])
+check("... and the wine-macos build step appends it to the iOS config.h",
+      any('cat build/wine-macos/config-ios.h >> "$CFG"' in f.read_text() and "CFG=wine/build-macos/include/config.h" in f.read_text()
+          for f in (R / "mk/steps").glob("*.sh")))
 for f in ("build/ntdll-unix/server_ios.c", "build/ntdll-unix/process_ios.c"):
     src = (R / f).read_text()
     calls = [i for i in range(len(src)) if src.startswith("pipe2(", i)]
     guarded = all(src.rfind("#ifdef HAVE_PIPE2", 0, i) > src.rfind("#endif", 0, i) for i in calls)
     check(f"{f}: every pipe2() call sits under #ifdef HAVE_PIPE2", calls and guarded)
-step = ("      - name: Check the app for weak C imports newer than its oldest iOS\n"
-        "        run: python3 tools/check-weak-libsystem.py build-out/Madeira.xcarchive/Products/Applications/Madeira.app\n")
-check("CI: the weak-import check runs on the archived app before packaging",
-      step in ci and ci.index(step) < ci.index("      - name: Package the BCD unsigned IPA"))
-check("CI runs this check", "python3 tests/host/check-weak-libsystem.py" in ci)
+step = ("## Check the app for weak C imports newer than its oldest iOS\n"
+        "python3 tools/check-weak-libsystem.py build/out/Madeira.xcarchive/Products/Applications/Madeira.app\n")
+check("mk/checks.txt runs the weak-import check on the archived app (build/out, made by make build)", step in ci)
+check("mk/checks.txt runs this check", "python3 tests/host/check-weak-libsystem.py" in ci)
 
 spec = importlib.util.spec_from_file_location("cwl", R / "tools/check-weak-libsystem.py")
 cwl = importlib.util.module_from_spec(spec)

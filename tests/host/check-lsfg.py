@@ -2,27 +2,25 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Lossless Scaling frame generation, Direct3D 11 (tools/patch-dxmt-lsfg.py, tools/patch-winemetal-lsfg-pacing.py, the app side).
+"""Lossless Scaling frame generation, Direct3D 11 (src/d3d11/d3d11_lsfg.hpp and d3d11_swapchain.cpp in dxmt and in the
+dxmt-d3d11-src worktree, the pacing in dxmt/src/winemetal/unix/winemetal_unix.c, the app side).
 No file of Lossless Scaling is used or needed; no Metal device, no Wine, no iPhone.
 
-1. tools/patch-dxmt-lsfg.py applies to dxmt/src/d3d11 in the three states a build has it in: the pinned sources, the copy
-   tools/build-d3d11-dll.sh patches for d3d11-src.dll (its BCD_PATCHES before this one), and the tree after the workflow's whole chain
-   before it. Each time: idempotent, the swap chain changed by exactly the script's hunks, d3d11_lsfg.hpp written as the script holds
-   it. A tree a build already patched is recognised and checked by undoing the hunks.
+1. The two trees that carry it: the dxmt submodule and build/src/dxmt-d3d11-src (d3d11-src.dll's sources) have the same
+   d3d11_lsfg.hpp.
 2. Nothing of Lossless Scaling is in BCD, and the upscaler is not taken: the header holds no shader, only the ids of the frame
    generation (the same 48 the app extracts), the notices of Porthole and of lsfg-vk 1.0.0 (MIT) are in it, and none of the LS1 code.
 3. Off path, on the source: LsfgBeforePresent returns at its first line without MADEIRA_LSFG_CTL (or MADEIRA_LSFG=1), and a frame
    without generated pictures takes its present state where it always did.
-4. The patched swap chain compiles for arm64ec with the flags of tools/build-d3d11-dll.sh when the llvm-mingw toolchain is there.
-5. d3d11-src.dll is built with it (BCD_PATCHES and the IPA's marker list), and the workflow patches before the i386 farm key.
-6. The pacing in winemetal: applies in the family's order, exact, compiles for iOS; with the number at 1 the mode is the game's own;
-   the mapping itself is run on the host.
+4. The swap chain of both trees compiles for arm64ec with the flags of tools/build-d3d11-dll.sh when the llvm-mingw toolchain is
+   there.
+5. The header logs which programs get frame generation; the build runs this check.
+6. The pacing in winemetal: compiles for iOS; with the number at 1 the mode is the game's own; the mapping itself is run on the host.
 7. The app: tests/host/bcd_lossless_checks.swift (the receipt, the sealed file, reading only the frame generation's shaders out of a
    made-up DLL, the control file, the menu), and the wiring: a game without the `lossless-scaling` line exports nothing.
 SKIP (exit 0) without the dxmt sources.
 """
 from pathlib import Path
-import importlib.util
 import os
 import re
 import shutil
@@ -47,24 +45,10 @@ def check(what, cond):
     return cond
 
 
-SCRIPT = "tools/patch-dxmt-lsfg.py"
-mod = kit.load(SCRIPT)
 wf = (R / "build/obj/build-definition.txt").read_text()
-sh = (R / "tools/build-d3d11-dll.sh").read_text()
-chain = kit.chain()
 SRC = kit.SRC
-
-
-def run(script, cwd, *args):
-    return subprocess.run([sys.executable, str(R / script), *args], cwd=cwd, capture_output=True, text=True)
-
-
-def undo(text):
-    for _, anchor, new in reversed(mod.PAIRS):
-        if text.count(new) != 1:
-            return None
-        text = text.replace(new, anchor, 1)
-    return text
+# the trees that carry it: the submodule, and the worktree d3d11-src.dll is built from
+TREES = {"dxmt": SRC, "d3d11-src": R / "build/src/dxmt-d3d11-src/src"}
 
 
 mingw = next((p for p in (Path(os.environ.get("MINGW", "/nonexistent")), R / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin",
@@ -87,80 +71,23 @@ def compiles(d3d11, core):
     return c
 
 
-check("the workflow runs the script before the i386 farm key, and this check",
-      SCRIPT in chain and wf.index("python3 tools/patch-dxmt-lsfg.py") < wf.index("name: i386 farm revision")
-      and "python3 tests/host/check-lsfg.py" in wf)
-check("d3d11-src.dll is built with it and an IPA without it is refused (BCD_PATCHES, the workflow's marker list)",
-      '"patch-dxmt-lsfg.py" "[lsfg] madeira-bcd "' in sh and '"[view-ref] madeira-bcd #" "[lsfg] madeira-bcd "' in wf
-      and "[lsfg] madeira-bcd {} {} get frame generation" in mod.HEADER)
+check("the build runs this check", "python3 tests/host/check-lsfg.py" in wf)
+H = (TREES["d3d11-src"] / "d3d11/d3d11_lsfg.hpp").read_text()
+check("d3d11-src.dll's sources and the submodule have the same d3d11_lsfg.hpp", (SRC / "d3d11/d3d11_lsfg.hpp").read_text() == H)
+check("the header logs whether a program gets frame generation", "[lsfg] madeira-bcd {} {} get frame generation" in H)
+swapchain = (TREES["d3d11-src"] / "d3d11/d3d11_swapchain.cpp").read_text()
 
-came_patched = mod.MARKER in (SRC / "d3d11/d3d11_swapchain.cpp").read_text()
-states = {}
-with tempfile.TemporaryDirectory() as tmp:
-    t = Path(tmp)
-    # ---- 1. the three states
-    for name in ("pinned", "d3d11-src", "chain"):
-        root = t / name
-        if name == "chain" and not came_patched:   # the whole tree: the chain's scripts patch all of it
-            shutil.copytree(SRC, root / "dxmt/src")
-            (root / "build").mkdir()
-            shutil.copy(R / "build/madeira_cfg.h", root / "build/madeira_cfg.h")
-            shutil.copytree(R / "research/remote-metal", root / "research/remote-metal")
-        else:
-            for part in ("d3d11", "d3d10", "dxmt"):
-                shutil.copytree(SRC / part, root / "dxmt/src" / part)
-        swap = root / "dxmt/src/d3d11/d3d11_swapchain.cpp"
-        problems = []
-        if came_patched:
-            pass   # a build's tree: every state is this tree; the hunks are undone below
-        elif name == "d3d11-src":
-            p = run("tools/patch-dxmt-context-state-swap.py", root, str(root / "dxmt/src/d3d11"))
-            if p.returncode:
-                problems.append("context-state-swap: " + (p.stdout + p.stderr).strip()[:200])
-            listed = re.findall(r'"(patch-dxmt-[a-z0-9-]+\.py)" "', sh)
-            for s in listed[:listed.index("patch-dxmt-lsfg.py")]:
-                p = run("tools/" + s, root)
-                if p.returncode:
-                    problems.append(s + ": " + (p.stdout + p.stderr).strip()[:200])
-        elif name == "chain":
-            for s in chain[:chain.index(SCRIPT)]:
-                if s.endswith("patch-dxmt-metal-atomics.py"):
-                    continue   # it patches the repository's own dxmt whatever the working directory, and only a shader this check does not read
-                p = run(s, root)
-                if p.returncode:
-                    problems.append(s + ": " + (p.stdout + p.stderr).strip()[:200])
-        before = swap.read_text()
-        p1 = run(SCRIPT, root)
-        after = swap.read_text()
-        p2 = run(SCRIPT, root)
-        hdr = root / "dxmt/src/d3d11/d3d11_lsfg.hpp"
-        for problem in problems:
-            print(f"  {name}: {problem}")
-        ok = (not problems and p1.returncode == 0 and mod.MARKER in after and hdr.is_file() and hdr.read_text() == mod.HEADER
-              and p2.returncode == 0 and swap.read_text() == after and "already patched" in p2.stdout)
-        undone = undo(after)
-        exact = undone is not None and mod.MARKER not in undone and (came_patched or undone == before)
-        check(f"{name}: the script applies, a second run changes nothing, the header is the script's", ok)
-        check(f"{name}: the swap chain is changed by the script's hunks and nothing else", exact)
-        if not ok:
-            print((p1.stdout + p1.stderr)[-600:])
-        states[name] = root
-        if came_patched:
-            break
-    swapchain = (next(iter(states.values())) / "dxmt/src/d3d11/d3d11_swapchain.cpp").read_text()
-
-    # ---- 4. compiles for arm64ec
-    if not mingw or not (R / "dxmt/include").is_dir():
-        print("SKIP: no llvm-mingw toolchain (MINGW, toolchains/ or the build clone's) for the arm64ec compile part")
-    else:
-        for name, root in states.items():
-            c = compiles(root / "dxmt/src/d3d11", root / "dxmt/src/dxmt")
-            if not check(f"{name}: the patched swap chain compiles for arm64ec (C++20, the flags of tools/build-d3d11-dll.sh)", c.returncode == 0):
-                print("\n".join(l for l in c.stderr.splitlines() if "error" in l)[:3000])
-            check(f"{name}: no warning in it", "warning:" not in c.stderr)
+# ---- 4. compiles for arm64ec
+if not mingw or not (R / "dxmt/include").is_dir():
+    print("SKIP: no llvm-mingw toolchain (MINGW, toolchains/ or the build clone's) for the arm64ec compile part")
+else:
+    for name, root in TREES.items():
+        c = compiles(root / "d3d11", root / "dxmt")
+        if not check(f"{name}: the swap chain compiles for arm64ec (C++20, the flags of tools/build-d3d11-dll.sh)", c.returncode == 0):
+            print("\n".join(l for l in c.stderr.splitlines() if "error" in l)[:3000])
+        check(f"{name}: no warning in it", "warning:" not in c.stderr)
 
 # ---- 2. what is in the header, and what is not
-H = mod.HEADER
 check("the header keeps Porthole's copyright and licence and says what BCD changed",
       H.startswith("// SPDX-License-Identifier: GPL-3.0-or-later\n// Copyright (C) 2026 The Porthole authors. This file was taken from "
                    "https://github.com/tylerkaska112/Porthole (commit 99ec315:") and "Modified by BCD (thebcd69), November 2026" in H)
@@ -179,12 +106,11 @@ swift = (R / "app/Madeira/BCDLossless.swift").read_text()
 _req = swift.index("static let required: [Int] = [") + len("static let required: [Int] = [")
 required = {int(n) for n in re.findall(r"\d+", swift[_req:swift.index("]", _req)])}
 check("the engine's two layouts name the 48 shader ids 255 to 302, the same the app extracts", ids == set(range(255, 303)) and required == ids)
-check("no shader is in the script: nothing that looks like compiled shader bytes (DXBC only as the file's magic test is absent here)",
-      "DXBC" not in H and not re.search(r"(0x[0-9a-fA-F]{2},\s*){16}", (R / SCRIPT).read_text()))
-whole = (R / SCRIPT).read_text() + swift + (R / "app/Madeira/BCDLosslessLive.swift").read_text() + (R / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
+check("no shader is in the header or the swap chain: nothing that looks like compiled shader bytes (DXBC only as the file's magic test is absent here)",
+      "DXBC" not in H and not re.search(r"(0x[0-9a-fA-F]{2},\s*){16}", H + swapchain))
+whole = H + swapchain + swift + (R / "app/Madeira/BCDLosslessLive.swift").read_text() + (R / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
 check("the LS1 upscaler is not taken: none of its code, files or ids anywhere in the port",
-      not re.search(r"Ls1Upscaler|d3d11_lsfg_upscale|lsfg_upscale\.hpp|upscale\.ctl|LS1_P\b|kLs1|ls1p\b|mad_up_before|DXMTLsUp", whole)
-      and "NOT taken from Porthole, on purpose: the LS1 / LS1 performance upscaler" in (R / SCRIPT).read_text())
+      not re.search(r"Ls1Upscaler|d3d11_lsfg_upscale|lsfg_upscale\.hpp|upscale\.ctl|LS1_P\b|kLs1|ls1p\b|mad_up_before|DXMTLsUp", whole))
 check("the shader file's place is BCD's folder in the prefix, the same in the engine and the app",
       'shaderFile = "C:\\\\ProgramData\\\\BCD\\\\lsfg.bin";' in H and 'static let windowsFolder = #"C:\\ProgramData\\BCD"#' in swift)
 
@@ -205,20 +131,12 @@ check("launchers and helper programs get no generated frames (decided once per p
       '"launcher"' in H and '"steam.exe"' in H and '"dockhost"' in H and 'getenvStr("MADEIRA_LSFG_ANY_PROCESS") == "1"' in H)
 
 # ---- 6. pacing in winemetal
-PACE = "tools/patch-winemetal-lsfg-pacing.py"
-check("the workflow runs the pacing script after present-fx", PACE in chain and chain.index(PACE) > chain.index("tools/patch-winemetal-present-fx.py"))
-stage = kit.Stage(PACE)
-for problem in stage.problems:
-    print("  " + problem)
-check("pacing: the chain before it applies on the copy (or the copy came patched)", not stage.problems)
-check("pacing: the script applies and a second run changes nothing", stage.first.returncode == 0 and stage.mod.MARKER in stage.after and stage.idempotent)
-check("pacing: winemetal_unix.c is changed by the script's hunks and nothing else", stage.exact())
-src = stage.after
+src = kit.source()
 present = body(src, "_MTLCommandBuffer_presentDrawable(void *obj) {")
 check("pacing: the present call reads the game's own mode through one function, which returns it unchanged unless frames are added",
       "int mode = madeira_lsfg_present_mode(g_madeira_vsync_mode, atomic_load_explicit(&g_lsfg_shown, memory_order_relaxed)," in present
       and "static _Atomic int g_lsfg_shown = 1;" in src and "  if (shown <= 1) return mode;" in src
-      and src.count("&g_lsfg_shown") == 2 and "atomic_exchange_explicit(&g_lsfg_shown, n, memory_order_relaxed)" in body(src, "void madeira_lsfg_set_shown("))
+      and src.count("&g_lsfg_shown") - src.count("atomic_load_explicit(&g_lsfg_shown,") == 1 and "atomic_exchange_explicit(&g_lsfg_shown, n, memory_order_relaxed)" in body(src, "void madeira_lsfg_set_shown("))
 cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if cc:
     with tempfile.TemporaryDirectory() as tmp:
@@ -246,13 +164,12 @@ int main(void) {
             r = subprocess.run([str(t / "p")], capture_output=True, text=True)
             print(r.stdout.rstrip())
             check("pacing: the mapping", r.returncode == 0)
-ran, ok_c, err = stage.compile_ios()
+ran, ok_c, err = kit.compile_ios()
 if ran:
-    if not check("pacing: the patched winemetal_unix.c compiles for iOS arm64", ok_c):
+    if not check("pacing: winemetal_unix.c compiles for iOS arm64", ok_c):
         print("\n".join(l for l in err.splitlines() if "error" in l)[:3000])
 else:
     print("SKIP: no iOS SDK (xcrun) or no dxmt/include for the compile part")
-stage.close()
 
 # ---- 7. the app
 APP = R / "app/Madeira"

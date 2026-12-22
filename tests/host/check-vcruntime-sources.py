@@ -134,7 +134,7 @@ int main(int argc, char **argv) {
           os.access(script, os.X_OK) and subprocess.run(["bash", "-n", str(script)], capture_output=True).returncode == 0)
     check("  it downloads over https only (no http, no 7-Zip)", "--proto '=https'" in text and "--proto-redir '=https'" in text
           and "http://" not in text and "7zz" not in text.replace("7-Zip", "") and "7z " not in text)
-    check("  it names the fourteen files of tools/fetch-vcruntime.md",
+    check("  it names the fourteen files",
           len(re.findall(r"^    (?:concrt|msvcp|vc|mfc)\w*\.dll$", text, re.M)) == 14)
     bogus = T / "bogus.exe"
     bogus.write_bytes(b"this is not an installer\n" * 100)
@@ -203,9 +203,6 @@ int main(int argc, char **argv) {
     check("  a file that is not a PE fails", run_check(dict(good, **{"vcomp140.dll": fake_dll(pe=False)}), False) == 1)
     check("  a truncated certificate table fails", run_check(dict(good, **{"vcamp140.dll": fake_dll(signed=False)}), False) == 1)
     check("  a PE32 (not PE32+) file fails", run_check(dict(good, **{"vccorlib140.dll": fake_dll(magic=0x10B)}), False) == 1)
-    doc = (R / "tools/fetch-vcruntime.md").read_text()
-    check("tools/fetch-vcruntime.md names the script, the check and the Documents folder",
-          "./tools/fetch-vcruntime.sh" in doc and "check-vcruntime.py --strict" in doc and "Documents" in doc and "cabextract" in doc)
 finally:
     shutil.rmtree(T, ignore_errors=True)
 

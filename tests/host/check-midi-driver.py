@@ -149,8 +149,9 @@ check("the catalog is current (it is regenerated in a tree that has Wine, DXMT a
       "env.MADEIRA_MIDI\"" in catalog and "env.MADEIRA_MIDI_SOUNDFONT\"" in catalog)
 
 workflow = read(R / "build/obj/build-definition.txt")
-check("CI runs the driver check, fetches the bank, runs the synthesizer check, in that order",
-      0 <= workflow.find("python3 tests/host/check-midi-driver.py") < workflow.find("bash tools/fetch-soundfont.sh") < workflow.find("python3 tests/host/check-midi-synth.py"))
+check("a build step fetches the bank; make check runs the driver check and the synthesizer check",
+      "bash tools/fetch-soundfont.sh" in read(R / "mk/steps/3620-soundfont.sh")
+      and "python3 tests/host/check-midi-driver.py" in workflow and "python3 tests/host/check-midi-synth.py" in workflow)
 
 # the fetch script: a wrong file is never installed, a missing network is a warning not a failure
 with tempfile.TemporaryDirectory(prefix="fetch-soundfont-") as tmp:

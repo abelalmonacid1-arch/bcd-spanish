@@ -9,11 +9,8 @@ AGXMetalG19P+0x4b0 (addr=0x28) because madeira-d3d12 calls addAllocation,
 removeAllocation, and commit concurrently from multiple threads on the same
 MTLResidencySet with no lock.
 
-Checks:
-  - tools/patch-winemetal-residency-lock.py exists and CI applies it with the
-    other native winemetal patches (before the i386 farm key) and runs this check;
-  - applying the patch to the pinned winemetal_unix.c succeeds once, reports
-    already patched on a second run, and fails by name if an anchor moves;
+Checks (dxmt/src/winemetal/unix/winemetal_unix.c):
+  - CI runs this check;
   - all four residency-set unix calls acquire and release g_wmt_resset_lock,
     wmt_stale_check stays outside g_wmt_resset_lock (no nesting with
     g_wmt_freed_lock), and @available wraps both statements in addAllocation;
@@ -22,24 +19,9 @@ Checks:
 """
 import os
 import pathlib
-import shutil
 import subprocess
 import sys
 import tempfile
-
-
-def pinned(p):
-    try:
-        top = subprocess.run(["git", "-C", str(p.parent), "rev-parse", "--show-toplevel"],
-                             capture_output=True, text=True, check=True).stdout.strip()
-        rel = p.resolve().relative_to(pathlib.Path(top).resolve())
-        text = subprocess.run(["git", "-C", top, "show", "HEAD:" + rel.as_posix()],
-                              capture_output=True, text=True, check=True).stdout
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        return p
-    q = pathlib.Path(tempfile.mkdtemp(prefix="pinned-")) / p.name
-    q.write_text(text)
-    return q
 
 
 def extract_fn(text, name):
@@ -66,35 +48,19 @@ def check(name, cond, detail=""):
             print("     " + str(detail)[:1500])
 
 
-script = R / "tools/patch-winemetal-residency-lock.py"
-check("the patch script exists", script.exists())
 wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI applies it with the native winemetal patches before the i386 farm key",
-      "python3 tools/patch-winemetal-residency-lock.py" in wf
-      and wf.index("python3 tools/patch-winemetal-gpu-error-info.py")
-      < wf.index("python3 tools/patch-winemetal-residency-lock.py")
-      < wf.index("name: i386 farm revision"))
 check("CI runs this check", "python3 tests/host/check-winemetal-residency-lock.py" in wf)
 
 src = pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt")) / "src"
 if not (src / "winemetal/unix/winemetal_unix.c").exists():
     alt = pathlib.Path.home() / "madeira-bcd/dxmt/src"
     src = alt if (alt / "winemetal/unix/winemetal_unix.c").exists() else src
-target = pinned(src / "winemetal/unix/winemetal_unix.c")
+target = src / "winemetal/unix/winemetal_unix.c"
 
 if target.exists():
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
-        u = t / "dxmt/src/winemetal/unix/winemetal_unix.c"
-        u.parent.mkdir(parents=True)
-        shutil.copy(target, u)
-        r1 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        check("patch applies cleanly to pinned winemetal_unix.c and is idempotent",
-              r1.returncode == 0 and "g_wmt_resset_lock" in r1.stdout and "already patched" in r2.stdout,
-              r1.stdout + r1.stderr + r2.stdout)
-
-        s = u.read_text()
+        s = target.read_text()
         check("g_wmt_resset_lock is a static os_unfair_lock",
               "static os_unfair_lock g_wmt_resset_lock = OS_UNFAIR_LOCK_INIT;" in s)
 
@@ -122,12 +88,6 @@ if target.exists():
               f_qad.index("os_unfair_lock_lock(&g_wmt_resset_lock);")
               < f_qad.index("addResidencySet:")
               < f_qad.index("os_unfair_lock_unlock(&g_wmt_resset_lock);"))
-
-        # Moved anchor must fail loudly
-        broken = target.read_text().replace("_MTLResidencySet_commit(void *obj)", "_MTLResidencySet_commit_moved(void *obj)", 1)
-        u.write_text(broken)
-        r3 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        check("moved anchor fails by name", r3.returncode != 0 and "anchor was not found" in r3.stderr, r3.stderr)
 
         # Multi-threaded Objective-C serialization stress test on macOS host
         prog = r"""

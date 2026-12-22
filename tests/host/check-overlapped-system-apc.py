@@ -3,29 +3,14 @@
 # Copyright 2026 Bogdan Seniuc
 # Taken by BCD (thebcd69) from https://github.com/thebcd69/bcd-games (pull request #55 by bogsen), November 2026. See THIRD-PARTY-NOTICES.md.
 """Execute real nonblocking PE polls, native checkpoint and server_select loop.
+The PE poll (wine/dlls/kernelbase/file.c) and the native checkpoint (wine/dlls/ntdll/unix/sync.c) are cut from the wine submodule.
 Only syscall transport, scheduling tail and Windows wait/error APIs are mocked.
 """
 from pathlib import Path
-import importlib.util, os, subprocess, tempfile
+import os, subprocess, tempfile
 root=Path(__file__).resolve().parents[2]
-spec=importlib.util.spec_from_file_location('patch', root/'tools/patch-wine-overlapped-system-apc.py')
-patch=importlib.util.module_from_spec(spec);spec.loader.exec_module(patch)
-k=patch.patch_kernelbase((root/'wine/dlls/kernelbase/file.c').read_text())
-s=patch.patch_sync((root/'wine/dlls/ntdll/unix/sync.c').read_text())
-assert patch.patch_kernelbase(k)==k and patch.patch_sync(s)==s
-with tempfile.TemporaryDirectory(prefix='bcd-overlapped-build-') as tmp:
-    tree=Path(tmp)
-    originals={'dlls/kernelbase/file.c':(root/'wine/dlls/kernelbase/file.c').read_text(),
-               'dlls/ntdll/unix/sync.c':(root/'wine/dlls/ntdll/unix/sync.c').read_text()}
-    for name,text in originals.items():
-        path=tree/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(text)
-    command=[os.environ.get('PYTHON','python3'),str(root/'tools/patch-wine-overlapped-system-apc.py'),str(tree)]
-    subprocess.run(command,check=True,capture_output=True)
-    assert (tree/'dlls/kernelbase/file.c').read_text()==k
-    assert (tree/'dlls/ntdll/unix/sync.c').read_text()==s
-    subprocess.run(command,check=True,capture_output=True)
-    assert (tree/'dlls/kernelbase/file.c').read_text()==k and (tree/'dlls/ntdll/unix/sync.c').read_text()==s
-    print('PASS source-preparation command patches both PE and native sources idempotently')
+k=(root/'wine/dlls/kernelbase/file.c').read_text()
+s=(root/'wine/dlls/ntdll/unix/sync.c').read_text()
 srv=(root/'build/ntdll-unix/server_ios.c').read_text()
 def fn(src, sig):
     a=src.index(sig);return src[a:src.index('\n}\n',a)+3]

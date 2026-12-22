@@ -2,18 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""A file's attributes from one list of its extended attributes instead of two (tools/patch-wine-file-xattr-one-list.py); no Wine runs.
+"""A file's attributes from one list of its extended attributes instead of two; no Wine runs.
 
 get_file_info and fd_get_file_info read the reparse tag and then the DOS attributes of the same file, and on Apple each read lists
 the file's attribute names first: two listxattr per directory entry and per attribute query. Valve's CEG job of a Dock start lists
 c:\\windows\\system32 about 14 times a second for as long as it runs ("[dir-storm] ... (91% of the window) ... names=426", seven logs
 of builds 653-665) and half of each listing is those two lists ([thread-sample] of 3XMZCZ: 21 samples in listxattr, 13 in stat, 6 in
-lstat).
+lstat). wine's dlls/ntdll/unix/file.c (the submodule or $WINE_SRC) lists once on iOS.
 
-1. The patch script on a skeleton and on a copy of wine's dlls/ntdll/unix/file.c (the submodule or $WINE_SRC; never the original):
-   the second run is a no-op, a moved anchor fails by name, both functions list once and read each name through the pair, the
-   original reads stay for other platforms, and no other attribute read changes. A checkout CI has already patched is checked as is.
-2. On an Apple host (the build runner): the real functions are cut out of the patched file and compiled twice, with WINE_IOS (the
+1. In file.c: both functions list once and read each name through the pair, the original reads stay for other platforms, the
+   helper comes after xattr_fget and before its first user, and the reader of the whole reparse data reads it directly.
+2. On an Apple host (the build runner): the real functions are cut out of file.c and compiled twice, with WINE_IOS (the
    one-list path) and without it (the original statements), and both are run on real files of this machine: plain files, files that
    carry user.DOSATTRIB, user.WINEREPARSE or both, an unparsable and an empty value, a file whose attribute names do not fit the list
    buffer (ERANGE) with and without the two names, directories, a dot file, links to all of these, a dangling link, a missing path,
@@ -21,7 +20,7 @@ lstat).
    attributes, the reparse tag and the warnings about an attribute that could not be read (the one thing the errno of a missing
    attribute decides) are identical; the old path makes two lists per file and the new one makes one; the value reads are the same
    in number. With MADEIRA_XATTR_ONE_LIST=0 the new build makes the old calls.
-3. CI applies the patch before ntdll-unix is built and runs this check; the settings catalog documents the switch.
+3. CI runs this check; the settings catalog documents the switch.
 """
 from pathlib import Path
 import os
@@ -32,7 +31,6 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = ROOT / "tools/patch-wine-file-xattr-one-list.py"
 WINE = Path(os.environ.get("WINE_SRC", ROOT / "wine"))
 REAL = WINE / "dlls/ntdll/unix/file.c"
 CI = (ROOT / "build/obj/build-definition.txt").read_text(encoding="utf-8")
@@ -64,52 +62,6 @@ def func_body(src, signature):
     return ""
 
 
-def apply(path):
-    return subprocess.run([sys.executable, str(PATCH), str(path)], capture_output=True, text=True)
-
-
-SKELETON = """static BOOL xattr_exists( const char **path, int *filedes, const char *name )
-{
-    return TRUE;
-}
-
-static int xattr_get( const char *path, const char *name, void *value, size_t size )
-{
-    return getxattr( path, name, value, size, 0, 0 );
-}
-
-static int xattr_fget( int filedes, const char *name, void *value, size_t size )
-{
-    return fgetxattr( filedes, name, value, size, 0, 0 );
-}
-
-static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
-                             struct stat *st, ULONG *attr, ULONG *reparse_tag )
-{
-    attr_len = xattr_fget( fd, XATTR_REPARSE, buffer, sizeof(buffer) );
-    if (attr_len >= 0) *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
-
-    attr_len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
-    return ret;
-}
-
-static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG *reparse_tag )
-{
-    attr_len = xattr_get( path, XATTR_REPARSE, buffer, sizeof(buffer) );
-    if (attr_len >= 0) *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
-
-    attr_len = xattr_get( path, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
-    return ret;
-}
-
-static NTSTATUS get_reparse_point( HANDLE handle, REPARSE_DATA_BUFFER *buffer, ULONG *size )
-{
-    if ((size = xattr_fget( fd, XATTR_REPARSE, data, MAXIMUM_REPARSE_DATA_BUFFER_SIZE )) < 0)
-        return errno_to_status( errno );
-}
-"""
-
-
 def pins(patched, what):
     for sig, who in (("static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,", "NULL, fd"),
                      ("static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG *reparse_tag )", "path, -1")):
@@ -136,46 +88,16 @@ def pins(patched, what):
 
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
-    sk = t / "skeleton.c"
-    sk.write_text(SKELETON)
-    r1 = apply(sk)
-    once = sk.read_text()
-    r2 = apply(sk)
-    check(r1.returncode == 0 and r2.returncode == 0 and "already patched" in r2.stdout and sk.read_text() == once,
-          "the skeleton is patched once; a second run changes nothing", r1.stderr + r2.stderr)
-    if r1.returncode == 0:
-        pins(once, "skeleton")
-        check(func_body(once, "static NTSTATUS get_reparse_point(") == func_body(SKELETON, "static NTSTATUS get_reparse_point("),
-              "skeleton: another reader of one attribute (get_reparse_point) is left alone")
-    for what, old, new in (("xattr_fget", "static int xattr_fget( int filedes,", "static int xattr_fgetX( int filedes,"),
-                           ("xattr_exists", "static BOOL xattr_exists(", "static BOOL xattr_existsX("),
-                           ("fd_get_file_info's first read", "    attr_len = xattr_fget( fd, XATTR_REPARSE, buffer, sizeof(buffer) );",
-                            "    attr_len = xattr_fget( fd, XATTR_REPARSE, buffer, sizeof(buffer) ) ;"),
-                           ("get_file_info's second read", "    attr_len = xattr_get( path, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );",
-                            "    attr_len = xattr_get( path, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data) );")):
-        bad = t / "bad.c"
-        bad.write_text(SKELETON.replace(old, new))
-        r = apply(bad)
-        check(r.returncode != 0 and bad.read_text() == SKELETON.replace(old, new), "a moved anchor (%s) fails and writes nothing" % what,
-              r.stdout + r.stderr)
-
     real_src = None
     if REAL.exists():
-        orig = REAL.read_text()
-        cp = t / "file.c"
-        cp.write_text(orig)
-        r = apply(cp)
-        patched = cp.read_text()
-        already = MARKER in orig
-        check(r.returncode == 0, "the patch applies to wine's file.c" + (" (already patched by CI)" if already else ""), r.stdout + r.stderr)
-        if r.returncode == 0:
-            pins(patched, "wine")
-            if not already:
-                check(patched.count("xattr_fget( fd, XATTR_REPARSE, data, MAXIMUM_REPARSE_DATA_BUFFER_SIZE )") ==
-                      orig.count("xattr_fget( fd, XATTR_REPARSE, data, MAXIMUM_REPARSE_DATA_BUFFER_SIZE )") and
-                      len(re.findall(r"\bxattr_f?get\(", patched)) == len(re.findall(r"\bxattr_f?get\(", orig)) + 2,
-                      "wine: every other attribute read is unchanged (the two new calls are the helper's own fall-back)")
-            real_src = patched
+        real_src = REAL.read_text()
+        check(MARKER in real_src, "wine's file.c lists the attributes once")
+        if MARKER in real_src:
+            pins(real_src, "wine")
+            check("xattr_fget( fd, XATTR_REPARSE, data, MAXIMUM_REPARSE_DATA_BUFFER_SIZE )" in real_src,
+                  "wine: the reader of the whole reparse data reads it directly, not through the pair")
+        else:
+            real_src = None
     else:
         print("note: no wine checkout (%s); set WINE_SRC to check the real file.c" % REAL)
 
@@ -404,13 +326,7 @@ int main( int argc, char **argv )
     elif real_src and cc:
         print("note: not an Apple host; the compiled comparison (listxattr, flistxattr) runs on the macOS build runner")
 
-i_patch = CI.find("python3 tools/patch-wine-file-xattr-one-list.py wine/dlls/ntdll/unix/file.c")
-i_build = CI.find("- name: Build ntdll-unix")
-baked_xattr = bool(real_src and "madeira-bcd: madeira_xattr_pair" in real_src)
-check(baked_xattr or (0 <= i_patch < i_build), "xattr-one-list is baked in Wine 12 or patched before ntdll-unix is built")
-check("python3 tests/host/check-file-xattr-one-list.py" in CI and
-      CI.find("python3 tests/host/check-file-xattr-one-list.py") < (i_build if baked_xattr else i_patch),
-      "CI runs this check before ntdll-unix is built")
+check("python3 tests/host/check-file-xattr-one-list.py" in CI, "CI runs this check")
 check(re.search(r'key: "env.MADEIRA_XATTR_ONE_LIST", title: "[^"]+", kind: \.bool, defaultValue: "1"', CAT) is not None,
       "the catalog documents env.MADEIRA_XATTR_ONE_LIST (default 1)")
 

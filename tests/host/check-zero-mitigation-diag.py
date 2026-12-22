@@ -2,19 +2,16 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-zero-mitigation-diag.py: kernelbase-optin.dll says what GetProcessMitigationPolicy did and exports SetProcessValidCallTargets
+"""kernelbase-optin.dll says what GetProcessMitigationPolicy did and exports SetProcessValidCallTargets
 (night round 2026-11-11, G5 S7; Glyphica 8YHNJ0: ChakraCore failed fast with the key set AND the fork's kernelbase in force).
 
-Checks:
-  - tools/build-wine-extra-dlls.sh applies the patch inside the kernelbase-optin block only (after the "kernelbase left as the pin has it" test,
-    before the make), builds without it when it does not apply, puts the two files back afterwards, and the block keeps the structure
-    tests/host/check-kernelbase-optin.py holds it to;
+The change is committed in the wine variant worktree build/src/wine-pe-zero-mitigation-diag (build/pins.txt). Checks:
   - tools/verify-kernelbase-optin.py accepts exactly the shipped kernelbase's exports plus SetProcessValidCallTargets and nothing else;
-  - with a Wine tree (wine/ of this tree, WINE_SRC or ~/madeira-bcd/wine; skipped without one): the patch applies once to copies of process.c and
-    kernelbase.spec, a second run changes nothing, a moved place refuses it and leaves both files alone (no half patch); the real functions, extracted
-    from the patched file and run on the host with stubs: key off: the buffer is untouched and the line says enabled=0 zeroed=0; key 1: a buffer of
-    1 to 16 bytes is zeroed and the line says enabled=1 zeroed=1 first_dword=00000000; a NULL buffer is left alone; 8 lines a process at most;
-    SetProcessValidCallTargets answers TRUE; the patched process.c compiles for arm64ec with the build's own flags with no warning (the Mac).
+  - with the worktree (skipped without one): kernelbase.spec differs from the wine submodule's only in the commented stub becoming an export;
+    the real functions, extracted from the worktree's process.c and run on the host with stubs: key off: the buffer is untouched and the line
+    says enabled=0 zeroed=0; key 1: a buffer of 1 to 16 bytes is zeroed and the line says enabled=1 zeroed=1 first_dword=00000000; a NULL
+    buffer is left alone; 8 lines a process at most; SetProcessValidCallTargets answers TRUE; process.c compiles for arm64ec with the build's
+    own flags with no warning (the Mac).
 """
 from pathlib import Path
 import importlib.util
@@ -35,19 +32,11 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location("zmdiag", root / "tools/patch-wine-zero-mitigation-diag.py")
-P = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(P)
-
-sh = (root / "tools/build-wine-extra-dlls.sh").read_text()
-blk = sh[sh.index("# madeira-bcd: kernelbase-optin.dll (see ZMP above)"):]
-blk = blk[:blk.index("\nfi\n") + 4]
-check("the build block applies the patch after the pin test and before the make, builds without it when it does not apply, and puts the two files back",
-      blk.index('if git -C "$R/wine" diff --quiet -- dlls/kernelbase; then') < blk.index('python3 "$R/tools/patch-wine-zero-mitigation-diag.py" "$R/wine"')
-      < blk.index('make -C "$B"') < blk.index("git -C \"$R/wine\" checkout -- dlls/kernelbase/process.c dlls/kernelbase/kernelbase.spec")
-      and "|| echo \"::warning::kernelbase zero-mitigation diagnostic patch did not apply" in blk and "ZMPDIAG=0" in blk and 'if [ "$ZMPDIAG" = 1 ]; then git -C' in blk)
-check("nothing else patches process.c or kernelbase.spec outside that block (the i386 farm and every other build see the pinned files)",
-      sh.count("patch-wine-zero-mitigation-diag.py") == 2 and "python3 tools/patch-wine-zero-mitigation-diag.py" not in (root / "build/obj/build-definition.txt").read_text())
+MARKER = "madeira-bcd: zero-mitigation-diag"
+PROCESS = "dlls/kernelbase/process.c"
+SPEC = "dlls/kernelbase/kernelbase.spec"
+SPEC_OLD = "# @ stub SetProcessValidCallTargets\n"
+SPEC_NEW = "@ stdcall SetProcessValidCallTargets(ptr ptr ptr long ptr)\n"
 
 vspec = importlib.util.spec_from_file_location("verifykb", root / "tools/verify-kernelbase-optin.py")
 V = importlib.util.module_from_spec(vspec)
@@ -69,48 +58,21 @@ check("...refuses a missing export even with the extra one", len(verdict((shippe
 check("...still refuses a DLL without the key's name and one for another machine",
       len(verdict(shipped_names, data=b"")) == 1 and len(verdict(shipped_names, built_machine=0xaa64)) == 1)
 
-cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]
-wine = next((c for c in cands if c and (c / P.PROCESS).is_file() and (c / P.SPEC).is_file()), None)
-if not wine:
-    print("skip: no Wine tree here (wine/, WINE_SRC or ~/madeira-bcd/wine)")
+wine = root / "build/src/wine-pe-zero-mitigation-diag"
+if not ((wine / PROCESS).is_file() and (wine / SPEC).is_file()):
+    print("skip: no build/src/wine-pe-zero-mitigation-diag (tools/src.sh wine-pe-zero-mitigation-diag)")
     print("PASS: kernelbase-optin diagnostic" if ok else "FAILED: kernelbase-optin diagnostic")
     sys.exit(0 if ok else 1)
 
-process_src = (wine / P.PROCESS).read_text()
-spec_src = (wine / P.SPEC).read_text()
-if P.MARKER in process_src:
-    print("note: the Wine tree is already patched; only the patched files are checked")
-    patched_p, patched_s = process_src, spec_src
-else:
-    patched_p = None
+patched_p = (wine / PROCESS).read_text()
+patched_s = (wine / SPEC).read_text()
+check("process.c carries the diagnostic", MARKER in patched_p)
+pinned_spec = root / "wine" / SPEC
+if pinned_spec.is_file():
+    check("kernelbase.spec: the commented stub becomes an export and nothing else differs from the wine submodule",
+          patched_s == pinned_spec.read_text().replace(SPEC_OLD, SPEC_NEW, 1) and SPEC_NEW in patched_s)
 with tempfile.TemporaryDirectory(prefix="madeira-zmdiag-") as tmp:
     tmp = Path(tmp)
-    script = str(root / "tools/patch-wine-zero-mitigation-diag.py")
-    if patched_p is None:
-        tree = tmp / "w"
-        (tree / "dlls/kernelbase").mkdir(parents=True)
-        (tree / P.PROCESS).write_text(process_src)
-        (tree / P.SPEC).write_text(spec_src)
-        r1 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        patched_p, patched_s = (tree / P.PROCESS).read_text(), (tree / P.SPEC).read_text()
-        r2 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-        check("it applies once to process.c and kernelbase.spec; a second run says so and changes nothing",
-              r1.returncode == 0 and r2.returncode == 0 and "already patched" in r2.stdout and (tree / P.PROCESS).read_text() == patched_p
-              and (tree / P.SPEC).read_text() == patched_s and P.MARKER in patched_p, r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-        check("kernelbase.spec: the commented stub becomes an export and nothing else changes",
-              patched_s == spec_src.replace(P.SPEC_OLD, P.SPEC_NEW, 1))
-        for what, a, b in (("the policy function moved", P.PROCESS,
-                            process_src.replace("FIXME( \"(%p, %u, %p, %Iu): stub\\n\", process, policy, buffer, length );",
-                                                "FIXME( \"(%p, %u, %p, %Iu): stub\\n\", process, policy, buffer, length ); ", 1)),
-                           ("the spec stub is gone", P.SPEC, spec_src.replace(P.SPEC_OLD, "", 1))):
-            (tree / P.PROCESS).write_text(process_src)
-            (tree / P.SPEC).write_text(spec_src)
-            (tree / a).write_text(b)
-            r3 = subprocess.run([sys.executable, script, str(tree)], capture_output=True, text=True)
-            check("%s: the patch refuses by name and leaves both files alone (no half patch)" % what,
-                  r3.returncode != 0 and "patch-wine-zero-mitigation-diag:" in r3.stderr and P.MARKER not in (tree / P.PROCESS).read_text()
-                  and (tree / P.SPEC).read_text() == (b if a == P.SPEC else spec_src), r3.stderr)
-
     cc = shutil.which("cc") or shutil.which("clang")
     if not cc:
         print("skip: no C compiler here")
@@ -182,7 +144,7 @@ int main(int argc, char **argv)
 '''.replace("@ENABLED@", enabled_fn).replace("@POLICY@", policy_fn).replace("@VALID@", valid_fn)
         (tmp / "h.c").write_text(harness)
         b = subprocess.run([cc, "-std=gnu11", "-Wall", "-Wno-unused-function", "-fshort-wchar", "-o", str(tmp / "h"), str(tmp / "h.c")], capture_output=True, text=True)
-        check("the patched functions compile on the host with stubs", b.returncode == 0, b.stderr[-1500:])
+        check("the functions compile on the host with stubs", b.returncode == 0, b.stderr[-1500:])
         if b.returncode == 0:
             def run(env, length, mode=0):
                 p = subprocess.run([str(tmp / "h"), env, str(length), str(mode)], capture_output=True, text=True)
@@ -221,7 +183,7 @@ int main(int argc, char **argv)
                "-Wstrict-prototypes", "-Wtype-limits", "-Wunused-but-set-parameter", "-Wvla", "-Wwrite-strings", "-Wpointer-arith", "-Wabsolute-value",
                "-ffunction-sections", "-fasync-exceptions", "-ffp-exception-behavior=maytrap", "-O2"]
         r = subprocess.run(cmd, capture_output=True, text=True, env=env)
-        check("the patched process.c compiles for arm64ec with the build's flags (no error, no warning)", r.returncode == 0 and not r.stderr.strip(), r.stderr[-800:])
+        check("process.c compiles for arm64ec with the build's flags (no error, no warning)", r.returncode == 0 and not r.stderr.strip(), r.stderr[-800:])
 
 print("PASS: kernelbase-optin diagnostic" if ok else "FAILED: kernelbase-optin diagnostic")
 sys.exit(0 if ok else 1)

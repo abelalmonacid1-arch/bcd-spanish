@@ -3,32 +3,32 @@
 
 Horizon Zero Dawn (build 492, 2026-10-10 20:41) makes 4-7.7 million x64->ARM64EC
 calls a second, half of them to ucrtbase's floor and sqrt, whose native bodies
-are one instruction each. tools/patch-wine-ucrtbase-x64-math.py gives the
-exports floor, _o_floor, sqrt and _o_sqrt x64 bodies (EXP+#<export>, a
-`#pragma makedep arm64ec_x64` source); tools/build-wine-extra-dlls.sh ships the
+are one instruction each. The wine variant worktree build/src/wine-pe-ucrtbase-x64-math
+(build/pins.txt) gives the exports floor, _o_floor, sqrt and _o_sqrt x64 bodies
+(EXP+#<export>, a `#pragma makedep arm64ec_x64` source); the build ships the
 result as ucrtbase-x64math.dll next to the untouched ucrtbase.dll; and
 app/Madeira/WineProcessBridge.m links it as system32\\ucrtbase.dll only when the
 game's settings have env.MADEIRA_UCRT_X64_MATH = 1.
 
 Checks:
-  - the patch writes dlls/ucrtbase/x64math.c (the arm64ec_x64 pragma, the four
+  - the worktree's dlls/ucrtbase/x64math.c has the arm64ec_x64 pragma, the four
     EXP+# bodies, roundsd $9 for floor, sqrtsd for x >= 0 with negative x and
-    NaN sent on to the native MSVCRT_sqrt) and appends it to SOURCES, changing
-    nothing else in Makefile.in, and a second run changes nothing;
-  - the bodies' bytes --verify expects are the encodings of those instructions,
-    and, when an x86_64 assembler is at hand, what it assembles them to;
+    NaN sent on to the native MSVCRT_sqrt; its Makefile.in differs from the wine
+    submodule's only in x64math.c appended to SOURCES;
+  - the bodies' bytes tools/verify-wine-ucrtbase-x64-math.py expects are the
+    encodings of those instructions, and, when an x86_64 assembler is at hand,
+    what it assembles them to;
   - no 4-byte word of the bodies looks like an x18 access to the production
     x18 patcher (it walks the whole .text of the pool copy, x64 ranges too);
-  - --verify accepts a DLL whose exports are the bodies in an X64 code range and
-    refuses one with the linker's fast-forward sequences (a synthetic PE);
-  - the build step ships ucrtbase-x64math.dll, never ucrtbase.dll, from a make
-    of its own after the msvcrt patches are undone, verifies it first and
-    restores the tree; the main make no longer runs with no targets;
+  - the verifier accepts a DLL whose exports are the bodies in an X64 code range
+    and refuses one with the linker's fast-forward sequences (a synthetic PE);
+  - the Wine 12 PE build (build/wine12/profiles.py) ships ucrtbase-x64math.dll,
+    never ucrtbase.dll, and its staging verifies it;
   - WineProcessBridge.m relinks system32 and sysx64 ucrtbase.dll only for
     MADEIRA_UCRT_X64_MATH=1 in an ARM64EC session, and says so either way;
-  - CI runs this check and verifies the shipped variant; the catalog documents
-    the switch; no game list sets it yet (an experiment until a device test).
-Optional: UCRT_X64MATH_DLL=<built ucrtbase.dll> also runs --verify on it.
+  - mk/checks.txt runs this check; the catalog documents the switch; no game list sets it
+    yet (an experiment until a device test).
+Optional: UCRT_X64MATH_DLL=<built ucrtbase.dll> also runs the verifier on it.
 """
 from pathlib import Path
 import os
@@ -39,43 +39,35 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-script = root / 'tools/patch-wine-ucrtbase-x64-math.py'
-sys.path.insert(0, str(script.parent))
+script = root / 'tools/verify-wine-ucrtbase-x64-math.py'
 import importlib.util
 spec = importlib.util.spec_from_file_location('ucrtx64', script)
 ucrtx64 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ucrtx64)
 
-# ---- the patch --------------------------------------------------------------
+# ---- the source ---------------------------------------------------------------
 wine_mk = root / 'wine/dlls/ucrtbase/Makefile.in'
 assert wine_mk.is_file(), 'wine submodule missing: ' + str(wine_mk)
-with tempfile.TemporaryDirectory(prefix='madeira-ucrt-x64-') as directory:
-    tree = Path(directory)
-    (tree / 'dlls/ucrtbase').mkdir(parents=True)
-    shutil.copy(wine_mk, tree / 'dlls/ucrtbase/Makefile.in')
-    before = (tree / 'dlls/ucrtbase/Makefile.in').read_text().split('\n')
-    run = subprocess.run([sys.executable, str(script), str(tree)], capture_output=True, text=True)
-    assert run.returncode == 0, run.stderr
-    after = (tree / 'dlls/ucrtbase/Makefile.in').read_text().split('\n')
-    src = (tree / 'dlls/ucrtbase/x64math.c').read_text()
-    assert '#if 0\n#pragma makedep arm64ec_x64\n#endif' in src
-    assert '#ifdef __arm64ec_x64__' in src and '#include "wine/asm.h"' in src
-    for name, body in (('floor', 'X64_FLOOR'), ('_o_floor', 'X64_FLOOR'), ('sqrt', 'X64_SQRT'), ('_o_sqrt', 'X64_SQRT')):
-        assert '__ASM_GLOBAL_FUNC( "EXP+#%s", %s )' % (name, body) in src, name
-    assert '#define X64_FLOOR "roundsd $9,%xmm0,%xmm0\\n\\tret"' in src
-    for piece in ('"xorpd %xmm1,%xmm1\\n\\t"', '"ucomisd %xmm1,%xmm0\\n\\t"', '"jb 1f\\n\\t"',
-                  '"sqrtsd %xmm0,%xmm0\\n\\t"', '"ret\\n"', '"1:\\tjmp \\"#MSVCRT_sqrt\\""'):
-        assert piece in src, piece
-    i = before.index('SOURCES = \\')
-    j = i + 1
-    while before[j].endswith('\\'):
-        j += 1
-    assert after[:j] == before[:j] and after[j] == before[j] + ' \\' and after[j + 1] == '\tx64math.c', 'SOURCES append'
-    assert after[j + 2:] == before[j + 1:], 'nothing else in Makefile.in changes'
-    run = subprocess.run([sys.executable, str(script), str(tree)], capture_output=True, text=True)
-    assert run.returncode == 0 and 'already patched' in run.stdout
-    assert (tree / 'dlls/ucrtbase/Makefile.in').read_text().split('\n') == after
-print('PASS: the patch adds x64math.c (four EXP+# x64 bodies) to ucrtbase SOURCES and nothing else; idempotent')
+variant = root / 'build/src/wine-pe-ucrtbase-x64-math'
+assert (variant / 'dlls/ucrtbase/x64math.c').is_file(), 'worktree missing (tools/src.sh wine-pe-ucrtbase-x64-math): ' + str(variant)
+before = wine_mk.read_text().split('\n')
+after = (variant / 'dlls/ucrtbase/Makefile.in').read_text().split('\n')
+src = (variant / 'dlls/ucrtbase/x64math.c').read_text()
+assert '#if 0\n#pragma makedep arm64ec_x64\n#endif' in src
+assert '#ifdef __arm64ec_x64__' in src and '#include "wine/asm.h"' in src
+for name, body in (('floor', 'X64_FLOOR'), ('_o_floor', 'X64_FLOOR'), ('sqrt', 'X64_SQRT'), ('_o_sqrt', 'X64_SQRT')):
+    assert '__ASM_GLOBAL_FUNC( "EXP+#%s", %s )' % (name, body) in src, name
+assert '#define X64_FLOOR "roundsd $9,%xmm0,%xmm0\\n\\tret"' in src
+for piece in ('"xorpd %xmm1,%xmm1\\n\\t"', '"ucomisd %xmm1,%xmm0\\n\\t"', '"jb 1f\\n\\t"',
+              '"sqrtsd %xmm0,%xmm0\\n\\t"', '"ret\\n"', '"1:\\tjmp \\"#MSVCRT_sqrt\\""'):
+    assert piece in src, piece
+i = before.index('SOURCES = \\')
+j = i + 1
+while before[j].endswith('\\'):
+    j += 1
+assert after[:j] == before[:j] and after[j] == before[j] + ' \\' and after[j + 1] == '\tx64math.c', 'SOURCES append'
+assert after[j + 2:] == before[j + 1:], 'nothing else in Makefile.in changes'
+print('PASS: x64math.c (four EXP+# x64 bodies) is in ucrtbase SOURCES and nothing else changes')
 
 # ---- encodings --------------------------------------------------------------
 ROUNDSD_9 = bytes.fromhex('660f3a0bc009')   # roundsd $9,%xmm0,%xmm0
@@ -121,11 +113,11 @@ with tempfile.TemporaryDirectory(prefix='madeira-ucrt-x64-as-') as directory:
             if assembled is not None:
                 break
 if assembled is None:
-    print('SKIP: no x86_64 COFF assembler here; the encodings rest on the table above (CI --verify reads the built DLL)')
+    print('SKIP: no x86_64 COFF assembler here; the encodings rest on the table above')
 else:
     want = ROUNDSD_9 + RET + XORPD_11 + UCOMISD_10 + JB_5 + SQRTSD_00 + RET + JMP32
     assert assembled.startswith(want), assembled.hex()
-    print('PASS: an x86_64 assembler encodes the bodies as --verify expects')
+    print('PASS: an x86_64 assembler encodes the bodies as the verifier expects')
 
 # ---- the x18 patcher --------------------------------------------------------
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
@@ -174,7 +166,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-ucrt-x18-') as directory:
     print(out.stdout, end='')
     assert out.returncode == 0, out.stderr
 
-# ---- --verify on synthetic images ---------------------------------------------
+# ---- the verifier on synthetic images ---------------------------------------------
 
 
 def synth(bodies_x64):
@@ -221,39 +213,32 @@ with tempfile.TemporaryDirectory(prefix='madeira-ucrt-verify-') as directory:
     bad = Path(directory) / 'stock.dll'
     good.write_bytes(synth(True))
     bad.write_bytes(synth(False))
-    r = subprocess.run([sys.executable, str(script), '--verify', str(good)], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(script), str(good)], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
-    r = subprocess.run([sys.executable, str(script), '--verify', str(bad)], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(script), str(bad)], capture_output=True, text=True)
     assert r.returncode != 0 and 'expected 660f3a0bc009c3' in r.stderr, r.stdout + r.stderr
 built = os.environ.get('UCRT_X64MATH_DLL')
 if built:
-    r = subprocess.run([sys.executable, str(script), '--verify', built], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(script), built], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
-    print('PASS: --verify accepts ' + built)
-print('PASS: --verify accepts x64 bodies in an X64 range and refuses fast-forward sequences')
+    print('PASS: the verifier accepts ' + built)
+print('PASS: the verifier accepts x64 bodies in an X64 range and refuses fast-forward sequences')
 
 # ---- the build step ----------------------------------------------------------
-sh = (root / 'tools/build-wine-extra-dlls.sh').read_text()
-assert 'if [ "${MADEIRA_UCRT_X64_MATH_BUILD:-1}" != 0 ] && [ -f "$R/wine/dlls/ucrtbase/Makefile.in" ]; then' in sh
-import re
-# NTS: ntdll-sync.dll, XSE: ntdll-xsec.dll, FBT: kernelbase-fibertrace.dll, WER: wer-optin.dll, WTY: wintypes-optin.dll, SDL: setupapi-optin.dll
-# (round 624 added ZMP, kernelbase-optin.dll, and DCO, dcomp-optin.dll; the order of the variables does not matter)
-guard = re.search(r'\[ -n "\$todo((?:\$[A-Z]+)+)" \] \|\| \{ echo "nothing to build"; exit 0; \}', sh)
-assert guard and {'$XI', '$WGI', '$UCX', '$NTS', '$XSE', '$FBT', '$WER', '$WTY', '$OPT', '$SDL'} <= set(re.findall(r'\$[A-Z]+', guard.group(1))), \
-    'the "nothing to build" guard must count every extra DLL'
-assert '[ -n "$targets" ] && make -C "$B" -k -j"$JOBS" $targets' in sh, 'no make of "all" when only ucrtbase is wanted'
-step = sh[sh.index('if [ -n "$UCX" ]; then'):]
-step = step[:step.index('\nfi\n') + 4]
-restore = sh.index('git -C "$R/wine" checkout -- dlls/msvcrt/main.c')
-assert restore < sh.index('if [ -n "$UCX" ]; then'), 'built after the msvcrt patches are undone'
-assert 'python3 "$R/tools/patch-wine-ucrtbase-x64-math.py" "$R/wine"' in step
-assert 'make -C "$B" -j"$JOBS" dlls/ucrtbase/arm64ec-windows/ucrtbase.dll' in step
-assert step.index('--verify "$uc"') < step.index('cp "$uc" "$SHIP/ucrtbase-x64math.dll.tmp"'), 'verified before it ships'
-assert 'mv "$SHIP/ucrtbase-x64math.dll.tmp" "$SHIP/ucrtbase-x64math.dll"' in step
-assert '"$SHIP/ucrtbase.dll' not in sh, 'the shipped ucrtbase.dll is never written'
-assert 'git -C "$R/wine" checkout -- dlls/ucrtbase/Makefile.in' in step and 'rm -f "$R/wine/dlls/ucrtbase/x64math.c"' in step
-assert 'ucrtbase' not in sh[sh.index('WANT="'):sh.index('for n in $(seq 24 42)')], 'not in the extra-DLL list'
-print('PASS: the build ships ucrtbase-x64math.dll beside ucrtbase.dll, verified, from a restored tree')
+sys.path.insert(0, str(root / 'build/wine12'))
+import profiles
+rows = [p for p in profiles.PROFILES[profiles.EC] if p[2] == 'ucrtbase-x64-math']
+assert rows == [('ucrtbase-x64math.dll', 'ucrtbase.dll', 'ucrtbase-x64-math', 'Makefile.in')], rows
+assert not any(p[0] == 'ucrtbase.dll' for a in profiles.PROFILES for p in profiles.PROFILES[a]), 'the shipped ucrtbase.dll is never a profile'
+assert 'ucrtbase.dll' not in profiles.aliases(profiles.EC), 'no alias writes ucrtbase.dll'
+verify = (root / 'build/wine12/profiles.py').read_text()
+verify = verify[verify.index('def verify(folder, previous=None):'):]
+assert "'ucrtbase-x64-math'):" in verify and "args = [sys.executable, '-B', tool(script), variant]" in verify, 'the staging verifies it'
+assert profiles.tool('ucrtbase-x64-math') == root / 'tools/verify-wine-ucrtbase-x64-math.py'
+stage = (root / 'build/wine12/stage-single-engine-pe.py').read_text()
+assert 'profiles.verify(app)' in stage
+assert 'pin:wine-pe-ucrtbase-x64-math' in (root / 'mk/steps/5600-wine-pe.sh').read_text()
+print('PASS: the build ships ucrtbase-x64math.dll beside ucrtbase.dll, verified')
 
 # ---- the app ------------------------------------------------------------------
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
@@ -269,14 +254,13 @@ farm = bridge.index('LOG("Symlinked %d DLLs from %{public}s to %{public}s"')
 assert farm < bridge.index('const char *ucrtX64 = getenv("MADEIRA_UCRT_X64_MATH");'), 'relinked after the farm'
 print('PASS: only MADEIRA_UCRT_X64_MATH=1 in an ARM64EC session links ucrtbase.dll to the variant')
 
-# ---- CI, catalog, game lists ---------------------------------------------------
+# ---- checks, catalog, game lists -----------------------------------------------
 ci = (root / 'build/obj/build-definition.txt').read_text()
 assert 'python3 tests/host/check-ucrt-x64-math.py' in ci
-assert 'python3 tools/patch-wine-ucrtbase-x64-math.py --verify app/Madeira/arm64ec-windows/ucrtbase-x64math.dll' in ci
 cat = (root / 'build/tools/gen-config-catalog.py').read_text()
 assert '"env.MADEIRA_UCRT_X64_MATH"' in cat
 gen = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 assert 'key: "env.MADEIRA_UCRT_X64_MATH"' in gen
 rec = (root / 'recommended/recommendations.json').read_text()   # the game lists (2026-10-18)
 assert 'MADEIRA_UCRT_X64_MATH' not in rec, 'an experiment: no game list sets it before a device test'
-print('PASS: CI runs the check and verifies the shipped variant; the catalog documents the switch; no list sets it')
+print('PASS: mk/checks.txt runs the check; the catalog documents the switch; no list sets it')

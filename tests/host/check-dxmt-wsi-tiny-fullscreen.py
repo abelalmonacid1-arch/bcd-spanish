@@ -2,32 +2,34 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-dxmt-wsi-tiny-fullscreen.py: a fullscreen swapchain's tiny window gets the monitor's size.
+"""DXMT's headless WSI: a fullscreen swapchain's tiny window gets the monitor's size.
 
 American Truck Simulator (Steam 270880, iPad16,10, build 576) makes a 132x38 window and draws a 1024x768
 picture into it; Windows' DXGI would cover the output with the window of a swapchain that goes fullscreen,
 DXMT's headless WSI layer only says "true". Checks:
-  - the new enterFullscreenMode, cut out of the patch and run on the host against stub window calls:
+  - enterFullscreenMode, cut out of dxmt/src/util/wsi_window_headless.cpp and run on the host against stub window calls:
     a client area under 160x120 gets SetWindowPos(monitor rectangle, NOZORDER | NOACTIVATE | ASYNCWINDOWPOS)
     and one log line; a window of 160x120 or more, a failed GetClientRect, a monitor under 320x200 and a
     window without a monitor rectangle are left alone (nothing called); the answer is always true, as before;
     at most 4 log lines;
-  - on a copy of dxmt/src/util/wsi_window_headless.cpp (when checked out): the patch applies, a second run
-    changes nothing, and only enterFullscreenMode's body differs;
-  - the patched file compiles with the arm64ec mingw compiler (when the toolchain is found);
-  - CI runs this check and the patch before the DXMT builds.
+  - the dxmt submodule's and the dxmt-d3d11-src variant's wsi_window_headless.cpp carry the same enterFullscreenMode, and
+    each differs from dxmt-base's only in enterFullscreenMode's body (each when checked out);
+  - the dxmt submodule's file compiles with the arm64ec mingw compiler (when the toolchain is found);
+  - CI runs this check.
 """
 import os
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
-PATCH = R / "tools/patch-dxmt-wsi-tiny-fullscreen.py"
-p = PATCH.read_text()
+src_dir = pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt"))
+target = src_dir / "src/util/wsi_window_headless.cpp"
+if not target.is_file():
+    print(f"SKIP: {target} is not checked out")
+    sys.exit(0)
 ok = True
 
 
@@ -37,8 +39,25 @@ def check(what, cond, detail=None):
     ok = ok and bool(cond)
 
 
-new_fn = re.search(r'NEW = """(.*?)"""', p, re.S).group(1)
-old_fn = re.search(r'OLD = """(.*?)"""', p, re.S).group(1)
+
+
+def function(text, head="bool enterFullscreenMode(HMONITOR hMonitor, HWND hWindow,"):
+    """enterFullscreenMode's definition, from its first line to its closing brace."""
+    if text.count(head) != 1:
+        return None
+    a = text.index(head)
+    depth = 0
+    for i in range(text.index("{", a), len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[a:i + 1]
+    return None
+
+
+committed = target.read_text()
+new_fn = function(committed) or ""
+check("dxmt/src/util/wsi_window_headless.cpp has one enterFullscreenMode, with [wsi-fullscreen]",
+      new_fn != "" and "[wsi-fullscreen]" in new_fn)
 
 cxx = shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
 if not cxx:
@@ -132,53 +151,40 @@ int main(int argc, char **argv) {
             check("a monitor handle nobody knows falls back to the default monitor's rectangle",
                   out[0] == f"1 1 0 0 1024 768 {FLAGS} 1", out)
 
-# --- the patch on the pinned source ---------------------------------------------------------------------------
-src_dir = pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt"))
-target = src_dir / "src/util/wsi_window_headless.cpp"
-if not target.is_file():
-    print(f"skip: {target} is not checked out")
+# --- the committed sources ------------------------------------------------------------------------------------
+base = R / "build/src/dxmt-base/src/util/wsi_window_headless.cpp"
+if base.is_file():
+    orig = base.read_text()
+    old_fn = function(orig)
+    check("dxmt-base's enterFullscreenMode has no [wsi-fullscreen]", old_fn is not None and "[wsi-fullscreen]" not in old_fn)
+    check("the dxmt submodule's file differs from dxmt-base's only in enterFullscreenMode's body",
+          old_fn is not None and orig.replace(old_fn, new_fn) == committed)
+    variant = R / "build/src/dxmt-d3d11-src/src/util/wsi_window_headless.cpp"
+    if variant.is_file():
+        check("the dxmt-d3d11-src variant's file is the same, so d3d11-src.dll has it too", variant.read_text() == committed)
+    else:
+        print(f"skip: {variant} is not checked out (tools/src.sh dxmt-d3d11-src)")
 else:
-    with tempfile.TemporaryDirectory() as t:
-        work = pathlib.Path(t)
-        (work / "dxmt/src/util").mkdir(parents=True)
-        orig = target.read_text()
-        (work / "dxmt/src/util/wsi_window_headless.cpp").write_text(orig)
-
-        def patch():
-            return subprocess.run([sys.executable, str(PATCH)], cwd=work, capture_output=True, text=True)
-
-        a = patch()
-        patched = (work / "dxmt/src/util/wsi_window_headless.cpp").read_text()
-        check("the patch applies to the pinned source", a.returncode == 0 and patched != orig and "[wsi-fullscreen]" in patched)
-        b2 = patch()
-        check("a second run changes nothing", b2.returncode == 0 and (work / "dxmt/src/util/wsi_window_headless.cpp").read_text() == patched)
-        check("only enterFullscreenMode's body differs", patched == orig.replace(old_fn, new_fn) and orig.count(old_fn) == 1)
-        (work / "dxmt/src/util/wsi_window_headless.cpp").write_text(orig.replace("enterFullscreenMode", "enterFullscreenModeX"))
-        c = patch()
-        check("a moved anchor fails by name", c.returncode == 1 and "anchor not found" in c.stdout)
-        mingw = os.environ.get("MINGW_CXX")
-        if not mingw:
-            for pattern in ("toolchains/llvm-mingw-*/bin/arm64ec-w64-mingw32-clang++",):
-                found = sorted(R.glob(pattern)) + sorted(pathlib.Path(os.path.expanduser("~/madeira-bcd")).glob(pattern))
-                if found:
-                    mingw = str(found[0])
-                    break
-        if mingw:
-            (work / "dxmt/src/util/wsi_window_headless.cpp").write_text(patched)
-            r = subprocess.run([mingw, "-std=c++20", "-fsyntax-only", "-DDXMT_IOS", "-I", str(src_dir / "src/util"),
-                                "-I", str(src_dir / "src"), "-I", str(src_dir / "include"), "-I", str(src_dir),
-                                str(work / "dxmt/src/util/wsi_window_headless.cpp")], capture_output=True, text=True)
-            check("the patched file compiles with the arm64ec mingw compiler", r.returncode == 0)
-            if r.returncode:
-                print(r.stderr[-3000:])
-        else:
-            print("skip: no arm64ec mingw compiler found (set MINGW_CXX)")
+    print(f"skip: {base} is not checked out (tools/src.sh dxmt-base)")
+mingw = os.environ.get("MINGW_CXX")
+if not mingw:
+    for pattern in ("toolchains/llvm-mingw-*/bin/arm64ec-w64-mingw32-clang++",):
+        found = sorted(R.glob(pattern)) + sorted(pathlib.Path(os.path.expanduser("~/madeira-bcd")).glob(pattern))
+        if found:
+            mingw = str(found[0])
+            break
+if mingw:
+    r = subprocess.run([mingw, "-std=c++20", "-fsyntax-only", "-DDXMT_IOS", "-I", str(src_dir / "src/util"),
+                        "-I", str(src_dir / "src"), "-I", str(src_dir / "include"), "-I", str(src_dir),
+                        str(target)], capture_output=True, text=True)
+    check("the file compiles with the arm64ec mingw compiler", r.returncode == 0)
+    if r.returncode:
+        print(r.stderr[-3000:])
+else:
+    print("skip: no arm64ec mingw compiler found (set MINGW_CXX)")
 
 wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check and the patch", "python3 tests/host/check-dxmt-wsi-tiny-fullscreen.py" in wf
-      and "python3 tools/patch-dxmt-wsi-tiny-fullscreen.py" in wf)
-check("the patch comes after the DXMT checkout step and before the DXMT builds",
-      wf.index("python3 tools/patch-dxmt-wsi-tiny-fullscreen.py") < wf.index("- name: Build dxmt-ios"))
+check("CI runs this check", "python3 tests/host/check-dxmt-wsi-tiny-fullscreen.py" in wf)
 
 print("PASS: a fullscreen swapchain's window under 160x120 gets the monitor's size, nothing else changes" if ok else "FAILED")
 sys.exit(0 if ok else 1)

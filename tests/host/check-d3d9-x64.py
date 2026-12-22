@@ -15,12 +15,12 @@ bridge links as d3d9.dll only for a game whose file says env.MADEIRA_D3D9_X64 = 
 The owner's rule is that nothing that works today changes, so most of this file proves that:
   - the build script writes into its work directory and d3d9-dxmt.dll, and nowhere else (read in the source, and, with the
     toolchain, run against a scratch directory whose other files are compared before and after);
-  - the workflow builds it outside the i386 farm's cache key, after the DXMT patch steps and the i386 farm, never fails the
-    run, and hashes the shipped d3d9 / d3d11 / dxgi / d3d10core / winemetal DLLs of both farms before and after;
+  - a build step (mk/steps) builds it after the i386 farm, its failure is a warning, and it hashes the shipped d3d9 / d3d11 / dxgi / d3d10core / winemetal DLLs of both farms before and after;
   - the bridge's block is the only code that names the key or d3d9-dxmt.dll, runs only for the value "dxmt", links only
     d3d9.dll in sysx64 (and system32 in an ARM64EC session), never the i386 farm, and the opt-in DLL loop ignores the file;
   - the key is in the catalog (off by default), the list policy takes only "dxmt", only Darksiders II's list carries it
     (from build 595), and auto-tune's two rules know it (the line, then the noFix text once the line has run).
+The DXMT sources are the dxmt-d3d9-x64 worktree (build/src/dxmt-d3d9-x64; DXMT_SRC overrides it).
 Set MINGW to the llvm-mingw bin directory (the default: toolchains/ in the repository) for the compile and link.
 """
 from pathlib import Path
@@ -34,7 +34,7 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-dxmt = Path(os.environ.get("DXMT_SRC", root / "dxmt"))
+dxmt = Path(os.environ.get("DXMT_SRC", root / "build/src/dxmt-d3d9-x64"))
 ok = True
 
 
@@ -86,37 +86,26 @@ if (dxmt / "src/d3d9/meson.build").exists():
 else:
     print("note: %s not checked out (set DXMT_SRC); the source lists are not compared" % dxmt)
 
-# --- the workflow -------------------------------------------------------------------------------------------------
-wf = (root / "build/obj/build-definition.txt").read_text()
-steps = re.findall(r"\n      - name: (.+)", wf)
-idx = {n: i for i, n in enumerate(steps)}
-build_name = next((n for n in steps if n.startswith("Build d3d9-dxmt.dll")), None)
-check_name = next((n for n in steps if n.startswith("Check the opt-in 64-bit Direct3D 9")), None)
-check("the workflow has the build step and the check step", build_name is not None and check_name is not None)
-if build_name and check_name:
-    block = wf[wf.index("- name: " + build_name):]
-    block = block[:block.index("\n      - name:", 10)]
-    check("the build step runs after the DXMT patch steps, the i386 farm (built, cache saved) and its put-back, before the IPA is packaged",
-          idx["Patch winemetal pause while inactive"] < idx[build_name] and idx["Save i386 farm"] < idx[build_name]
-          and idx["Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS"] < idx[build_name]
-          and idx[build_name] < idx["Verify committed PE DLLs"])
-    check("it never fails the run (continue-on-error) and runs the script", "continue-on-error: true" in block and "bash tools/build-d3d9-x64-dll.sh" in block)
+# --- the build ------------------------------------------------------------------------------------------------------
+steps = sorted((root / "mk/steps").glob("*.sh"))
+def step_of(cmd):
+    return next((f for f in steps if cmd in f.read_text()), None)
+bstep = step_of("bash tools/build-d3d9-x64-dll.sh")
+blocks = (root / "mk/checks.txt").read_text().split("\n## ")
+cblock = next((b for b in blocks if "python3 tests/host/check-d3d9-x64.py" in b), None)
+check("a build step builds it and mk/checks.txt runs this check", bstep is not None and cblock is not None)
+if bstep and cblock:
+    block = bstep.read_text()
+    check("the build step runs after the i386 farm and the Wine 12 PE staging, before the PE DLLs are verified",
+          step_of("bash build/wine-i386/build.sh").name < bstep.name
+          and step_of("build/wine12/stage-single-engine-pe.py").name < bstep.name
+          and bstep.name < step_of("bash build/verify-pe.sh").name)
+    check("its failure is a warning (failure: warn)", "\n# failure: warn\n" in block)
     check("it hashes the d3d9, d3d11, dxgi, d3d10core and winemetal DLLs of both farms before and after, and fails when one differs",
           'shipped > "$T/before"' in block and 'shipped > "$T/after"' in block and 'cmp -s "$T/before" "$T/after"' in block
           and "app/Madeira/arm64ec-windows/{d3d9,d3d11,dxgi,d3d10core,winemetal}.dll" in block
           and "app/Madeira/i386-windows/{d3d9,d3d9shim,d3d9-emulated,d3d11,dxgi,d3d10core,winemetal}.dll" in block and "exit 1" in block)
-    check("the check step runs with the toolchain, after llvm-mingw is installed",
-          idx["Install ninja/meson and fetch llvm-mingw"] < idx[check_name] and "check-d3d9-x64.py" in wf)
-key = re.search(r'echo "key=(i386-farm-[^"]*)" >> "\$GITHUB_OUTPUT"', wf)
-check("the i386 farm's cache key is unchanged: wine revision, dxmt revision, and the hash of build.sh, patch-dxmt-*.py and patch-wine-*.py",
-      key is not None and key.group(1) == "i386-farm-$(git -C wine rev-parse HEAD)-$(git -C dxmt rev-parse HEAD)-${{ hashFiles('build/wine-i386/build.sh', 'tools/patch-dxmt-*.py', 'tools/patch-wine-*.py') }}")
-# Build 623's d3d9.customDriver (tools/patch-dxmt-d3d9-custom-driver.py, Fallout 3 / New Vegas) is a separate change that must reach
-# the i386 farm (both games are 32-bit); it is checked by tests/host/check-dxmt-d3d9-custom-driver.py.
-_d3d9_patches = sorted(p.name for p in (root / "tools").glob("patch-dxmt-d3d9*")) + sorted(p.name for p in (root / "tools").glob("patch-wine-d3d9*"))
-check("no tools/patch-dxmt-*.py or tools/patch-wine-*.py file belongs to this change (the key hashes them: the i386 farm would be rebuilt)",
-      not (root / "tools/patch-dxmt-d3d9-x64.py").exists()
-      # round 624 (agent D2 S16): the Direct3D 9 query park measurement is a separate change of its own (check-gpu-time-wow64.py)
-      and _d3d9_patches == ["patch-dxmt-d3d9-custom-driver.py", "patch-dxmt-d3d9-query-park.py"])
+    check("the check runs with llvm-mingw", 'export MINGW="$MINGW_DIR/bin"' in cblock)
 i386 = (root / "build/wine-i386/build.sh").read_text()
 check("the i386 build still installs the shim as d3d9.dll and the emulated frontend as d3d9-emulated.dll, from its own build-pe-i386 tree",
       '"$STRIP" -o "$DEST/d3d9.dll" build-pe-i386/src/d3d9shim/d3d9shim.dll' in i386

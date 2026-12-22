@@ -2,20 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-file-census.py: [file-census], ten-second windows of Wine's file lookups (round 624, agent D2 S19; log only).
+"""[file-census] in wine/dlls/ntdll/unix/file.c: ten-second windows of Wine's file lookups (log only).
 
-Counter-Strike: Source (QJKJZJ, RQ8CSF) stalls in a CreateFileA storm and the log could not say whether the lookups hit, miss or scan. The
-patch wraps find_file_in_dir (timing, a miss count) and counts lookup_unix_name's whole-path shortcut, the exact-name shortcut, directory
-scans and the entries they read.
+Counter-Strike: Source (QJKJZJ, RQ8CSF) stalls in a CreateFileA storm. find_file_in_dir is wrapped (timing, a miss count) and
+lookup_unix_name's whole-path shortcut, the exact-name shortcut, directory scans and the entries they read are counted.
 
-Checks: every lookup returns what the original returns (the wrapper passes the inner result through, the counters sit beside the original
-statements, the case-sensitivity call keeps its short-circuit); the census helper compiled on the host with a fake clock: a window of 250
-lookups prints one line with the counts and the slowest path, a window of 100 prints nothing, the off switch skips everything, 60 lines at
-most; on the pinned Wine source (when present) the patch applies after the CI's earlier file.c patches and once only; the workflow runs it
-right after the file trace.
+Checks: every lookup returns what upstream Wine returns (the wrapper passes the inner result through, the counters sit beside upstream's
+statements, which are otherwise unchanged against the imported upstream Wine source, the case-sensitivity call keeps its short-circuit);
+the census helper compiled on the host with a fake clock: a window of 250 lookups prints one line with the counts and the slowest path, a
+window of 100 prints nothing, the off switch skips everything, 60 lines at most; CI runs this check.
 """
 from pathlib import Path
-import importlib.util
 import os
 import subprocess
 import sys
@@ -31,26 +28,43 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location('census', root / 'tools/patch-wine-file-census.py')
-p = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(p)
+MARKER = 'madeira-bcd: [file-census]'
+wine = root / 'wine'
+src = (wine / 'dlls/ntdll/unix/file.c').read_text()
+h0 = src.index('#ifdef WINE_IOS\n/* ' + MARKER)
+h1 = src.index('#define find_file_in_dir madeira_fc_find_inner\n#endif\n', h0) + len('#define find_file_in_dir madeira_fc_find_inner\n#endif\n')
+HELPER = src[h0:h1]
+import_commit = subprocess.run(['git', '-C', str(wine), 'log', '-1', '--format=%H', '--grep', '^Import upstream Wine', 'HEAD'],
+                               capture_output=True, text=True, check=True).stdout.strip()
+upstream = subprocess.run(['git', '-C', str(wine), 'show', import_commit + ':dlls/ntdll/unix/file.c'],
+                          capture_output=True, text=True, check=True).stdout
 
 check('the wrapper returns what the original returns, and calls it directly when the census is off',
-      'status = madeira_fc_find_inner( root_fd, unix_name, pos, name, length, check_case );\n    madeira_fc_note( status, t0, unix_name );\n    return status;' in p.HELPER
-      and 'if (!madeira_fc_on()) return madeira_fc_find_inner( root_fd, unix_name, pos, name, length, check_case );' in p.HELPER)
+      'status = madeira_fc_find_inner( root_fd, unix_name, pos, name, length, check_case );\n    madeira_fc_note( status, t0, unix_name );\n    return status;' in HELPER
+      and 'if (!madeira_fc_on()) return madeira_fc_find_inner( root_fd, unix_name, pos, name, length, check_case );' in HELPER)
 check('the original function becomes the inner one through a macro around its own definition only',
-      p.HELPER.rstrip().endswith('#define find_file_in_dir madeira_fc_find_inner\n#endif'.rstrip())
-      and p.FIND_NEW.endswith('#ifdef WINE_IOS\n#undef find_file_in_dir\n#endif'))
-for name, old, new in (('the shortcut', p.SHORTCUT_OLD, p.SHORTCUT_NEW), ('the scan', p.SCAN_OLD, p.SCAN_NEW),
-                       ('the readdir loop', p.ENTRY_OLD, p.ENTRY_NEW), ('the whole-path shortcut', p.FULL_OLD, p.FULL_NEW)):
-    stripped = '\n'.join(l for l in new.split('\n') if 'madeira-bcd: [file-census]' not in l and l.strip() not in ('#ifdef WINE_IOS', '#endif'))
-    check(f'{name}: only counters added (the original statements are unchanged)',
-          stripped.replace('        if (!fstatat( root_fd, unix_name, &st, 0 ))\n        {\n            return STATUS_SUCCESS;\n        }',
-                           '        if (!fstatat( root_fd, unix_name, &st, 0 )) return STATUS_SUCCESS;') == old, stripped)
+      src[h1:].startswith('\nstatic NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const WCHAR *name, int length,\n'
+                          '                                  BOOLEAN check_case )\n{\n    WCHAR buffer[MAX_DIR_ENTRY_LEN];\n'
+                          '#ifdef WINE_IOS\n#undef find_file_in_dir\n#endif\n'))
+for name, counter, before, after in (
+        ('the shortcut', 'madeira_fc.shortcut_hits', '        unix_name[pos + ret] = 0;\n',
+         '    if (check_case) goto not_found;  /* we want an exact match */'),
+        ('the scan', 'madeira_fc.scans, 1', '#endif /* VFAT_IOCTL_READDIR_BOTH */\n', '    if (!(dir = fdopendir( fd )))'),
+        ('the readdir loop', 'madeira_fc.entries, 1', "    unix_name[pos - 1] = '/';\n",
+         '        ret = ntdll_umbstowcs( de->d_name, strlen(de->d_name), buffer, MAX_DIR_ENTRY_LEN );'),
+        ('the whole-path shortcut', 'madeira_fc.full_tries', "        for (p = unix_name + pos ; *p; p++) if (*p == '\\\\') *p = '/';\n",
+         '            if (disposition == FILE_CREATE) return STATUS_OBJECT_NAME_COLLISION;')):
+    at = src.index(counter, h1)
+    new = src[src.rindex(before, 0, at):src.index(after, at) + len(after)]
+    stripped = '\n'.join(l for l in new.split('\n') if MARKER not in l and l.strip() not in ('#ifdef WINE_IOS', '#endif'))
+    stripped = stripped.replace('        if (!fstatat( root_fd, unix_name, &st, 0 ))\n        {\n            return STATUS_SUCCESS;\n        }',
+                                '        if (!fstatat( root_fd, unix_name, &st, 0 )) return STATUS_SUCCESS;')
+    check(f'{name}: only counters added (upstream\'s statements are unchanged)', stripped in upstream, stripped)
 check('the case-sensitivity call keeps its short-circuit (called only for a name that is not 8.3)',
-      '!is_name_8_dot_3 && !(madeira_fc_case = get_dir_case_sensitivity( root_fd, unix_name ))' in p.CASE_NEW)
+      '#ifdef WINE_IOS\n    if (!is_name_8_dot_3 && !(madeira_fc_case = get_dir_case_sensitivity( root_fd, unix_name ))) goto not_found;' in src
+      and '#else\n    if (!is_name_8_dot_3 && !get_dir_case_sensitivity( root_fd, unix_name )) goto not_found;\n#endif' in src)
 
-helper = p.HELPER.replace('#include <mach/mach_time.h>\n', '').replace('#ifdef WINE_IOS\n', '', 1)
+helper = HELPER.replace('#include <mach/mach_time.h>\n', '').replace('#ifdef WINE_IOS\n', '', 1)
 helper = helper[:helper.rindex('#define find_file_in_dir madeira_fc_find_inner')]
 harness = r'''
 #include <stdio.h>
@@ -106,29 +120,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check('MADEIRA_FILE_CENSUS = 0: every lookup still runs, nothing is printed',
               '[file-census]' not in off and 'inner=' in off and off.split('inner=')[1].strip() == out.split('inner=')[1].strip(), off[-200:])
 
-file_c = root / 'wine/dlls/ntdll/unix/file.c'
-if file_c.is_file():
-    r = subprocess.run(['git', '-C', str(root / 'wine'), 'show', 'HEAD:dlls/ntdll/unix/file.c'], capture_output=True, text=True)
-    base = r.stdout if r.returncode == 0 and r.stdout else file_c.read_text()
-    with tempfile.TemporaryDirectory() as t:
-        f = Path(t) / 'file.c'
-        f.write_text(base)
-        for prior in ('patch-wine-guest-log', 'patch-wine-guest-log-tag', 'patch-wine-guest-log-service', 'patch-wine-guest-log-renpy', 'patch-wine-file-trace'):
-            subprocess.run([sys.executable, str(root / 'tools' / (prior + '.py')), str(f)], capture_output=True, text=True)
-        r1 = subprocess.run([sys.executable, str(root / 'tools/patch-wine-file-census.py'), str(f)], capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(root / 'tools/patch-wine-file-census.py'), str(f)], capture_output=True, text=True)
-        baked = p.MARKER in base
-        check('on the pinned Wine source it is baked or applies once, and is idempotent',
-              r1.returncode == 0 and ('already patched' if baked else 'patched') in r1.stdout
-              and r2.returncode == 0 and 'already patched' in r2.stdout, r1.stdout + r1.stderr)
-else:
-    print('SKIP: no wine sources (check out the submodule)')
-
 wf = (root / 'build/obj/build-definition.txt').read_text()
-step = 'python3 tools/patch-wine-file-census.py wine/dlls/ntdll/unix/file.c'
-baked_real = file_c.is_file() and p.MARKER in file_c.read_text()
-check('the fix is baked in Wine 12 or applied by the workflow, and CI runs this check',
-      'python3 tests/host/check-wine-file-census.py' in wf and (
-          baked_real or (step in wf and wf.index('python3 tools/patch-wine-file-trace.py wine/dlls/ntdll/unix/file.c') < wf.index(step))))
+check('CI runs this check', 'python3 tests/host/check-wine-file-census.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

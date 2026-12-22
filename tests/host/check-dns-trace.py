@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""tools/patch-wine-dns-trace.py: names every getaddrinfo, bounds it on request; no Wine runs.
+"""Wine's ws2_32 names every getaddrinfo and bounds it on request; no Wine runs.
 
-Applies the patch to a copy of wine/dlls/ws2_32/unixlib.c, checks that the iOS
-call site now goes through madeira_dns_getaddrinfo and that the patch is wired
-into the workflow before ntdll-unix is built, then compiles the inserted helper
-against a fake getaddrinfo (fast, failing, and one that blocks for 1.5 s) with
+Reads the committed wine/dlls/ws2_32/unixlib.c, checks that the iOS call site
+goes through madeira_dns_getaddrinfo, then compiles that helper against a fake
+getaddrinfo (fast, failing, and one that blocks for 1.5 s) with
 AddressSanitizer/UBSan and checks:
   - without MADEIRA_DNS_TIMEOUT_MS every call returns the real result and logs
     begin/end lines with the name;
@@ -22,25 +21,12 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 workflow = (root / 'build/obj/build-definition.txt').read_text()
 assert 'python3 tests/host/check-dns-trace.py' in workflow
-unixlib_src = (root / 'wine/dlls/ws2_32/unixlib.c').read_text()
-if '/* madeira-bcd: see tools/patch-wine-dns-trace.py. */' not in unixlib_src:
-    assert workflow.index('python3 tools/patch-wine-dns-trace.py wine/dlls/ws2_32/unixlib.c') \
-        < workflow.index('bash build/ntdll-unix/build.sh'), 'the DNS patch runs before ntdll-unix is built'
 
 with tempfile.TemporaryDirectory(prefix='madeira-dns-') as d:
     folder = Path(d)
-    copy = folder / 'unixlib.c'
-    copy.write_text((root / 'wine/dlls/ws2_32/unixlib.c').read_text())
-    # The wine pin carries the trace itself since the 2026-10-15 upstream merge
-    # (willfaust/wine#34): then the patch leaves the file as it is.
-    pinned = '/* madeira-bcd: see tools/patch-wine-dns-trace.py. */' in copy.read_text()
-    for expect in (('already patched',) if pinned else ()) + ('patched', 'already patched')[pinned:]:
-        out = subprocess.run(['python3', str(root / 'tools/patch-wine-dns-trace.py'), str(copy)],
-                             capture_output=True, text=True, check=True).stdout.strip()
-        assert out == expect, out
-    patched = copy.read_text()
+    patched = (root / 'wine/dlls/ws2_32/unixlib.c').read_text()
     assert 'ret = madeira_dns_getaddrinfo( params->node, service, hints ? &unix_hints : NULL, &unix_info );' in patched
-    start = patched.index('/* madeira-bcd: see tools/patch-wine-dns-trace.py. */')
+    start = patched.rindex('#ifdef WINE_IOS\n', 0, patched.index('struct madeira_dns_call\n')) + len('#ifdef WINE_IOS\n')
     helper = patched[start:patched.index('#endif', start)]
     helper = re.sub(r'#include <[a-z/]+\.h>\n', '', helper)
 

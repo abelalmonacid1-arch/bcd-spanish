@@ -5,28 +5,26 @@
 """DXMT Direct3D 9: a non-indexed draw refreshes only the vertex bytes it reads (keyed: on only with env DXMT_D9_VB_RANGE=1).
 
 Resident Evil 4 (2005, B1TDSR, build 686) ran at 4 FPS: it locks one dynamic ~3.8 MB vertex buffer 210 times a frame (1 to 256 bytes
-each, a DrawPrimitive after each) and the whole-mirror refresh copied the whole buffer for every draw, 788 MB a frame. tools/patch-dxmt-
-d9-vb-range.py is the vertex-buffer counterpart of the index-buffer range refresh (tools/patch-dxmt-d9-ib-range.py) and reuses its state
-machine (d3d9_ib_range.hpp); d3d9_vb_range.hpp holds what is specific to vertex buffers.
+each, a DrawPrimitive after each) and the whole-mirror refresh copied the whole buffer for every draw, 788 MB a frame. The vertex-buffer
+range refresh is the counterpart of the index-buffer one and reuses its state machine (d3d9_ib_range.hpp); d3d9_vb_range.hpp holds what
+is specific to vertex buffers.
 
-This check:
-  1. the wiring in CI: the patch step directly after the index-buffer one, this check before it, both before the i386 farm key and the
-     64-bit Direct3D 9 build (both compile the patched dxmt/src/d3d9);
-  2. applies the patch to a copy of the pinned dxmt/src/d3d9 (or $DXMT_SRC_DIR; the index-buffer patch first, which it extends) twice
-     (the second run says "already patched"); a moved anchor, and a tree without the index-buffer patch, fail by name with no file changed;
-  3. reads the result: the switch (off unless env DXMT_D9_VB_RANGE == "1", read once, said once), the dispatch in BuildDrawCapture (key
-     off: the loop as it was), what the vertex buffer does with a range (the rename fallbacks, the direct-map guard, the census), which
-     draws pass a range (only DrawPrimitive's two) and which keep the whole refresh, the census line;
+This check reads the committed dxmt/src/d3d9 of the dxmt submodule:
+  1. CI runs this check;
+  2. every changed file carries the marker, beside the index-buffer range marker;
+  3. the switch (off unless env DXMT_D9_VB_RANGE == "1", read once, said once), the dispatch in BuildDrawCapture (key off: the old
+     loop), what the vertex buffer does with a range (the rename fallbacks, the direct-map guard, the census), which draws pass a range
+     (only DrawPrimitive's two) and which keep the whole refresh, the census line;
   4. compiles d3d9_vb_range.hpp on the host with -fsanitize=address,undefined and runs it against a model of the GPU generations:
      the Resident Evil 4 pattern (small writes at rising offsets, a draw after each: only those bytes are stored, no rename, no whole
      copy), a rewrite of bytes an earlier draw read (rename; the earlier draw keeps its bytes), a second draw over stored bytes (nothing
      stored), DISCARD and any other write lock, instancing / indexed / user-pointer / stride 0 / a declaration past the stride / no
      declaration / one buffer on two streams / an unknown primitive type / a range outside the buffer (all whole, unchanged), the interval
-     set full (one whole copy), the key off (byte for byte the old refresh), and random lock / write / draw sequences over several
+     set full (one whole copy), the key off (byte for byte the whole refresh), and random lock / write / draw sequences over several
      streams. Deliberately broken bookkeeping must fail the model. The device's side is run too: MTLD3D9Device::RefreshVertexBuffersForDraw is
-     cut out of the patched d3d9_device.cpp and compiled against the real Direct3D headers (when the dxmt tree has include/native, as in
-     CI) with fakes of the buffer, the declaration and the stream arrays: declaration extents, strides, offsets and frequencies decide
-     which stream gets a range (broken glue must fail too);
+     cut out of d3d9_device.cpp and compiled against the real Direct3D headers (when the dxmt tree has include/native) with fakes of the
+     buffer, the declaration and the stream arrays: declaration extents, strides, offsets and frequencies decide which stream gets a range
+     (broken glue must fail too);
   5. the wiring outside DXMT: the settings catalog and the list policy.
 """
 import os, pathlib, re, shutil, subprocess, sys, tempfile
@@ -44,24 +42,8 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:2000])
 
 
-IB = 'tools/patch-dxmt-d9-ib-range.py'
-VB = 'tools/patch-dxmt-d9-vb-range.py'
-script = R / VB
-ib_script = R / IB
-check('the patch script exists', script.exists())
 wf = (R / 'build/obj/build-definition.txt').read_text()
-scripts = re.findall(r'python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)', wf)
-check('CI applies it directly after the index-buffer range patch (it extends that patch: header, census line, BuildDrawCapture)',
-      VB in scripts and IB in scripts and scripts.index(VB) == scripts.index(IB) + 1)
-check('CI runs this check, after the index-buffer patch step and before this patch step',
-      'python3 tests/host/check-dxmt-d9-vb-range.py' in wf
-      and wf.index('python3 ' + IB) < wf.index('python3 tests/host/check-dxmt-d9-vb-range.py') < wf.index('python3 ' + VB))
-if 'python3 ' + VB in wf:
-    at = wf.index('python3 ' + VB)
-    check('the patch step runs before the i386 farm and the 64-bit Direct3D 9 build (both compile the patched tree)',
-          at < wf.index('id: i386rev') and at < wf.index('bash tools/build-d3d9-x64-dll.sh'))
-    check('the i386 farm key hashes every tools/patch-dxmt-*.py, so the new patch changes it',
-          "'tools/patch-dxmt-*.py'" in wf[wf.index('id: i386rev'):][:900])
+check('CI runs this check', 'python3 tests/host/check-dxmt-d9-vb-range.py' in wf)
 
 # The device's side as a program: the harness around the cut-out RefreshVertexBuffersForDraw (FUNCTION_SLOT).
 GLUE_HARNESS = r"""
@@ -160,163 +142,117 @@ int main() {
 
 FILES = ['d3d9_buffer.hpp', 'd3d9_buffer.cpp', 'd3d9_device.hpp', 'd3d9_device.cpp', 'd3d9_census.hpp', 'd3d9_census.cpp']
 HEADERS = ['d3d9_ib_range.hpp', 'd3d9_vb_range.hpp']
-src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src' / 'd3d9'
+src = R / 'dxmt/src/d3d9'
 cxx = shutil.which('c++') or shutil.which('clang++')
 
 
-def run(cmd, cwd):
-    return subprocess.run([sys.executable, str(cmd)], cwd=cwd, capture_output=True, text=True)
-
-
 def stage(root):
-    """A copy of the source files (and the range headers that exist) at root/dxmt/src/d3d9."""
+    """A copy of the source files and the range headers at root/dxmt/src/d3d9 (the host builds write beside them)."""
     d = root / 'dxmt/src/d3d9'
     d.mkdir(parents=True)
-    for f in FILES + [h for h in HEADERS if (src / h).exists()]:
+    for f in FILES + HEADERS:
         shutil.copy(src / f, d / f)
     return d
 
 
-if not all((src / f).exists() for f in FILES):
-    print('skip the patch run: no dxmt sources (set DXMT_SRC_DIR)')
-else:
-    with tempfile.TemporaryDirectory() as tmp:
-        t = pathlib.Path(tmp)
-        d = stage(t)
-        # The index-buffer patch first (in CI its step has already run on the tree: "already patched").
-        r0 = run(ib_script, t)
-        check('the index-buffer range patch is in place under it (applied, or found applied)',
-              r0.returncode == 0 and ('patched:' in r0.stdout or 'already patched' in r0.stdout), r0.stdout + r0.stderr)
-        before_vb = {f: (d / f).read_text() for f in FILES}
-        had_vb = (d / 'd3d9_vb_range.hpp').exists()
-        r1 = run(script, t)
-        r2 = run(script, t)
-        check('it applies (or finds the tree patched) and a second run says "already patched"',
-              r1.returncode == 0 and r2.returncode == 0 and 'already patched' in r2.stdout
-              and ('patched:' in r1.stdout or 'already patched' in r1.stdout), r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-        T = {f: (d / f).read_text() for f in FILES}
-        H = (d / 'd3d9_vb_range.hpp').read_text() if (d / 'd3d9_vb_range.hpp').exists() else ''
-        H_IB = (d / 'd3d9_ib_range.hpp').read_text() if (d / 'd3d9_ib_range.hpp').exists() else ''
-        check('every file carries the marker and the header exists', all('madeira-bcd: DXMT_D9_VB_RANGE' in T[f] for f in FILES) and H)
-        check('the index-buffer range files are still there (nothing of that patch was undone)',
-              all('madeira-bcd: DXMT_D9_IB_RANGE' in T[f] for f in FILES) and H_IB)
+with tempfile.TemporaryDirectory() as tmp:
+    t = pathlib.Path(tmp)
+    d = stage(t)
+    T = {f: (d / f).read_text() for f in FILES}
+    H = (d / 'd3d9_vb_range.hpp').read_text()
+    H_IB = (d / 'd3d9_ib_range.hpp').read_text()
+    check('every file carries the marker and the header exists', all('madeira-bcd: DXMT_D9_VB_RANGE' in T[f] for f in FILES) and H)
+    check('the index-buffer range changes are there too',
+          all('madeira-bcd: DXMT_D9_IB_RANGE' in T[f] for f in FILES) and H_IB)
 
-        b = T['d3d9_buffer.cpp']
-        sw = b[b.index('d9vb::rangeRefreshEnabled() {'):] if 'd9vb::rangeRefreshEnabled() {' in b else ''
-        sw = sw[:sw.index('\n}\n')] if sw else ''
-        check('the switch: OFF unless env DXMT_D9_VB_RANGE is "1", read once (a static), said once, on and off',
-              'static const bool on' in sw and 'env::getEnvVar("DXMT_D9_VB_RANGE") == "1"' in sw
-              and '[vb-range] madeira-bcd on: a non-indexed draw stores only the vertex bytes it reads (DXMT_D9_VB_RANGE=1)' in sw
-              and '[vb-range] madeira-bcd off (DXMT_D9_VB_RANGE=1 turns it on)' in sw, sw)
-        rr = b[b.index('MTLD3D9VertexBuffer::refreshRange(uint32_t lo, uint32_t hi) {'):] if 'MTLD3D9VertexBuffer::refreshRange(uint32_t lo, uint32_t hi) {' in b else ''
-        rr = rr[:rr.index('\n}\n')] if rr else ''
-        direct = 'bool m_direct = false;' in T['d3d9_buffer.hpp']   # dxmt 880241a's direct map; an older base tree (the patch-chain checks) has none
-        check('refreshRange: a direct-mapped buffer returns first (no mirror; only where the tree has the direct map), then the state machine '
-              'decides: Skip stores nothing, Whole takes the whole-mirror refresh, RenameStore renames with the whole path\'s fallbacks, the '
-              'store is the range only, the state learns it, the buffer stays dirty, the census counts it',
-              (rr.index('if (m_direct)') < rr.index('d9vb::onRangeDraw(') if direct else 'm_direct' not in rr)
-              and rr.index('d9vb::onRangeDraw(m_range, m_dirty, m_writeLocked, lo, hi)') < rr.index('m_hostPtr')
-              and 'census::bufferRefresh(census::kRefreshVbRangeSkip, 0);' in rr
-              and 'm_dirty = true;\n    refreshWholeMirror();\n    return;' in rr and rr.count('drainForDynamicRename()') == 1
-              and 'noteRenameInPlace()' in rr and 'updateContents(\n      lo, static_cast<const char *>(m_hostPtr) + lo, hi - lo,' in rr
-              and 'm_range.onRangeStored(lo, hi, renamed, m_writeLocked);' in rr and rr.rstrip().endswith(
-                  'census::bufferRefresh(renamed ? census::kRefreshVbRangeRenamed : census::kRefreshVbRange, hi - lo);'), rr)
-        whole = b[b.index('MTLD3D9VertexBuffer::refreshWholeMirror() {'):]
-        whole = whole[:whole.index('\n}\n')]
-        check('the vertex buffer\'s whole-mirror refresh is as before (one whole store, the census count), plus, with the key, the state of a '
-              'whole generation',
-              whole.count('m_dynamic->immediateName()->updateContents(0, m_hostPtr, m_size, m_dynamic->immediateSuballocation());') == 1
-              and 'census::bufferRefresh(census::kRefreshVbWhole, m_size);' in whole
-              and 'm_dirty = m_writeLocked;\n  // madeira-bcd: DXMT_D9_VB_RANGE. The fresh generation holds the whole mirror.\n'
-                  '  if (d9vb::rangeRefreshEnabled())\n    m_range.onWholeStored(m_writeLocked, m_size);' in whole, whole[-600:])
-        lock = b[b.index('MTLD3D9VertexBuffer::Lock('):b.index('MTLD3D9VertexBuffer::Unlock()')]
-        check('any write lock of a vertex buffer, whatever its flags or declared range, forgets which stored bytes were current',
-              lock.count('m_range.onWriteLock();') == 1 and lock.index('m_writeLocked = true;') < lock.index('m_range.onWriteLock();')
-              and lock.index('m_range.onWriteLock();') < lock.rindex('m_lockCount.increment();'), lock)
-        check('the index buffer keeps its own state and calls (the vertex patch touched none of them)',
-              b.count('m_range.onWriteLock();') == 2 and b.count('MTLD3D9IndexBuffer::refreshRange(uint32_t lo, uint32_t hi) {') == 1
-              and b.count('census::bufferRefresh(census::kRefreshVbWhole, m_size);') == 1)
-        bh = T['d3d9_buffer.hpp']
-        check('MTLD3D9VertexBuffer has refreshRange, noteWholeRead and the state; the header is included',
-              '#include "d3d9_vb_range.hpp"' in bh and bh.count('d9ib::RangeState m_range;') == 2
-              and bh.count('void refreshRange(uint32_t lo, uint32_t hi);') == 2 and bh.count('m_range.onWholeRead(m_size);') == 2)
+    b = T['d3d9_buffer.cpp']
+    sw = b[b.index('d9vb::rangeRefreshEnabled() {'):] if 'd9vb::rangeRefreshEnabled() {' in b else ''
+    sw = sw[:sw.index('\n}\n')] if sw else ''
+    check('the switch: OFF unless env DXMT_D9_VB_RANGE is "1", read once (a static), said once, on and off',
+          'static const bool on' in sw and 'env::getEnvVar("DXMT_D9_VB_RANGE") == "1"' in sw
+          and '[vb-range] madeira-bcd on: a non-indexed draw stores only the vertex bytes it reads (DXMT_D9_VB_RANGE=1)' in sw
+          and '[vb-range] madeira-bcd off (DXMT_D9_VB_RANGE=1 turns it on)' in sw, sw)
+    rr = b[b.index('MTLD3D9VertexBuffer::refreshRange(uint32_t lo, uint32_t hi) {'):] if 'MTLD3D9VertexBuffer::refreshRange(uint32_t lo, uint32_t hi) {' in b else ''
+    rr = rr[:rr.index('\n}\n')] if rr else ''
+    direct = 'bool m_direct = false;' in T['d3d9_buffer.hpp']   # dxmt 880241a's direct map
+    check('refreshRange: a direct-mapped buffer returns first (no mirror; only where the tree has the direct map), then the state machine '
+          'decides: Skip stores nothing, Whole takes the whole-mirror refresh, RenameStore renames with the whole path\'s fallbacks, the '
+          'store is the range only, the state learns it, the buffer stays dirty, the census counts it',
+          (rr.index('if (m_direct)') < rr.index('d9vb::onRangeDraw(') if direct else 'm_direct' not in rr)
+          and rr.index('d9vb::onRangeDraw(m_range, m_dirty, m_writeLocked, lo, hi)') < rr.index('m_hostPtr')
+          and 'census::bufferRefresh(census::kRefreshVbRangeSkip, 0);' in rr
+          and 'm_dirty = true;\n    refreshWholeMirror();\n    return;' in rr and rr.count('drainForDynamicRename()') == 1
+          and 'noteRenameInPlace()' in rr and 'updateContents(\n      lo, static_cast<const char *>(m_hostPtr) + lo, hi - lo,' in rr
+          and 'm_range.onRangeStored(lo, hi, renamed, m_writeLocked);' in rr and rr.rstrip().endswith(
+              'census::bufferRefresh(renamed ? census::kRefreshVbRangeRenamed : census::kRefreshVbRange, hi - lo);'), rr)
+    whole = b[b.index('MTLD3D9VertexBuffer::refreshWholeMirror() {'):]
+    whole = whole[:whole.index('\n}\n')]
+    check('the vertex buffer\'s whole-mirror refresh: one whole store, the census count, plus, with the key, the state of a '
+          'whole generation',
+          whole.count('m_dynamic->immediateName()->updateContents(0, m_hostPtr, m_size, m_dynamic->immediateSuballocation());') == 1
+          and 'census::bufferRefresh(census::kRefreshVbWhole, m_size);' in whole
+          and 'm_dirty = m_writeLocked;\n  // madeira-bcd: DXMT_D9_VB_RANGE. The fresh generation holds the whole mirror.\n'
+              '  if (d9vb::rangeRefreshEnabled())\n    m_range.onWholeStored(m_writeLocked, m_size);' in whole, whole[-600:])
+    lock = b[b.index('MTLD3D9VertexBuffer::Lock('):b.index('MTLD3D9VertexBuffer::Unlock()')]
+    check('any write lock of a vertex buffer, whatever its flags or declared range, forgets which stored bytes were current',
+          lock.count('m_range.onWriteLock();') == 1 and lock.index('m_writeLocked = true;') < lock.index('m_range.onWriteLock();')
+          and lock.index('m_range.onWriteLock();') < lock.rindex('m_lockCount.increment();'), lock)
+    check('the index buffer keeps its own state and calls',
+          b.count('m_range.onWriteLock();') == 2 and b.count('MTLD3D9IndexBuffer::refreshRange(uint32_t lo, uint32_t hi) {') == 1
+          and b.count('census::bufferRefresh(census::kRefreshVbWhole, m_size);') == 1)
+    bh = T['d3d9_buffer.hpp']
+    check('MTLD3D9VertexBuffer has refreshRange, noteWholeRead and the state; the header is included',
+          '#include "d3d9_vb_range.hpp"' in bh and bh.count('d9ib::RangeState m_range;') == 2
+          and bh.count('void refreshRange(uint32_t lo, uint32_t hi);') == 2 and bh.count('m_range.onWholeRead(m_size);') == 2)
 
-        dv = T['d3d9_device.cpp']
-        cap = dv[dv.index('MTLD3D9Device::BuildDrawCapture(uint32_t ib_lo, uint32_t ib_hi, uint32_t vb_first, uint64_t vb_count) {'):]
-        cap = cap[:cap.index('// POD state read by Resolve')]
-        check('BuildDrawCapture: key off, the vertex-buffer loop exactly as it was; key on, the range refresh; the index buffer part untouched',
-              'if (d9vb::rangeRefreshEnabled()) {\n    RefreshVertexBuffersForDraw(vb_first, vb_count);\n  } else {\n'
-              '    for (uint32_t s = 0; s < D3D9_MAX_VERTEX_STREAMS; ++s) {\n      if (auto *vb = m_vertexBuffers[s].ptr())\n'
-              '        vb->refreshWholeMirror();\n    }\n  }\n' in cap
-              and 'if (!d9ib::rangeRefreshEnabled() || ib_lo == d9ib::kWhole) {\n      m_indexBuffer->refreshWholeMirror();' in cap, cap)
-        rf = dv[dv.index('MTLD3D9Device::RefreshVertexBuffersForDraw(uint32_t vb_first, uint64_t vb_count) {'):]
-        rf = rf[:rf.index('\n}\n')]
-        check('RefreshVertexBuffersForDraw: the plan comes from d9vb::planDraw over what the draw finds (declaration extents per stream, '
-              'strides, offsets, frequencies); a range stream gets refreshRange, every other the whole refresh and the whole buffer read',
-              'd9vb::planDraw(vb_first, vb_count, declared, m_streamFreq, in, plan);' in rf
-              and 'in[s] = {vb, m_streamOffsets[s], m_streamStrides[s], 0, vb ? vb->size() : 0};' in rf
-              and 'm_vertexDeclaration->elements()' in rf and 'decl_element_byte_size(e[i].Type)' in rf
-              and 'if (e[i].Stream >= D3D9_MAX_VERTEX_STREAMS)' in rf
-              and 'if (plan[s].range) {\n      vb->refreshRange(plan[s].lo, plan[s].hi);\n    } else {\n      vb->refreshWholeMirror();\n'
-                  '      vb->noteWholeRead();\n    }' in rf
-              and 'static_assert(D3D9_MAX_VERTEX_STREAMS == d9vb::kMaxStreams' in rf and 'd9vb::kTriangleFan == D3DPT_TRIANGLEFAN' in rf, rf)
-        dp = dv[dv.index('MTLD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount) {'):]
-        dp = dp[:dp.index('\n}\n')]
-        check('DrawPrimitive passes the vertices it reads: the fan [StartVertex, StartVertex + PrimitiveCount + 2) (wider than 32 bits), the '
-              'plain draw d9vb::vertexCount(type, count) from StartVertex',
-              'BuildDrawCapture(d9ib::kNone, d9ib::kNone, StartVertex, static_cast<uint64_t>(PrimitiveCount) + 2u);' in dp
-              and 'BuildDrawCapture(d9ib::kNone, d9ib::kNone, StartVertex, d9vb::vertexCount(PrimitiveType, PrimitiveCount));' in dp
-              and 'BuildDrawCapture(d9ib::kNone, d9ib::kNone);' not in dp, dp)
-        check('no other draw passes a vertex range: indexed, the fan / sentinel draws of DrawIndexedPrimitive and the user-pointer draws keep '
-              'the whole refresh (five calls with only the index arguments, the user-pointer index draw\'s plain call untouched)',
-              dv.count('BuildDrawCapture(d9ib::kNone, d9ib::kNone);') == 5 and dv.count('BuildDrawCapture(ib_lo, ib_hi);') == 1
-              and dv.count('BuildDrawCapture();') == 1 and dv.count('BuildDrawCapture(d9ib::kNone, d9ib::kNone, StartVertex') == 2)
-        dh = T['d3d9_device.hpp']
-        check('BuildDrawCapture\'s new arguments default to "no range", so a call that does not name them is the old call',
-              'uint32_t ib_lo = d9ib::kWhole, uint32_t ib_hi = d9ib::kWhole, uint32_t vb_first = d9vb::kWhole, uint64_t vb_count = 0' in dh
-              and 'void RefreshVertexBuffersForDraw(uint32_t vb_first, uint64_t vb_count);' in dh and '#include "d3d9_vb_range.hpp"' in dh)
-        ch, cc = T['d3d9_census.hpp'], T['d3d9_census.cpp']
-        check('the census summary\'s "buffer refresh per frame" line keeps its fields and ends with the vertex range fields (stores, renames, MB, '
-              'already stored); three new counters',
-              'kRefreshVbRange = 5,' in ch and 'kRefreshVbRangeRenamed = 6,' in ch and 'kRefreshVbRangeSkip = 7,' in ch and 'kRefreshKinds = 8' in ch
-              and 'buffer refresh per frame: vb whole %.1f (%.2f MB) | ib whole %.1f (%.2f MB) | ib range %.1f + %.1f renamed (%.3f MB), %.1f '
-                  '"\n       "already stored | vb range %.1f + %.1f renamed (%.3f MB), %.1f already stored"' in cc
-              and 'reportRefresh(frames);\n  reportQueries(frames);' in cc
-              and '(b[kRefreshVbRange] + b[kRefreshVbRangeRenamed]) / f / 1048576.0' in cc)
+    dv = T['d3d9_device.cpp']
+    cap = dv[dv.index('MTLD3D9Device::BuildDrawCapture(uint32_t ib_lo, uint32_t ib_hi, uint32_t vb_first, uint64_t vb_count) {'):]
+    cap = cap[:cap.index('// POD state read by Resolve')]
+    check('BuildDrawCapture: key off, the whole-refresh loop over the vertex buffers; key on, the range refresh; the index buffer part untouched',
+          'if (d9vb::rangeRefreshEnabled()) {\n    RefreshVertexBuffersForDraw(vb_first, vb_count);\n  } else {\n'
+          '    for (uint32_t s = 0; s < D3D9_MAX_VERTEX_STREAMS; ++s) {\n      if (auto *vb = m_vertexBuffers[s].ptr())\n'
+          '        vb->refreshWholeMirror();\n    }\n  }\n' in cap
+          and 'if (!d9ib::rangeRefreshEnabled() || ib_lo == d9ib::kWhole) {\n      m_indexBuffer->refreshWholeMirror();' in cap, cap)
+    rf = dv[dv.index('MTLD3D9Device::RefreshVertexBuffersForDraw(uint32_t vb_first, uint64_t vb_count) {'):]
+    rf = rf[:rf.index('\n}\n')]
+    check('RefreshVertexBuffersForDraw: the plan comes from d9vb::planDraw over what the draw finds (declaration extents per stream, '
+          'strides, offsets, frequencies); a range stream gets refreshRange, every other the whole refresh and the whole buffer read',
+          'd9vb::planDraw(vb_first, vb_count, declared, m_streamFreq, in, plan);' in rf
+          and 'in[s] = {vb, m_streamOffsets[s], m_streamStrides[s], 0, vb ? vb->size() : 0};' in rf
+          and 'm_vertexDeclaration->elements()' in rf and 'decl_element_byte_size(e[i].Type)' in rf
+          and 'if (e[i].Stream >= D3D9_MAX_VERTEX_STREAMS)' in rf
+          and 'if (plan[s].range) {\n      vb->refreshRange(plan[s].lo, plan[s].hi);\n    } else {\n      vb->refreshWholeMirror();\n'
+              '      vb->noteWholeRead();\n    }' in rf
+          and 'static_assert(D3D9_MAX_VERTEX_STREAMS == d9vb::kMaxStreams' in rf and 'd9vb::kTriangleFan == D3DPT_TRIANGLEFAN' in rf, rf)
+    dp = dv[dv.index('MTLD3D9Device::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType, UINT StartVertex, UINT PrimitiveCount) {'):]
+    dp = dp[:dp.index('\n}\n')]
+    check('DrawPrimitive passes the vertices it reads: the fan [StartVertex, StartVertex + PrimitiveCount + 2) (wider than 32 bits), the '
+          'plain draw d9vb::vertexCount(type, count) from StartVertex',
+          'BuildDrawCapture(d9ib::kNone, d9ib::kNone, StartVertex, static_cast<uint64_t>(PrimitiveCount) + 2u);' in dp
+          and 'BuildDrawCapture(d9ib::kNone, d9ib::kNone, StartVertex, d9vb::vertexCount(PrimitiveType, PrimitiveCount));' in dp
+          and 'BuildDrawCapture(d9ib::kNone, d9ib::kNone);' not in dp, dp)
+    check('no other draw passes a vertex range: indexed, the fan / sentinel draws of DrawIndexedPrimitive and the user-pointer draws keep '
+          'the whole refresh (five calls with only the index arguments, the user-pointer index draw\'s plain call untouched)',
+          dv.count('BuildDrawCapture(d9ib::kNone, d9ib::kNone);') == 5 and dv.count('BuildDrawCapture(ib_lo, ib_hi);') == 1
+          and dv.count('BuildDrawCapture();') == 1 and dv.count('BuildDrawCapture(d9ib::kNone, d9ib::kNone, StartVertex') == 2)
+    dh = T['d3d9_device.hpp']
+    check('BuildDrawCapture\'s range arguments default to "no range", so a call that does not name them refreshes whole',
+          'uint32_t ib_lo = d9ib::kWhole, uint32_t ib_hi = d9ib::kWhole, uint32_t vb_first = d9vb::kWhole, uint64_t vb_count = 0' in dh
+          and 'void RefreshVertexBuffersForDraw(uint32_t vb_first, uint64_t vb_count);' in dh and '#include "d3d9_vb_range.hpp"' in dh)
+    ch, cc = T['d3d9_census.hpp'], T['d3d9_census.cpp']
+    check('the census summary\'s "buffer refresh per frame" line keeps its fields and ends with the vertex range fields (stores, renames, MB, '
+          'already stored); three new counters',
+          'kRefreshVbRange = 5,' in ch and 'kRefreshVbRangeRenamed = 6,' in ch and 'kRefreshVbRangeSkip = 7,' in ch and 'kRefreshKinds = 8' in ch
+          and 'buffer refresh per frame: vb whole %.1f (%.2f MB) | ib whole %.1f (%.2f MB) | ib range %.1f + %.1f renamed (%.3f MB), %.1f '
+              '"\n       "already stored | vb range %.1f + %.1f renamed (%.3f MB), %.1f already stored"' in cc
+          and 'reportRefresh(frames);\n  reportQueries(frames);' in cc
+          and '(b[kRefreshVbRange] + b[kRefreshVbRangeRenamed]) / f / 1048576.0' in cc)
 
-        # A moved anchor fails by name and changes nothing; so does a tree without the index-buffer patch. Both need the files before this
-        # patch, which a tree that already has it cannot give.
-        if had_vb:
-            print('note the dxmt tree already has this patch: the moved-anchor and no-index-patch tests need the files before it')
-        else:
-            bad = t / 'bad'
-            bd = stage(bad)
-            run(ib_script, bad)
-            p = bd / 'd3d9_device.cpp'
-            p.write_text(p.read_text().replace('MTLD3D9Device::BuildDrawCapture(uint32_t ib_lo, uint32_t ib_hi) {',
-                                                'MTLD3D9Device::BuildDrawCaptureX(uint32_t ib_lo, uint32_t ib_hi) {'))
-            was = {f: (bd / f).read_text() for f in FILES}
-            r3 = run(script, bad)
-            check('a moved anchor fails by name and no file changes (no header made)',
-                  r3.returncode != 0 and 'BuildDrawCapture definition: anchor not found once' in (r3.stdout + r3.stderr)
-                  and all((bd / f).read_text() == was[f] for f in FILES) and not (bd / 'd3d9_vb_range.hpp').exists(), r3.stdout + r3.stderr)
-            bare = t / 'bare'
-            bad2 = stage(bare)
-            if 'madeira-bcd: DXMT_D9_IB_RANGE' not in (bad2 / 'd3d9_device.cpp').read_text():
-                was2 = {f: (bad2 / f).read_text() for f in FILES}
-                r4 = run(script, bare)
-                check('without the index-buffer range patch it fails by name and changes nothing',
-                      r4.returncode != 0 and 'tools/patch-dxmt-d9-ib-range.py) has not been applied' in (r4.stdout + r4.stderr)
-                      and all((bad2 / f).read_text() == was2[f] for f in FILES) and not (bad2 / 'd3d9_vb_range.hpp').exists(),
-                      r4.stdout + r4.stderr)
-            else:
-                print('note the dxmt tree already has the index-buffer patch: the no-index-patch test needs the files before it')
-
-        # ---------------------------------------------------------------- the bookkeeping on the host
-        if not cxx:
-            print('skip the host compile: no C++ compiler')
-        else:
-            harness = r'''
+    # ---------------------------------------------------------------- the bookkeeping on the host
+    if not cxx:
+        print('skip the host compile: no C++ compiler')
+    else:
+        harness = r'''
 #include "d3d9_vb_range.hpp"
 #include <cstdio>
 #include <cstring>
@@ -385,7 +321,7 @@ struct Vb {
   ull rangeStores() const { return stores + storesRenamed; }
 };
 
-// The vertex buffer without the patch: the whole-mirror refresh and nothing else (the key-off reference).
+// The vertex buffer with the whole-mirror refresh and nothing else (the key-off reference).
 struct OldVb {
   uint32_t size;
   bool dirty = false, writeLocked = false;
@@ -793,7 +729,7 @@ static void defaultPool() {
 }
 
 static void keyOff() {
-  // Random lock / write / draw on one buffer with the key off against OldVb, the vertex buffer as it is without the patch: the same
+  // Random lock / write / draw on one buffer with the key off against OldVb, the vertex buffer with the whole-mirror refresh only: the same
   // generations, bytes and renames.
   for (int run = 0; run < 200; run++) {
     std::mt19937 rng(1000 + run);
@@ -883,105 +819,105 @@ int main() {
   return fails != 0;
 }
 '''
-            (d / 'h.cpp').write_text(harness)
-            san = ['-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', '-fno-omit-frame-pointer']
-            bld = subprocess.run([cxx, '-std=c++17', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers'] + san +
-                                 ['-I', str(d), '-o', str(d / 'h'), str(d / 'h.cpp')], capture_output=True, text=True)
-            check('d3d9_vb_range.hpp compiles on the host (C++17, -Wall -Wextra -Werror, ASan + UBSan)', bld.returncode == 0, bld.stderr)
-            if bld.returncode == 0:
-                env = dict(os.environ, ASAN_OPTIONS='detect_leaks=0')
-                res = subprocess.run([str(d / 'h')], capture_output=True, text=True, timeout=900, env=env)
-                for l in res.stdout.splitlines():
-                    if l.startswith(('re4', 'random-ok')):
-                        print('     ' + l)
-                check('the model: bookkeeping units, the Resident Evil 4 pattern (no rename, no whole copy, only the vertices read), a rewrite, a '
-                      'second draw, DISCARD and other locks, every whole-refresh case, the interval set full, the key off byte for byte, 400 '
-                      'random runs over up to three streams',
-                      res.returncode == 0 and 'vb-range-ok' in res.stdout and 'keyoff-ok' in res.stdout and 'random-ok' in res.stdout,
-                      res.stdout[-1500:] + res.stderr[-1500:])
-                # The model has teeth: the same harness on bookkeeping that is broken one way at a time must fail.
-                muts = [
-                    ('a strip or fan of N + 1 vertices', H, 'case kTriangleStrip:\n  case kTriangleFan:\n    return n + 2;',
-                     'case kTriangleStrip:\n  case kTriangleFan:\n    return n + 1;'),
-                    ('the range one vertex short', H, 'return d9ib::clampRange(first_byte, first_byte + n * stride, size, lo, hi);',
-                     'return d9ib::clampRange(first_byte, first_byte + (n > 1 ? n - 1 : n) * stride, size, lo, hi);'),
-                    ('instancing trusted', H, ' && defaultFrequencies(stream_freq, kMaxStreams);', ';'),
-                    ('one buffer on two streams trusted', H, 'if (shared)\n      continue;', 'if (false)\n      continue;'),
-                    ('an element past the stride trusted', H, ' || in[s].extent > in[s].stride)', ')'),
-                    ('the read of a current buffer not recorded', H, '    state.reads.addOrHull(lo, hi);\n    return d9ib::Action::Skip;',
-                     '    return d9ib::Action::Skip;'),
-                    ('no rename before an overlapping store', H_IB, 'if (reads.overlaps(lo, hi))\n      return Action::RenameStore;\n', ''),
-                    ('stored bytes trusted across a write lock', H_IB, 'onWriteLock() {\n    clean.clear();\n  }', 'onWriteLock() {\n  }'),
-                ]
-                for what, text, a, b2 in muts:
-                    hm = text.replace(a, b2)
-                    m = d / 'mut'
-                    shutil.rmtree(m, ignore_errors=True)
-                    m.mkdir()
-                    for hn in ('d3d9_vb_range.hpp', 'd3d9_ib_range.hpp'):
-                        (m / hn).write_text((H if hn == 'd3d9_vb_range.hpp' else H_IB))
-                    (m / ('d3d9_vb_range.hpp' if text is H else 'd3d9_ib_range.hpp')).write_text(hm)
-                    (m / 'h.cpp').write_text(harness)   # a quoted include looks beside the source first
-                    mb = subprocess.run([cxx, '-std=c++17', '-O1', '-Wno-everything'] + san + ['-I', str(m), '-o', str(m / 'h'), str(m / 'h.cpp')],
-                                        capture_output=True, text=True)
-                    mr = subprocess.run([str(m / 'h')], capture_output=True, text=True, timeout=900, env=env) if mb.returncode == 0 else None
-                    check('broken bookkeeping (%s) fails the model' % what,
-                          hm != text and mr is not None and mr.returncode != 0 and 'FAIL' in mr.stdout,
-                          (mb.stderr if mb.returncode else mr.stdout[-600:]))
+        (d / 'h.cpp').write_text(harness)
+        san = ['-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', '-fno-omit-frame-pointer']
+        bld = subprocess.run([cxx, '-std=c++17', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers'] + san +
+                             ['-I', str(d), '-o', str(d / 'h'), str(d / 'h.cpp')], capture_output=True, text=True)
+        check('d3d9_vb_range.hpp compiles on the host (C++17, -Wall -Wextra -Werror, ASan + UBSan)', bld.returncode == 0, bld.stderr)
+        if bld.returncode == 0:
+            env = dict(os.environ, ASAN_OPTIONS='detect_leaks=0')
+            res = subprocess.run([str(d / 'h')], capture_output=True, text=True, timeout=900, env=env)
+            for l in res.stdout.splitlines():
+                if l.startswith(('re4', 'random-ok')):
+                    print('     ' + l)
+            check('the model: bookkeeping units, the Resident Evil 4 pattern (no rename, no whole copy, only the vertices read), a rewrite, a '
+                  'second draw, DISCARD and other locks, every whole-refresh case, the interval set full, the key off byte for byte, 400 '
+                  'random runs over up to three streams',
+                  res.returncode == 0 and 'vb-range-ok' in res.stdout and 'keyoff-ok' in res.stdout and 'random-ok' in res.stdout,
+                  res.stdout[-1500:] + res.stderr[-1500:])
+            # The model has teeth: the same harness on bookkeeping that is broken one way at a time must fail.
+            muts = [
+                ('a strip or fan of N + 1 vertices', H, 'case kTriangleStrip:\n  case kTriangleFan:\n    return n + 2;',
+                 'case kTriangleStrip:\n  case kTriangleFan:\n    return n + 1;'),
+                ('the range one vertex short', H, 'return d9ib::clampRange(first_byte, first_byte + n * stride, size, lo, hi);',
+                 'return d9ib::clampRange(first_byte, first_byte + (n > 1 ? n - 1 : n) * stride, size, lo, hi);'),
+                ('instancing trusted', H, ' && defaultFrequencies(stream_freq, kMaxStreams);', ';'),
+                ('one buffer on two streams trusted', H, 'if (shared)\n      continue;', 'if (false)\n      continue;'),
+                ('an element past the stride trusted', H, ' || in[s].extent > in[s].stride)', ')'),
+                ('the read of a current buffer not recorded', H, '    state.reads.addOrHull(lo, hi);\n    return d9ib::Action::Skip;',
+                 '    return d9ib::Action::Skip;'),
+                ('no rename before an overlapping store', H_IB, 'if (reads.overlaps(lo, hi))\n      return Action::RenameStore;\n', ''),
+                ('stored bytes trusted across a write lock', H_IB, 'onWriteLock() {\n    clean.clear();\n  }', 'onWriteLock() {\n  }'),
+            ]
+            for what, text, a, b2 in muts:
+                hm = text.replace(a, b2)
+                m = d / 'mut'
+                shutil.rmtree(m, ignore_errors=True)
+                m.mkdir()
+                for hn in ('d3d9_vb_range.hpp', 'd3d9_ib_range.hpp'):
+                    (m / hn).write_text((H if hn == 'd3d9_vb_range.hpp' else H_IB))
+                (m / ('d3d9_vb_range.hpp' if text is H else 'd3d9_ib_range.hpp')).write_text(hm)
+                (m / 'h.cpp').write_text(harness)   # a quoted include looks beside the source first
+                mb = subprocess.run([cxx, '-std=c++17', '-O1', '-Wno-everything'] + san + ['-I', str(m), '-o', str(m / 'h'), str(m / 'h.cpp')],
+                                    capture_output=True, text=True)
+                mr = subprocess.run([str(m / 'h')], capture_output=True, text=True, timeout=900, env=env) if mb.returncode == 0 else None
+                check('broken bookkeeping (%s) fails the model' % what,
+                      hm != text and mr is not None and mr.returncode != 0 and 'FAIL' in mr.stdout,
+                      (mb.stderr if mb.returncode else mr.stdout[-600:]))
 
-        # ---------------------------------------------------------------- the device's side, run: RefreshVertexBuffersForDraw is cut out of the patched
-        # d3d9_device.cpp and compiled against fakes of the vertex buffer, the declaration and the device's stream arrays (the real Direct3D headers
-        # and the real decl_element_byte_size: needs the dxmt tree's include/native, as tests/host/check-dxmt-d9-direct-map.py does)
-        if cxx:
-            dxroot = src.parents[1]
-            inc_dx, inc_win = dxroot / 'include/native/directx', dxroot / 'include/native/windows'
-            pv, mx = src / 'd3d9_process_vertices.hpp', src / 'd3d9_matrix.hpp'
-            start = dv.find('MTLD3D9Device::RefreshVertexBuffersForDraw(uint32_t vb_first, uint64_t vb_count) {')
-            if not ((inc_dx / 'd3d9.h').is_file() and pv.is_file() and mx.is_file() and start >= 0):
-                print('skip the device glue run: no Direct3D headers in the dxmt tree (include/native/directx)')
-            else:
-                start = dv.rfind('void\n', 0, start)
-                fn = dv[start:dv.index('\n}\n', start) + 3]
-                glue_harness = GLUE_HARNESS
-                san2 = ['-fsanitize=address,undefined', '-fno-sanitize-recover=undefined']
-                flags = ['-std=c++20', '-O1', '-g', '-Wall', '-Wno-unused-function', '-Wno-unused-variable', '-Wno-unknown-pragmas', '-Wno-extern-c-compat',
-                         '-Wno-microsoft-exception-spec', '-Wno-ignored-attributes', '-Wno-unused-parameter']
-                inc = ['-I', str(d), '-I', str(inc_dx), '-I', str(inc_win), '-I', str(dxroot / 'include')]
+    # ---------------------------------------------------------------- the device's side, run: RefreshVertexBuffersForDraw is cut out of
+    # d3d9_device.cpp and compiled against fakes of the vertex buffer, the declaration and the device's stream arrays (the real Direct3D headers
+    # and the real decl_element_byte_size: needs the dxmt tree's include/native, as tests/host/check-dxmt-d9-direct-map.py does)
+    if cxx:
+        dxroot = src.parents[1]
+        inc_dx, inc_win = dxroot / 'include/native/directx', dxroot / 'include/native/windows'
+        pv, mx = src / 'd3d9_process_vertices.hpp', src / 'd3d9_matrix.hpp'
+        start = dv.find('MTLD3D9Device::RefreshVertexBuffersForDraw(uint32_t vb_first, uint64_t vb_count) {')
+        if not ((inc_dx / 'd3d9.h').is_file() and pv.is_file() and mx.is_file() and start >= 0):
+            print('skip the device glue run: no Direct3D headers in the dxmt tree (include/native/directx)')
+        else:
+            start = dv.rfind('void\n', 0, start)
+            fn = dv[start:dv.index('\n}\n', start) + 3]
+            glue_harness = GLUE_HARNESS
+            san2 = ['-fsanitize=address,undefined', '-fno-sanitize-recover=undefined']
+            flags = ['-std=c++20', '-O1', '-g', '-Wall', '-Wno-unused-function', '-Wno-unused-variable', '-Wno-unknown-pragmas', '-Wno-extern-c-compat',
+                     '-Wno-microsoft-exception-spec', '-Wno-ignored-attributes', '-Wno-unused-parameter']
+            inc = ['-I', str(d), '-I', str(inc_dx), '-I', str(inc_win), '-I', str(dxroot / 'include')]
 
-                def build_glue(function_text, name):
-                    g = d / name
-                    g.mkdir(exist_ok=True)
-                    for hn in ('d3d9_vb_range.hpp', 'd3d9_ib_range.hpp'):
-                        shutil.copy(d / hn, g / hn)
-                    shutil.copy(pv, g / pv.name)
-                    shutil.copy(mx, g / mx.name)
-                    (g / 'g.cpp').write_text(glue_harness.replace('FUNCTION_SLOT', function_text))
-                    bb = subprocess.run([cxx] + flags + san2 + ['-I', str(g)] + inc[2:] + ['-o', str(g / 'g'), str(g / 'g.cpp')], capture_output=True, text=True)
-                    return g, bb
+            def build_glue(function_text, name):
+                g = d / name
+                g.mkdir(exist_ok=True)
+                for hn in ('d3d9_vb_range.hpp', 'd3d9_ib_range.hpp'):
+                    shutil.copy(d / hn, g / hn)
+                shutil.copy(pv, g / pv.name)
+                shutil.copy(mx, g / mx.name)
+                (g / 'g.cpp').write_text(glue_harness.replace('FUNCTION_SLOT', function_text))
+                bb = subprocess.run([cxx] + flags + san2 + ['-I', str(g)] + inc[2:] + ['-o', str(g / 'g'), str(g / 'g.cpp')], capture_output=True, text=True)
+                return g, bb
 
-                g, gb = build_glue(fn, 'glue')
-                check('RefreshVertexBuffersForDraw, cut out of the patched d3d9_device.cpp, compiles on the host against the real Direct3D headers (ASan + UBSan)',
-                      gb.returncode == 0, gb.stderr[-2500:])
-                if gb.returncode == 0:
-                    gr = subprocess.run([str(g / 'g')], capture_output=True, text=True, timeout=300, env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0'))
-                    check('the device side behaves: ranges per stream from the declaration extents, strides and offsets; whole for a declaration past the stride, '
-                          'a stride of 0, instancing, no declaration, no range, a range outside the buffer, one buffer on two streams',
-                          gr.returncode == 0 and 'glue-ok' in gr.stdout, gr.stdout[-1500:] + gr.stderr[-1500:])
-                    for what, a, b2 in (('the declaration extents ignored', 'if (end > in[e[i].Stream].extent)\n        in[e[i].Stream].extent = end;', ''),
-                                        ('the whole buffer not marked read', 'vb->noteWholeRead();', ''),
-                                        ('the stream frequencies not passed', 'd9vb::planDraw(vb_first, vb_count, declared, m_streamFreq, in, plan);',
-                                         'uint32_t ones[D3D9_MAX_VERTEX_STREAMS]; for (uint32_t &o : ones) o = 1;\n  d9vb::planDraw(vb_first, vb_count, declared, ones, in, plan);')):
-                        fm = fn.replace(a, b2)
-                        gm, gmb = build_glue(fm, 'glue-mut')
-                        mres = subprocess.run([str(gm / 'g')], capture_output=True, text=True, timeout=300, env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0')) if gmb.returncode == 0 else None
-                        check('a broken device side (%s) fails the glue run' % what,
-                              fm != fn and mres is not None and mres.returncode != 0 and 'FAIL' in mres.stdout, gmb.stderr[-800:] if gmb.returncode else (mres.stdout[-600:] if mres else ''))
+            g, gb = build_glue(fn, 'glue')
+            check('RefreshVertexBuffersForDraw, cut out of d3d9_device.cpp, compiles on the host against the real Direct3D headers (ASan + UBSan)',
+                  gb.returncode == 0, gb.stderr[-2500:])
+            if gb.returncode == 0:
+                gr = subprocess.run([str(g / 'g')], capture_output=True, text=True, timeout=300, env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0'))
+                check('the device side behaves: ranges per stream from the declaration extents, strides and offsets; whole for a declaration past the stride, '
+                      'a stride of 0, instancing, no declaration, no range, a range outside the buffer, one buffer on two streams',
+                      gr.returncode == 0 and 'glue-ok' in gr.stdout, gr.stdout[-1500:] + gr.stderr[-1500:])
+                for what, a, b2 in (('the declaration extents ignored', 'if (end > in[e[i].Stream].extent)\n        in[e[i].Stream].extent = end;', ''),
+                                    ('the whole buffer not marked read', 'vb->noteWholeRead();', ''),
+                                    ('the stream frequencies not passed', 'd9vb::planDraw(vb_first, vb_count, declared, m_streamFreq, in, plan);',
+                                     'uint32_t ones[D3D9_MAX_VERTEX_STREAMS]; for (uint32_t &o : ones) o = 1;\n  d9vb::planDraw(vb_first, vb_count, declared, ones, in, plan);')):
+                    fm = fn.replace(a, b2)
+                    gm, gmb = build_glue(fm, 'glue-mut')
+                    mres = subprocess.run([str(gm / 'g')], capture_output=True, text=True, timeout=300, env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0')) if gmb.returncode == 0 else None
+                    check('a broken device side (%s) fails the glue run' % what,
+                          fm != fn and mres is not None and mres.returncode != 0 and 'FAIL' in mres.stdout, gmb.stderr[-800:] if gmb.returncode else (mres.stdout[-600:] if mres else ''))
 
 
 # ---------------------------------------------------------------- 5. wiring outside DXMT
 cat = (R / 'build/tools/gen-config-catalog.py').read_text()
-check('the settings catalog knows the key (bool, default 0: off), with the file that reads it',
-      re.search(r'"env\.DXMT_D9_VB_RANGE": \{[^}]*?"kind": "bool", "default": "0", "sources": \["tools/patch-dxmt-d9-vb-range\.py"\]', cat, re.S) is not None)
+check('the settings catalog knows the key (bool, default 0: off)',
+      re.search(r'"env\.DXMT_D9_VB_RANGE": \{[^}]*?"kind": "bool", "default": "0",', cat, re.S) is not None)
 pol = (R / 'app/Madeira/GameRecommendationsList.swift').read_text()
 allowed = pol.split('static let allowedEnvNames')[1].split(']')[0] if 'static let allowedEnvNames' in pol else ''
 case_at = pol.find('case "DXMT_D9_VB_RANGE":')

@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Check the overlay that lets IosJitReverseTranslate skip the alias-table walk.
+"""Check that IosJitReverseTranslate skips the alias-table walk outside the JIT copies.
 
-Needs the FEX submodule and a host C++ compiler; no Wine, FEX build or game.
-1. Applied after the other ARM64EC overlays in build order, the overlay is
-   idempotent and refuses a moved anchor or a partial overlay.
-2. The real BTCpu64IosAddAliasMapping and IosJitReverseTranslate, before and
-   after, compiled on the host and fed the same 4000 random registrations
-   (new images, re-registrations, PE and JIT overlaps that retire entries,
-   reused slots, sub-floor windows, a full table): every reverse translation
-   of addresses inside, at the edges of, between and far outside the copies
-   gives the same answer, and the new one walks the table only for addresses
-   inside the JIT bounds.
+Needs the fex-xtajit64 source worktree (tools/src.sh fex-xtajit64) and a host
+C++ compiler; no Wine, FEX build or game.
+1. Source/Windows/ARM64EC/IosJitAlias.cpp widens the JIT bounds on each
+   registration (WidenJitBounds) and returns an address outside them unchanged
+   before the walk.
+2. The real BTCpu64IosAddAliasMapping and IosJitReverseTranslate, compiled on
+   the host as they are and with the bounds test disabled (a full walk), are
+   fed the same 4000 random registrations (new images, re-registrations, PE
+   and JIT overlaps that retire entries, reused slots, sub-floor windows, a
+   full table): every reverse translation of addresses inside, at the edges
+   of, between and far outside the copies gives the same answer, and the real
+   one walks the table only for addresses inside the JIT bounds.
 """
 from pathlib import Path
 import importlib.util
@@ -29,40 +31,24 @@ def load(name, path):
 
 
 ev = load('fexpatch_eval', root / 'tests/host/fexpatch_eval.py')
-overlay = load('alias_xlate_bounds', root / 'tools/patch-fex-ios-alias-xlate-bounds.py')
 
 ALIAS = 'Source/Windows/ARM64EC/IosJitAlias.cpp'
-assert set(overlay.EDITS) == {ALIAS}
+src_dir = Path(subprocess.run(['bash', str(root / 'tools/src.sh'), 'fex-xtajit64'], check=True, capture_output=True,
+                              text=True).stdout.strip().splitlines()[-1])
+current = (src_dir / ALIAS).read_text()
 
-# 1. The overlay on the output of the overlays before it.
-with tempfile.TemporaryDirectory() as tmp:
-    fex, applied = ev.chain_tree(root, tmp, stop_before='patch-fex-ios-alias-xlate-bounds.py')
-    before = {rel: (fex / rel).read_text() for rel in overlay.EDITS}
-assert 'patch-fex-ios-alias-retire-jit.py' in applied and 'patch-fex-ios-ec-exit-lean.py' in applied
-patched = overlay.patch(before)
-assert patched[ALIAS] != before[ALIAS] and overlay.MARKER in patched[ALIAS]
-assert overlay.patch(patched) == patched, 'not idempotent'
-for old, new in overlay.EDITS[ALIAS]:
-    moved = {ALIAS: before[ALIAS].replace(old, old.replace('\n', '\n ', 1), 1)}
-    try:
-        overlay.patch(moved)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError('moved anchor accepted')
-partial = {ALIAS: patched[ALIAS].replace(overlay.EDITS[ALIAS][0][1], overlay.EDITS[ALIAS][0][0], 1)}
-try:
-    overlay.patch(partial)
-except ValueError:
-    pass
-else:
-    raise AssertionError('partial overlay accepted')
+# 1. The bounds in the committed source.
+GUARD = ('  if (Addr < __atomic_load_n(&g_JitLow, __ATOMIC_ACQUIRE) || Addr >= __atomic_load_n(&g_JitHigh, __ATOMIC_ACQUIRE)) {\n'
+         '    return Addr;\n  }\n')
+assert 'WidenJitBounds(JitBase, Size);' in ev.body(current, 'void BTCpu64IosAddAliasMapping(uint64_t PeBase, uint64_t JitBase, uint64_t Size) {')
+assert ev.body(current, 'uint64_t IosJitReverseTranslate(uint64_t Addr) {').count(GUARD) == 1, 'the bounds test before the walk'
+full_walk = current.replace(GUARD, '', 1)
 
 
 # 2. Differential run of the real functions.
 def unit(src):
     text = ev.strip_comments(src)
-    entry = text[text.index('struct IosAliasEntry {'):text.index('constexpr int kMaxEntries = 256;') + len('constexpr int kMaxEntries = 256;')]
+    entry = text[text.index('struct IosAliasEntry {'):text.index('extern "C" {', text.index('struct IosAliasEntry {'))]
     store = text[text.index('IosAliasEntry IosAliasEntries[kMaxEntries];'):]
     store = store[:store.index('}', store.index('IosAliasEntry* volatile IosAliasLast'))]
     anon = text.index('namespace {', text.index('IosAliasEntry* volatile IosAliasLast'))
@@ -126,7 +112,7 @@ int main() {
 
 results = {}
 with tempfile.TemporaryDirectory() as tmp:
-    for label, src in (('old', before[ALIAS]), ('new', patched[ALIAS])):
+    for label, src in (('old', full_walk), ('new', current)):
         cpp, exe = Path(tmp) / f'{label}.cpp', Path(tmp) / label
         cpp.write_text(unit(src))
         subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-O1', '-w', str(cpp), '-o', str(exe)], check=True)
@@ -137,14 +123,5 @@ queries, outside = int(new[1]), int(new[2])
 assert int(new[4]) >= 32 and int(new[5]) > 0, 'the run grew the table and registered sub-floor windows'
 assert outside > queries // 4 and int(old[3]) > 0 and int(new[3]) == 0, 'addresses outside the JIT copies skip the walk'
 
-# Build wiring: after the lean exit, before the patched build; the tree is restored.
-build = (root / 'tools/build-xtajit64.sh').read_text()
-apply = 'python3 "$R/tools/patch-fex-ios-alias-xlate-bounds.py" "$R/FEX"\n'
-assert build.count(apply) == 1
-assert build.index('patch-fex-ios-ec-exit-lean.py" "$R/FEX"') < build.index(apply) < build.index('\nbuild\n', build.index(apply))
-restore = [line for line in build.splitlines() if line.startswith('git -C FEX checkout --')]
-assert len(restore) == 1 and f' {ALIAS}' in restore[0], 'the patched file must be restored'
-
-print(f'alias xlate bounds: overlay idempotent after {len(applied)} build overlays, drift refused; {queries} reverse '
-      f'translations over 4000 registrations identical before and after; {outside} outside the copies answered without '
-      f'a walk (was {old[3]} entry visits)')
+print(f'alias xlate bounds: {queries} reverse translations over 4000 registrations identical to a full walk; '
+      f'{outside} outside the copies answered without a walk (a full walk made {old[3]} entry visits)')

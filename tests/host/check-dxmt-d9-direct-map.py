@@ -24,7 +24,9 @@ DXMT_MADEIRA; the 32-bit d3d9-emulated.dll and the native ARM64 frontend keep th
 3. lockDirect() is cut out and compiled with fakes: NOOVERWRITE keeps the allocation and renames nothing;
    DISCARD renames and copies nothing; a plain lock renames and carries the old contents over; a failed
    rename returns its error and hands out nothing; a name without a CPU address is D3DERR_INVALIDCALL.
-4. CI runs this check.
+4. BCD's index-buffer range refresh: refreshRange returns first thing for a direct-mapped index buffer, and the
+   other direct-map branches (Lock returns before the mirror code) are there.
+5. CI runs this check.
 SKIP (exit 0) without the dxmt sources, the Direct3D headers or a C++ compiler.
 """
 from pathlib import Path
@@ -198,22 +200,15 @@ int main(int argc, char **argv) {
                     check(f"{variant} (the native ARM64 / 32-bit builds): off even with =1",
                           enabled(variant, "1") == "0" and enabled(variant, None) == "0")
 
-# ---- 5. BCD's index-buffer range refresh (tools/patch-dxmt-d9-ib-range.py, on by default) meets the direct map
-# A direct-mapped index buffer has no mirror (m_hostPtr is null); refreshRange would copy from it. The patched refreshRange leaves
+# ---- 4. BCD's index-buffer range refresh (on by default) meets the direct map
+# A direct-mapped index buffer has no mirror (m_hostPtr is null); refreshRange would copy from it. refreshRange leaves
 # such a buffer alone before it looks at anything else.
-with tempfile.TemporaryDirectory() as t5:
-    t5 = Path(t5)
-    shutil.copytree(d9, t5 / "dxmt/src/d3d9")
-    r5 = subprocess.run([sys.executable, str(root / "tools/patch-dxmt-d9-ib-range.py")], cwd=t5, capture_output=True, text=True)
-    check("tools/patch-dxmt-d9-ib-range.py applies on top of the direct map", r5.returncode == 0)
-    if r5.returncode == 0:
-        b5 = (t5 / "dxmt/src/d3d9/d3d9_buffer.cpp").read_text()
-        rr = b5[b5.index("MTLD3D9IndexBuffer::refreshRange(uint32_t lo, uint32_t hi) {"):]
-        rr = rr[:rr.index("\n}\n")]
-        check("refreshRange returns first thing for a direct-mapped index buffer (before the state machine)",
-              "if (m_direct)" in rr and "return;" in rr and rr.index("if (m_direct)") < rr.index("m_range.onRangeDraw") and rr.index("if (m_direct)") < rr.index("m_hostPtr"))
-        check("the other patched places keep their direct-map branches (Lock returns before the mirror code)",
-              b5.count("if (m_direct) {") == 2 and "if (!m_dirty || m_direct)" in b5)
+rr = src[src.index("MTLD3D9IndexBuffer::refreshRange(uint32_t lo, uint32_t hi) {"):]
+rr = rr[:rr.index("\n}\n")]
+check("refreshRange returns first thing for a direct-mapped index buffer (before the state machine)",
+      "if (m_direct)" in rr and "return;" in rr and rr.index("if (m_direct)") < rr.index("m_range.onRangeDraw") and rr.index("if (m_direct)") < rr.index("m_hostPtr"))
+check("the other places keep their direct-map branches (Lock returns before the mirror code)",
+      src.count("if (m_direct) {") == 2 and "if (!m_dirty || m_direct)" in src)
 
 check("this check runs in the workflow", "tests/host/check-dxmt-d9-direct-map.py" in wf)
 print("FAILED: D3D9 direct map" if failures else "PASS: D3D9 direct map")

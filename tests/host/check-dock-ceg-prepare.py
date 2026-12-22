@@ -6,22 +6,20 @@
 
 Games whose depots flag custom executables (CheckGuid) need Valve's client to prepare the per-account executables before LaunchApp. 24
 BCD logs of 12 games (Call of Duty: Black Ops, Spec Ops: The Line, Saints Row, Mafia II, ...; builds 574-630) ended "ceg-job-result=55,
-ceg-result=55, host result 49", one (FRKBN1, Borderlands: The Pre-Sequel) "ceg-request=0, ceg-result=0". Three build-time patches of the Dock
-(upstream Madeira build/dock-patches 0001-0003 as BCD's tools/patch-dock-ceg-*.py) and the empty folders stock Wine makes (system32\\mui,
-catroot, spool\\printers, syswow64\\mui; WineProcessBridge.m) address them. Nothing here generates, patches or fakes an executable, a ticket or
-a server answer: Valve's registered service is started through the service manager, the client's own request is repeated, and the game is
-started only when the real client answers OK.
+ceg-result=55, host result 49", one (FRKBN1, Borderlands: The Pre-Sequel) "ceg-request=0, ceg-result=0". Three changes in the Dock fork
+(upstream Madeira build/dock-patches 0001-0003: CEG service start, retry on 55, already prepared) and the empty folders stock Wine makes
+(system32\\mui, catroot, spool\\printers, syswow64\\mui; WineProcessBridge.m) address them. Nothing here generates, patches or fakes an
+executable, a ticket or a server answer: Valve's registered service is started through the service manager, the client's own request is
+repeated, and the game is started only when the real client answers OK.
 
-Checks (the Dock source is madeira-dock/ of this tree or ~/madeira-bcd/madeira-dock; the parts that need it are skipped without it):
-  1. Wiring: the Dock build step runs this check and the three scripts after the other launch.c/session.c patches' predecessors, each
-     warning only on failure; the retired ceg-zero-jobs patch is gone from the workflow; the catalog lists MADEIRA_DOCK_CEG_SERVICE_START;
-     the app logs the four new numeric fields; auto-tune's CEG rules are fixedIn 632.
-  2. The scripts on a copy of the Dock: each applies once after the workflow's earlier patches, a second run changes nothing, a moved anchor
-     refuses it and leaves the file alone, 0003 refuses without 0002 and with the retired zero-jobs patch, and applies to both files or none.
-     Every changed line lies inside the CEG code (the CEG defines and prepare_custom_binaries, scm.c's CEG service code, sh_ceg_request_step).
+Checks (the Dock source is madeira-dock/ of this tree or ~/madeira-bcd/madeira-dock; the parts that need it are skipped without it; "the
+original" is the Dock as it was before the CEG service start change, from the fork's history):
+  1. Wiring: CI runs this check; the retired ceg-zero-jobs change is gone from the build, its check and key; the catalog lists
+     MADEIRA_DOCK_CEG_SERVICE_START; the app logs the four new numeric fields; auto-tune's CEG rules are fixedIn 632.
+  2. Each changed file carries its marker.
   3. The CEG gate: sh_ceg_scm_prepare, prepare_custom_binaries and sh_ceg_request_step have no call site outside the block that
      MADEIRA_STEAM_HOST_CEG=1 opens, and the app sets that variable only for a game with custom executables (not CEG: no code changes).
-  4. prepare_custom_binaries, original and patched, built on the host over the same scripted client: every start that works today (jobs that
+  4. prepare_custom_binaries, original and current, built on the host over the same scripted client: every start that works today (jobs that
      all succeed, a refusal, a busy client, a job that fails with another code, the 5-minute wait) gives the identical result and events; only a
      request whose job failed with 55 is retried (3 times, 1.5 s apart, then fails as before) and only a FIRST request that answers OK with no
      job starts the game; after a retried request the same answer still fails closed.
@@ -30,10 +28,10 @@ Checks (the Dock source is madeira-dock/ of this tree or ~/madeira-bcd/madeira-d
      runs ends the wait at 30 s; one that stops again is started once more; the result never exceeds those bounds.
   6. madeira_ensure_wine_inf_dirs, built on the host from WineProcessBridge.m: it creates only the four empty folders, leaves existing ones
      (and everything inside them) alone, adds nothing to a prefix that has them, and touches syswow64 only for a WoW64 session.
-  7. The whole patched host compiles with build/madeira-dock/build.sh's flags where llvm-mingw is at hand.
+  7. The whole host compiles with build/madeira-dock/build.sh's flags where llvm-mingw is at hand.
 """
 from pathlib import Path
-import difflib, importlib.util, os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -45,40 +43,16 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-def load(name, rel):
-    spec = importlib.util.spec_from_file_location(name, root / rel)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-SVC = load("cegsvc", "tools/patch-dock-ceg-service-start.py")
-RETRY = load("cegretry", "tools/patch-dock-ceg-retry.py")
-PREP = load("cegprep", "tools/patch-dock-ceg-already-prepared.py")
-
 # ------------------------------------------------------------------------------------------------------------------ 1. wiring
 wf = (root / "build/obj/build-definition.txt").read_text()
-step = wf[wf.index("      - name: Build Madeira Dock host\n"):]
-step = step[:step.index("\n\n")]
-order = ["tools/patch-dock-game-scm.py", "tools/patch-dock-keep-alive.py", "tools/patch-dock-steam-readback.py",
-         "tools/patch-dock-install-dir-events.py", "tools/patch-dock-registry-events.py", "tools/patch-dock-ceg-service-start.py", "tools/patch-dock-ceg-retry.py", "tools/patch-dock-ceg-already-prepared.py"]
-pos = [step.find(p) for p in order]
-check("the Dock build step runs this check, then the three CEG scripts in order, after the other launch.c patches and before build.sh",
-      "python3 tests/host/check-dock-ceg-prepare.py\n" in step and all(p >= 0 for p in pos) and pos == sorted(pos)
-      and pos[-1] < step.find("bash build/madeira-dock/build.sh") and step.find("tests/host/check-dock-ceg-prepare.py") < pos[5])
-for script, files in (("patch-dock-ceg-service-start.py", "madeira-dock/src/scm.c"), ("patch-dock-ceg-retry.py", "madeira-dock/src/launch.c"),
-                      ("patch-dock-ceg-already-prepared.py", "madeira-dock/src/launch.c madeira-dock/src/validation.c")):
-    check("%s warns and goes on when it cannot apply" % script,
-          ("python3 tools/%s %s || echo \"::warning::" % (script, files)) in step)
-check("the retired ceg-zero-jobs patch is not in the workflow, and its script, check and key are gone",
-      "ceg-zero-jobs" not in wf and not (root / "tools/patch-dock-ceg-zero-jobs.py").exists()
+check("the retired ceg-zero-jobs change is not in the build, and its check and key are gone",
+      "ceg-zero-jobs" not in wf
       and not (root / "tests/host/check-dock-ceg-zero-jobs.py").exists()
       and "MADEIRA_DOCK_CEG_ZERO_JOBS" not in (root / "build/tools/gen-config-catalog.py").read_text())
-check("the workflow runs this check as its own step too", "python3 tests/host/check-dock-ceg-prepare.py" in wf)
+check("CI runs this check", "python3 tests/host/check-dock-ceg-prepare.py" in wf)
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the catalog lists env.MADEIRA_DOCK_CEG_SERVICE_START, default on, from the patch",
-      re.search(r'"env\.MADEIRA_DOCK_CEG_SERVICE_START": \{[^}]*"default": "1"[^}]*"sources": \["tools/patch-dock-ceg-service-start\.py"\]', cat, re.S)
-      is not None)
+check("the catalog lists env.MADEIRA_DOCK_CEG_SERVICE_START, default on",
+      re.search(r'"env\.MADEIRA_DOCK_CEG_SERVICE_START": \{[^}]*"default": "1"', cat, re.S) is not None)
 dk = (root / "app/Madeira/MadeiraDock.swift").read_text()
 allowed = dk[dk.index("static let reportAllowed: Set<String> = ["):]
 allowed = allowed[:allowed.index("]")]
@@ -99,20 +73,17 @@ dock_launch = None
 dock = next((d for d in (root / "madeira-dock", Path.home() / "madeira-bcd/madeira-dock") if (d / "src/launch.c").is_file()), None)
 
 
-def pinned_src(d):
-    """The Dock's src/ as the pinned commit has it. In a build the working copy already carries the workflow's earlier Dock patches,
-    including the night round's registry-create on top of registry-events, which the earlier scripts here cannot re-apply (night round
-    2026-11-11); without git the working copy is used, as before."""
-    try:
-        data = subprocess.run(["git", "-C", str(d), "archive", "HEAD", "src"], capture_output=True, check=True).stdout
-        out = Path(tempfile.mkdtemp(prefix="dock-pinned-"))
-        subprocess.run(["tar", "-x", "-C", str(out)], input=data, check=True)
-        return out / "src"
-    except (OSError, subprocess.CalledProcessError):
-        return d / "src"
+def original_src(d):
+    """The Dock's src/ as it was before the CEG service start change (the parent of the fork's commit that made it)."""
+    log = subprocess.run(["git", "-C", str(d), "log", "--format=%H", "--grep", "patch-dock-ceg-service-start$", "HEAD"],
+                         capture_output=True, text=True, check=True).stdout.split()
+    data = subprocess.run(["git", "-C", str(d), "archive", log[-1] + "^", "src"], capture_output=True, check=True).stdout
+    out = Path(tempfile.mkdtemp(prefix="dock-original-"))
+    subprocess.run(["tar", "-x", "-C", str(out)], input=data, check=True)
+    return out / "src"
 
 
-src_dir = pinned_src(dock) if dock is not None else None
+src_dir = dock / "src" if dock is not None else None
 mp = (root / "app/Madeira/MadeiraDock.swift").read_text()
 check("the app exports MADEIRA_STEAM_HOST_CEG=1 only for a game with custom executables (and unsets it otherwise)",
       re.search(r'if game\.customExecutables && SteamSignIn\.flag\("MADEIRA_DOCK_CEG", default: true\) \{\s*setenv\("MADEIRA_STEAM_HOST_CEG", "1", 1\)\s*\} else \{\s*unsetenv\("MADEIRA_STEAM_HOST_CEG"\)', mp)
@@ -121,133 +92,19 @@ check("the app exports MADEIRA_STEAM_HOST_CEG=1 only for a game with custom exec
 if dock is None:
     print("skip: the Dock source is not at hand (madeira-dock submodule)")
 else:
-    orig = {f: (src_dir / f).read_text() for f in ("launch.c", "scm.c", "validation.c", "session.c")}
-    if "madeira-bcd: ceg-" in orig["launch.c"] + orig["scm.c"] + orig["validation.c"]:
-        print("note: the Dock tree is already patched; the checks below need the pristine pin, so they are skipped")
-    else:
+    orig_dir = original_src(dock)
+    before = {f: (orig_dir / f).read_text() for f in ("launch.c", "scm.c", "validation.c")}
+    once = {f: (src_dir / f).read_text() for f in ("launch.c", "scm.c", "validation.c")}
+    if True:
         with tempfile.TemporaryDirectory(prefix="madeira-dock-ceg-prepare-") as td:
             t = Path(td)
-            earlier = ("tools/patch-dock-game-scm.py", "tools/patch-dock-keep-alive.py", "tools/patch-dock-steam-readback.py",
-                       "tools/patch-dock-install-dir-events.py", "tools/patch-dock-registry-events.py")
+            base = src_dir
 
-            def fresh(name):
-                d = t / name
-                shutil.copytree(src_dir, d)
-                return d
-
-            def run(script, *files):
-                r = subprocess.run([sys.executable, str(root / script)] + [str(f) for f in files], capture_output=True, text=True)
-                return r.returncode, r.stdout + r.stderr
-
-            # ---------------------------------------------------------------------------------------- 2. the scripts on a copy
-            base = fresh("base")
-            for p in earlier:
-                rc, out = run(p, base / "launch.c")
-                check("the workflow's earlier patch %s applies to the copy" % p, rc == 0, out)
-            rc, out = run("tools/patch-dock-licence-wait.py", base / "session.c")
-            check("the workflow's session.c patch applies to the copy", rc == 0, out)
-            before = {f: (base / f).read_text() for f in ("launch.c", "scm.c", "validation.c")}
-            rc1, o1 = run("tools/patch-dock-ceg-service-start.py", base / "scm.c")
-            rc2, o2 = run("tools/patch-dock-ceg-retry.py", base / "launch.c")
-            rc3, o3 = run("tools/patch-dock-ceg-already-prepared.py", base / "launch.c", base / "validation.c")
-            check("the three scripts apply once, in order, after the earlier patches", rc1 == rc2 == rc3 == 0, o1 + o2 + o3)
-            once = {f: (base / f).read_text() for f in ("launch.c", "scm.c", "validation.c")}
-            check("each file carries its marker", SVC.MARKER in once["scm.c"] and RETRY.MARKER in once["launch.c"]
-                  and PREP.MARKER in once["launch.c"] and PREP.MARKER in once["validation.c"])
-            again = [run("tools/patch-dock-ceg-service-start.py", base / "scm.c"), run("tools/patch-dock-ceg-retry.py", base / "launch.c"),
-                     run("tools/patch-dock-ceg-already-prepared.py", base / "launch.c", base / "validation.c")]
-            check("a second run says so and changes nothing",
-                  all(rc == 0 and "already in" in out for rc, out in again) and all((base / f).read_text() == once[f] for f in once), again)
-
-            # every changed line is inside the CEG code
-            def changed_lines(a, b):
-                return [i for op in difflib.SequenceMatcher(None, a.splitlines(), b.splitlines(), autojunk=False).get_opcodes()
-                        if op[0] != "equal" for i in range(op[3], max(op[4], op[3] + 1))]
-
-            lc = once["launch.c"].splitlines()
-            lo = next(i for i, l in enumerate(lc) if l.startswith("#define SH_CEG_WAIT_MS"))
-            fn = next(i for i, l in enumerate(lc) if l.startswith("static int prepare_custom_binaries("))
-            hi = next(i for i in range(fn, len(lc)) if lc[i] == "}")
-            doc = max(i for i in range(fn) if lc[i].startswith("/* Returns 0 once every started job"))
-            moved = changed_lines(before["launch.c"], once["launch.c"])
-            check("launch.c changes only in the CEG defines and prepare_custom_binaries (with its doc comment)",
-                  moved and all(lo <= i <= hi or doc <= i <= fn for i in moved), (lo, doc, fn, hi, moved[:10], moved[-5:]))
-            sc = once["scm.c"].splitlines()
-            s_lo = next(i for i, l in enumerate(sc) if l.startswith("int32_t sh_ceg_scm_prepare("))
-            s_end = next(i for i in range(s_lo, len(sc)) if sc[i] == "}")
-            s_def = next(i for i, l in enumerate(sc) if l.startswith("#define SH_SERVICE_INSTALL_MS"))
-            s_head = next(i for i, l in enumerate(sc) if "Dock itself never creates" in l)
-            s_ok = [i for i in changed_lines(before["scm.c"], once["scm.c"])
-                    if not (i <= s_head + 2 or s_def < i <= s_def + 3 or s_lo - 130 < i <= s_end)]
-            check("scm.c changes only in the header comment, three defines, start_client_service and sh_ceg_scm_prepare", not s_ok, s_ok)
-            vc = once["validation.c"].splitlines()
-            v_lo = next(i for i, l in enumerate(vc) if l.startswith("enum sh_ceg_step sh_ceg_request_step("))
-            v_end = next(i for i in range(v_lo, len(vc)) if vc[i] == "}")
-            check("validation.c changes only in sh_ceg_request_step",
-                  all(v_lo <= i <= v_end for i in changed_lines(before["validation.c"], once["validation.c"])))
-
-            # a moved anchor refuses and leaves the file alone
-            for script, fname, bad_from, bad_to, word in (
-                    ("tools/patch-dock-ceg-service-start.py", "scm.c", "#define SH_SERVICE_INSTALL_MS 60000\n", "#define SH_SERVICE_INSTALL_MS 61000\n", "anchor"),
-                    ("tools/patch-dock-ceg-retry.py", "launch.c", "#define SH_CEG_BUSY_RETRY_MS 10000\n", "#define SH_CEG_BUSY_RETRY_MS 9000\n", "anchor")):
-                fresh_dir = fresh("moved-" + fname)
-                for p in earlier:
-                    run(p, fresh_dir / "launch.c")
-                text = (fresh_dir / fname).read_text().replace(bad_from, bad_to)
-                (fresh_dir / fname).write_text(text)
-                rc, out = run(script, fresh_dir / fname)
-                check("%s: a moved anchor refuses and leaves the file alone" % script, rc != 0 and word in out and (fresh_dir / fname).read_text() == text, out)
-            m = fresh("moved-validation")
-            for p in earlier:
-                run(p, m / "launch.c")
-            run("tools/patch-dock-ceg-service-start.py", m / "scm.c")
-            run("tools/patch-dock-ceg-retry.py", m / "launch.c")
-            vtext = (m / "validation.c").read_text().replace("progress->failure = result == 1 ? 0 : result;", "progress->failure = result;")
-            (m / "validation.c").write_text(vtext)
-            ltext = (m / "launch.c").read_text()
-            rc, out = run("tools/patch-dock-ceg-already-prepared.py", m / "launch.c", m / "validation.c")
-            check("already-prepared: a moved validation.c anchor refuses and neither file changes",
-                  rc != 0 and (m / "validation.c").read_text() == vtext and (m / "launch.c").read_text() == ltext, out)
-            n = fresh("no-retry")
-            for p in earlier:
-                run(p, n / "launch.c")
-            rc, out = run("tools/patch-dock-ceg-already-prepared.py", n / "launch.c", n / "validation.c")
-            check("already-prepared refuses without the retry patch (remote_retries) and changes nothing",
-                  rc != 0 and "retry" in out and "madeira-bcd: ceg-already-prepared" not in (n / "launch.c").read_text()
-                  and (n / "validation.c").read_text() == orig["validation.c"], out)
-            z = fresh("zero-jobs")
-            z_script = root / "tools/patch-dock-ceg-zero-jobs.py"
-            zl = (z / "launch.c").read_text()
-            zl = zl.replace(
-                '                if (step != SH_CEG_WAIT) {\n                    o->event("ceg-result", progress.failure);',
-                '                if (step != SH_CEG_WAIT) {\n                    /* madeira-bcd: ceg-zero-jobs-v1 (retired) */\n                    o->event("ceg-result", progress.failure);')
-            (z / "launch.c").write_text(zl)
-            run("tools/patch-dock-ceg-retry.py", z / "launch.c")
-            rc, out = run("tools/patch-dock-ceg-already-prepared.py", z / "launch.c", z / "validation.c")
-            check("already-prepared refuses next to the retired zero-jobs patch", rc != 0 and "zero-jobs" in out, out)
-            half = fresh("half")
-            for p in earlier:
-                run(p, half / "launch.c")
-            run("tools/patch-dock-ceg-retry.py", half / "launch.c")
-            run("tools/patch-dock-ceg-already-prepared.py", half / "launch.c", half / "validation.c")
-            (half / "validation.c").write_text(orig["validation.c"])
-            rc, out = run("tools/patch-dock-ceg-already-prepared.py", half / "launch.c", half / "validation.c")
-            check("already-prepared: only one of the two files patched is refused", rc != 0 and "only one" in out, out)
-
-            # the order does not matter for the anchors: the CEG scripts first, then the other launch.c scripts
-            top = fresh("top")
-            good = True
-            good &= run("tools/patch-dock-ceg-service-start.py", top / "scm.c")[0] == 0
-            good &= run("tools/patch-dock-ceg-retry.py", top / "launch.c")[0] == 0
-            good &= run("tools/patch-dock-ceg-already-prepared.py", top / "launch.c", top / "validation.c")[0] == 0
-            for p in earlier:
-                rc, out = run(p, top / "launch.c")
-                good &= rc == 0
-            good &= run("tools/patch-dock-licence-wait.py", top / "session.c")[0] == 0
-            check("the other launch.c and session.c scripts still apply after the CEG scripts (the anchors do not overlap)", good)
-            check("both orders give the same launch.c, scm.c and validation.c",
-                  all((top / f).read_text() == once[f] for f in ("launch.c", "scm.c", "validation.c")) or
-                  all(sorted((top / f).read_text().splitlines()) == sorted(once[f].splitlines()) for f in ("launch.c", "scm.c", "validation.c")))
+            # ---------------------------------------------------------------------------------------- 2. the markers
+            check("each file carries its marker", "madeira-bcd: ceg-service-start-v1" in once["scm.c"]
+                  and "madeira-bcd: ceg-retry-v1" in once["launch.c"]
+                  and "madeira-bcd: ceg-already-prepared-v1" in once["launch.c"]
+                  and "madeira-bcd: ceg-already-prepared-v1" in once["validation.c"])
 
             # ------------------------------------------------------------------------------------ 3. the gate, in the real source
             lc_text = once["launch.c"]
@@ -374,11 +231,7 @@ int main(void)
                     shutil.copytree(base, d)
                     for f in ("launch.c", "scm.c", "validation.c"):
                         (d / f).write_text(files[f])
-                    if label == "original":
-                        (d / "validation.c").write_text(orig["validation.c"])
-                        launch_src = before["launch.c"]
-                    else:
-                        launch_src = once["launch.c"]
+                    launch_src = files["launch.c"]
                     defs, func = region(launch_src)
                     (d / "h.c").write_text(harness.replace("@@DEFS@@", defs).replace("@@FUNC@@", func))
                     b = subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-Wno-unused-parameter",
@@ -402,24 +255,24 @@ int main(void)
                       o["zero-jobs-first"].split("|")[1] == "49" and "ceg-request=0 ceg-result=0" in o["zero-jobs-first"]
                       and o["job-55-then-ok"].split("|")[1] == "49" and "ceg-job-result=55" in o["job-55-then-ok"] and "ceg-result=55" in o["job-55-then-ok"])
                 z = p["zero-jobs-first"].split("|")
-                check("patched: a FIRST request that answers OK with no job starts the game (0, ceg-already-prepared=1, ceg-result=1) and asks once",
+                check("current: a FIRST request that answers OK with no job starts the game (0, ceg-already-prepared=1, ceg-result=1) and asks once",
                       z[1] == "0" and z[2] == "ceg-request-result=1 ceg-request=0 ceg-already-prepared=1 ceg-result=1 " and "requests=1" in z[3], z)
                 r1 = p["job-55-then-ok"].split("|")
-                check("patched: a job that failed with 55 is asked again 1.5 s later and the second request's success starts the game",
+                check("current: a job that failed with 55 is asked again 1.5 s later and the second request's success starts the game",
                       r1[1] == "0" and "ceg-job-result=55 ceg-request-retry=1 ceg-request-result=1 ceg-request=1 " in r1[2] and r1[2].endswith("ceg-result=1 ")
                       and "requests=2 gaps=" in r1[3] and r1[3].split("gaps=")[1].startswith("1"), r1)
                 r2 = p["job-55-of-2-then-ok"].split("|")
-                check("patched: 55 from one of two jobs retries the same way", r2[1] == "0" and "ceg-request-retry=1" in r2[2] and "requests=2" in r2[3], r2)
+                check("current: 55 from one of two jobs retries the same way", r2[1] == "0" and "ceg-request-retry=1" in r2[2] and "requests=2" in r2[3], r2)
                 r3 = p["job-55-five-times"].split("|")
-                check("patched: 55 four times in a row retries three times (1.5 s apart), then fails exactly as before (49, ceg-result=55)",
+                check("current: 55 four times in a row retries three times (1.5 s apart), then fails exactly as before (49, ceg-result=55)",
                       r3[1] == "49" and r3[2].count("ceg-request-retry=") == 3 and r3[2].endswith("ceg-finished-jobs=0 ceg-result=55 ") and "requests=4" in r3[3]
                       and r3[3].split("gaps=")[1].startswith("15"), r3)
                 r4 = p["job-55-then-zero"].split("|")
-                check("patched: after a retried request an OK with no job still fails closed (49, ceg-result=0, no ceg-already-prepared)",
+                check("current: after a retried request an OK with no job still fails closed (49, ceg-result=0, no ceg-already-prepared)",
                       r4[1] == "49" and "ceg-already-prepared" not in r4[2] and r4[2].endswith("ceg-request=0 ceg-result=0 "), r4)
                 r5 = p["job-55-then-refused"].split("|")
-                check("patched: after a retried request a refusal fails with its own code (49, ceg-result=2)", r5[1] == "49" and r5[2].endswith("ceg-result=2 "), r5)
-                check("original and patched differ in exactly the intended scenarios",
+                check("current: after a retried request a refusal fails with its own code (49, ceg-result=2)", r5[1] == "49" and r5[2].endswith("ceg-result=2 "), r5)
+                check("original and current differ in exactly the intended scenarios",
                       sorted(k for k in o if o[k] != p[k]) == sorted(["zero-jobs-first", "job-55-then-ok", "job-55-of-2-then-ok", "job-55-five-times",
                                                                        "job-55-then-zero", "job-55-then-refused"]),
                       sorted(k for k in o if o[k] != p[k]))
@@ -490,6 +343,8 @@ static DWORD GetLastError(void) { return last_error; }
 static void ev(const char *name, int32_t v) { char b[64]; snprintf(b, sizeof b, "%s=%d ", name, (int)v); strncat(events, b, sizeof events - strlen(events) - 1); }
 static uint64_t now_ms(void) { return clock_ms; }
 static void sleep_ms(uint32_t ms) { clock_ms += ms; slept += ms; }
+/* every flag reads as 0: MADEIRA_DOCK_CEG_SERVICE_RESTART=0 (the restart after the settle has its own check) */
+static bool wide_flag(const wchar_t *name, wchar_t expected) { (void)name; return expected == L'0'; }
 @@QUERY@@
 @@FUNC@@
 int main(void)
@@ -554,7 +409,7 @@ int main(void)
                 b = subprocess.run([str(mingw / "x86_64-w64-mingw32-clang"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-cast-function-type",
                                     "-static", "-Wl,--strip-all", "-Wl,--no-insert-timestamp", "-o", str(t / "dockhost.exe")]
                                    + sorted(str(f) for f in base.glob("*.c")) + ["-ladvapi32"], capture_output=True, text=True)
-                check("the patched host compiles with build/madeira-dock/build.sh's flags, with every Dock patch of the workflow",
+                check("the host compiles with build/madeira-dock/build.sh's flags",
                       b.returncode == 0 and (t / "dockhost.exe").is_file(), b.stderr[-1800:])
             else:
                 print("skip the Dock compile: no llvm-mingw at hand")

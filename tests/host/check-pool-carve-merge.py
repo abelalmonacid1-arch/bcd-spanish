@@ -15,7 +15,7 @@ Checks:
      32 MB carve; exactly 1 MB larger is cut, less is handed out whole, as with the carve table full; with the switch unset
      nothing merges and nothing is cut;
   3. wiring: the cut and the merge run under ios_tail_carve_lock; the catalog documents the key (off by default), a list may
-     set it, the session end clears it; CI runs this check.
+     set it, the session end clears it; mk/checks.txt runs this check.
 NOT covered: fresh tail placement (a model: bump down from the pool's end, no holes); thread scans (stubs); the log text; the
 policy for the program being played (check-pool-code-policy.py); a device run.
 """
@@ -411,6 +411,6 @@ check("the catalog documents the key, off by default; a list may set it; the ses
       and re.search(r'key: "env\.MADEIRA_POOL_CARVE_MERGE"[^\n]*defaultValue: "0"', cat) is not None
       and '"MADEIRA_POOL_CARVE_MERGE",' in pol and 'case "MADEIRA_POOL_CARVE_MERGE":' in pol
       and 'unsetenv("MADEIRA_POOL_CARVE_MERGE");' in bridge)
-check("CI runs this check", "python3 tests/host/check-pool-carve-merge.py" in wf)
+check("mk/checks.txt runs this check", "python3 tests/host/check-pool-carve-merge.py" in wf)
 print("PASS: pool-carve-merge" if ok else "FAILED: pool-carve-merge")
 sys.exit(0 if ok else 1)

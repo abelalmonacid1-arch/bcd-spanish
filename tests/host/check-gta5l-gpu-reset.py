@@ -16,7 +16,7 @@ one existing line, after the failure only. What this holds it to:
     that show the failure (the tester's, the owner's 546) and for no other log: not the owner's build 547 start that played, not
     another Legacy start, not another game's GPU error;
   - GTA V Legacy's recommended list is untouched (a Legacy start that does not meet the failure sees nothing new), and the
-    switch's own patch is in CI before the build, so the line does something;
+    switch is in DXMT's sources (winemetal, the encoder labels, the [fault-enc] line), so the line does something;
   - the line is a known catalog key, default off.
 """
 import importlib.util
@@ -128,16 +128,18 @@ check("the tester's fixture is Legacy on Dock, with the failure and without the 
       and sum("kIOGPUCommandBufferCallbackErrorInnocentVictim" in l for l in tester.split("\n")) >= 4
       and "MADEIRA_DXMT_FAULT_INFO" not in tester and "[fault-enc]" not in tester)
 
-# ---- nothing for a start that does not meet the failure; the line has a patch behind it ------------------------------------
+# ---- nothing for a start that does not meet the failure; the line has code behind it ----------------------------------------
 rec = json.loads((R / "recommended/recommendations.json").read_text())
 gta = next(r for r in rec["rules"] if r["id"] == "gta5l-steam")
 check("GTA V Legacy's recommended list does not carry the line or the diagnostic's labels (unset = today)",
       not any("FAULT_INFO" in l for l in gta["config"]) and not any("FAULT_INFO" in l for l in gta.get("smallRAMConfig", [])))
 wf = (R / "build/obj/build-definition.txt").read_text()
-key = wf.index("key=i386-farm-")
-check("CI patches DXMT with the switch before the i386 farm key, and runs this check",
-      0 <= wf.find("run: python3 tools/patch-dxmt-d3d11-fault-info.py") < key and
-      "python3 tests/host/check-gta5l-gpu-reset.py" in wf)
+dxmt_src = R / "dxmt/src"
+fi_files = {rel: (dxmt_src / rel).read_text() if (dxmt_src / rel).is_file() else ""
+            for rel in ("winemetal/unix/winemetal_unix.c", "dxmt/dxmt_context.cpp", "dxmt/dxmt_command_queue.cpp")}
+check("DXMT's sources read the switch (winemetal, the encoder labels, the [fault-enc] line)",
+      all('MADEIRA_DXMT_FAULT_INFO' in t for t in fi_files.values()) and "[fault-enc]" in fi_files["dxmt/dxmt_command_queue.cpp"])
+check("CI runs this check", "python3 tests/host/check-gta5l-gpu-reset.py" in wf)
 gen = (R / "app/Madeira/AutoTuneRules.generated.swift").read_text()
 check("the generated Swift table carries the rule", ID in gen)
 

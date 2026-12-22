@@ -31,7 +31,8 @@ Checks:
      bundle's folder; one log line naming the source. The session uses it for the overlay
      and for MADEIRA_WINE_VCRT and keeps MADEIRA_MFC and both exemptions; the settings
      catalog's note for MADEIRA_WINE_VCRT is unchanged;
-  5. the licence headers, the Xcode project, the bridging header and the workflow.
+  5. the licence headers, the Xcode project, the bridging header, the build step that runs the build's own download
+     (build/vcruntime/fetch.sh, whose fourteen DLLs the Swift side names) and mk/checks.txt.
 The Swift part needs swiftc (--require-swift makes its absence a failure).
 """
 import argparse
@@ -67,8 +68,7 @@ def note(text):
 
 
 wf = (R / "build/obj/build-definition.txt").read_text()
-fetch = wf[wf.index("- name: Fetch the VC++ runtime DLLs from Microsoft"):]
-fetch = fetch[:fetch.index("\n      - name:", 10)]
+fetch = (R / "build/vcruntime/fetch.sh").read_text()
 WANT = re.search(r'WANT="([^"]+)"', fetch).group(1).split()
 assert len(WANT) == 14, WANT
 swift_src = (APP / "VCRuntimeDownload.swift").read_text()
@@ -1072,7 +1072,7 @@ current = catalog_note((APP / "ConfigCatalog.generated.swift").read_text())
 check("the settings catalog's note for MADEIRA_WINE_VCRT still comes out the same",
       current is not None and catalog_note(rendered) == current, (catalog_note(rendered), current))
 fn_text = fn.group(0) if fn else ""
-check("the Swift side names the bridge's folder, marker and the workflow's fourteen DLLs, in its order",
+check("the Swift side names the bridge's folder, marker and the build's fourteen DLLs (build/vcruntime/fetch.sh), in its order",
       'appendingPathComponent("VCRuntime", isDirectory: true)' in swift_src
       # round 625: the folder name is the package's (VCRuntimePackage.x64 "x86_64"; the 32-bit MFC's "x86", check-mfc32.py)
       and 'root.appendingPathComponent(package.folderName, isDirectory: true)' in swift_src and 'folderName: "x86_64",' in swift_src
@@ -1102,8 +1102,9 @@ check("the Xcode project builds BCDCab.c and VCRuntimeDownload.swift in the app 
       and len(set(re.findall(r"\b(A[12]000B0\d)\b", project))) == 5)
 check("the bridging header gives Swift the cabinet reader",
       '#include "BCDCab.h"' in (APP / "Madeira-Bridging-Header.h").read_text())
-check("CI runs this check after the build's own download", "python3 tests/host/check-vcruntime-download.py" in wf
-      and wf.index("python3 tests/host/check-vcruntime-download.py") > wf.index("- name: Fetch the VC++ runtime DLLs from Microsoft"))
+check("a build step (mk/steps) runs the build's own download, build/vcruntime/fetch.sh",
+      any(re.search(r"^bash build/vcruntime/fetch\.sh$", f.read_text(), re.M) for f in (R / "mk/steps").glob("*.sh")))
+check("mk/checks.txt runs this check", "python3 tests/host/check-vcruntime-download.py" in wf)
 
 tmp_root.cleanup()
 print("PASS: in-app VC++ runtime download" if ok else "FAILED: in-app VC++ runtime download")

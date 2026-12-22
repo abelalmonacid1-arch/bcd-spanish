@@ -26,7 +26,7 @@ MADEIRA_FRAMEGEN_ONE_LAYER=0 follows every layer again. Only sessions with MADEI
    once), a silent bound layer giving the binding up after 2 s (not before), the lock held by another
    thread (the frame returns 0 at once, nothing runs, the busy line comes every 600th), a lock held for
    good by a killed thread, ONE_LAYER=0 (every layer reaches the interpolator).
-3. The workflow keeps running the patch chain check.
+3. The build runs this check.
 SKIP (exit 0) without the dxmt submodule.
 """
 from pathlib import Path
@@ -261,7 +261,6 @@ static int present(FakeCb *cb, FakeDrawable &d) { return madeira_fg_present(cb, 
 
 # ---- 3. workflow
 wf = (root / "build/obj/build-definition.txt").read_text()
-check("the patch chain check still runs before the dxmt patches", "python3 tests/host/check-dxmt-patch-chain.py" in wf)
 check("this check runs in the workflow", "tests/host/check-dxmt-framegen-one-layer.py" in wf)
 
 print("FAILED: frame generation one layer" if failures else "PASS: frame generation one layer")

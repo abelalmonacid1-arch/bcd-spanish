@@ -6,8 +6,8 @@
 
 - Frame generation (MetalFX frame interpolation, iOS 26): the place that offers it (BCD's game page;
   wave 3 deleted the earlier ones) sits inside `if #available(iOS 26.0, *)`, and the native switch
-  answers off below iOS 26 (tools/patch-winemetal-framegen-ios26.py, checked with DXMT in
-  check-dxmt-ios18.py).
+  answers off below iOS 26 (madeira_fg_enabled in the dxmt submodule's
+  src/winemetal/unix/winemetal_unix.c, checked with DXMT in check-dxmt-ios18.py).
 - ARM64-native Direct3D 11 (aarch64-windows/d3d11.dll, whose command library is MSL 4.0 / AIR
   2.8, refused below iOS 26 and then a DXMT abort): its only start was the developer "arm64 DX11
   cube" button, deleted in wave 3 together with the developer interface.
@@ -74,11 +74,18 @@ check("the HUD only reads env.MADEIRA_FRAMEGEN (no set, setLine or setenv of it)
 # games' own programs) and its iOS 26 refusal are deleted with that interface.
 check("no 'arm64 DX11 cube' button or test start is left", "arm64 DX11 cube" not in (app / "ContentView.swift").read_text()
       and "runTriangleTest" not in (app / "ContentView.swift").read_text())
-patch = (root / "tools/patch-winemetal-framegen-ios26.py").read_text()
-check("the native switch answers off below iOS 26 (the patch is in the workflow, after DXMT's framegen)",
-      "if (@available(iOS 26.0, macOS 26.0, *)) {" in patch and "g_fg_on = 0;" in patch
-      and "run: python3 tools/patch-winemetal-framegen-ios26.py" in workflow
-      and workflow.index("run: python3 tools/patch-dxmt-framegen.py") < workflow.index("run: python3 tools/patch-winemetal-framegen-ios26.py"))
+wm = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
+if wm.is_file():
+    wm_text = wm.read_text()
+    fg = wm_text[wm_text.find("static int madeira_fg_enabled(void) {"):]
+    fg = fg[:fg.find("\n}\n")]
+    check("the native switch answers off below iOS 26 (madeira_fg_enabled in winemetal_unix.c)",
+          "madeira-bcd: frame generation below iOS 26" in fg and "if (@available(iOS 26.0, macOS 26.0, *)) {" in fg
+          and "g_fg_on = 0;" in fg
+          and fg.index("g_fg_on = (e && *e && *e != '0') ? 1 : 0;") < fg.index("if (@available(iOS 26.0, macOS 26.0, *)) {")
+          < fg.index('"[framegen] ON (MADEIRA_FRAMEGEN)'))
+else:
+    print(f"skip the native switch: {wm} is not checked out")
 check("CI runs this check", "python3 tests/host/check-frame-gen-ios26.py" in workflow)
 
 print("PASS: iOS 26-only features below iOS 26" if ok else "FAILED: iOS 26-only features below iOS 26")

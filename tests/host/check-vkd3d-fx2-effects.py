@@ -70,9 +70,8 @@ def finish():
 
 
 wf = (root / "build/obj/build-definition.txt").read_text()
-step = wf.find("      - name: Check the fx_2_0 effect writer\n")
-check("CI runs this check, before the i386 farm is built",
-      0 <= step < wf.index("      - name: Build i386 farm (WoW64)\n") and "python3 tests/host/check-vkd3d-fx2-effects.py" in wf[step:step + 200])
+step = wf.find("## Check the fx_2_0 effect writer\n")
+check("the build's checks run this check", 0 <= step and "python3 tests/host/check-vkd3d-fx2-effects.py" in wf[step:step + 200])
 rules = (root / "build/tools/autotune_rules.py").read_text()
 rb = ""
 if '"id": "hlsl-fx2-effect-writer"' in rules:

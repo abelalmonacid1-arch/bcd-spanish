@@ -7,13 +7,12 @@
 Borderlands: Game of the Year Enhanced died 60 s in: a thread called the freshly loaded cryptnet.dll through its JIT-pool copy, and
 FEX's alias table (Source/Windows/ARM64EC/IosJitAlias.cpp) had no entry for it ("[iOS-xquery] MISS", "NoExec instruction in entry
 block"). The game's emulator received 120 aliases at registration and 184 image copies after; the table holds 256 and refused the
-rest silently. tools/patch-fex-ios-alias-capacity.py gives the array 1024 entries but keeps the limit in force at 256 unless
+rest silently. The xtajit64 source (build/src/fex-xtajit64) gives the array 1024 entries but keeps the limit in force at 256 unless
 env.MADEIRA_FEX_ALIAS_MAX names more (ProcessInit), and puts the table's fill and refusals into the miss line.
 
-Checks (FEX tree: FEX_SRC, default ~/madeira-bcd/FEX): the patch applies to a copy and is idempotent; the patched IosJitAlias.cpp,
-compiled on the host with stub headers, refuses the 257th distinct image by default (counted, untranslatable) and takes it with the
-limit at 1024, clamps the limit to 256..1024, and translates exactly as before below the limit; the ProcessInit and miss-line edits;
-tools/build-xtajit64.sh applies it to every pin and restores both files; the list policy, catalog, list row and auto-tune rule.
+Checks (FEX tree: FEX_SRC, default build/src/fex-xtajit64): IosJitAlias.cpp, compiled on the host with stub headers, refuses the
+257th distinct image by default (counted, untranslatable) and takes it with the limit at 1024, clamps the limit to 256..1024, and
+translates below the limit; the ProcessInit and miss-line code; the list policy, catalog, list row and auto-tune rule.
 """
 from pathlib import Path
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -28,10 +27,9 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-fex = Path(os.environ.get('FEX_SRC', Path.home() / 'madeira-bcd/FEX'))
+fex = Path(os.environ.get('FEX_SRC', root / 'build/src/fex-xtajit64'))
 alias_src = fex / 'Source/Windows/ARM64EC/IosJitAlias.cpp'
 module_src = fex / 'Source/Windows/ARM64EC/Module.cpp'
-patch = root / 'tools/patch-fex-ios-alias-capacity.py'
 
 DRIVER = r'''
 #include <cstdio>
@@ -93,23 +91,12 @@ void ios_fex_mono_report_armed(uint64_t, uint64_t) {}
 if alias_src.exists() and module_src.exists() and shutil.which('c++'):
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
-        dst = t / 'FEX/Source/Windows/ARM64EC'
-        dst.mkdir(parents=True)
-        shutil.copy(alias_src, dst / 'IosJitAlias.cpp')
-        shutil.copy(module_src, dst / 'Module.cpp')
-        for extra in ('IosMonoBridge.h',):
-            if (alias_src.parent / extra).exists():
-                shutil.copy(alias_src.parent / extra, dst / extra)
-        r1 = subprocess.run([sys.executable, str(patch), str(t / 'FEX')], capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(patch), str(t / 'FEX')], capture_output=True, text=True)
-        check('the patch applies to the pinned FEX and a second run changes nothing', r1.returncode == 0 and 'patched' in r1.stdout
-              and r2.returncode == 0 and 'already patched' in r2.stdout, (r1.stdout + r1.stderr + r2.stdout + r2.stderr)[-600:])
-        a = (dst / 'IosJitAlias.cpp').read_text()
-        m = (dst / 'Module.cpp').read_text()
+        dst = alias_src.parent
+        a = alias_src.read_text()
+        m = module_src.read_text()
         check('the array has 1024 places, the limit in force is 256, refusals are counted where the stats read them',
               'constexpr int kMaxEntries = 1024;' in a and 'static int g_AliasCap = 256;' in a and 'if (count >= g_AliasCap) {' in a
-              and '__atomic_fetch_add(&g_AliasRefused, 1, __ATOMIC_RELAXED);' in a and 'static uint64_t refused = 0;' not in a
-              and a.count('LogMan::') == alias_src.read_text().count('LogMan::'))
+              and '__atomic_fetch_add(&g_AliasRefused, 1, __ATOMIC_RELAXED);' in a and 'static uint64_t refused = 0;' not in a)
         pi = m[m.index('NTSTATUS ProcessInit() {'):]
         check('ProcessInit reads env.MADEIRA_FEX_ALIAS_MAX after logging is up and says the limit only when the key is set',
               'const char* CapOpt = getenv("MADEIRA_FEX_ALIAS_MAX");' in pi and pi.index('FEX::Windows::Logging::Init();') < pi.index('MADEIRA_FEX_ALIAS_MAX')
@@ -124,7 +111,7 @@ if alias_src.exists() and module_src.exists() and shutil.which('c++'):
         (t / 'linkstubs.cpp').write_text(LINKSTUBS)
         b = subprocess.run(['c++', '-std=c++20', '-DFEX_IOS_HOST=1', '-w', '-I', str(stub), '-I', str(dst), '-o', str(t / 'alias'),
                             str(dst / 'IosJitAlias.cpp'), str(t / 'driver.cpp'), str(t / 'linkstubs.cpp')], capture_output=True, text=True)
-        check('the patched IosJitAlias.cpp compiles on the host (stub Windows and LogMan headers)', b.returncode == 0, b.stderr[-1500:])
+        check('IosJitAlias.cpp compiles on the host (stub Windows and LogMan headers)', b.returncode == 0, b.stderr[-1500:])
         if b.returncode == 0:
             out = dict((l.split(' ', 1) + [''])[:2] for l in subprocess.run([str(t / 'alias')], capture_output=True, text=True).stdout.splitlines())
             check('by default the table takes 256 copies and refuses (and counts) the 44 others', out.get('default300') == '256 256 44', out)
@@ -137,17 +124,6 @@ if alias_src.exists() and module_src.exists() and shutil.which('c++'):
 else:
     print('skip the FEX part: no FEX tree (set FEX_SRC) or no c++')
 
-sh = (root / 'tools/build-xtajit64.sh').read_text()
-fi = sh.index('python3 "$R/tools/patch-fex-ios-mono-bp-unlocked-miss.py"')
-check('tools/build-xtajit64.sh applies it to every pin (after the pin branches), before the build, and puts both files back',
-      sh.count('python3 "$R/tools/patch-fex-ios-alias-capacity.py" "$R/FEX"') == 1 and sh.index('patch-fex-ios-alias-capacity.py" "$R/FEX"') > fi
-      # round 631: the opt-in call-ret overlay (patch-fex-ios-callret-small.py) may follow it; the build comes after both
-      and sh.index('patch-fex-ios-alias-capacity.py" "$R/FEX"') < sh.index('\nbuild\n', sh.index('patch-fex-ios-alias-capacity.py" "$R/FEX"'))
-      and all(l.startswith(('#', 'python3 "$R/tools/patch-fex-ios-')) for l in
-              sh[sh.index('patch-fex-ios-alias-capacity.py" "$R/FEX"'):sh.index('\nbuild\n', sh.index('patch-fex-ios-alias-capacity.py" "$R/FEX"'))].split('\n')[1:] if l)
-      and sh[sh.index('\nbuild\n', sh.index('patch-fex-ios-alias-capacity.py" "$R/FEX"')):].split('\n')[2].startswith('git -C FEX checkout -- ')
-      and 'Source/Windows/ARM64EC/Module.cpp' in sh[sh.index('\nbuild\n', sh.index('patch-fex-ios-alias-capacity.py" "$R/FEX"')):].split('\n')[2]
-      and 'Source/Windows/ARM64EC/IosJitAlias.cpp' in sh[sh.index('\nbuild\n', sh.index('patch-fex-ios-alias-capacity.py" "$R/FEX"')):].split('\n')[2])
 pol = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
 check('a list may set the key, a whole number from 256 to 1024', '"MADEIRA_FEX_ALIAS_MAX",' in pol and 'case "MADEIRA_FEX_ALIAS_MAX":' in pol
       and 'guard let n = Int(value), (256...1024).contains(n), String(n) == value else {' in pol)

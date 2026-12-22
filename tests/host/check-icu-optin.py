@@ -262,24 +262,14 @@ short_p = root / 'app/Madeira/licenses/THIRD-PARTY-NOTICES.txt'
 short = short_p.read_text()
 wired('the shipped short notice names ICU, its licence and the two DLLs', 'ICU' in short and 'icuuc-optin.dll' in short,
       'ICU 78.3' in short and 'Unicode License V3' in short and 'icuuc-optin.dll' in short and 'icuin-optin.dll' in short and 'legal/LICENSES/ICU-LICENSE.txt' in short)
-# CI
+# the make step
 wf = (root / 'build/obj/build-definition.txt').read_text()
-key = "icu-win-arm64ec-v1-${{ hashFiles('tools/build-icu-optin.sh', 'build/icu-win/trim-data.py', 'build/icu-win/icu-probe.c', 'build/icu-win/icu-probe.expected', 'build/icu-win/check-icu-dlls.py', 'build/icu-win/ICU-LICENSE.txt') }}"
-has_ci = 'build-icu-optin.sh' in wf
-if has_ci:
-    i_dxc = wf.find('- name: Build dxcompiler.dll and ship it as dxcompiler-optin.dll')
-    i_restore = wf.find('- name: Restore ICU (icuuc.dll and icuin.dll, ARM64EC)')
-    i_build = wf.find('- name: Build ICU and ship it as icuuc-optin.dll and icuin-optin.dll')
-    i_save = wf.find('- name: Save ICU (icuuc.dll and icuin.dll, ARM64EC)')
-    i_verify = wf.find('- name: Verify the opt-in DLLs the lists and rules name')
-    i_chk = wf.find('- name: Check the ICU opt-in DLLs')
-else:
-    i_dxc = i_restore = i_build = i_save = i_verify = i_chk = -1
-wired('CI restores, builds (continue-on-error, only with llvm-mingw) and saves build/icu-win/out after dxcompiler and before the opt-in DLL check; the cache key hashes the inputs only',
-      has_ci, -1 < i_dxc < i_restore < i_build < i_save < i_verify and wf.count(key) == 2 and 'bash tools/build-icu-optin.sh' in wf[i_build:i_save]
-      and 'continue-on-error: true' in wf[i_build:i_save] and "if: env.MINGW_OK == '1'" in wf[i_build:i_save] and 'path: build/icu-win/out' in wf[i_restore:i_build]
-      and "hashFiles('build/icu-win/**" not in wf and 'build/icu-win/work' not in wf)
-wired('CI runs this check with the other host checks', has_ci, 'python3 tests/host/check-icu-optin.py' in wf and -1 < i_chk)
+step_p = root / 'mk/steps/7930-icu.sh'
+step = step_p.read_text() if step_p.exists() else ''
+wired('make: mk/steps/7930-icu.sh runs the script, with the script and build/icu-win as inputs, and only warns when it fails',
+      'build-icu-optin.sh' in step, 'bash tools/build-icu-optin.sh' in step and '# inputs: tools/build-icu-optin.sh build/icu-win' in step
+      and '# failure: warn' in step)
+wired('mk/checks.txt runs this check', 'check-icu-optin.py' in wf, 'python3 tests/host/check-icu-optin.py' in wf)
 # the ship check, auto-tune, the list, the farm baseline
 shipped = load(root / 'tools/check-optin-dlls-shipped.py', 'check_optin_dlls_shipped')
 with tempfile.TemporaryDirectory() as td:

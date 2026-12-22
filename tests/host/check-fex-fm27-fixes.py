@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Host checks for Issue #112 (Football Manager 27) FEX ARM64EC fixes:
-  1. tools/patch-fex-ios-flush-selfshared.py (re-entrant CodeInvalidationMutex self-deadlock)
-  2. tools/patch-fex-ios-memmove-exit-thunk.py (#memmove missing $exit_thunk -> ImageBase+0)
+"""Host checks for Issue #112 (Football Manager 27) FEX ARM64EC fixes in the xtajit64 source (build/src/fex-xtajit64,
+Source/Windows/ARM64EC/Module.cpp):
+  1. the re-entrant CodeInvalidationMutex self-deadlock guard (IosFlushSelfHoldsCodeLock in the 3 flush/dirty hooks)
+  2. the #memmove / #memcpy / #memset $exit_thunk anchor (#memmove missing $exit_thunk -> ImageBase+0), compiled for
+     ARM64EC when llvm-mingw is available
 """
 from pathlib import Path
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,8 +17,7 @@ import tempfile
 R = Path(__file__).resolve().parents[2]
 FEX_CANDIDATES = [
     Path(os.environ["MADEIRA_FEX_SRC"]) if os.environ.get("MADEIRA_FEX_SRC") else None,
-    R / "FEX",
-    Path.home() / "madeira-bcd/FEX",
+    R / "build/src/fex-xtajit64",
 ]
 FEX_SRC = next((p for p in FEX_CANDIDATES if p and (p / "Source/Windows/ARM64EC/Module.cpp").is_file()), None)
 
@@ -30,37 +30,15 @@ def run(cmd):
 
 
 def main():
-    build_sh = (R / "tools/build-xtajit64.sh").read_text()
-    for name in ("patch-fex-ios-flush-selfshared.py", "patch-fex-ios-memmove-exit-thunk.py"):
-        assert name in build_sh, f"{name} not wired in tools/build-xtajit64.sh"
-        assert (R / "tools" / name).is_file(), f"missing tools/{name}"
-
     wf = (R / "build/obj/build-definition.txt").read_text()
     assert "tests/host/check-fex-fm27-fixes.py" in wf, "check-fex-fm27-fixes.py not in build-ipa.yml"
 
     if FEX_SRC is None:
-        print("PASS (wiring only; FEX submodule not checked out here)")
+        print("PASS (build definition only; build/src/fex-xtajit64 not checked out here)")
         return
 
     with tempfile.TemporaryDirectory() as td:
-        fex_copy = Path(td) / "FEX"
-        mod_rel = Path("Source/Windows/ARM64EC/Module.cpp")
-        (fex_copy / mod_rel.parent).mkdir(parents=True)
-        shutil.copy2(FEX_SRC / mod_rel, fex_copy / mod_rel)
-
-        # Apply the preceding Module.cpp overlays that touch the same hooks to prove order independence
-        run([sys.executable, str(R / "tools/patch-fex-ios-notify-nocpuarea.py"), str(fex_copy)])
-        run([sys.executable, str(R / "tools/patch-fex-ios-process-term.py"), str(fex_copy)])
-
-        # Apply our two Issue #112 overlays + verify idempotency
-        for script in ("patch-fex-ios-flush-selfshared.py", "patch-fex-ios-memmove-exit-thunk.py"):
-            out1 = run([sys.executable, str(R / "tools" / script), str(fex_copy)])
-            snap = (fex_copy / mod_rel).read_text()
-            out2 = run([sys.executable, str(R / "tools" / script), str(fex_copy)])
-            assert (fex_copy / mod_rel).read_text() == snap, f"{script} is not idempotent"
-            assert "already in" in out2, f"{script} did not report idempotent skip: {out2}"
-
-        patched = (fex_copy / mod_rel).read_text()
+        patched = (FEX_SRC / "Source/Windows/ARM64EC/Module.cpp").read_text()
         assert patched.count("if (IosFlushSelfHoldsCodeLock())") == 3, (
             "expected IosFlushSelfHoldsCodeLock guard in all 3 flush/dirty hooks"
         )

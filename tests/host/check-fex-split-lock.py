@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Russell Barton
 # Modified by BCD (thebcd69), 2026-11-11: the switch is off unless exactly 1.
-"""FEX on iOS: a guest atomic whose operand crosses a 16-byte boundary is done inline under a lock (tools/patch-fex-ios-split-lock.py).
+"""FEX on iOS: a guest atomic whose operand crosses a 16-byte boundary is done inline under a lock.
 
-Needs the FEX submodule and a host C++ compiler; no Wine, FEX build or game.
-  1. The patch applies to the pinned FEX's AtomicOps.cpp, a second run changes nothing, a moved anchor is refused without writing;
-     the only lines of FEX's file that go are the seven LSE instructions of AtomicSwap and AtomicFetch{Add,Sub,And,CLR,Or,Xor}
-     (CAS, CASPair, AtomicFetchNeg and every LL/SC loop stay as they are).
-  2. The patched EmitAtomicRMW, cut from the patched file, compiled on the host with FEX's own emitter for both register sets
+Reads the committed FEX sources of both modules (build/src/fex-xtajit64 and build/src/fex-xtajit-wow64, tests/host/fex_chain.py)
+and needs a host C++ compiler; no Wine, FEX build or game.
+  1. In both trees AtomicOps.cpp carries the change (marker split-lock-v1); the commit that made it ("fex-ios-split-lock") removed only
+     the seven LSE instructions of AtomicSwap and AtomicFetch{Add,Sub,And,CLR,Or,Xor}, each now an EmitAtomicRMW call (CAS, CASPair,
+     AtomicFetchNeg and every LL/SC loop stay as they were).
+  2. EmitAtomicRMW, cut from the ARM64EC tree's committed file, compiled on the host with FEX's own emitter for both register sets
      (ARM64EC's TMP1-TMP4 = x10-x13, WOW64's x0-x3), for each operation, size and register layout (the value in TMP2, the value
      register as the destination, the address register as the destination, the guest-window address register x24): a byte
      operand, and every operand unless MADEIRA_FEX_SPLIT_LOCK is exactly 1, emit exactly the original instruction; "1" emits the
@@ -19,13 +20,11 @@ Needs the FEX submodule and a host C++ compiler; no Wine, FEX build or game.
      register but TMP1, TMP3, TMP4 and the destination as they were, and releases the lock; a crossing operand on an unmapped
      page faults at the probe with the lock untouched; with the lock held elsewhere it gives up after the tries and leaves the
      operation to the original instruction.
-  3. Both FEX builds apply the patch (a refusal is a warning) and restore AtomicOps.cpp; the catalog documents the switch (on by
-     default); the session end clears it; CI runs this check.
+  3. The catalog documents the switch (off by default); the session end clears it; CI runs this check.
 NOT covered: building xtajit64.dll / xtajit.dll (the iOS build does), the trap path itself (signal_arm64_ios.c), two threads at once,
 and a device run.
 """
 from pathlib import Path
-import importlib.util
 import os
 import re
 import struct
@@ -34,7 +33,10 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-fex = Path(os.environ.get("FEX_SRC") or (root / "FEX"))
+sys.path.insert(0, str(root / "tests/host"))
+import fex_chain
+
+fex = fex_chain.source(root, "ec")
 ok = True
 
 
@@ -44,37 +46,45 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location("split_lock", root / "tools/patch-fex-ios-split-lock.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-atomic = fex / mod.ATOMIC
-if not atomic.is_file():
-    print("FAIL: the FEX submodule (or FEX_SRC) has " + mod.ATOMIC)
-    sys.exit(1)
+MARKER = "split-lock-v1 madeira-bcd"
+ATOMIC = "FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp"
+SITES = (
+    ("    ldswpal(SubEmitSize, Src, GetReg(Node), MemSrc);", "    EmitAtomicRMW(*this, SplitLockOp::Swap, SubEmitSize, Src, GetReg(Node), MemSrc);"),
+    ("    ldaddal(SubEmitSize, Src, GetReg(Node), MemSrc);", "    EmitAtomicRMW(*this, SplitLockOp::Add, SubEmitSize, Src, GetReg(Node), MemSrc);"),
+    ("    ldaddal(SubEmitSize, TMP2, GetReg(Node), MemSrc);", "    EmitAtomicRMW(*this, SplitLockOp::Add, SubEmitSize, TMP2, GetReg(Node), MemSrc);"),
+    ("    ldclral(SubEmitSize, TMP2, GetReg(Node), MemSrc);", "    EmitAtomicRMW(*this, SplitLockOp::Clr, SubEmitSize, TMP2, GetReg(Node), MemSrc);"),
+    ("    ldclral(SubEmitSize, Src, GetReg(Node), MemSrc);", "    EmitAtomicRMW(*this, SplitLockOp::Clr, SubEmitSize, Src, GetReg(Node), MemSrc);"),
+    ("    ldsetal(SubEmitSize, Src, GetReg(Node), MemSrc);", "    EmitAtomicRMW(*this, SplitLockOp::Set, SubEmitSize, Src, GetReg(Node), MemSrc);"),
+    ("    ldeoral(SubEmitSize, Src, GetReg(Node), MemSrc);", "    EmitAtomicRMW(*this, SplitLockOp::Eor, SubEmitSize, Src, GetReg(Node), MemSrc);"),
+)
 
-# ---------------------------------------------------------------- 1. the patch
-orig = atomic.read_text()
-patched = mod.patch(orig)
-check("the patch applies and a second run changes nothing", patched != orig and mod.patch(patched) == patched)
-gone = [l for l in orig.splitlines() if l not in patched.splitlines()]
-check("the only lines of FEX's file that go are the seven LSE instructions", sorted(gone) == sorted(o.rstrip("\n") for o, _ in mod.SITES), gone)
-for name in ("CAS", "CASPair", "AtomicFetchNeg"):
-    body = lambda t: t[t.index("DEF_OP(%s) {" % name):t.index("\n}\n", t.index("DEF_OP(%s) {" % name))]
-    check("DEF_OP(%s) is unchanged" % name, body(orig) == body(patched))
-check("every LL/SC loop is unchanged", orig.count("ldaxr(") == patched.count("ldaxr(") and orig.count("stlxr(") == patched.count("stlxr("))
-for bad in (orig.replace(mod.SITES[3][0], mod.SITES[3][0].replace("TMP2", "TMP3")), orig.replace(mod.HELPER_ANCHOR, "namespace FEX {\n")):
-    try:
-        mod.patch(bad)
-        refused = False
-    except ValueError:
-        refused = True
-    check("a moved anchor is refused", refused)
-with tempfile.TemporaryDirectory() as tmp:
-    t = Path(tmp) / mod.ATOMIC
-    t.parent.mkdir(parents=True)
-    t.write_text(orig.replace(mod.SITES[0][0], ""))
-    r = subprocess.run([sys.executable, str(root / "tools/patch-fex-ios-split-lock.py"), tmp], capture_output=True, text=True)
-    check("the script exits non-zero on a refusal and leaves the file as it was", r.returncode != 0 and t.read_text() == orig.replace(mod.SITES[0][0], ""))
+
+def git(tree, *args):
+    r = subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+# ---------------------------------------------------------------- 1. the committed change
+for kind in ("ec", "wow"):
+    tree = fex_chain.source(root, kind)
+    name = "ARM64EC" if kind == "ec" else "WOW64"
+    current = (tree / ATOMIC).read_text()
+    check("%s: AtomicOps.cpp carries the change and the seven EmitAtomicRMW calls" % name,
+          MARKER in current and all(current.count(new + "\n") == 1 for _, new in SITES))
+    commit = (git(tree, "log", "-1", "--format=%H", "--grep", "fex-ios-split-lock:", "HEAD") or "").strip()
+    orig = git(tree, "show", commit + "^:" + ATOMIC) if commit else None
+    patched = git(tree, "show", commit + ":" + ATOMIC) if commit else None
+    check("%s: the commit that made the change is in the tree's history" % name, orig is not None and patched is not None, commit)
+    if orig is None or patched is None:
+        continue
+    gone = [l for l in orig.splitlines() if l not in patched.splitlines()]
+    check("%s: the only lines of FEX's file that went are the seven LSE instructions" % name, sorted(gone) == sorted(o for o, _ in SITES), gone)
+    for op in ("CAS", "CASPair", "AtomicFetchNeg"):
+        body = lambda t: t[t.index("DEF_OP(%s) {" % op):t.index("\n}\n", t.index("DEF_OP(%s) {" % op))]
+        check("%s: DEF_OP(%s) is unchanged" % (name, op), body(orig) == body(patched))
+    check("%s: every LL/SC loop is unchanged" % name, orig.count("ldaxr(") == patched.count("ldaxr(") and orig.count("stlxr(") == patched.count("stlxr("))
+
+patched = (fex / ATOMIC).read_text()
 
 # ---------------------------------------------------------------- 2. the emitter, on the host
 region = patched[patched.index("// split-lock-test:begin"):patched.index("// split-lock-test:end")]
@@ -347,14 +357,7 @@ else:
         check("%s: with the lock held elsewhere, 65536 tries, then the original instruction (its trap), memory and lock untouched" % name,
               not bad["tries"], bad["tries"][:3])
 
-# ---------------------------------------------------------------- 3. the wiring
-ec = (root / "tools/build-xtajit64.sh").read_text()
-wowsh = (root / "tools/build-xtajit-wow64.sh").read_text()
-line = 'python3 "$R/tools/patch-fex-ios-split-lock.py" "$R/FEX" || echo "::warning::the split-lock fast path was not applied'
-check("both FEX builds apply the patch (a refusal is a warning) and restore AtomicOps.cpp",
-      line in ec and line in wowsh and ec.index(line) < ec.rindex("\nbuild\n")
-      and "FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp" in ec[ec.rindex("\nbuild\n"):]
-      and "FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp" in wowsh[wowsh.index("restore() {"):wowsh.index("trap restore EXIT")])
+# ---------------------------------------------------------------- 3. the catalog, the session end, CI
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()

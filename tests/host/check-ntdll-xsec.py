@@ -6,15 +6,14 @@
 # Not BCD Material: LICENSE-BCD.md section 1 keeps the other author's header and licence on a file that mixes in their text.
 """ntdll-xsec.dll: Wine's PE ntdll with executable section views and two code-probe recoveries (opt-in, Diablo II: Resurrected).
 
-Based on thebcd69/bcd-games#4 and thebcd69/bcd-wine#1 by mckenna654. tools/patch-wine-ntdll-xsec.py writes six anchored edits into
-wine/dlls/ntdll/signal_arm64ec.c; tools/build-wine-extra-dlls.sh builds the result as ntdll-xsec.dll NEXT TO the untouched ntdll.dll, after the
-same byte-for-byte proof as ntdll-sync.dll; build/ntdll-unix/loader_ios.c maps it only with env.MADEIRA_NTDLL_XSEC = 1.
+Based on thebcd69/bcd-games#4 and thebcd69/bcd-wine#1 by mckenna654. The change is in dlls/ntdll/signal_arm64ec.c of the Wine fork's
+worktree build/src/wine-pe-ntdll-xsec (build/pins.txt); build/wine12/profiles.py builds it as ntdll-xsec.dll NEXT TO the untouched
+ntdll.dll; build/ntdll-unix/loader_ios.c maps it only with env.MADEIRA_NTDLL_XSEC = 1.
 
 Checks:
-  1. the patch: six edits, every anchor once in the pristine file, a second run changes nothing, undoing the edits gives the original back, a moved
-     anchor fails loudly, and the patched file compiles for ARM64EC (when the llvm-mingw clang is there; it needs only Wine's source headers) with the
-     probe labels on `ldr x16,[x11]` and on the `.Lexit` triple;
-  2. behaviour, compiled on this host (AddressSanitizer + UBSan) from the patched text with fakes for the Win32 and emulator calls:
+  1. the source: the worktree's signal_arm64ec.c carries the change (the wine submodule's does not), and it compiles for ARM64EC (when the
+     llvm-mingw clang is there; it needs only Wine's source headers) with the probe labels on `ldr x16,[x11]` and on the `.Lexit` triple;
+  2. behaviour, compiled on this host (AddressSanitizer + UBSan) from that file with fakes for the Win32 and emulator calls:
        - notify_map_view_of_section: a non-image section's EXECUTABLE committed regions are told to the emulator (before and after, protections as they
          are, reserved holes and data regions left out, clipped to the view), with no image callback and no loader name; an image section takes the
          old path (loader-name gate, image callback, failure unmaps) exactly as before; a failing query keeps the old path;
@@ -25,10 +24,11 @@ Checks:
          xtajit64.dll;
        - the exception entry: recovery calls the native NtContinue with the recovered context, a failed continuation leaves the original context
          intact, other exceptions take neither path;
-  3. --verify on a real PE: the shipped ntdll.dll plus the marker and log strings passes (ARM64EC image, probe sequences once and 0xa0 bytes apart,
-     RtlPcToFileHeader's trampoline room, the stock export set); the shipped ntdll.dll alone, a damaged probe sequence and a missing marker fail;
-  4. the wiring: loader precedence, farm links, build step, CI, policy, catalog, list, auto-tune rule, session-end unset.
-Needs the wine submodule checked out (WINE_SRC overrides its place) and `cc` on PATH.
+  3. tools/verify-wine-ntdll-xsec.py on a real PE: the shipped ntdll.dll plus the marker and log strings passes (ARM64EC image, probe sequences
+     once and 0xa0 bytes apart, RtlPcToFileHeader's trampoline room, the stock export set); the shipped ntdll.dll alone, a damaged probe sequence
+     and a missing marker fail;
+  4. the wiring: loader precedence, farm links, CI, policy, catalog, list, auto-tune rule, session-end unset.
+Needs the worktree build/src/wine-pe-ntdll-xsec (tools/src.sh wine-pe-ntdll-xsec; WINE_SRC overrides its place) and `cc` on PATH.
 """
 from pathlib import Path
 import importlib.util
@@ -41,10 +41,12 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-wine = Path(os.environ.get('WINE_SRC') or (root / 'wine'))
+if not os.environ.get('WINE_SRC') and not (root / 'build/src/wine-pe-ntdll-xsec/dlls').is_dir():
+    subprocess.run(['bash', str(root / 'tools/src.sh'), 'wine-pe-ntdll-xsec'], capture_output=True)
+wine = Path(os.environ.get('WINE_SRC') or (root / 'build/src/wine-pe-ntdll-xsec'))
 sig = wine / 'dlls/ntdll/signal_arm64ec.c'
 if not sig.is_file():
-    print('FAIL: %s missing (check out the wine submodule)' % sig)
+    print('FAIL: %s missing (tools/src.sh wine-pe-ntdll-xsec)' % sig)
     sys.exit(1)
 ok = True
 
@@ -55,40 +57,20 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-script = root / 'tools/patch-wine-ntdll-xsec.py'
-spec = importlib.util.spec_from_file_location('ntdllxsec', script)
-xsec = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(xsec)
-sync_spec = importlib.util.spec_from_file_location('ntdllsync', root / 'tools/patch-wine-ntdll-sync.py')
+verifier = root / 'tools/verify-wine-ntdll-xsec.py'
+sync_spec = importlib.util.spec_from_file_location('ntdllsync', root / 'tools/verify-wine-ntdll-sync.py')
 sync = importlib.util.module_from_spec(sync_spec)
 sync_spec.loader.exec_module(sync)
 
-# ---- 1. the patch ------------------------------------------------------------------
-orig = sig.read_text()
-check('the pristine file does not carry the change', xsec.MARK not in orig and 'recover_arm64x_code_probe' not in orig)
-check('six edits, each anchor exactly once in the pristine file', len(xsec.EDITS) == 6 and all(orig.count(old) == 1 for _, old, _ in xsec.EDITS))
-patched = xsec.apply_text(orig)
-check('applying them changes the file and carries the mark', patched != orig and xsec.MARK in patched)
-check('a second run changes nothing', xsec.apply_text(patched) == patched)
-undone = patched
-for _, old, new in reversed(xsec.EDITS):
-    undone = undone.replace(new, old)
-check('undoing the edits gives the original back', undone == orig)
-fails = 0
-for name, old, _ in xsec.EDITS:
-    try:
-        xsec.apply_text(orig.replace(old, old + '/* moved */', 1) if old.endswith('\n') is False else orig.replace(old, old.replace('\n', ' \n', 1), 1))
-    except SystemExit as e:
-        fails += 1 if name in str(e) else 0
-check('a moved anchor stops the build, naming it', fails == len(xsec.EDITS))
-with tempfile.TemporaryDirectory() as tmp:
-    d = Path(tmp) / 'wine/dlls/ntdll'
-    d.mkdir(parents=True)
-    (d / 'signal_arm64ec.c').write_text(orig)
-    r = subprocess.run([sys.executable, '-I', str(script), str(Path(tmp) / 'wine')], capture_output=True, text=True)
-    check('the script patches a tree on disk', r.returncode == 0 and (d / 'signal_arm64ec.c').read_text() == patched, r.stdout + r.stderr)
-    r = subprocess.run([sys.executable, '-I', str(script), str(Path(tmp) / 'wine')], capture_output=True, text=True)
-    check('...and says so when it is patched already', r.returncode == 0 and 'already carries' in r.stdout, r.stdout + r.stderr)
+# ---- 1. the source -----------------------------------------------------------------
+patched = sig.read_text()
+check('the worktree carries the change (marker, the two recoveries, executable section notification)',
+      'madeira-bcd ntdll-xsec' in patched and 'static const char madeira_ntdll_xsec_marker[] __attribute__((used)) = "madeira-ntdll-xsec v1";' in patched
+      and all(s in patched for s in ('static BOOL recover_arm64x_code_probe(', 'static BOOL recover_emulator_code_probe(',
+                                     'static void notify_mapped_section_protection(')))
+stock_sig = root / 'wine/dlls/ntdll/signal_arm64ec.c'
+if stock_sig.is_file():
+    check('the wine submodule\'s signal_arm64ec.c (the stock ntdll.dll) does not', 'recover_arm64x_code_probe' not in stock_sig.read_text())
 
 # optional: the real compiler
 mingw = os.environ.get('MINGW')
@@ -109,7 +91,7 @@ if clang:
                '-fasync-exceptions', '-ffp-exception-behavior=maytrap', '-O2']
         env = dict(os.environ, PATH=str(clang.parent) + os.pathsep + os.environ['PATH'])
         r = subprocess.run(cmd, capture_output=True, text=True, env=env)
-        check('the patched file compiles for ARM64EC with the flags of the Wine build', r.returncode == 0, r.stderr[-2500:])
+        check('signal_arm64ec.c compiles for ARM64EC with the flags of the Wine build', r.returncode == 0, r.stderr[-2500:])
         if r.returncode == 0:
             nm = subprocess.run([str(clang.parent / 'llvm-nm'), str(o)], capture_output=True, text=True).stdout
             dis = subprocess.run([str(clang.parent / 'llvm-objdump'), '-d', '--triple=aarch64', str(o)], capture_output=True, text=True).stdout
@@ -476,14 +458,14 @@ with tempfile.TemporaryDirectory() as tmp:
         c, exe = Path(tmp) / (name + '.c'), Path(tmp) / name
         c.write_text(text)
         r = subprocess.run([cc] + flags + [str(c), '-o', str(exe)], capture_output=True, text=True)
-        check('the patched %s text compiles on the host with AddressSanitizer and UBSan' % name, r.returncode == 0, r.stderr[-3500:])
+        check('the %s text of signal_arm64ec.c compiles on the host with AddressSanitizer and UBSan' % name, r.returncode == 0, r.stderr[-3500:])
         if r.returncode == 0:
             r = subprocess.run([str(exe)], capture_output=True, text=True, env=env)
             for line in r.stdout.strip().split('\n'):
                 print('     ' + line)
             check('the %s cases pass' % name, r.returncode == 0 and r.stdout.count('PASS:') >= 4, (r.stdout + r.stderr)[-1800:])
 
-# ---- 3. --verify on a real PE -----------------------------------------------------
+# ---- 3. the verifier on a real PE-----------------------------------------------------
 stock = root / 'app/Madeira/arm64ec-windows/ntdll.dll'
 if stock.is_file():
     raw = bytearray(stock.read_bytes())
@@ -496,42 +478,41 @@ if stock.is_file():
         def verify(data, *extra):
             p = Path(tmp) / 'x.dll'
             p.write_bytes(bytes(data))
-            return subprocess.run([sys.executable, '-I', str(script), '--verify', str(p)] + list(extra), capture_output=True, text=True)
+            return subprocess.run([sys.executable, '-I', str(verifier), str(p)] + list(extra), capture_output=True, text=True)
         r = verify(good, str(stock))
-        check('--verify passes the shipped ntdll.dll with the marker and log strings added (ARM64EC, probe sequences, trampoline room, stock exports)',
+        check('the verifier passes the shipped ntdll.dll with the marker and log strings added (ARM64EC, probe sequences, trampoline room, stock exports)',
               r.returncode == 0 and 'ARM64EC image' in r.stdout, r.stdout + r.stderr)
-        r = subprocess.run([sys.executable, '-I', str(script), '--verify', str(stock), str(stock)], capture_output=True, text=True)
-        check('--verify refuses the shipped ntdll.dll itself (no marker, no log strings)', r.returncode != 0 and 'marker' in r.stderr + r.stdout)
+        r = subprocess.run([sys.executable, '-I', str(verifier), str(stock), str(stock)], capture_output=True, text=True)
+        check('the verifier refuses the shipped ntdll.dll itself (no marker, no log strings)', r.returncode != 0 and 'marker' in r.stderr + r.stdout)
         no_marker = bytearray(good)
         no_marker[pad:pad + 21] = b'\0' * 21
         r = verify(no_marker, str(stock))
-        check('--verify refuses a build without the marker', r.returncode != 0 and 'marker' in r.stderr + r.stdout)
+        check('the verifier refuses a build without the marker', r.returncode != 0 and 'marker' in r.stderr + r.stdout)
         triple = struct.pack('<III', 0xaa0b03e9, 0xaa0a03eb, 0xd65f03c0)
         at = bytes(good).index(triple)
         damaged = bytearray(good)
         damaged[at:at + 4] = struct.pack('<I', 0xaa0b03ea)
         r = verify(damaged, str(stock))
-        check('--verify refuses a damaged .Lexit sequence', r.returncode != 0 and 'probe sequences' in r.stderr + r.stdout, r.stdout + r.stderr)
+        check('the verifier refuses a damaged .Lexit sequence', r.returncode != 0 and 'probe sequences' in r.stderr + r.stdout, r.stdout + r.stderr)
         moved = bytearray(good)
         moved[at - 4:at] = struct.pack('<I', 0xd503201f)           # a nop where the restarting branch is
         r = verify(moved, str(stock))
-        check('--verify refuses a .Lexit that no branch precedes', r.returncode != 0, r.stdout + r.stderr)
+        check('the verifier refuses a .Lexit that no branch precedes', r.returncode != 0, r.stdout + r.stderr)
         twice = bytearray(good)
         twice[pad + 200:pad + 212] = triple
         r = verify(twice, str(stock))
-        check('--verify refuses a second .Lexit sequence', r.returncode != 0 and 'probe sequences' in r.stderr + r.stdout)
+        check('the verifier refuses a second .Lexit sequence', r.returncode != 0 and 'probe sequences' in r.stderr + r.stdout)
         not_ec = bytearray(good)
         pe_off = struct.unpack_from('<I', not_ec, 0x3c)[0]
         struct.pack_into('<H', not_ec, pe_off + 4, 0xaa64)         # an ARM64 header, not ARM64EC's AMD64
         r = verify(not_ec, str(stock))
-        check('--verify refuses an image that is not ARM64EC', r.returncode != 0 and 'not an ARM64EC' in r.stderr + r.stdout)
+        check('the verifier refuses an image that is not ARM64EC', r.returncode != 0 and 'not an ARM64EC' in r.stderr + r.stdout)
 else:
-    print('skip --verify on a real PE: app/Madeira/arm64ec-windows/ntdll.dll is not in this tree')
+    print('skip the verifier on a real PE: app/Madeira/arm64ec-windows/ntdll.dll is not in this tree')
 
 # ---- 4. the wiring -----------------------------------------------------------------
 loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-build = (root / 'tools/build-wine-extra-dlls.sh').read_text()
 ci = (root / 'build/obj/build-definition.txt').read_text()
 lst = (root / 'recommended/recommendations.json').read_text()
 policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
@@ -546,13 +527,7 @@ check('the loader maps ntdll-xsec.dll only for exactly env.MADEIRA_NTDLL_XSEC = 
 check('the farm links system32 and sysx64 ntdll.dll to the same file, after the ntdll-sync links (so it wins as in the loader), only for the value 1',
       'ntdll-xsec.dll' in bridge and bridge.index('ntdll-sync.dll"];') < bridge.index('ntdll-xsec.dll"];') and 'xsec[0] == \'1\' && !xsec[1]' in bridge
       and 'unsetenv("MADEIRA_NTDLL_XSEC")' in bridge and 'unsetenv("MADEIRA_D2R_PROBE_RECOVERY")' in bridge)
-check('the build step makes the variant only after the stock rebuild matched, verifies it, restores the tree and ships nothing on a failure',
-      'if [ -n "$XSE" ]; then' in build and 'patch-wine-ntdll-sync.py" --same-as "$B/ntdll-xsec-stock.dll" "$SHIP/ntdll.dll"' in build
-      and 'patch-wine-ntdll-xsec.py" --verify "$SHIP/ntdll-xsec.dll.tmp" "$SHIP/ntdll.dll"' in build
-      and 'git -C "$R/wine" checkout -- dlls/ntdll/signal_arm64ec.c' in build and 'rm -f "$SHIP/ntdll-xsec.dll.tmp"' in build
-      and '$NTS$XSE$FBT' in build and 'MADEIRA_NTDLL_XSEC_BUILD' in build)
-check('build-ipa.yml verifies a shipped ntdll-xsec.dll and runs this check',
-      'patch-wine-ntdll-xsec.py --verify app/Madeira/arm64ec-windows/ntdll-xsec.dll' in ci and 'python3 tests/host/check-ntdll-xsec.py' in ci)
+check('the build definition runs this check', 'python3 tests/host/check-ntdll-xsec.py' in ci)
 check('only the D2R list carries the two lines, from build 598',
       lst.count('"env.MADEIRA_NTDLL_XSEC = 1"') == 1 and lst.count('"env.MADEIRA_D2R_PROBE_RECOVERY = 1"') == 1
       and '{"line": "env.MADEIRA_NTDLL_XSEC = 1", "minBuild": 598}' in lst and '{"line": "env.MADEIRA_D2R_PROBE_RECOVERY = 1", "minBuild": 598}' in lst)

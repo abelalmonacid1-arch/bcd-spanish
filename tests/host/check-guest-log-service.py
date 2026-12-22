@@ -2,16 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-guest-log-service.py: RockstarService.exe's own text writes reach the session log; no Wine runs.
+"""RockstarService.exe's own text writes reach the session log; no Wine runs.
 
 In the failing Rockstar Launcher runs of builds 574/576 ("Failed to connect to the Rockstar Games Library Service", error
 159) the session log held the Launcher's launcher.log lines but nothing the service wrote: the mirror reads only *.log
 files, only keyword lines, and 64 lines for the whole session.
 
-1. The patch applies after tools/patch-wine-guest-log.py and patch-wine-guest-log-tag.py to a skeleton file.c and, when the
-   wine checkout is there, to the pinned dlls/ntdll/unix/file.c: once, then "already patched"; a file without the mirror
-   fails by name and is not written.
-2. The patched helper region is compiled and driven with real files:
+1. wine/dlls/ntdll/unix/file.c (or $WINE_SRC's) carries the service part of the [guest-log] mirror (both markers).
+2. The helper region (guest-log-test:begin .. end) is compiled and driven with real files:
    - a process that is not RockstarService.exe is mirrored as before: only *.log / output_log.txt, only keyword lines, the
      global budget (an exhausted budget stops it; a text file with another name is not read);
    - RockstarService.exe (any case, any path, either slash): any regular file whatever its name, every text line, its own
@@ -24,73 +22,17 @@ from pathlib import Path
 import os, re, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-mirror = root / "tools/patch-wine-guest-log.py"
-tag = root / "tools/patch-wine-guest-log-tag.py"
-svc = root / "tools/patch-wine-guest-log-service.py"
 wine = Path(os.environ.get("WINE_SRC", root / "wine"))
 real = wine / "dlls/ntdll/unix/file.c"
-
-skeleton = """#include <errno.h>
-#include <fcntl.h>
-#include <limits.h>
-
-/******************************************************************************
- *              NtWriteFile   (NTDLL.@)
- */
-NTSTATUS WINAPI NtWriteFile( void )
-{
-done:
-    send_completion = cvalue != 0;
-
-err:
-    if (needs_close) close( unix_handle );
-
-    if (type == FD_TYPE_SERIAL && (status == STATUS_SUCCESS || status == STATUS_PENDING))
-        set_pending_write( handle );
-}
-"""
-
-
-def run(script, path):
-    return subprocess.run([sys.executable, str(script), str(path)], capture_output=True, text=True)
-
+if not real.exists():
+    print("SKIP: no wine checkout (%s)" % real)
+    sys.exit(0)
 
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
-    sources = [("skeleton", skeleton)]
-    if real.exists():
-        sources.append(("wine file.c", real.read_text()))
-    else:
-        print("note: no wine checkout (%s); only the skeleton is patched" % real)
-    patched = None
-    for name, text in sources:
-        p = t / "file.c"
-        p.write_text(text)
-        if "static void ios_guest_log_mirror" not in text:
-            r = run(svc, p)
-            assert r.returncode != 0 and "mirror is not in" in r.stderr and p.read_text() == text, (name, r)   # no mirror: fails by name
-            assert run(mirror, p).returncode == 0 and run(tag, p).returncode == 0, name
-        before = p.read_text()
-        baked = "madeira-bcd: [guest-log] service" in before
-        r1, r2 = run(svc, p), run(svc, p)
-        if baked:
-            assert r1.returncode == 0 and "already patched" in r1.stdout, (name, r1)
-            assert r2.returncode == 0 and "already patched" in r2.stdout, (name, r2)
-            after = p.read_text()
-            assert after.count("madeira-bcd: [guest-log] service") == 2 and after == before, name
-        else:
-            assert r1.returncode == 0 and "applied" in r1.stdout, (name, r1)
-            assert r2.returncode == 0 and "already patched" in r2.stdout, (name, r2)
-            after = p.read_text()
-            assert after.count("madeira-bcd: [guest-log] service") == 2 and after != before, name
-            # a mirror that moved fails by name and writes nothing
-            broken = t / "broken.c"
-            broken.write_text(before.replace("if (m == 1 && !ios_guest_log_keep(", "if (m == 1 && !other_keep("))
-            r = run(svc, broken)
-            assert r.returncode != 0 and "anchor not found exactly once (the keyword filter)" in r.stderr \
-                and "madeira-bcd: [guest-log] service" not in broken.read_text(), (name, r)
-        patched = after
-        print("ok   %s: applies once after the mirror and the tag patch, a moved mirror fails by name and writes nothing" % name)
+    patched = real.read_text()
+    assert patched.count("madeira-bcd: [guest-log] service") == 2
+    print("ok   wine file.c carries the service part of the mirror")
 
     region = patched[patched.index("/* guest-log-test:begin"):patched.index("/* guest-log-test:end */")]
     harness = r"""

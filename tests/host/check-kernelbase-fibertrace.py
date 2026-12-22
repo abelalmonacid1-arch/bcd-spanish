@@ -6,18 +6,19 @@
 
 Microsoft Flight Simulator 2024 (build 540) stops with its own "FiberError"
 once its job system has run out of free fibers, and Wine's fiber functions log
-nothing. tools/patch-wine-kernelbase-fibertrace.py adds [fiber-trace] lines to
-dlls/kernelbase (thread.c, plus one call each in debug.c, file.c and sync.c);
-tools/build-wine-extra-dlls.sh ships the result as kernelbase-fibertrace.dll
-next to the untouched kernelbase.dll; app/Madeira/WineProcessBridge.m links it
-as sysx64's kernelbase.dll (and system32's in an ARM64EC session) only for
-env.MADEIRA_FIBER_TRACE = 1.
+nothing. The Wine fork's worktree build/src/wine-pe-kernelbase-fibertrace
+(build/pins.txt) adds [fiber-trace] lines to dlls/kernelbase (thread.c, plus
+one call each in debug.c, file.c and sync.c); build/wine12/profiles.py builds
+it as kernelbase-fibertrace.dll next to the untouched kernelbase.dll;
+app/Madeira/WineProcessBridge.m links it as sysx64's kernelbase.dll (and
+system32's in an ARM64EC session) only for env.MADEIRA_FIBER_TRACE = 1.
 
 Checks:
-  - the patch applies to the submodule's kernelbase (every anchor once), a
-    second run changes nothing, and it only adds lines (one line of
+  - the worktree's kernelbase carries the trace: every fiber function calls it,
+    UnhandledExceptionFilter dumps the table, the reads and completion-port
+    calls are counted; its commit only adds lines (one line of
     GetQueuedCompletionStatusEx becomes a block);
-  - the trace block, cut out of the patched thread.c and compiled on the host
+  - the trace block, cut out of the worktree's thread.c and compiled on the host
     with stubs, logs: the banner, CreateFiberEx and ConvertThreadToFiberEx, a
     summary every 2 s with the read and completion-port counts, a fiber parked
     3 s with the x64 calls on its stack (call rel32, an import through
@@ -28,22 +29,19 @@ Checks:
     thrown types, what() for a std::exception, the object's vftable and the
     x64 calls on the throwing stack (no what() for another type, nothing for
     a code that is not 0xe06d7363); no line reaches 720 bytes;
-  - --verify accepts a DLL with the marker and the shipped exports and refuses
-    one without the marker or with other exports (synthetic PEs);
-  - the build step patches, builds, strips, verifies and restores the tree;
-    WineProcessBridge.m links the DLL only for MADEIRA_FIBER_TRACE=1, as sysx64's
+  - tools/verify-wine-kernelbase-fibertrace.py accepts a DLL with the marker and
+    the shipped exports and refuses one without the marker or with other
+    exports (synthetic PEs);
+  - WineProcessBridge.m links the DLL only for MADEIRA_FIBER_TRACE=1, as sysx64's
     kernelbase.dll in any session and system32's too in an ARM64EC one (a
     Steam game runs in the Dock's aarch64 session), and says so either way, and drops the switch after the
-    session; CI runs this check and verifies the shipped DLL; the catalog
-    documents the switch; .gitignore keeps the built DLL out of git.
+    session; CI runs this check; the catalog documents the switch; .gitignore
+    keeps the built DLL out of git.
 The host compile is skipped when no C compiler is found. MADEIRA_WINE_SRC
-names another Wine tree (the submodule's by default).
+names another Wine tree (the worktree's by default).
 """
 from pathlib import Path
-import difflib
-import importlib.util
 import os
-import re
 import shutil
 import struct
 import subprocess
@@ -51,11 +49,13 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-script = root / 'tools/patch-wine-kernelbase-fibertrace.py'
-spec = importlib.util.spec_from_file_location('fibertrace', script)
-ft = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ft)
-wine = Path(os.environ.get('MADEIRA_WINE_SRC', root / 'wine'))
+verifier = root / 'tools/verify-wine-kernelbase-fibertrace.py'
+MARKER = 'fiber-trace-v1 madeira-bcd'
+FILES = ('dlls/kernelbase/thread.c', 'dlls/kernelbase/debug.c', 'dlls/kernelbase/file.c', 'dlls/kernelbase/sync.c',
+         'dlls/kernelbase/kernelbase.h')
+if not os.environ.get('MADEIRA_WINE_SRC') and not (root / 'build/src/wine-pe-kernelbase-fibertrace/dlls').is_dir():
+    subprocess.run(['bash', str(root / 'tools/src.sh'), 'wine-pe-kernelbase-fibertrace'], capture_output=True)
+wine = Path(os.environ.get('MADEIRA_WINE_SRC', root / 'build/src/wine-pe-kernelbase-fibertrace'))
 ok = True
 
 
@@ -65,45 +65,31 @@ def check(what, cond):
     ok = ok and bool(cond)
 
 
-# ---- the patch --------------------------------------------------------------
-assert (wine / 'dlls/kernelbase/thread.c').is_file(), 'wine submodule missing: ' + str(wine)
-with tempfile.TemporaryDirectory(prefix='madeira-fibertrace-') as directory:
-    tree = Path(directory)
-    for name in ft.FILES:
-        (tree / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(wine / name, tree / name)
-    before = {name: (tree / name).read_text() for name in ft.FILES}
-    run = subprocess.run([sys.executable, str(script), str(tree)], capture_output=True, text=True)
-    check('the patch applies (%s)' % (run.stdout.strip() or run.stderr.strip()), run.returncode == 0)
-    after = {name: (tree / name).read_text() for name in ft.FILES}
-    again = subprocess.run([sys.executable, str(script), str(tree)], capture_output=True, text=True)
-    check('a second run changes nothing',
-          again.returncode == 0 and 'already patched' in again.stdout and
-          all((tree / name).read_text() == after[name] for name in ft.FILES))
-    removed = []
-    for name in ft.FILES:
-        for line in difflib.ndiff(before[name].split('\n'), after[name].split('\n')):
-            if line.startswith('- '):
-                removed.append((name, line[2:]))
-    check('lines are only added (one GetQueuedCompletionStatusEx line becomes a block)',
-          removed == [('dlls/kernelbase/sync.c', '    if (ret == STATUS_SUCCESS) return TRUE;')])
-    thread = after['dlls/kernelbase/thread.c']
-    check('every fiber function calls the trace',
-          all(s in thread for s in ('    ft_switch( current_fiber, new_fiber );\n',
-                                    '    ft_after_switch( current_fiber );\n}\n',
-                                    '    ft_after_switch( fiber );\n    __TRY\n',
-                                    '    ft_created( fiber, stack_commit, stack_reserve );\n',
-                                    '    ft_converted( fiber );\n    return fiber;\n',
-                                    '    if (!fiber) return;\n    ft_gone( fiber, TRUE );\n',
-                                    '    ft_gone( fiber, FALSE );\n',
-                                    '    LONG                  ft_index;')))
-    check('UnhandledExceptionFilter dumps the table first, with the exception\'s context',
-          '    BOOL nested;\n\n    madeira_fibertrace_dump( rec, epointers->ContextRecord );' in after['dlls/kernelbase/debug.c'])
-    check('the reads and completion-port calls are counted',
-          after['dlls/kernelbase/file.c'].count('madeira_fibertrace_io(') == 4 and
-          after['dlls/kernelbase/sync.c'].count('madeira_fibertrace_io(') == 2)
-    begin = thread.index('/* madeira-bcd fiber trace begin')
-    block = thread[begin:thread.index('/* madeira-bcd fiber trace end */', begin)]
+# ---- the source -------------------------------------------------------------
+assert (wine / 'dlls/kernelbase/thread.c').is_file(), 'Wine tree missing (tools/src.sh wine-pe-kernelbase-fibertrace): ' + str(wine)
+after = {name: (wine / name).read_text() for name in FILES}
+diff = subprocess.run(['git', '-C', str(wine), 'log', '-1', '--format=', '-p', '--grep=kernelbase-fibertrace', '--'] + list(FILES),
+                      capture_output=True, text=True)
+removed = [l[1:] for l in diff.stdout.split('\n') if l.startswith('-') and not l.startswith('---')]
+check('its commit only adds lines (one GetQueuedCompletionStatusEx line becomes a block)',
+      diff.returncode == 0 and 'fiber trace' in diff.stdout and removed == ['    if (ret == STATUS_SUCCESS) return TRUE;'])
+thread = after['dlls/kernelbase/thread.c']
+check('every fiber function calls the trace',
+      all(s in thread for s in ('    ft_switch( current_fiber, new_fiber );\n',
+                                '    ft_after_switch( current_fiber );\n}\n',
+                                '    ft_after_switch( fiber );\n    __TRY\n',
+                                '    ft_created( fiber, stack_commit, stack_reserve );\n',
+                                '    ft_converted( fiber );\n    return fiber;\n',
+                                '    if (!fiber) return;\n    ft_gone( fiber, TRUE );\n',
+                                '    ft_gone( fiber, FALSE );\n',
+                                '    LONG                  ft_index;')))
+check('UnhandledExceptionFilter dumps the table first, with the exception\'s context',
+      '    BOOL nested;\n\n    madeira_fibertrace_dump( rec, epointers->ContextRecord );' in after['dlls/kernelbase/debug.c'])
+check('the reads and completion-port calls are counted',
+      after['dlls/kernelbase/file.c'].count('madeira_fibertrace_io(') == 4 and
+      after['dlls/kernelbase/sync.c'].count('madeira_fibertrace_io(') == 2)
+begin = thread.index('/* madeira-bcd fiber trace begin')
+block = thread[begin:thread.index('/* madeira-bcd fiber trace end */', begin)]
 
 # ---- the trace block on the host --------------------------------------------
 PRELUDE = r'''
@@ -305,7 +291,7 @@ else:
                   sum('throwing stack' in line for line in lines) == 1 and
                   sum('unhandled C++ exception' in line for line in lines) == 2)
 
-# ---- --verify on synthetic PEs ----------------------------------------------
+# ---- the verifier on synthetic PEs----------------------------------------------
 def pe(names, extra=b''):
     """a PE32+ image with one section holding an export table of names"""
     sec_rva, sec_raw = 0x1000, 0x200
@@ -334,45 +320,19 @@ def pe(names, extra=b''):
 with tempfile.TemporaryDirectory(prefix='madeira-fibertrace-pe-') as directory:
     d = Path(directory)
     (d / 'shipped.dll').write_bytes(pe(['CreateFiberEx', 'SwitchToFiber']))
-    (d / 'good.dll').write_bytes(pe(['CreateFiberEx', 'SwitchToFiber'], ft.MARKER.encode()))
+    (d / 'good.dll').write_bytes(pe(['CreateFiberEx', 'SwitchToFiber'], MARKER.encode()))
     (d / 'plain.dll').write_bytes(pe(['CreateFiberEx', 'SwitchToFiber']))
-    (d / 'other.dll').write_bytes(pe(['CreateFiberEx'], ft.MARKER.encode()))
+    (d / 'other.dll').write_bytes(pe(['CreateFiberEx'], MARKER.encode()))
 
     def verify(name):
-        return subprocess.run([sys.executable, str(script), '--verify', str(d / name), str(d / 'shipped.dll')],
+        return subprocess.run([sys.executable, str(verifier), str(d / name), str(d / 'shipped.dll')],
                               capture_output=True, text=True).returncode
 
-    check('--verify accepts the marker with the shipped exports', verify('good.dll') == 0)
-    check('--verify refuses a DLL without the marker', verify('plain.dll') != 0)
-    check('--verify refuses other exports', verify('other.dll') != 0)
+    check('the verifier accepts the marker with the shipped exports', verify('good.dll') == 0)
+    check('the verifier refuses a DLL without the marker', verify('plain.dll') != 0)
+    check('the verifier refuses other exports', verify('other.dll') != 0)
 
-# ---- build step, app, CI, catalog -------------------------------------------
-build = (root / 'tools/build-wine-extra-dlls.sh').read_text()
-fbt = build[build.index('if [ -n "$FBT" ]; then'):]
-fbt = fbt[:fbt.index('\nfi\n') + 4]
-# The shipped kernelbase.dll is only read, never written: each line that names it is a build condition that tests it
-# ([ -f ... ]) or a check that compares exports with it (its last argument). Round 624 added kernelbase-optin.dll's two (ZMP).
-kb_uses = [l.strip() for l in build.splitlines() if '"$SHIP/kernelbase.dll"' in l]
-kb_read_only = (len(kb_uses) >= 2 and
-                '--verify "$SHIP/kernelbase-fibertrace.dll.tmp" "$SHIP/kernelbase.dll"; then' in '\n'.join(kb_uses) and
-                all((l.startswith('if [ "${MADEIRA_') and l.endswith('[ -f "$SHIP/kernelbase.dll" ]; then') and
-                     l.count('"$SHIP/kernelbase.dll"') == 1) or
-                    (l.startswith('python3 "$R/tools/') and l.endswith(' "$SHIP/kernelbase.dll"; then') and
-                     l.count('"$SHIP/kernelbase.dll"') == 1 and '>' not in l)
-                    for l in kb_uses))
-check('the build patches, builds kernelbase, strips like build-modules.sh, verifies, then ships',
-      'patch-wine-kernelbase-fibertrace.py" "$R/wine"' in fbt and
-      'make -C "$B" -j"$JOBS" dlls/kernelbase/arm64ec-windows/kernelbase.dll' in fbt and
-      'arm64ec-w64-mingw32-strip" --strip-debug' in fbt and
-      '--verify "$SHIP/kernelbase-fibertrace.dll.tmp" "$SHIP/kernelbase.dll"' in fbt and
-      'mv "$SHIP/kernelbase-fibertrace.dll.tmp" "$SHIP/kernelbase-fibertrace.dll"' in fbt and
-      kb_read_only)
-check('the build restores the five files and drops the patched objects',
-      all(f in fbt for f in ft.FILES) and 'git -C "$R/wine" checkout -- $kbsrc' in fbt and
-      fbt.count('rm -f "$kb" "$B"/dlls/kernelbase/arm64ec-windows/*.o') == 2)
-guard = re.search(r'\[ -n "\$todo((?:\$[A-Z]+)+)" \] \|\| \{ echo "nothing to build"; exit 0; \}', build)   # the variables in any order (round 624 added ZMP and DCO)
-check('MADEIRA_FIBER_TRACE_BUILD=0 skips it', '"${MADEIRA_FIBER_TRACE_BUILD:-1}" != 0' in build and
-      bool(guard) and '$FBT' in re.findall(r'\$[A-Z]+', guard.group(1)))
+# ---- app, CI, catalog ---------------------------------------------------------
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
 blk = bridge[bridge.index('const char *fiberTrace = getenv("MADEIRA_FIBER_TRACE");'):]
 blk = blk[:blk.index('\n            }\n')]
@@ -389,9 +349,7 @@ check('and says so either way',
       'MADEIRA_FIBER_TRACE=1 but this build has no kernelbase-fibertrace.dll' in blk)
 check('the switch ends with the session', 'unsetenv("MADEIRA_FIBER_TRACE");' in bridge)
 wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check and verifies the shipped DLL',
-      'python3 tests/host/check-kernelbase-fibertrace.py' in wf and
-      'python3 tools/patch-wine-kernelbase-fibertrace.py --verify app/Madeira/arm64ec-windows/kernelbase-fibertrace.dll' in wf)
+check('CI runs this check', 'python3 tests/host/check-kernelbase-fibertrace.py' in wf)
 cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the catalog documents env.MADEIRA_FIBER_TRACE (default 0)',
       'ConfigOption(key: "env.MADEIRA_FIBER_TRACE", title: "Log the fiber calls (kernelbase)", kind: .bool, defaultValue: "0"' in cat)

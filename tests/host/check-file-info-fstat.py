@@ -1,26 +1,25 @@
 #!/usr/bin/env python3
-"""Size, index and end-of-file queries from one fstat (tools/patch-wine-file-info-fstat.py);
-no Wine runs.
+"""Size, index and end-of-file queries from one fstat, in wine's dlls/ntdll/unix/file.c
+(the submodule or $WINE_SRC); no Wine runs.
 
-NtQueryInformationFile answered FileStandardInformation (GetFileSizeEx),
-FileInternalInformation and FileEndOfFileInformation through fd_get_file_info: an fstat
-and then two extended-attribute reads (each an flistxattr first on Apple) for attributes
-these classes never use. madeira-d3d12's shader cache asks for the size of every file it
-reads, ~940 a second in Horizon Zero Dawn's menu (build 493, 2026-10-11).
+NtQueryInformationFile answers FileStandardInformation (GetFileSizeEx),
+FileInternalInformation and FileEndOfFileInformation through madeira_fd_stat_only under
+WINE_IOS, an fstat alone, instead of fd_get_file_info, which also reads two extended
+attributes (each an flistxattr first on Apple) these classes never use. madeira-d3d12's
+shader cache asks for the size of every file it reads, ~940 a second in Horizon Zero
+Dawn's menu (build 493, 2026-10-11).
 
-1. Patches a skeleton and, when present, a copy of wine's dlls/ntdll/unix/file.c (the
-   submodule or $WINE_SRC; never the original): the second run is a no-op, a missing
-   anchor fails, the three cases call madeira_fd_stat_only under WINE_IOS and keep
-   fd_get_file_info otherwise, no other case changes, and fill_file_info's three cases do
-   not read the attributes. A checkout that CI has already patched is checked as is.
-2. Compiles the real fd_get_file_info, its helpers and the patched madeira_fd_stat_only on
-   this host (Linux xattrs; the Apple-only flistxattr pre-check is the same "does it
-   exist" question) and runs both on real descriptors - a file, an empty file, a
-   directory, a file and a directory carrying user.DOSATTRIB and user.WINEREPARSE where
-   the filesystem allows it, a closed descriptor - with and without
-   FILE_OPEN_REPARSE_POINT: the same return value, the same errno on failure and the same
-   struct stat. With MADEIRA_FILE_INFO_FULL=1 it is fd_get_file_info itself (attributes
-   included).
+1. In file.c, the three cases call madeira_fd_stat_only, and fill_file_info's three
+   cases do not read the attributes.
+2. Compiles the real fd_get_file_info, its helpers (with the one-list xattr helpers it
+   calls) and madeira_fd_stat_only on this host (Linux xattrs; the Apple-only flistxattr
+   pre-check is the same "does it exist" question) and runs both on real descriptors - a
+   file, an empty file, a directory, a file and a directory carrying user.DOSATTRIB and
+   user.WINEREPARSE where the filesystem allows it, a closed descriptor - with and
+   without FILE_OPEN_REPARSE_POINT: the same return value, the same errno on failure and
+   the same struct stat. With MADEIRA_FILE_INFO_FULL=1 it is fd_get_file_info itself
+   (attributes included).
+3. The catalog documents the kill switch; CI runs this check.
 """
 from pathlib import Path
 import os
@@ -31,7 +30,6 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = ROOT / "tools/patch-wine-file-info-fstat.py"
 WINE = Path(os.environ.get("WINE_SRC", ROOT / "wine"))
 REAL = WINE / "dlls/ntdll/unix/file.c"
 CI = (ROOT / "build/obj/build-definition.txt").read_text(encoding="utf-8")
@@ -62,115 +60,22 @@ def func_body(src, signature):
     return ""
 
 
-def apply(path):
-    return subprocess.run([sys.executable, str(PATCH), str(path)], capture_output=True, text=True)
-
-
-skeleton = """static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
-                             struct stat *st, ULONG *attr, ULONG *reparse_tag )
-{
-    return fstat( fd, st );
-}
-
-static NTSTATUS fill_file_info( const struct stat *st, ULONG attr, void *ptr,
-                                FILE_INFORMATION_CLASS class )
-{
-    switch (class)
-    {
-    case FileStandardInformation:
-        info->EndOfFile.QuadPart = st->st_size;
-        break;
-    case FileInternalInformation:
-        info->IndexNumber.QuadPart = st->st_ino;
-        break;
-    case FileEndOfFileInformation:
-        info->EndOfFile.QuadPart = st->st_size;
-        break;
-    }
-    return 0;
-}
-
-/******************************************************************************
- *              NtQueryInformationFile   (NTDLL.@)
- */
-NTSTATUS WINAPI NtQueryInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
-                                        void *ptr, LONG len, FILE_INFORMATION_CLASS class )
-{
-    switch (class)
-    {
-    case FileBasicInformation:
-        if (fd_get_file_info( handle, fd, options, &st, &attr, NULL ) == -1)
-            status = errno_to_status( errno );
-        break;
-    case FileStandardInformation:
-        {
-            FILE_STANDARD_INFORMATION *info = ptr;
-
-            if (fd_get_file_info( handle, fd, options, &st, &attr, NULL ) == -1)
-                status = errno_to_status( errno );
-        }
-        break;
-    case FileInternalInformation:
-        if (fd_get_file_info( handle, fd, options, &st, &attr, NULL ) == -1)
-            status = errno_to_status( errno );
-        break;
-    case FileEndOfFileInformation:
-        if (fd_get_file_info( handle, fd, options, &st, &attr, NULL ) == -1)
-            status = errno_to_status( errno );
-        break;
-    }
-    return status;
-}
-"""
-
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
-    sk = t / "skeleton.c"
-    sk.write_text(skeleton)
-    r1 = apply(sk)
-    once = sk.read_text()
-    r2 = apply(sk)
-    check(r1.returncode == 0 and r2.returncode == 0 and "already patched" in r2.stdout and sk.read_text() == once,
-          "the skeleton is patched once; a second run changes nothing")
-    check(once.count("if (madeira_fd_stat_only( handle, fd, options, &st, &attr ) == -1)") == 3 and
-          once.count("#else\n") >= 3,
-          "the three cases call madeira_fd_stat_only under WINE_IOS")
-    basic = func_body(once, "NTSTATUS WINAPI NtQueryInformationFile(")
-    check(basic.find("case FileBasicInformation:\n        if (fd_get_file_info(") > 0,
-          "FileBasicInformation (which needs the attributes) is left alone")
-    bad = t / "bad.c"
-    bad.write_text(skeleton.replace("    case FileInternalInformation:\n", "    case FileInternalInformationX:\n"))
-    r = apply(bad)
-    check(r.returncode != 0 and "anchor not found" in (r.stderr + r.stdout), "a moved anchor fails loudly")
-    uses = t / "uses.c"
-    uses.write_text(skeleton.replace("info->IndexNumber.QuadPart = st->st_ino;", "info->IndexNumber.QuadPart = attr;"))
-    r = apply(uses)
-    check(r.returncode != 0 and "uses the attributes" in (r.stderr + r.stdout),
-          "the patch refuses a fill_file_info that reads the attributes for these classes")
-
     real_src = None
     if REAL.exists():
-        orig = REAL.read_text()
-        cp = t / "file.c"
-        cp.write_text(orig)
-        r = apply(cp)
-        patched = cp.read_text()
-        already = "madeira-bcd: madeira_fd_stat_only" in orig
-        check(r.returncode == 0, "the patch applies to wine's file.c" + (" (already patched by CI)" if already else ""))
-        q = func_body(patched, "NTSTATUS WINAPI NtQueryInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,")
+        src = REAL.read_text()
+        q = func_body(src, "NTSTATUS WINAPI NtQueryInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,")
         check(q.count("madeira_fd_stat_only( handle, fd, options, &st, &attr ) == -1") == 3,
               "wine's NtQueryInformationFile answers the three classes through madeira_fd_stat_only")
-        if not already:
-            check(patched.replace("\n", "").count("fd_get_file_info(") == orig.replace("\n", "").count("fd_get_file_info(") + 1,
-                  "every other fd_get_file_info call is unchanged (plus the switch's own call)")
-        ff = func_body(patched, "static NTSTATUS fill_file_info( const struct stat *st, ULONG attr, void *ptr,")
+        ff = func_body(src, "static NTSTATUS fill_file_info( const struct stat *st, ULONG attr, void *ptr,")
         for cls in ("FileStandardInformation", "FileInternalInformation", "FileEndOfFileInformation"):
             i = ff.find("    case %s:" % cls)
             j = ff.find("break;", i)
             check(i > 0 and "attr" not in ff[i:j], "fill_file_info's %s case does not read the attributes" % cls)
-        real_src = patched
+        real_src = src
     else:
-        print("note: no wine checkout (%s); set WINE_SRC to check the real file.c" % REAL)
+        check(False, "wine's file.c is there (%s; set WINE_SRC to check another tree)" % REAL)
 
     # ---- behaviour: the real fd_get_file_info against madeira_fd_stat_only ----
     cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc")
@@ -179,15 +84,14 @@ with tempfile.TemporaryDirectory() as t:
         xe = func_body(real_src, "static BOOL xattr_exists( const char **path, int *filedes, const char *name )")
         check(bool(xe), "extracted: static BOOL xattr_exists (the Apple pre-check)")
         pieces.append("#ifdef __APPLE__\n" + xe + "\n#endif")
-        # Round 670: in the build, file.c already carries tools/patch-wine-file-xattr-one-list.py (applied before this check), whose
-        # fd_get_file_info calls the one-list helpers: they come along, exactly as the patch wrote them (their #ifdef WINE_IOS block).
+        # fd_get_file_info calls the one-list xattr helpers: they come along, as file.c has them (their #ifdef WINE_IOS block).
         mark = "/* madeira-bcd: madeira_xattr_pair"
         if mark in real_src:
             start = real_src.rindex("#ifdef WINE_IOS\n", 0, real_src.index(mark))
             end = real_src.index("\n#endif\n", start) + len("\n#endif\n")
             helper = real_src[start:end]
             check("madeira_xattr_pair_get(" in helper and helper.count("#ifdef") == 1,
-                  "extracted: the one-list helpers of the xattr patch (build order)")
+                  "extracted: the one-list xattr helpers")
         else:
             helper = None
         sigs = ["static inline ULONG get_file_attributes( const struct stat *st )",
@@ -313,10 +217,6 @@ int main( int argc, char **argv )
             print("\n".join("    " + l for l in r.stdout.strip().splitlines()))
             check(r.returncode == 0, "MADEIRA_FILE_INFO_FULL=1 restores fd_get_file_info")
 
-i_patch = CI.find("python3 tools/patch-wine-file-info-fstat.py wine/dlls/ntdll/unix/file.c")
-i_build = CI.find("- name: Build ntdll-unix")
-baked_fstat = (ROOT / "wine/dlls/ntdll/unix/file.c").is_file() and "MADEIRA_FILE_INFO_FULL" in (ROOT / "wine/dlls/ntdll/unix/file.c").read_text()
-check(baked_fstat or (0 <= i_patch < i_build), "file-info-fstat is baked in Wine 12 or patched before ntdll-unix is built")
 check("python3 tests/host/check-file-info-fstat.py" in CI, "CI runs this check")
 check(re.search(r'key: "env.MADEIRA_FILE_INFO_FULL", title: "[^"]+", kind: \.bool, defaultValue: "0"', CAT) is not None,
       "the catalog documents env.MADEIRA_FILE_INFO_FULL (kill switch, default 0)")

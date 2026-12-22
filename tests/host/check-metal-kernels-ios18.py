@@ -19,7 +19,7 @@ Checks:
   - with Xcode's metal compiler: both copies of the real source compile; the iOS 18 copy's header
     says iOS 18.0 and every function is AIR <= 2.7 / MSL <= 3.2, with the same functions as the
     first copy;
-  - CI runs this check before the DLL build.
+  - mk/checks.txt runs this check.
 """
 from pathlib import Path
 import shutil, struct, subprocess, sys, tempfile
@@ -61,8 +61,7 @@ check("the copy is tried only when the first library was refused, before the ker
       and "d->k_lib = MTLDevice_newLibrary(d->mtl_device, dd18, &err);" in ready[fallback:])
 check("both outcomes are logged",
       'd3d12_log("[madeira-d3d12] helper kernels: the iOS 18 copy %s\\n", d->k_lib ? "loaded" : "was refused too");' in ready)
-check("CI runs this check before the DLL build",
-      workflow.index("python3 tests/host/check-metal-kernels-ios18.py") < workflow.index("bash tools/build-madeira-d3d12-dll.sh"))
+check("mk/checks.txt runs this check", "python3 tests/host/check-metal-kernels-ios18.py" in workflow)
 
 
 def functions(data):
@@ -88,7 +87,7 @@ def functions(data):
 have_metal = shutil.which("xcrun") and subprocess.run(["xcrun", "-sdk", "iphoneos", "--find", "metal"],
                                                       capture_output=True).returncode == 0
 if not have_metal:
-    print("SKIP: no Metal compiler for the AIR check (macOS CI runs it)")
+    print("SKIP: no Metal compiler for the AIR check")
 else:
     with tempfile.TemporaryDirectory() as t:
         libs = {}

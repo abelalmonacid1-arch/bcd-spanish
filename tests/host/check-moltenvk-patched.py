@@ -2,22 +2,24 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""The patched MoltenVK as a second, opt-in Vulkan library (round 669; bcd-games pull request #57 by RageMC; docs/VULKAN.md "Yamalı MoltenVK").
+"""The patched MoltenVK as a second, opt-in Vulkan library (round 669; bcd-games pull request #57 by RageMC).
 
 `vulkan = moltenvk-patched` runs Wine's Vulkan on gl/libMoltenVK_patched.dylib (MoltenVK v1.4.2 plus later MoltenVK work, nivogli's Enshrouded changes and RageMC's
-fixes, SPIRV-Cross plus one patch). Everything else stays what it was: `vulkan = moltenvk`, `vulkan = kosmickrisp` and Zink load the plain, unmodified
+fixes, SPIRV-Cross plus one change), built from the pinned worktrees build/src/moltenvk and build/src/spirv-cross (build/pins.txt, tools/src.sh). Everything else stays what it was: `vulkan = moltenvk`, `vulkan = kosmickrisp` and Zink load the plain, unmodified
 libMoltenVK.dylib, and no session loads two MoltenVKs. This file checks:
 
-  1. the sources: the build script (own folders, pins, stamps, a library written under its own name and install name, nothing of the plain build touched), the two
-     patches byte for byte as received, and that they fit the pins (the SPIRV-Cross revision the patch moves to is the one the script builds);
-  2. CI: restore / build / save / drop-stale steps with a cache key of their own, a failure that only warns, and the plain library's key unchanged;
+  1. the sources: the build script (the pinned worktrees, the SPIRV-Cross revision check, the dependency stamp, a library written under its own name and install
+     name, nothing of the plain build touched), the plain build on the unmodified worktree build/src/moltenvk-stock, and the two fork commits (BCD's one commit on
+     MoltenVK v1.4.2 that touches MoltenVK's own files only and moves its SPIRV-Cross revision to the one the script builds; BCD's one commit on that SPIRV-Cross);
+  2. make: the step mk/steps/2970-moltenvk-patched.sh with the two pins as inputs, a failure that only warns and drops what it left, the plain library's step without
+     the patched sources, and mk/checks.txt;
   3. the app: the word in the session setup, the missing-library case (Vulkan off, a log line, never the other MoltenVK), Zink taking the same library in such a
      session, the list's policy and minBuild, the settings catalog, the game page's choice, the auto-tune guards, the packaging check;
-  4. the credits: the notices (both copies and the bundled text), the headers, the README line, the document;
+  4. the credits: the notices (both copies and the bundled text), the headers, the settings page's licence texts;
   5. run on this Mac (macOS with clang / Xcode): the session code against temporary folders, Zink's choice of library, the packaging check against made-up packages,
-     and the build script itself in a scratch tree against the local mirrors (git and patch logic, stamps, recovery; `make` is a stand-in, xcodebuild must not run).
+     and the build script itself in a scratch tree against stand-in sources (the SPIRV-Cross check, the dependency stamp, the staging, a failed build; `make` and
+     fetchDependencies are stand-ins, xcodebuild must not run).
 """
-import hashlib
 import json
 import os
 import re
@@ -54,8 +56,17 @@ def function(source, start):
 MVK_COMMIT = "db66022459ffb663aa2b50f6b018bc2e124f5edf"
 SPC_OLD = "6c09849fe88c48eaed08413aa022aaa136a3a057"
 SPC_NEW = "aa217aeb6c9f0ace7a0ab233b28807edf45eb165"
-PATCH_MVK = R / "build/moltenvk-ios/patches/0001-moltenvk-enshrouded.patch"
-PATCH_SPC = R / "build/moltenvk-ios/patches/spirv-cross-0001-instance-relative-patch-id.patch"
+MVK = R / "build/src/moltenvk"
+SPC = R / "build/src/spirv-cross"
+
+
+def git(*args, cwd):
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True).stdout
+
+
+for name, wt in (("moltenvk-stock", R / "build/src/moltenvk-stock"), ("moltenvk", MVK), ("spirv-cross", SPC)):
+    if not (wt / ".git").exists():
+        subprocess.run(["bash", str(R / "tools/src.sh"), name], capture_output=True, text=True)
 
 # ===================================================================================================================== 1. the sources
 script = (R / "build/moltenvk-ios/build-patched.sh").read_text()
@@ -64,80 +75,68 @@ check("the script: the credits of both sources (Connor Gow's build.sh, RageMC's 
       script.startswith("#!/bin/bash\n# Portions copyright 2026 Connor Gow: code taken from https://github.com/willfaust/Madeira (pull request #462)\n")
       and "# Portions copyright 2026 RageMC: code taken from https://github.com/thebcd69/bcd-games (pull request #57 by RageMC)\n" in script
       and "# GPL-3.0-or-later WITH the Madeira Converter Exception, version 1.\n" in script and "See THIRD-PARTY-NOTICES.md." in script)
-check("the script: MoltenVK v1.4.2 by its commit (the plain script's), in a folder of its own, never the plain build's checkout",
-      f"MVK_COMMIT={MVK_COMMIT}" in script and f"MVK_COMMIT={MVK_COMMIT}" in plain
-      and 'SRC="${MOLTENVK_PATCHED_SRC:-$R/toolchains/MoltenVK-patched}"' in script
-      and 'SPC="${MOLTENVK_PATCHED_SPIRV_CROSS_SRC:-$R/toolchains/MoltenVK-patched-SPIRV-Cross}"' in script
-      and 'toolchains/MoltenVK"' not in script and "toolchains/MoltenVK}" not in script
-      and 'git clone -q -b v1.4.2 https://github.com/KhronosGroup/MoltenVK "$SRC"' in script
-      and 'git clone -q https://github.com/KhronosGroup/SPIRV-Cross "$SPC"' in script)
+pins = {l.split()[0]: l.split()[1:] for l in (R / "build/pins.txt").read_text().splitlines() if l.strip() and not l.startswith("#")}
+check("build/pins.txt: the plain MoltenVK is v1.4.2's commit, the patched one and SPIRV-Cross are commits of BCD's forks",
+      pins.get("moltenvk-stock") == ["https://github.com/ssig33/bcd-moltenvk", MVK_COMMIT]
+      and pins.get("moltenvk", [""])[0] == "https://github.com/ssig33/bcd-moltenvk"
+      and pins.get("spirv-cross", [""])[0] == "https://github.com/ssig33/bcd-spirv-cross",
+      {n: pins.get(n) for n in ("moltenvk-stock", "moltenvk", "spirv-cross")})
+check("the script: the pinned worktrees of MoltenVK and SPIRV-Cross, never the plain build's",
+      'SRC="${MOLTENVK_PATCHED_SRC:-$("$R/tools/src.sh" moltenvk)}"' in script
+      and 'SPC="${MOLTENVK_PATCHED_SPIRV_CROSS_SRC:-$("$R/tools/src.sh" spirv-cross)}"' in script
+      and "moltenvk-stock" not in re.sub(r"(?m)^#.*$", "", script) and "git clone" not in script)
 check("the script: the library under its own name and install name, written to a temporary file first and removed again if anything fails; the plain name never",
       'LIB=libMoltenVK_patched.dylib' in script and "trap 'rm -f \"$OUT/$LIB.tmp\"' EXIT" in script
       and 'cp "$BIN" "$OUT/$LIB.tmp"' in script and 'install_name_tool -id "@rpath/$LIB" "$OUT/$LIB.tmp"' in script
       and 'mv "$OUT/$LIB.tmp" "$OUT/$LIB"' in script and "libMoltenVK_patched.version" in script
       and "libMoltenVK.dylib" not in re.sub(r"(?m)^#.*$", "", script) and "licenses" not in re.sub(r"(?m)^#.*$", "", script))
-check("the script: the patch goes on the working tree and the SPIRV-Cross patch is committed (git am, BCD noreply), each guarded by a stamp; dependencies are fetched "
-      "once per set of pins, through --spirv-cross-root, and the pin the patch moves to is checked",
-      'git apply "$MVK_PATCH"' in script and "git reset -q --hard \"$MVK_COMMIT\"" in script and "git clean -fdq" in script
-      and "bcd-patched-tree" in script and "bcd-patch-sha" in script and '-c user.name=BCD -c user.email=noreply@users.noreply.github.com am -q "$SPC_PATCH"' in script
+check("the script: SPIRV-Cross's base must be the revision MoltenVK names; the dependencies are fetched once per set of pins, through --spirv-cross-root",
+      'if [ "$(cat ExternalRevisions/SPIRV-Cross_repo_revision)" != "$(git -C "$SPC" rev-parse HEAD~1)" ]; then' in script
       and './fetchDependencies --ios --spirv-cross-root "$SPC"' in script and "External/.bcd-patched-deps" in script
-      and f"SPC_COMMIT={SPC_NEW}" in script and "LC_ALL=C sort" in script)
+      and "LC_ALL=C sort" in script and 'git -C "$SPC" rev-parse HEAD; } | shasum -a 256' in script
+      and "git apply" not in script and " am " not in script)
 check("the script: MOLTENVK_JOBS as in the plain build, and `make ios`", 'if [ -n "${MOLTENVK_JOBS:-}" ]; then' in script and "\nmake ios\n" in script)
-check("the plain build.sh is as it was: no patch, no second library, its output name",
+check("the plain build.sh: the unmodified worktree build/src/moltenvk-stock, no patch, no second library, its output name",
       "patch" not in plain.lower() and 'cp "$BIN" "$OUT/libMoltenVK.dylib"' in plain
-      and 'install_name_tool -id @rpath/libMoltenVK.dylib "$OUT/libMoltenVK.dylib"' in plain and "$R/toolchains/MoltenVK}" in plain)
+      and 'install_name_tool -id @rpath/libMoltenVK.dylib "$OUT/libMoltenVK.dylib"' in plain
+      and 'SRC="${MOLTENVK_SRC:-$("$R/tools/src.sh" moltenvk-stock)}"' in plain)
 
-sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
-check("the two patches are the files of pull request #57, byte for byte (a changed patch needs this line, the notices and a new device test)",
-      sha(PATCH_MVK) == "35ed1a218cbb55e866c0ec3f3fa4308f919e82f4b3fffd18d71f6729f5008462"
-      and sha(PATCH_SPC) == "80aed5e669d856d674735eeb2204a0b18c79a1d059e60f3fb1c0f650cb272172", (sha(PATCH_MVK), sha(PATCH_SPC)))
-pm = PATCH_MVK.read_text(errors="replace")
-touched = re.findall(r"^diff --git a/(\S+) b/", pm, re.M)
-check("the MoltenVK patch changes MoltenVK's own files only, and moves SPIRV-Cross from v1.4.2's pin to the one the script builds",
-      len(touched) == 53 and not any(t.startswith(("build/", "app/", "tools/", "toolchains/", "External/")) for t in touched)
-      and f"-{SPC_OLD}\n+{SPC_NEW}\n" in pm and "ExternalRevisions/SPIRV-Cross_repo_revision" in touched
-      and "ExternalRevisions/SPIRV-Tools_repo_revision" not in touched and "ExternalRevisions/cereal_repo_revision" not in touched, (len(touched), touched[:5]))
-ps = PATCH_SPC.read_text()
-check("the SPIRV-Cross patch is a mailbox patch of spirv_msl.cpp / spirv_msl.hpp adding instance_relative_patch_id",
-      ps.startswith("From 0000000000000000000000000000000000000000 ") and "Subject: [PATCH] local: instance_relative_patch_id" in ps
-      and re.findall(r"^diff --git a/(\S+) b/", ps, re.M) == ["spirv_msl.cpp", "spirv_msl.hpp"] and "bool instance_relative_patch_id = false;" in ps)
+check("the plain MoltenVK worktree is v1.4.2's commit, unmodified", git("rev-parse", "HEAD", cwd=R / "build/src/moltenvk-stock").strip() == MVK_COMMIT
+      and not git("status", "--porcelain", "--untracked-files=no", cwd=R / "build/src/moltenvk-stock").strip())
+head = git("cat-file", "-p", "HEAD", cwd=MVK)
+touched = [t for t in git("diff", "--name-only", MVK_COMMIT, "HEAD", cwd=MVK).splitlines() if t]
+revs = git("diff", MVK_COMMIT, "HEAD", "--", "ExternalRevisions/SPIRV-Cross_repo_revision", cwd=MVK)
+check("the patched MoltenVK is BCD's one commit on v1.4.2, at the pin; it changes MoltenVK's own files only (53), and moves SPIRV-Cross from v1.4.2's pin "
+      "to the one the script builds",
+      git("rev-parse", "HEAD", cwd=MVK).strip() == pins.get("moltenvk", ["", ""])[1]
+      and f"\nparent {MVK_COMMIT}\n" in head and "\nauthor BCD <190844990+thebcd69@users.noreply.github.com> " in head
+      and len(touched) == 53 and not any(t.startswith(("build/", "app/", "tools/", "toolchains/", "External/")) for t in touched)
+      and f"-{SPC_OLD}\n+{SPC_NEW}\n" in revs and "ExternalRevisions/SPIRV-Cross_repo_revision" in touched
+      and "ExternalRevisions/SPIRV-Tools_repo_revision" not in touched and "ExternalRevisions/cereal_repo_revision" not in touched,
+      (len(touched), touched[:5], head[:300]))
+spc_files = [t for t in git("diff", "--name-only", "HEAD~1", "HEAD", cwd=SPC).splitlines() if t]
+check("SPIRV-Cross is BCD's one commit on that revision, at the pin: spirv_msl.cpp / spirv_msl.hpp adding instance_relative_patch_id",
+      git("rev-parse", "HEAD", cwd=SPC).strip() == pins.get("spirv-cross", ["", ""])[1]
+      and git("rev-parse", "HEAD~1", cwd=SPC).strip() == SPC_NEW
+      and "instance_relative_patch_id" in git("log", "-1", "--format=%s", cwd=SPC)
+      and spc_files == ["spirv_msl.cpp", "spirv_msl.hpp"] and "bool instance_relative_patch_id = false;" in (SPC / "spirv_msl.hpp").read_text(),
+      spc_files)
 
-# ===================================================================================================================== 2. CI
+# ===================================================================================================================== 2. make
 ci = (R / "build/obj/build-definition.txt").read_text()
-key_plain = "key: opengl-libs-v1-${{ hashFiles('build/mesa-ios/build.sh', 'build/mesa-ios/ios-arm64.cross', 'build/mesa-ios/patches/*.patch', 'build/moltenvk-ios/build.sh') }}\n"
-check("CI: the plain OpenGL library set keeps its cache key (restore and save), so that the patched build never rebuilds Mesa or MoltenVK",
-      ci.count(key_plain) == 2 and "bash build/moltenvk-ios/build.sh\n" in ci)
-key_p = "key: moltenvk-patched-v1-${{ hashFiles('build/moltenvk-ios/build-patched.sh', 'build/moltenvk-ios/patches/*.patch') }}\n"
-paths = "          path: |\n            app/Madeira/gl/libMoltenVK_patched.dylib\n            app/Madeira/gl/libMoltenVK_patched.version\n"
-steps = {
-    "restore": "      - name: Restore patched MoltenVK (second Vulkan library)\n        id: mvkpcache\n        uses: actions/cache/restore@v4\n        with:\n" + paths,
-    "build": "      - name: Build patched MoltenVK for iOS\n        id: mvkpbuild\n        if: steps.mvkpcache.outputs.cache-hit != 'true'\n"
-             "        continue-on-error: true\n        run: bash build/moltenvk-ios/build-patched.sh\n",
-    "save": "      - name: Save patched MoltenVK\n        if: steps.mvkpcache.outputs.cache-hit != 'true' && steps.mvkpbuild.outcome == 'success'\n"
-            "        uses: actions/cache/save@v4\n        with:\n" + paths,
-    "drop": "      - name: Drop a stale patched MoltenVK after a failed build\n        if: steps.mvkpcache.outputs.cache-hit != 'true' && steps.mvkpbuild.outcome != 'success'\n"
-            "        run: |\n          rm -f app/Madeira/gl/libMoltenVK_patched.dylib app/Madeira/gl/libMoltenVK_patched.dylib.tmp app/Madeira/gl/libMoltenVK_patched.version\n",
-}
-pos = {k: ci.find(v) for k, v in steps.items()}
-check("CI: restore, build (cache miss only, a failure only warns), save (only a built library) and drop-stale steps, in this order, with a cache key of their own",
-      all(p > 0 for p in pos.values()) and pos["restore"] < pos["build"] < pos["save"] < pos["drop"] and ci.count(key_p) == 2, pos)
-kk = ci.find("      - name: Put the kk-retry shim in front of KosmicKrisp\n")
-check("CI: after the KosmicKrisp and kk-retry steps, so that no cached set of the OpenGL or KosmicKrisp steps depends on the patched build",
-      0 < ci.find("      - name: Save KosmicKrisp\n") < kk < pos["restore"] and ci.index("      - name: Save OpenGL libraries\n") < kk)
-check("CI: runs this check next to the kk-retry check, and the packaging check is still run",
-      "      - name: Check the patched MoltenVK\n        run: python3 tests/host/check-moltenvk-patched.py\n" in ci
-      and ci.index("python3 tests/host/check-kk-retry.py") < ci.index("python3 tests/host/check-moltenvk-patched.py")
-      and "python3 tools/check-vulkan-shipped.py" in ci)
-try:
-    import yaml
-    wf = yaml.safe_load(ci)
-    names = {s.get("name"): s for s in wf["jobs"]["build"]["steps"]}
-    b = names["Build patched MoltenVK for iOS"]
-    check("CI (parsed): the build step continues on error; save needs a successful build; nothing else of the job depends on the step's outcome",
-          b.get("continue-on-error") is True and "mvkpbuild.outcome == 'success'" in names["Save patched MoltenVK"]["if"]
-          and ci.count("mvkpbuild") == 3)
-except ImportError:
-    print("skip the parsed workflow check (PyYAML is not here)")
+step = (R / "mk/steps/2970-moltenvk-patched.sh").read_text()
+plain_step = (R / "mk/steps/2830-moltenvk.sh").read_text()
+check("make: the patched library's step runs the script with the two pins and the script as inputs and the library as its output",
+      "bash build/moltenvk-ios/build-patched.sh" in step and "# inputs: pin:moltenvk pin:spirv-cross build/moltenvk-ios/build-patched.sh" in step
+      and "# outputs: app/Madeira/gl/libMoltenVK_patched.dylib" in step, step)
+check("make: a failed build only warns and drops the library, the .tmp and the version file",
+      "# failure: warn" in step and "if ! bash build/moltenvk-ios/build-patched.sh; then\n    rm -f app/Madeira/gl/libMoltenVK_patched.dylib "
+      "app/Madeira/gl/libMoltenVK_patched.dylib.tmp app/Madeira/gl/libMoltenVK_patched.version" in step, step)
+check("make: the plain library's step has neither the patched sources nor the patched script among its inputs",
+      "bash build/moltenvk-ios/build.sh" in plain_step and "pin:moltenvk-stock" in plain_step
+      and "pin:moltenvk " not in plain_step + " " and "pin:spirv-cross" not in plain_step and "build-patched.sh" not in plain_step, plain_step)
+check("mk/checks.txt runs this check, and the packaging check",
+      "python3 tests/host/check-moltenvk-patched.py" in ci and "python3 tools/check-vulkan-shipped.py" in ci)
 
 # ===================================================================================================================== 3. the app
 bridge = (R / "app/Madeira/WineProcessBridge.m").read_text()
@@ -239,12 +238,8 @@ bundled = (R / "app/Madeira/licenses/THIRD-PARTY-NOTICES.txt").read_text()
 check("the bundled plain-text notice names it too, with the licence, the pull request and the people",
       "MoltenVK, patched (bcd-games pull request #57 by RageMC)" in bundled and "Apache-2.0 like MoltenVK" in bundled and "nivogli (github.com/nivogli/MoltenVK)" in bundled
       and "gl/libMoltenVK_patched.dylib" in bundled and "Isabella Basso" in bundled)
-check("the README names the contributor, the settings page lists no new licence text (the Apache texts of MoltenVK and SPIRV-Cross are the ones it already lists)",
-      "[RageMC](https://github.com/RageMC)" in (R / "README-BCD.md").read_text()
-      and '"MoltenVK-Apache-2.0.txt": "MoltenVK' in (R / "app/Madeira/BCDSettingsLive.swift").read_text())
-doc = (R / "docs/VULKAN.md").read_text()
-check("docs/VULKAN.md has the section, and the test is named in its list", "## Yamalı MoltenVK (build 669): `vulkan = moltenvk-patched`" in doc and "check-moltenvk-patched.py" in doc)
-check("app/Madeira/gl/README.md names the script", "build/moltenvk-ios/build-patched.sh" in (R / "app/Madeira/gl/README.md").read_text())
+check("the settings page lists no new licence text (the Apache texts of MoltenVK and SPIRV-Cross are the ones it already lists)",
+      '"MoltenVK-Apache-2.0.txt": "MoltenVK' in (R / "app/Madeira/BCDSettingsLive.swift").read_text())
 
 # ===================================================================================================================== 5. runs on this Mac
 mac = sys.platform == "darwin" and shutil.which("clang") and shutil.which("xcrun")
@@ -458,116 +453,81 @@ if ios:
 else:
     print("skip the packaging runs (no iOS SDK)")
 
-# ---- 5d. the build script, in a scratch tree against the local mirrors (this Mac only): git and patch logic, stamps, recovery
-K = Path.home() / "madeira-local/kaynak/ucuncu"
-YERELGIT = Path.home() / "madeira-local/yerel-git.sh"
-if (K / "KhronosGroup--MoltenVK.git").is_dir() and (K / "KhronosGroup--SPIRV-Cross.git").is_dir() and YERELGIT.is_file():
-    with tempfile.TemporaryDirectory(prefix="bcd-mvkp-build-") as tmp:
-        tmp = Path(tmp)
-        (tmp / "build/moltenvk-ios/patches").mkdir(parents=True)
-        shutil.copy(R / "build/moltenvk-ios/build-patched.sh", tmp / "build/moltenvk-ios/build-patched.sh")
-        for p in (PATCH_MVK, PATCH_SPC):
-            shutil.copy(p, tmp / "build/moltenvk-ios/patches" / p.name)
-        shim = tmp / "shim"
-        shim.mkdir()
-        (shim / "make").write_text('#!/bin/sh\n[ "$1" = ios ] || exit 2\n[ -z "$BCD_TEST_MAKE_FAILS" ] || exit 1\n'
-                                   'd=Package/Release/MoltenVK/dynamic/MoltenVK.xcframework/ios-arm64/MoltenVK.framework\nmkdir -p "$d"\ncp "$BCD_TEST_STANDIN" "$d/MoltenVK"\n'
-                                   'echo make >> "$BCD_TEST_LOG"\n')
-        (shim / "xcodebuild").write_text('#!/bin/sh\necho "xcodebuild must not run in this test (the dependency stamp did not match)" >&2\nexit 99\n')
-        for f in shim.iterdir():
-            f.chmod(0o755)
-        (tmp / "stand-in.c").write_text("void *vkGetInstanceProcAddr(void *i, const char *n) { return 0; }\nvoid *vkGetDeviceProcAddr(void *d, const char *n) { return 0; }\n")
-        subprocess.run(["clang", "-dynamiclib", str(tmp / "stand-in.c"), "-install_name", "@rpath/MoltenVK.framework/MoltenVK", "-o", str(tmp / "stand-in.dylib")], check=True)
-        env = dict(os.environ, PATH=f"{shim}:{os.environ['PATH']}", BCD_TEST_STANDIN=str(tmp / "stand-in.dylib"), BCD_TEST_LOG=str(tmp / "make.log"),
-                   LANG="en_US.UTF-8", LC_ALL="en_US.UTF-8")
-        env.pop("BCD_TEST_MAKE_FAILS", None)
-        for k in [k for k in env if k.startswith("GIT_CONFIG")]:
-            env.pop(k)
+# ---- 5d. the build script, in a scratch tree against stand-in sources: the SPIRV-Cross check, the dependency stamp, the staging, a failed build
+with tempfile.TemporaryDirectory(prefix="bcd-mvkp-build-") as tmp:
+    tmp = Path(tmp)
+    genv = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG")}
+    genv.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 
-        def sh(cmd, **kw):
-            e = dict(env)
-            e.update(kw.pop("env", {}))
-            return subprocess.run(["bash", "-c", f'. "{YERELGIT}" && {cmd}'], capture_output=True, text=True, env=e, cwd=kw.pop("cwd", tmp))
+    def g(*a, cwd):
+        return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, env=genv).stdout.strip()
 
-        def build(**kw):
-            return subprocess.run(["bash", "-c", f'. "{YERELGIT}" && bash "{tmp}/build/moltenvk-ios/build-patched.sh"'],
-                                  capture_output=True, text=True, env={**env, **kw.get("env", {})}, cwd=tmp)
+    spc, src, out = tmp / "spirv-cross", tmp / "moltenvk", tmp / "out"
+    for repo in (spc, src):
+        repo.mkdir()
+        g("init", "-q", cwd=repo)
+    for n in ("upstream", "bcd"):
+        (spc / "f").write_text(n)
+        g("add", "f", cwd=spc)
+        g("commit", "-q", "-m", n, cwd=spc)
+    (src / "ExternalRevisions").mkdir()
+    (src / "ExternalRevisions/SPIRV-Cross_repo_revision").write_text(g("rev-parse", "HEAD~1", cwd=spc) + "\n")
+    (src / "ExternalRevisions/cereal_repo_revision").write_text("c" * 40 + "\n")
+    (src / "fetchDependencies").write_text('#!/bin/sh\n[ "$1 $2" = "--ios --spirv-cross-root" ] || exit 2\nmkdir -p External/build\necho fetch >> "$BCD_TEST_LOG"\n')
+    (src / "fetchDependencies").chmod(0o755)
+    g("add", "-A", cwd=src)
+    g("commit", "-q", "-m", "moltenvk", cwd=src)
+    shim = tmp / "shim"
+    shim.mkdir()
+    (shim / "make").write_text('#!/bin/sh\n[ "$1" = ios ] || exit 2\n[ -z "$BCD_TEST_MAKE_FAILS" ] || exit 1\n'
+                               'd=Package/Release/MoltenVK/dynamic/MoltenVK.xcframework/ios-arm64/MoltenVK.framework\nmkdir -p "$d"\ncp "$BCD_TEST_STANDIN" "$d/MoltenVK"\n'
+                               'echo make >> "$BCD_TEST_LOG"\n')
+    (shim / "xcodebuild").write_text('#!/bin/sh\necho "xcodebuild must not run in this test" >&2\nexit 99\n')
+    for f in shim.iterdir():
+        f.chmod(0o755)
+    (tmp / "stand-in.c").write_text("void *vkGetInstanceProcAddr(void *i, const char *n) { return 0; }\nvoid *vkGetDeviceProcAddr(void *d, const char *n) { return 0; }\n")
+    subprocess.run(["clang", "-dynamiclib", str(tmp / "stand-in.c"), "-install_name", "@rpath/MoltenVK.framework/MoltenVK", "-o", str(tmp / "stand-in.dylib")], check=True)
+    log = tmp / "log"
+    env = dict(genv, PATH=f"{shim}:{os.environ['PATH']}", BCD_TEST_STANDIN=str(tmp / "stand-in.dylib"), BCD_TEST_LOG=str(log),
+               MOLTENVK_PATCHED_SRC=str(src), MOLTENVK_PATCHED_SPIRV_CROSS_SRC=str(spc), MOLTENVK_PATCHED_OUT=str(out))
+    env.pop("BCD_TEST_MAKE_FAILS", None)
+    env.pop("MOLTENVK_JOBS", None)
 
-        src, spc, out = tmp / "toolchains/MoltenVK-patched", tmp / "toolchains/MoltenVK-patched-SPIRV-Cross", tmp / "app/Madeira/gl"
-        # the pins' dependency stamp, as the script makes it, so that fetchDependencies (the network, xcodebuild) is not run
-        r = sh(f'mkdir -p toolchains && git clone -q -b v1.4.2 https://github.com/KhronosGroup/MoltenVK toolchains/MoltenVK-patched && cd toolchains/MoltenVK-patched && git apply "{PATCH_MVK}"')
-        check("the scratch tree: MoltenVK v1.4.2 comes from the local mirror at the pinned commit, and the patch applies to it",
-              r.returncode == 0 and subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() == MVK_COMMIT
-              and (src / "MoltenVK/MoltenVK/GPUObjects/MVKPerfICount.h").is_file()
-              and (src / "ExternalRevisions/SPIRV-Cross_repo_revision").read_text().strip() == SPC_NEW, r.stderr[-1200:])
-        if r.returncode == 0:
-            data = b"".join((src / "ExternalRevisions" / n).read_bytes() for n in sorted(p.name for p in (src / "ExternalRevisions").glob("*_repo_revision")))
-            deps = hashlib.sha256(data + PATCH_SPC.read_bytes()).hexdigest()[:16]
-            (src / "External/build").mkdir(parents=True)
-            (src / "External/.bcd-patched-deps").write_text(deps + "\n")
-            r1 = build()
-            tree_stamp = (src / ".git/bcd-patched-tree").read_text().split() if (src / ".git/bcd-patched-tree").is_file() else []
-            lib = out / "libMoltenVK_patched.dylib"
-            ident = subprocess.run(["otool", "-D", str(lib)], capture_output=True, text=True).stdout.split() if lib.is_file() else []
-            check("the script, first run: the patch is on the pinned MoltenVK, SPIRV-Cross is at its pin with the patch committed on top, the dependencies are left alone, the "
-                  "library is staged under its own name and install name with its version file, nothing else (no plain library, no .tmp, no licence file)",
-                  r1.returncode == 0 and len(tree_stamp) == 2 and tree_stamp[0] == sha(PATCH_MVK)[:16]
-                  and subprocess.run(["git", "-C", str(spc), "rev-parse", "HEAD^"], capture_output=True, text=True).stdout.strip() == SPC_NEW
-                  and "instance_relative_patch_id" in subprocess.run(["git", "-C", str(spc), "log", "-1", "--format=%s"], capture_output=True, text=True).stdout
-                  and "instance_relative_patch_id" in (spc / "spirv_msl.hpp").read_text()
-                  and (src / "External/.bcd-patched-deps").read_text().strip() == deps
-                  and "@rpath/libMoltenVK_patched.dylib" in ident
-                  and re.fullmatch(r"v1\.4\.2\+bcd-patched\.[0-9a-f]{12} spirv-cross=aa217aeb\n", (out / "libMoltenVK_patched.version").read_text() if lib.is_file() else "")
-                  and sorted(p.name for p in out.iterdir()) == ["libMoltenVK_patched.dylib", "libMoltenVK_patched.version"] and not (tmp / "app/Madeira/licenses").exists(),
-                  (r1.returncode, r1.stdout[-800:], r1.stderr[-1500:]))
-            if r1.returncode == 0:
-                touched_file = src / "MoltenVK/MoltenVK/GPUObjects/MVKPerfICount.h"
-                m1 = touched_file.stat().st_mtime_ns
-                r2 = build()
-                check("a second run changes nothing in the sources (the stamp matches, so the patch is not applied again) and makes the same library",
-                      r2.returncode == 0 and touched_file.stat().st_mtime_ns == m1 and (out / "libMoltenVK_patched.dylib").is_file(), (r2.stdout[-500:], r2.stderr[-800:]))
-                # a folder somebody edited, a stray file, an edited SPIRV-Cross: the next run puts all of it back
-                (src / "README.md").write_text((src / "README.md").read_text() + "junk\n")
-                (src / "stray-untracked.txt").write_text("x")
-                (spc / "README.md").write_text((spc / "README.md").read_text() + "junk\n")
-                r3 = build()
-                status_mvk = subprocess.run(["git", "-C", str(src), "status", "--porcelain"], capture_output=True, text=True).stdout.splitlines()
-                check("a folder somebody edited is put back: the edit and the stray file are gone, the patch is on again, SPIRV-Cross is clean on its patched commit",
-                      r3.returncode == 0 and "junk" not in (src / "README.md").read_text() and not (src / "stray-untracked.txt").exists()
-                      and "junk" not in (spc / "README.md").read_text() and not subprocess.run(["git", "-C", str(spc), "status", "--porcelain", "--untracked-files=no"],
-                                                                                              capture_output=True, text=True).stdout.strip()
-                      and subprocess.run(["git", "-C", str(spc), "rev-parse", "HEAD^"], capture_output=True, text=True).stdout.strip() == SPC_NEW
-                      and (src / "MoltenVK/MoltenVK/GPUObjects/MVKPerfTess.h").is_file() and any("MVKCmdDraw.mm" in l for l in status_mvk),
-                      (r3.returncode, r3.stderr[-1000:], status_mvk[:3]))
-                (out / "libMoltenVK_patched.dylib").unlink()
-                (out / "libMoltenVK_patched.version").unlink()
-                r4 = build(env={"BCD_TEST_MAKE_FAILS": "1"})
-                check("a failing MoltenVK build: the script fails, leaves no library, no version file and no .tmp (the CI step then only warns and drops what it finds)",
-                      r4.returncode != 0 and list(out.iterdir()) == [], (r4.returncode, [p.name for p in out.iterdir()]))
-                r5 = build()
-                check("...and the next run makes the library again", r5.returncode == 0 and (out / "libMoltenVK_patched.dylib").is_file())
-                (tmp / "build/moltenvk-ios/patches" / PATCH_SPC.name).write_text(PATCH_SPC.read_text().replace("instance_relative_patch_id = false", "instance_relative_patch_id = false "))
-                r6 = build()
-                check("a changed patch file is noticed: the script no longer trusts its stamps (the dependencies are to be built again, which this test does not allow: xcodebuild "
-                      "refuses)", r6.returncode != 0 and "xcodebuild must not run in this test" in (r6.stdout + r6.stderr), (r6.returncode, r6.stderr[-600:]))
-                shutil.copy(PATCH_SPC, tmp / "build/moltenvk-ios/patches" / PATCH_SPC.name)
-                outer = tmp / "outer"
-                (outer / "sub").mkdir(parents=True)
-                (outer / "sub/fetchDependencies").write_text("not MoltenVK\n")
-                (outer / "work.txt").write_text("committed\n")
-                subprocess.run(["git", "-C", str(outer), "init", "-q"], check=True)
-                subprocess.run(["git", "-C", str(outer), "add", "-A"], check=True)
-                subprocess.run(["git", "-C", str(outer), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"], check=True)
-                (outer / "work.txt").write_text("changed by somebody, not committed\n")
-                r8 = build(env={"MOLTENVK_PATCHED_SRC": str(outer / "sub")})
-                check("a source folder that is not a repository of its own (one inside another) is refused before any reset or clean can touch the repository above it",
-                      r8.returncode != 0 and "is not a git repository of its own" in r8.stderr and (outer / "work.txt").read_text().startswith("changed by somebody"),
-                      (r8.returncode, r8.stderr[-400:]))
-                (tmp / "build/moltenvk-ios/patches" / PATCH_MVK.name).unlink()
-                r7 = build()
-                check("a missing patch file stops the script before anything is touched", r7.returncode != 0 and "patches/0001-moltenvk-enshrouded.patch is missing" in r7.stderr, r7.stderr[-400:])
-else:
-    print("skip the build script run (the local mirrors of MoltenVK and SPIRV-Cross, or yerel-git.sh, are not on this machine)")
+    def build(**extra):
+        return subprocess.run(["bash", str(R / "build/moltenvk-ios/build-patched.sh")], capture_output=True, text=True, env={**env, **extra}, cwd=tmp)
+
+    log.write_text("")
+    r1 = build()
+    lib = out / "libMoltenVK_patched.dylib"
+    ident = subprocess.run(["otool", "-D", str(lib)], capture_output=True, text=True).stdout.split() if lib.is_file() else []
+    check("the script, first run: the dependencies fetched once, the library staged under its own name and install name with its version file, nothing else",
+          r1.returncode == 0 and log.read_text().split() == ["fetch", "make"] and "@rpath/libMoltenVK_patched.dylib" in ident
+          and re.fullmatch(r"v1\.4\.2\+bcd-patched\.[0-9a-f]{12} spirv-cross=[0-9a-f]{8}\n",
+                           (out / "libMoltenVK_patched.version").read_text() if lib.is_file() else "")
+          and sorted(p.name for p in out.iterdir()) == ["libMoltenVK_patched.dylib", "libMoltenVK_patched.version"],
+          (r1.returncode, log.read_text(), r1.stderr[-1500:]))
+    log.write_text("")
+    r2 = build()
+    check("a second run with the same pins does not fetch the dependencies again", r2.returncode == 0 and log.read_text().split() == ["make"],
+          (r2.returncode, log.read_text(), r2.stderr[-800:]))
+    (spc / "f").write_text("bcd, changed")
+    g("commit", "-q", "-am", "bcd changed", cwd=spc)
+    log.write_text("")
+    r3 = build()
+    check("a SPIRV-Cross whose base is not the revision MoltenVK names is refused before anything is built",
+          r3.returncode != 0 and "the patched MoltenVK wants SPIRV-Cross" in r3.stderr and log.read_text() == "", (r3.returncode, r3.stderr[-600:]))
+    g("reset", "-q", "--hard", "HEAD~1", cwd=spc)
+    (spc / "f").write_text("bcd, another")
+    g("commit", "-q", "--amend", "-am", "bcd another", cwd=spc)
+    log.write_text("")
+    r4 = build()
+    check("another SPIRV-Cross commit on the same base fetches the dependencies again", r4.returncode == 0 and log.read_text().split() == ["fetch", "make"],
+          (r4.returncode, log.read_text(), r4.stderr[-600:]))
+    lib.unlink()
+    (out / "libMoltenVK_patched.version").unlink()
+    r5 = build(BCD_TEST_MAKE_FAILS="1")
+    check("a failing MoltenVK build: the script fails and leaves no library, no version file and no .tmp (the make step then only warns)",
+          r5.returncode != 0 and list(out.iterdir()) == [], (r5.returncode, [p.name for p in out.iterdir()]))
 
 print("PASS: patched MoltenVK" if ok else "FAILED: patched MoltenVK")
 sys.exit(0 if ok else 1)

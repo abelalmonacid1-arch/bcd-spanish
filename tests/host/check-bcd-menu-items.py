@@ -216,7 +216,7 @@ check("NtSuspendProcess" in src["BCDPauseLive"] and "does not work here" in src[
 check("winios_windows_command" in code(src["BCDWindowsLive"]) and "winios_windows_set_wanted(0)" in code(src["BCDWindowsLive"]), "the Windows page switches its list off when it closes")
 check("WINIOS_WINLIST_MAX" in winios_h and "struct winios_listed_window" in winios_h and "#include \"../../app/Madeira/Winios/Winios.h\"" in driver,
       "the window list's C interface is declared once, in Winios.h, and the driver includes it")
-check(re.search(r"^\s*- name: .*BCD in-game menu items", workflow, re.M) is not None and "check-bcd-menu-items.py" in workflow, "CI runs this check")
+check(re.search(r"^## .*BCD in-game menu items", workflow, re.M) is not None and "check-bcd-menu-items.py" in workflow, "mk/checks.txt runs this check")
 
 # ---- 5. behaviour in Swift --------------------------------------------------------------------------------------------------------------------------
 swift = shutil.which("xcrun")

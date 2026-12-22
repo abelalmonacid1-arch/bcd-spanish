@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""XInput pads as Windows.Gaming.Input gamepads (tools/patch-wine-wgi-host-pads.py); no Wine runs.
+"""XInput pads as Windows.Gaming.Input gamepads (wine/dlls/windows.gaming.input); no Wine runs.
 
 Horizon Zero Dawn (build 471, 2026-10-09 15:01) reads its controller only
 through Windows.Gaming.Input.Gamepad, which Wine feeds from HID devices alone.
-The patch adds a provider per connected XInput slot. Checks:
-  - the patch applies to the submodule's windows.gaming.input and a second run
-    says "already patched";
+provider.c adds a provider per connected XInput slot. Checks:
   - main.c polls once with the HID providers and waits through
     madeira_host_pads_wait; without MADEIRA_WGI_HOST_PADS=1 that wait is the
     old INFINITE one and nothing else runs;
-  - compiled: the patch's XINPUT_STATE conversion followed by Wine's own
+  - compiled: provider.c's XINPUT_STATE conversion followed by Wine's own
     gamepad.c reading code gives the GamepadReading Windows gives for the same
     XInput state (buttons, d-pad, both sticks with up positive, triggers);
-  - tools/build-wine-extra-dlls.sh builds windows.gaming.input with the patch,
-    restores the sources and replaces the shipped DLL only when it built.
+  - the Wine 12 PE build (build/wine12/modules.tsv) ships the arm64ec
+    windows.gaming.input.dll built from the wine submodule.
 Needs python3 and a C compiler.
 """
 from pathlib import Path
@@ -25,7 +23,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 wgi = root / 'wine/dlls/windows.gaming.input'
-script = root / 'tools/patch-wine-wgi-host-pads.py'
 
 
 def function(source, signature, closing='\n}\n'):
@@ -35,26 +32,8 @@ def function(source, signature, closing='\n}\n'):
 
 with tempfile.TemporaryDirectory(prefix='madeira-wgi-') as directory:
     temporary = Path(directory)
-    copy = temporary / 'windows.gaming.input'
-    copy.mkdir()
-    for name in ('provider.c', 'main.c'):
-        shutil.copy(wgi / name, copy / name)
-    # The wine pin carries the host pads itself since the 2026-10-15 upstream merge
-    # (willfaust/wine#40): then the patch leaves the files as they are.
-    pinned = 'madeira_host_pads_poll' in (wgi / 'provider.c').read_text()
-    first = subprocess.run(['python3', str(script), str(copy)], capture_output=True, text=True, check=True).stdout
-    assert ('already patched' if pinned else 'patched windows.gaming.input') in first, first
-    second = subprocess.run(['python3', str(script), str(copy)], capture_output=True, text=True, check=True).stdout
-    assert 'already patched' in second, second
-    provider = (copy / 'provider.c').read_text()
-    main = (copy / 'main.c').read_text()
-    if pinned:
-        assert provider == (wgi / 'provider.c').read_text() and main == (wgi / 'main.c').read_text(), \
-            'a pin with the host pads is left as it is'
-    else:
-        assert provider.startswith((wgi / 'provider.c').read_text().rstrip('\n')), 'the HID providers are untouched'
-    print('PASS: the patch ' + ('finds the host pads in the wine pin' if pinned else 'applies to the submodule')
-          + ' and is idempotent')
+    provider = (wgi / 'provider.c').read_text()
+    main = (wgi / 'main.c').read_text()
 
     init = function(main, 'static void initialize_providers( void )')
     assert init.rstrip().endswith('SetupDiDestroyDeviceInfoList( set );\n    madeira_host_pads_poll();\n}'), \
@@ -188,14 +167,6 @@ int main( void )
     else:
         print('SKIP: no C compiler')
 
-build = (root / 'tools/build-wine-extra-dlls.sh').read_text()
-assert 'targets="$targets dlls/windows.gaming.input/arm64ec-windows/windows.gaming.input.dll"' in build
-assert 'python3 "$R/tools/patch-wine-wgi-host-pads.py" "$R/wine/dlls/windows.gaming.input" && wgi_patched=1' in build
-assert 'dlls/windows.gaming.input/provider.c dlls/windows.gaming.input/main.c' in build, 'the sources are restored'
-copy_step = build[build.index('if [ "$wgi_patched" = 1 ]; then'):]
-copy_step = copy_step[:copy_step.index('built=0; failed=""')]
-assert 'if [ -f "$f" ]; then' in copy_step and 'mv "$SHIP/windows.gaming.input.dll.tmp" "$SHIP/windows.gaming.input.dll"' in copy_step
-assert 'shipped DLL kept' in copy_step, 'a failed build keeps the shipped DLL'
-assert build.index('python3 "$R/tools/patch-wine-wgi-host-pads.py"') < build.index('make -C "$B" -k -j"$JOBS" $targets')
-print('PASS: build-wine-extra-dlls.sh builds windows.gaming.input with the patch, restores the sources and '
-      'replaces the shipped DLL only when it built')
+rows = [l.split('\t') for l in (root / 'build/wine12/modules.tsv').read_text().splitlines() if l and not l.startswith('#')]
+assert ['arm64ec', 'windows.gaming.input.dll', 'dlls/windows.gaming.input/arm64ec-windows/windows.gaming.input.dll'] in rows
+print('PASS: the Wine 12 PE build (build/wine12/modules.tsv) ships the arm64ec windows.gaming.input.dll built from the wine submodule')

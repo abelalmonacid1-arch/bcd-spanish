@@ -10,12 +10,11 @@ Behaviour (swiftc; --require-swift makes its absence a failure):
     line, the numbers a message may repeat, the intake's 4000 characters), the section's rows and their locks, and the readiness rules;
   - the readiness scan on synthetic folders of real PE images (32- and 64-bit, imports and delay imports): MFC, Mono, OpenAL, PhysX, DirectX 2010;
     a redistributable folder is not read, a symbolic link is not followed;
-  - tools/pull-logs.py reads the message the app writes.
 
 Source (every host):
   1. A run sends nothing by itself: the log goes only from the "Send log" button of its question, through the comment box and LogUpload.send;
      the detailed log and the trace are asked for by the session and put back; the saved setting is never written.
-  2. Feedback goes through the existing intake (FeedbackUpload.send, kind "other"), not a new route: the Worker is unchanged. The player sees the
+  2. Feedback goes through the existing intake (FeedbackUpload.send, kind "other"), not a new route. The player sees the
      whole message before it goes.
   3. The launch check changes nothing and blocks nothing: a note on the page, read once per folder change on a utility queue.
   4. The hooks are the ones listed; CI runs this check.
@@ -23,7 +22,6 @@ Source (every host):
   check-bcd-help.py [--require-swift]
 """
 import argparse
-import importlib.util
 import os
 import re
 import shutil
@@ -140,9 +138,8 @@ check("BCDDebugRunLive.shared.arm(run)" in start and "onNotice?()" in start and 
 send = block(pl, "private func helpSendFeedback(_ game: BCDGame) {")
 check('FeedbackUpload.send(kind: "other", text: text, log: log)' in send and send.count("FeedbackUpload.send(") == 1,
       "feedback goes through the existing intake, kind 'other'")
-check("static func send(kind: String, text: String, log: String? = nil" in code((APP / "FeedbackUpload.swift").read_text()) and "feedback/" in (R / "bcd-logs/worker/worker.js").read_text(), "... which exists as it was (the Worker is unchanged)")
+check("static func send(kind: String, text: String, log: String? = nil" in code((APP / "FeedbackUpload.swift").read_text()), "... which exists as it was")
 check(send.count("LogUpload.send(") == 1 and "guard draft.attachLog else { return post(log: nil) }" in send, "the log goes first only when the player ticked it")
-check("kind: \"other\"" in pl and "FEEDBACK_KINDS = [\"bug\", \"idea\", \"other\"]" in (R / "bcd-logs/worker/worker.js").read_text(), "'other' is a kind the intake takes")
 numbers = block(pl, "enum BCDHelpNumbers {")
 check("tailBytes: Int = 512 * 1024" in numbers and "BCDSessionSummary.fields(" in numbers, "the numbers come from the tail of the log's own [session] line")
 check("var readiness: String? = nil" in page and "if let readiness = details.readiness { notes.append(Note(text: readiness, warning: true)) }" in page
@@ -232,7 +229,6 @@ else:
             oks = [l for l in r.stdout.splitlines() if l.startswith("ok")]
             bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL") or l.startswith("     ")]
             check(r.returncode == 0 and len(oks) >= 50, f"help rules: {len(oks)} checks", "\n      ".join(bad[:14]))
-            note = next((l[len("note: "):] for l in r.stdout.splitlines() if l.startswith("note: [game-feedback]")), "").replace(" ¶ ", "\n")
 
             def scan(folder, *flags):
                 out = subprocess.run([str(exe), "scan", str(folder), *flags], capture_output=True, text=True, timeout=60).stdout
@@ -275,16 +271,6 @@ else:
             e.mkdir()
             (e / "readme.txt").write_text("hello")
             check(scan(e) == ["modules=0 files=1 complete=true", "findings="], "a folder with no program file has nothing to say", str(scan(e)))
-
-            # tools/pull-logs.py reads the message the app writes
-            spec = importlib.util.spec_from_file_location("pull_logs", R / "tools/pull-logs.py")
-            pl_mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(pl_mod)
-            summary = pl_mod.game_feedback_summary(note) if note else None
-            check(summary is not None and summary.startswith("Hollow Knight: runs, small problems (slow, sound)") and "avg=58.7" in summary and "low1=41.2" in summary,
-                  "tools/pull-logs.py --feedback shows the message the app writes in one line", str(summary))
-            check(pl_mod.game_feedback_summary("hello there") is None and pl_mod.game_feedback_summary("[game-feedback] result=fine") is None,
-                  "... and shows anything else as it did")
 
 print("PASS: help with a game" if failures == 0 else f"FAILED: help with a game ({failures})")
 sys.exit(1 if failures else 0)

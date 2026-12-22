@@ -20,9 +20,9 @@ of those gates, and runs the pieces on the host:
   3. the session, compiled from WineProcessBridge.m (ObjC, macOS): no key, no variable, no line; zink or gles (the game's file wins over
      bcd.cfg; any case) exports MADEIRA_GL_BACKEND and MADEIRA_GL_DIR; any other word is ignored and said; the LOVE hint only for gles and
      never over a value that was set; opengl32 joins the opt-in DLL list only with the key; the session end drops the variables.
-  4. the opt-in opengl32.dll: built from the tree by tools/build-wine-extra-dlls.sh (block OGL), checked by tools/verify-opengl32-optin.py
-     (synthetic PE images: right machine, same exports, not at the shipped base) and named by the shipped-DLL check for every list and
-     rule line that turns the key on.
+  4. the opt-in opengl32.dll: staged by build/wine12/profiles.py as an alias of the opengl32.dll built from the fork's tree; the build
+     checks it with the other opt-in DLLs after the staging step; tools/verify-opengl32-optin.py is checked on synthetic PE images (right
+     machine, same exports, not at the shipped base); the shipped-DLL check names it for every list and rule line that turns the key on.
 """
 import os
 import random
@@ -119,7 +119,7 @@ check("the stores argument reaches every patcher site (3 prealloc/budget sites, 
       and "ios_x18_patch_stores(m->pe_base, m->size));" in vi and "ios_jit_x18_tramp_need(image + text_off, text_sz, ios_x18_patch_stores(image, image_size))" in vi)
 check("the ntdll build compiles opengl32's unix side next to the other unix libs and archives it",
       '"$OBJ_DIR/opengl32_wgl.o" "$OBJ_DIR/opengl32_thunks.o"' in ntb)
-check("the build's object check names the two tables", "opengl32_unix_call_funcs opengl32_unix_call_wow64_funcs" in wf and "opengl32_wgl opengl32_thunks" in wf)
+check("the build's symbol check of libntdll_unix.a names the two tables", "opengl32_unix_call_funcs opengl32_unix_call_wow64_funcs" in wf)
 
 if shutil.which("cc"):
     with tempfile.TemporaryDirectory() as t:
@@ -366,15 +366,10 @@ else:
     print("SKIP: no macOS clang; the session setup was not compiled")
 
 # ---- 4. the opt-in opengl32.dll --------------------------------------------------------------------------------------------------------
-sh = (R / "tools/build-wine-extra-dlls.sh").read_text()
-blk = sh[sh.index("# madeira-bcd (OpenGL): opengl32-optin.dll (see OGL above)"):]
-blk = blk[:blk.index('\nfi\n', blk.index('if [ -n "$OGL" ]; then')) + 4]
-check("tools/build-wine-extra-dlls.sh: the OGL block builds from a tree with the fork's change and no uncommitted opengl32 edit, never replaces the shipped DLL",
-      'if [ "${MADEIRA_OPENGL32_BUILD:-1}" != 0 ] && [ -f "$R/wine/dlls/opengl32/unix_wgl.c" ] && [ -f "$SHIP/opengl32.dll" ]; then\n    OGL=opengl32' in sh
-      and 'git -C "$R/wine" diff --quiet -- dlls/opengl32 && grep -q "ios_wow_host_ptr" "$R/wine/dlls/opengl32/unix_private.h"' in blk
-      and 'mv "$og_tmp" "$SHIP/opengl32-optin.dll"' in blk and 'python3 "$R/tools/verify-opengl32-optin.py" "$og_tmp" "$SHIP/opengl32.dll"' in blk
-      and '"$MINGW/arm64ec-w64-mingw32-strip" --strip-debug "$og_tmp"' in blk and '"$SHIP/opengl32.dll"' in blk
-      and '"$todo$OGL$XI' in sh)
+sys.path.insert(0, str(R / "build/wine12"))
+import profiles
+check("build/wine12/profiles.py: the staging installs opengl32-optin.dll (arm64ec) as an alias of the opengl32.dll built from the fork's tree",
+      profiles.aliases(profiles.EC).get("opengl32-optin.dll") == "opengl32.dll")
 verify = R / "tools/verify-opengl32-optin.py"
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
@@ -394,9 +389,12 @@ with tempfile.TemporaryDirectory() as t:
         check(f"verify-opengl32-optin.py: {what} -> {'ships' if want else 'refused'}", (r.returncode == 0) == want, r.stdout + r.stderr)
 check("the shipped-DLL check wants opengl32-optin.dll for every list or rule line `gl-backend = zink|gles`",
       "GL_LINE = re.compile" in (R / "tools/check-optin-dlls-shipped.py").read_text() and "names.setdefault('opengl32', set()).add(who)" in (R / "tools/check-optin-dlls-shipped.py").read_text())
-check("CI: opengl32-optin.dll is checked with the other opt-in DLLs after the Wine 12 PE staging",
-      wf.index("- name: Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS") < wf.index("- name: Verify the opt-in DLLs the lists and rules name"))
+steps = sorted((R / "mk/steps").glob("*.sh"))
+stage_step = next((f for f in steps if "stage-single-engine-pe.py --skip-audit" in f.read_text()), None)
+verify_step = next((f for f in steps if "tools/check-optin-dlls-shipped.py" in f.read_text()), None)
+check("the build checks opengl32-optin.dll with the other opt-in DLLs (mk/steps) after the Wine 12 PE staging step",
+      stage_step is not None and verify_step is not None and stage_step.name < verify_step.name)
 
-check("CI runs this check", "python3 tests/host/check-opengl-key.py" in wf)
+check("mk/checks.txt runs this check", "python3 tests/host/check-opengl-key.py" in wf)
 print("PASS: OpenGL key" if ok else "FAIL: OpenGL key")
 sys.exit(0 if ok else 1)

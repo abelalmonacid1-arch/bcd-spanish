@@ -2,33 +2,24 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""[d3d9-tex-fmt]: which texture formats a Direct3D 9 game creates (round 624, Discord forum item 11; tools/patch-dxmt-d9-texfmt-log.py).
+"""[d3d9-tex-fmt]: which texture formats a Direct3D 9 game creates (round 624, Discord forum item 11).
 
 LEGO Batman, Silent Hunter 3 ("pink popping textures") and Requiem: Avenging Angel (solid black UI sprites) draw wrong textures on
-DXMT's 32-bit Direct3D 9, and no log line says which formats they create. The patch makes CreateTexture, CreateCubeTexture and
+DXMT's 32-bit Direct3D 9, and no log line says which formats they create. The dxmt submodule's CreateTexture, CreateCubeTexture and
 CreateVolumeTexture report each distinct (kind, format, pool, usage), first sight and the 100th and 1000th creation, 40 lines at
 most, as part of the D3D9 census (off with MADEIRA_D3D9_CENSUS=0).
 
-Checks: the workflow (after the query park patch, before the i386 farm key that hashes it); the whole CI patch chain applies with
-it, once, then "already patched"; a moved anchor fails by name with nothing written; each create reports right after its format
-lowering, with its kind and sizes; textureFormat itself cut from the patched census and compiled on the host (C++20), driven: the
-line's fields, a FOURCC by its letters, a format DXMT cannot create, the 100th and 1000th creations, the 40-line budget, the
-64-key table, nothing while the census is off. SKIP of the patch part (exit 0) when no dxmt sources are available.
+Checks, on dxmt/src/d3d9 (or $DXMT_SRC_DIR/src/d3d9): CI runs this check; each create reports right after its format lowering, with
+its kind and sizes; textureFormat itself cut from the census and compiled on the host (C++20), driven: the line's fields, a FOURCC
+by its letters, a format DXMT cannot create, the 100th and 1000th creations, the 40-line budget, the 64-key table, nothing while the
+census is off. SKIP of the source part (exit 0) when no dxmt sources are available.
 """
-import importlib.util
-import io
 import os
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-
-_spec = importlib.util.spec_from_file_location("dxmt_base", pathlib.Path(__file__).resolve().parent / "dxmt_base.py")
-dxmt_base = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(dxmt_base)
 
 R = pathlib.Path(__file__).resolve().parents[2]
 src = pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt")) / "src"
@@ -42,12 +33,6 @@ def check(what, cond, detail=""):
 
 
 wf = (R / "build/obj/build-definition.txt").read_text()
-scripts = re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf)
-me = "tools/patch-dxmt-d9-texfmt-log.py"
-check("the workflow runs it right after the query park patch, before the i386 farm key (which hashes tools/patch-dxmt-*.py)",
-      me in scripts and scripts.index(me) == scripts.index("tools/patch-dxmt-d3d9-query-park.py") + 1
-      and wf.index("python3 " + me) < wf.index("name: i386 farm revision")
-      and "'tools/patch-dxmt-*.py'" in wf[wf.index("name: i386 farm revision"):][:600])
 check("CI runs this check", "python3 tests/host/check-d9-texfmt.py" in wf)
 
 if not (src / "d3d9" / "d3d9_census.cpp").is_file():
@@ -57,50 +42,8 @@ if not (src / "d3d9" / "d3d9_census.cpp").is_file():
 
 with tempfile.TemporaryDirectory() as tmp:
     t = pathlib.Path(tmp)
-    arc = subprocess.run(["git", "-C", str(src.parent), "archive", "--format=tar", dxmt_base.rev(src.parent), "src"],
-                         capture_output=True)
-    if arc.returncode == 0 and arc.stdout:
-        (t / "dxmt").mkdir()
-        with tarfile.open(fileobj=io.BytesIO(arc.stdout)) as tf:
-            try:
-                tf.extractall(t / "dxmt", filter="data")
-            except TypeError:
-                tf.extractall(t / "dxmt")
-    else:
-        shutil.copytree(src, t / "dxmt/src")
-    (t / "build").mkdir()
-    shutil.copy(R / "build/madeira_cfg.h", t / "build/madeira_cfg.h")
-    shutil.copytree(R / "research/remote-metal", t / "research/remote-metal")
-    d9 = t / "dxmt/src/d3d9"
-    before = {}
-    chain_ok = True
-    for s in scripts:
-        if s == me:
-            before = {f: (d9 / f).read_text() for f in ("d3d9_census.hpp", "d3d9_census.cpp", "d3d9_device.cpp")}
-        p = subprocess.run([sys.executable, str(R / s)], cwd=t, capture_output=True, text=True)
-        if p.returncode:
-            chain_ok = False
-            check(f"patch {s} applies in the chain", False, (p.stdout + p.stderr).strip())
-        if s == me:
-            p2 = subprocess.run([sys.executable, str(R / s)], cwd=t, capture_output=True, text=True)
-            check("applies once, then says already patched",
-                  p.returncode == 0 and "patched" in p.stdout and p2.returncode == 0 and "already patched" in p2.stdout, p.stdout + p2.stdout)
-            after = {f: (d9 / f).read_text() for f in before}
-    check("the whole CI patch chain applies with it", chain_ok)
-
-    work = t / "moved"
-    shutil.copytree(t / "dxmt", work / "dxmt")
-    for f, text in before.items():
-        (work / "dxmt/src/d3d9" / f).write_text(text)
-    dev_moved = before["d3d9_device.cpp"].replace("  WMTPixelFormat pixelFormat = D3DFormatToMetal(Format, D3D9FormatUsage::SampleableTexture);\n",
-                                                  "  WMTPixelFormat pixelFormat = D3DFormatToMetal(Format, D3D9FormatUsage::SampleableTexture );\n", 1)
-    (work / "dxmt/src/d3d9/d3d9_device.cpp").write_text(dev_moved)
-    p3 = subprocess.run([sys.executable, str(R / me)], cwd=work, capture_output=True, text=True)
-    check("a moved anchor fails by name and writes nothing",
-          p3.returncode != 0 and "CreateVolumeTexture" in p3.stdout + p3.stderr
-          and (work / "dxmt/src/d3d9/d3d9_census.cpp").read_text() == before["d3d9_census.cpp"]
-          and (work / "dxmt/src/d3d9/d3d9_census.hpp").read_text() == before["d3d9_census.hpp"]
-          and (work / "dxmt/src/d3d9/d3d9_device.cpp").read_text() == dev_moved, p3.stdout + p3.stderr)
+    d9 = src / "d3d9"
+    after = {f: (d9 / f).read_text() for f in ("d3d9_census.hpp", "d3d9_census.cpp", "d3d9_device.cpp")}
 
     dev = after["d3d9_device.cpp"]
     def fbody(sig):
@@ -116,8 +59,6 @@ with tempfile.TemporaryDirectory() as tmp:
           and vol.index("D3DFormatToMetal(Format, D3D9FormatUsage::SampleableTexture);") < vol.index("census::textureFormat(2,")
           and cube.count("census::textureFormat(1, (unsigned)Format, (unsigned)Pool, (unsigned)Usage, (unsigned)pixelFormat, EdgeLength, EdgeLength, 6,") == 1
           and cube.index("D3DFormatToMetal(Format, formatUsage);") < cube.index("census::textureFormat(1,"))
-    check("no other change to d3d9_device.cpp", re.sub(r"  census::textureFormat\([^;]*;   /\* madeira-bcd d9-texfmt-v1 \*/\n", "", dev)
-          == before["d3d9_device.cpp"])
 
     cpp = after["d3d9_census.cpp"]
     fn = cpp[cpp.index("void textureFormat(unsigned kind, unsigned format, unsigned pool"):]

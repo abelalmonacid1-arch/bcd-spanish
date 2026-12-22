@@ -161,13 +161,13 @@ check("its accepted static gaps are the opt-in modules', the dual-architecture M
       and baseline["farms"]["arm64ec-windows"]["staticGaps"]["msiexec-dual.exe"] == ["msi.dll"]
       and baseline["farms"]["aarch64-windows"]["staticGaps"] == {} and baseline["farms"]["i386-windows"]["staticGaps"] == {})
 wf = (root / "build/obj/build-definition.txt").read_text()
-step_at = wf.index("      - name: Verify the Windows farms are complete")
-step = wf[step_at:wf.index("\n\n", step_at)]
-# lead (build 632): the workflow runs it with --warn-only until a build of the new Wine pin has shown no finding
-check("CI runs the guard (warn-only for now) on all three farms after the last farm step and before the archive, and runs this check",
-      all("python3 tools/check-farm-imports.py --warn-only app/Madeira/%s" % f in step for f in ("arm64ec-windows", "aarch64-windows", "i386-windows"))
-      and "python3 tests/host/check-farm-imports.py" in wf
-      and wf.index("- name: Report vcruntime contents") < step_at < wf.index("- name: Verify all linked archives exist"))
+step_at = wf.index("# == mk/steps/8800-verify.sh")
+step = wf[step_at:wf.index("# == ", step_at + 1)]
+guard = "for d in arm64ec aarch64 i386; do python3 tools/check-farm-imports.py --warn-only app/Madeira/$d-windows; done"
+# lead (build 632): the build runs it with --warn-only until a build of the new Wine pin has shown no finding
+check("the build runs the guard (warn-only for now) on all three farms after the last farm step and before the archive check, and runs this check",
+      guard in step and "python3 tests/host/check-farm-imports.py" in wf
+      and wf.index("# == mk/steps/8240-vcruntime.sh") < step_at and step.index(guard) < step.index("libntdll_unix.a"))
 for base in (root / "app/Madeira", Path.home() / "madeira-bcd/app/Madeira"):
     present = [f for f in ("arm64ec-windows", "aarch64-windows", "i386-windows") if (base / f).is_dir() and len(list((base / f).iterdir())) > 100]
     if len(present) == 3 and (base / "arm64ec-windows/cabinet.dll").is_file():

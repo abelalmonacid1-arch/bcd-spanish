@@ -2,12 +2,12 @@
 """Run the production recorder's ARM64 words under Unicorn; no Wine/game runs.
 
 Requires a C++20 compiler, the pinned FEX fmt headers and Python unicorn.
-The fixture supplies operands to the added emitter block and uses FEX's actual
-ARM64 emitter and patched frame layout. Unrelated registers, flags and frame
-bytes must remain unchanged, including after ring wrap and concurrent frames.
+The fixture compiles the recorder block of FEX's BranchOps.cpp and the layout
+export of its ARM64EC Module.cpp (both from the FEX submodule) with FEX's actual
+ARM64 emitter and frame layout (CoreState.h). Unrelated registers, flags and
+frame bytes must remain unchanged, including after ring wrap and concurrent frames.
 """
 from pathlib import Path
-import importlib.util
 import json
 import os
 import struct
@@ -18,46 +18,26 @@ from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM
 from unicorn.arm64_const import UC_ARM64_REG_X0, UC_ARM64_REG_X28, UC_ARM64_REG_NZCV, UC_ARM64_REG_SP
 
 root = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('overlay', root / 'tools/patch-fex-ios-branch-history.py')
-overlay = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(overlay)
-sources = {name: (root / 'FEX' / name).read_text() for name in overlay.EDITS}
-# Since the 2026-10-15 merge the FEX pin already carries this overlay inside its combined files (the later ec-bitmap-cache overlay
-# adds a static_assert to the same block), where the script's own check ("partial or changed overlay") stops; build-xtajit64.sh does
-# not run the script on such a pin. Then the pin's files are the patched files and the script's behaviour is not under test here.
-already = all(overlay.MARKER in source for source in sources.values())
-patched = sources if already else overlay.patch(sources)
-if not already:
-    assert overlay.patch(patched) == patched
-    for name, edits in overlay.EDITS.items():
-        changed = dict(sources)
-        changed[name] = changed[name].replace(edits[0][0], 'changed-anchor', 1)
-        try:
-            overlay.patch(changed)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError('drift accepted: ' + name)
-        changed = dict(patched)
-        changed[name] = changed[name].replace(edits[0][1], overlay.MARKER, 1)
-        try:
-            overlay.patch(changed)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError('partial overlay accepted: ' + name)
-else:
-    # What the compiled fixture below uses must be what the pin ships: the emitter block and the module block verbatim.
-    assert overlay.BRANCH_ADD in patched[overlay.BRANCH], 'BranchOps.cpp no longer carries the recorder block the fixture compiles'
-    assert overlay.MODULE_ADD in patched[overlay.MODULE], 'Module.cpp no longer carries the layout export the fixture compiles'
-    assert overlay.FRAME_ADD in patched[overlay.FRAME], 'CoreState.h no longer carries the history struct the fixture compiles'
+FRAME = 'FEXCore/include/FEXCore/Core/CoreState.h'
+BRANCH = 'FEXCore/Source/Interface/Core/JIT/BranchOps.cpp'
+MODULE = 'Source/Windows/ARM64EC/Module.cpp'
+EXPORT = 'Source/Windows/ARM64EC/libarm64ecfex.def'
+sources = {name: (root / 'FEX' / name).read_text() for name in (FRAME, BRANCH, MODULE, EXPORT)}
+MARKER = 'madeira-bcd: guest branch history v1'
+assert all(MARKER in source for source in sources.values()), 'FEX does not carry the guest branch history'
+assert 'IosGuestBranchHistoryType' in sources[FRAME] and 'IosGuestBranchTraceEnabled' in sources[FRAME]
+assert '  IosGuestBranchTraceLayout DATA' in sources[EXPORT]
 
-script = (root / 'tools/build-xtajit64.sh').read_text()
-assert script.index('patch-fex-ios-rpmalloc-span8.py') < script.index('patch-fex-ios-branch-history.py')
-assert all(name in script for name in overlay.EDITS)
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-assert "b'branch-history-v1 madeira-bcd' not in module" in workflow
-assert "b'IosGuestBranchTraceLayout' not in module" in workflow
+
+def block(text, start):
+    i = text.index(start)
+    return text[i:text.index('#endif\n', i) + 7]
+
+
+BRANCH_ADD = block(sources[BRANCH], '#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)\n  /* madeira-bcd: guest branch history v1.')
+MODULE_ADD = block(sources[MODULE], '#ifdef FEX_IOS_HOST\n/* madeira-bcd: guest branch history v1. DATA')
+assert 'IosGuestBranchTraceLayout[3]' in MODULE_ADD and 'IosGuestBranchTraceEnabled = 0;' in MODULE_ADD
+assert 'MADEIRA_FEX_BRANCH_HISTORY' in sources[MODULE] and 'Launcher.exe' in sources[MODULE]
 
 prefix = r'''
 #include <FEXCore/Core/CoreState.h>
@@ -116,7 +96,7 @@ int main(int argc,char** argv) {
     offsetof(Frame,IosLastCallbackLR),fixture.GetCursorOffset());
 }
 '''
-prefix = prefix.replace('namespace FEXCore::Core { bool IosGuestBranchTraceEnabled = true; }', overlay.MODULE_ADD)
+prefix = prefix.replace('namespace FEXCore::Core { bool IosGuestBranchTraceEnabled = true; }', MODULE_ADD)
 
 
 def verify(code, layout, kind, hint):
@@ -166,10 +146,10 @@ with tempfile.TemporaryDirectory(prefix='fex-branch-history-') as directory:
     folder = Path(directory)
     header = folder / 'FEXCore/Core/CoreState.h'
     header.parent.mkdir(parents=True)
-    header.write_text(patched[overlay.FRAME])
+    header.write_text(sources[FRAME])
     unit = folder / 'fixture.cpp'
     binary = folder / 'fixture'
-    unit.write_text(prefix + overlay.BRANCH_ADD + suffix)
+    unit.write_text(prefix + BRANCH_ADD + suffix)
     cxx = os.environ.get('CXX','c++')
     command = [cxx,'-std=c++20','-O1','-g','-DARCHITECTURE_arm64ec','-DFEX_IOS_HOST=1',
                '-fsanitize=address,undefined','-fno-sanitize-recover=all',
@@ -193,7 +173,7 @@ with tempfile.TemporaryDirectory(prefix='fex-branch-history-') as directory:
             else:
                 verify(code,layout,kind,hint)
     # A wrong ring stride must fail the independent memory/slot invariants.
-    unit.write_text((prefix + overlay.BRANCH_ADD + suffix).replace('ShiftType::LSL, 5','ShiftType::LSL, 4'))
+    unit.write_text((prefix + BRANCH_ADD + suffix).replace('ShiftType::LSL, 5','ShiftType::LSL, 4'))
     subprocess.run(command,check=True)
     path = folder / 'mutant.bin'
     layout = json.loads(subprocess.check_output([str(binary),'2',str(path),'2'],text=True))
@@ -203,4 +183,4 @@ with tempfile.TemporaryDirectory(prefix='fex-branch-history-') as directory:
         pass
     else:
         raise AssertionError('wrong-stride recorder was accepted')
-print('PASS: actual ARM64 recorder targets/returns, NZCV/register/old-ABI preservation, per-frame wrap, disabled emission, drift refusal and negative stride control')
+print('PASS: actual ARM64 recorder targets/returns, NZCV/register/old-ABI preservation, per-frame wrap, disabled emission and negative stride control')

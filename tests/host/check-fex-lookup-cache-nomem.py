@@ -2,38 +2,28 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply. See LICENSE-BCD.md.
-"""Exercise the real patched FEX lookup-cache constructor under failed allocations."""
+"""Exercise the committed ARM64EC FEX lookup-cache constructor (build/src/fex-xtajit64) under failed allocations."""
 
-import importlib.util
 import os
 from pathlib import Path
-import shutil
 import subprocess
+import sys
 import tempfile
 
 repo = Path(__file__).resolve().parents[2]
-script = repo / 'tools/patch-fex-ios-lookup-cache-nomem.py'
-spec = importlib.util.spec_from_file_location('lookup_cache_patch', script)
-patch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(patch)
+sys.path.insert(0, str(repo / 'tests/host'))
+import fex_chain
 
-build = (repo / 'tools/build-xtajit64.sh').read_text()
-assert script.name in build and patch.LOOKUP in build.split('\nbuild\ngit -C FEX checkout --')[-1]
-assert 'patch-fex-ios-lookup-cache-nomem.py' not in (repo / 'tools/build-xtajit-wow64.sh').read_text()
-fex = next((p for p in (Path(os.environ.get('FEX_SRC', repo / 'FEX')), Path.home() / 'madeira-bcd/FEX')
-            if (p / patch.LOOKUP).is_file()), None)
-if fex is None:
-    print('skip: FEX sources unavailable')
-    raise SystemExit(0)
+MARKER = 'BCD lookup-cache allocation guard'
+LOOKUP = 'FEXCore/Source/Interface/Core/LookupCache.cpp'
+CORE = 'FEXCore/Source/Interface/Core/Core.cpp'
+fex = fex_chain.source(repo, 'ec')
 
 with tempfile.TemporaryDirectory(prefix='fex-lookup-cache-') as tmp:
     root = Path(tmp)
-    for name in patch.EDITS:
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(fex / name, root / name)
-    assert patch.patch(root) and not patch.patch(root)
-    lookup = (root / patch.LOOKUP).read_text()
-    core = (root / patch.CORE).read_text()
+    lookup = (fex / LOOKUP).read_text()
+    core = (fex / CORE).read_text()
+    assert MARKER in lookup and MARKER in core
     assert core.index('if (!Thread->LookupCache->GetL1Pointer())') < core.index('"[TI-IC] decoder"')
     assert 'delete Thread;\n    return nullptr; // the ARM64EC caller unwinds with STATUS_NO_MEMORY' in core
     arm64ec = (fex / 'Source/Windows/ARM64EC/Module.cpp').read_text()

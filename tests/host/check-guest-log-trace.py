@@ -2,26 +2,21 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-guest-log-trace.py: the managed stack trace under an exception line is mirrored too; no Wine runs.
+"""The [guest-log] mirror in Wine's ntdll also mirrors the managed stack trace under an exception line; no Wine runs.
 
 Blasphemous (JPZBGJ, build 622): "Ups! There was an unhandled exception: NullReferenceException" reached the session log, the
 frames under it ("  at Foo.Bar () ...") did not (no keyword), so nothing named the call that failed.
 
-1. Applies the patch to the mirror as tools/patch-wine-guest-log.py writes it (a skeleton file.c), with and without
-   tools/patch-wine-guest-log-service.py applied first (both forms of the keyword filter), and, when the wine checkout is present,
-   to the pinned dlls/ntdll/unix/file.c: once, then "already patched"; a file without the mirror fails by name and is not
-   written; a moved filter is refused; only the helper, the call and its label change.
-2. Compiles the patched helper region and writes real files: after an exception line the frames ("  at ...", "(Filename: ...") are
-   kept, 12 after each and 36 a process, inside the line budget; a frame with no exception line before it, or after a line of
-   another kind, is not; MADEIRA_GUEST_LOG=all and =0 are as before; the workflow applies it after the Ren'Py patch.
+1. Reads the committed dlls/ntdll/unix/file.c of the wine checkout ($WINE_SRC or ./wine): the trace call comes before the
+   keyword filter and jumps to its keep_line label.
+2. Compiles that file's mirror region (guest-log-test:begin .. end) and writes real files: after an exception line the frames
+   ("  at ...", "(Filename: ...") are kept, 12 after each and 36 a process, inside the line budget; a frame with no exception line
+   before it, or after a line of another kind, is not; MADEIRA_GUEST_LOG=all and =0 are as before.
 """
 from pathlib import Path
 import os, re, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-mirror = root / "tools/patch-wine-guest-log.py"
-service = root / "tools/patch-wine-guest-log-service.py"
-trace = root / "tools/patch-wine-guest-log-trace.py"
 wine = Path(os.environ.get("WINE_SRC", root / "wine"))
 real = wine / "dlls/ntdll/unix/file.c"
 ok = True
@@ -33,85 +28,13 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-skeleton = """#include <errno.h>
-#include <fcntl.h>
-#include <limits.h>
-
-/******************************************************************************
- *              NtWriteFile   (NTDLL.@)
- */
-NTSTATUS WINAPI NtWriteFile( void )
-{
-done:
-    send_completion = cvalue != 0;
-
-err:
-    if (needs_close) close( unix_handle );
-
-    if (type == FD_TYPE_SERIAL && (status == STATUS_SUCCESS || status == STATUS_PENDING))
-        set_pending_write( handle );
-}
-"""
-
-
-def run(script, path):
-    return subprocess.run([sys.executable, str(script), str(path)], capture_output=True, text=True)
-
-
-def without_patch(text):
-    """The file with the trace helper, its call and its label taken out: it must equal the unpatched file."""
-    if "static int ios_guest_log_trace(" in text:
-        a = text.index("/* madeira-bcd: [guest-log] trace")
-        b = text.index("/* A BOM can be its own NtWriteFile call.")
-        text = text[:a] + text[b:]
-    text = re.sub(r"        if \(m == 1 && ios_guest_log_trace\( \(const char \*\)text \+ start, len \)\) goto keep_line;   /\* madeira-bcd: \[guest-log\] trace \*/\n", "", text)
-    return text.replace("continue;\nkeep_line:\n", "continue;\n")
-
-
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
-    sources = [("skeleton", skeleton, False), ("skeleton + service patch", skeleton, True)]
-    if real.exists():
-        sources.append(("wine file.c", real.read_text(), False))
-    else:
-        print("note: no wine checkout (%s); only the skeleton is patched" % real)
-    patched = None
-    for name, text, with_service in sources:
-        p = t / "file.c"
-        p.write_text(text)
-        if "static void ios_guest_log_mirror" not in text:
-            r = run(trace, p)
-            check(name + ": a file without the mirror fails by name and is not written",
-                  r.returncode != 0 and "mirror is not in" in r.stderr and p.read_text() == text, r.stderr)
-            r = run(mirror, p)
-            check(name + ": the base mirror applies", r.returncode == 0 and "mirror added" in r.stdout, r.stdout + r.stderr)
-        if with_service and "svc" not in p.read_text():
-            r = run(service, p)
-            check(name + ": the service patch applies first", r.returncode == 0, r.stderr)
-        before = p.read_text()
-        baked = "static int ios_guest_log_trace(" in before
-        r1, r2 = run(trace, p), run(trace, p)
-        after = p.read_text()
-        if baked:
-            check(name + ": already carries trace patch and is idempotent",
-                  r1.returncode == 0 and "already patched" in r1.stdout and r2.returncode == 0 and "already patched" in r2.stdout, r1.stdout + r1.stderr)
-            check(name + ": carries the trace call before the keyword filter and its label",
-                  after.count("goto keep_line;") == 1 and after.count("\nkeep_line:\n") == 1
-                  and after.index("goto keep_line;") < after.index("ios_guest_log_keep( (const char *)text + start, len )) continue;\nkeep_line:"))
-        else:
-            check(name + ": applies once, then says it is already patched",
-                  r1.returncode == 0 and "applied" in r1.stdout and r2.returncode == 0 and "already patched" in r2.stdout, r1.stdout + r1.stderr)
-            check(name + ": only the helper, the call before the keyword filter and its label change",
-                  without_patch(after) == before and after.count("goto keep_line;") == 1 and after.count("\nkeep_line:\n") == 1
-                  and after.index("goto keep_line;") < after.index("ios_guest_log_keep( (const char *)text + start, len )) continue;\nkeep_line:"))
-            q = t / "moved.c"
-            q.write_text(before.replace("ios_guest_log_keep( (const char *)text + start, len )) continue;", "ios_guest_log_keep( text, len )) continue;"))
-            r = run(trace, q)
-            check(name + ": a moved keyword filter is refused, the file is not written",
-                  r.returncode != 0 and "keyword filter was not found" in r.stderr and "ios_guest_log_trace" not in q.read_text(), r.stderr)
-        # The compiled region is the skeleton's (the real file's region uses Wine's PEB/WCHAR types once the service patch is in).
-        if not with_service and patched is None:
-            patched = after
+    patched = real.read_text()
+    check("wine file.c: carries the trace call before the keyword filter and its label",
+          "static int ios_guest_log_trace(" in patched
+          and patched.count("goto keep_line;") == 1 and patched.count("\nkeep_line:\n") == 1
+          and patched.index("goto keep_line;") < patched.index("ios_guest_log_keep( (const char *)text + start, len )) continue;\nkeep_line:"))
 
     region = patched[patched.index("/* guest-log-test:begin"):patched.index("/* guest-log-test:end */")]
     harness = r"""
@@ -124,6 +47,15 @@ with tempfile.TemporaryDirectory() as t:
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+typedef unsigned short WCHAR;
+typedef struct { unsigned short Length, MaximumLength; WCHAR *Buffer; } UNICODE_STRING;
+typedef struct { UNICODE_STRING ImagePathName; } RTL_USER_PROCESS_PARAMETERS;
+typedef struct { RTL_USER_PROCESS_PARAMETERS *ProcessParameters; } PEB;
+typedef struct { PEB *Peb; } TEB;
+static RTL_USER_PROCESS_PARAMETERS pp_;
+static PEB peb_ = { &pp_ };
+static TEB teb_ = { &peb_ };
+#define NtCurrentTeb() (&teb_)
 static unsigned int GetCurrentThreadId(void) { return 0x24; }
 """ + region + r"""
 static int open_file( const char *dir, const char *name )
@@ -159,7 +91,7 @@ int main( int argc, char **argv )
     exe = t / "gl"
     cc = subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wno-unused-function", "-fsanitize=address,undefined", str(c), "-o", str(exe)],
                         capture_output=True, text=True)
-    check("the patched mirror compiles on the host (-Wall)", cc.returncode == 0 and "warning" not in cc.stderr, cc.stderr[-2000:])
+    check("the mirror compiles on the host (-Wall)", cc.returncode == 0 and "warning" not in cc.stderr, cc.stderr[-2000:])
 
     def run_exe(env_extra):
         d = tempfile.mkdtemp(dir=t)
@@ -184,10 +116,6 @@ int main( int argc, char **argv )
               run_exe({"MADEIRA_GUEST_LOG": "0"}) == [] and "a plain line ends the trace" in run_exe({"MADEIRA_GUEST_LOG": "all"}))
 
 wf = (root / "build/obj/build-definition.txt").read_text()
-step = "python3 tools/patch-wine-guest-log-trace.py wine/dlls/ntdll/unix/file.c"
-baked_real = real.exists() and "static int ios_guest_log_trace(" in real.read_text()
-check("the workflow checks it and either Wine 12 carries it or the workflow applies it after Ren'Py",
-      "python3 tests/host/check-guest-log-trace.py" in wf and (
-          baked_real or (step in wf and wf.index("python3 tools/patch-wine-guest-log-renpy.py wine/dlls/ntdll/unix/file.c") < wf.index(step))))
+check("the build runs this check", "python3 tests/host/check-guest-log-trace.py" in wf)
 print("PASS: guest-log trace" if ok else "FAIL: guest-log trace")
 raise SystemExit(0 if ok else 1)

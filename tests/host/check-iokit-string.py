@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Test the patched Wine CFData string copy with Core Foundation on macOS."""
+"""Test Wine's CFData string copy (cf_to_string in dlls/ntdll/unix/system.c) with Core Foundation on macOS."""
 
 import os
 from pathlib import Path
-import runpy
 import subprocess
 import sys
 import tempfile
@@ -14,23 +13,14 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 wine = Path(os.environ.get("WINE_SRC") or root / "wine")
 path = "dlls/ntdll/unix/system.c"
-tool = root / "tools/patch-wine-iokit-string.py"
 workflow = (root / "build/obj/build-definition.txt").read_text()
 assert "python3 tests/host/check-iokit-string.py" in workflow
-baked_src = (wine / path).read_text() if (wine / path).is_file() else ""
-assert (f"python3 tools/{tool.name} wine/{path}" in workflow
-        or "static void cf_to_string(" in baked_src)
 if sys.platform != "darwin" or not (wine / path).is_file():
-    print("Source wiring PASS. Native checks require macOS and the Wine source.")
+    print("CI wiring PASS. Native checks require macOS and the Wine source.")
     raise SystemExit(0)
 
-original = subprocess.check_output(["git", "-C", str(wine), "show", f"HEAD:{path}"], text=True)
-patch = runpy.run_path(str(tool))["patched"]
-patched = patch(original)
-if "static void cf_to_string(" in original:
-    assert patched == original and patch(patched) == patched
-else:
-    assert patch(patched) == patched != original
+patched = (wine / path).read_text()
+assert "size_t length = MIN(CFDataGetLength(type_ref), buffer_size - 1);" in patched
 start = patched.index("static void cf_to_string(")
 end = patched.index("\n}\n", start) + 3
 helper = patched[start:end]

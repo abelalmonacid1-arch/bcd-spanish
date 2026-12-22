@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""tools/patch-wine-lock-orphan.py: the orphan-lock reaper's opt-in safe mode.
+"""The orphan-lock reaper's modes (MADEIRA_LOCK_ORPHAN).
 
-Applies the patch (after the waiter-read patch, as CI does) to a copy of the
-submodule's wine/dlls/ntdll/unix/sync.c, then compiles the patched
-ios_orphan_check against stubs and runs it as the monitor would:
+Compiles ios_orphan_check from the submodule's wine/dlls/ntdll/unix/sync.c
+against stubs and runs it as the monitor would:
 
-  - unset: as before. A held SRW lock with 3 parked waiters and no stamp is
-    released in ONE call (strikes 1/3, 2/3, 3/3 at once): the fault seen in
-    Horizon Zero Dawn on builds 475 and 479;
+  - legacy: a held SRW lock with 3 parked waiters and no stamp is released in
+    ONE call (strikes 1/3, 2/3, 3/3 at once): the fault seen in Horizon Zero
+    Dawn on builds 475 and 479;
   - stamped: a lock nobody ever stamped is never released; a lock a live
     thread stamped is released only on the 3rd consecutive call without a
     stamp; a release in between clears the suspicion;
@@ -22,33 +21,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 sync = root / 'wine/dlls/ntdll/unix/sync.c'
-sys.path.insert(0, str(root / 'tools'))
-import importlib.util
-
-
-def load(name):
-    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), root / 'tools' / (name + '.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-orphan = load('patch-wine-lock-orphan')
-waiter = load('patch-wine-waiter-read')
-default_mod = load('patch-wine-lock-orphan-default')
-original = sync.read_text()
-baked = orphan.MARKER in original
-if baked:
-    base_for_legacy = original.replace(default_mod.NEW, default_mod.OLD)
-    patched = orphan.patch(waiter.patch(base_for_legacy))
-    assert orphan.patch(patched) == patched, 'idempotent'
-    print('PASS: Wine 12 already carries lock-orphan + waiter-read + stamped default and patches are idempotent')
-else:
-    patched = orphan.patch(waiter.patch(original))
-    assert orphan.patch(patched) == patched, 'idempotent'
-    assert orphan.patch(original).count(orphan.MARKER) == 2, 'applies without the waiter patch too'
-    assert waiter.patch(orphan.patch(original)) == patched, 'either order gives the same file'
-    print('PASS: the patch applies to the submodule (with or without the waiter patch, either order) and is idempotent')
+patched = sync.read_text()
 
 
 def cut(text, start, end):
@@ -59,11 +32,6 @@ def cut(text, start, end):
 waiters = cut(patched, '#define IOS_ALERT_WAITER_MAX 512', '} ios_alert_waiters[IOS_ALERT_WAITER_MAX];')
 check = cut(patched, 'void ios_orphan_check( const unsigned long long *live_stamps, int nstamps )', '\n}\n')
 assert 'ios_srw_reap_exclusive( lock, 0xDEADull );' in check
-if not baked:
-    legacy = cut(original, 'void ios_orphan_check( const unsigned long long *live_stamps, int nstamps )', '\n}\n')
-    body_old = legacy.split('{', 1)[1]
-    for line in body_old.splitlines():
-        assert line in check.splitlines(), 'every original line is kept: ' + line
 
 harness = r'''
 #include <stdio.h>
@@ -171,11 +139,11 @@ with tempfile.TemporaryDirectory(prefix='madeira-orphan-') as directory:
     exe = Path(directory) / 'orphan'
     c.write_text(harness)
     subprocess.run([cc, '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-function', str(c), '-o', str(exe)], check=True)
-    for scenario, value in (('legacy', None), ('unstamped', 'stamped'), ('orphan', 'stamped'),
+    for scenario, value in (('legacy', 'legacy'), ('unstamped', 'stamped'), ('orphan', 'stamped'),
                             ('recovers', 'stamped'), ('off', '0')):
         env = dict(os.environ)
         env.pop('MADEIRA_LOCK_ORPHAN', None)
         if value is not None:
             env['MADEIRA_LOCK_ORPHAN'] = value
         subprocess.run([str(exe), scenario], check=True, env=env)
-print('PASS: unset keeps the old reaper; stamped releases only a stamped lock after 3 cycles; 0 releases nothing')
+print('PASS: legacy is the old reaper; stamped releases only a stamped lock after 3 cycles; 0 releases nothing')

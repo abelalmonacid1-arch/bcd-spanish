@@ -1,41 +1,36 @@
 #!/usr/bin/env python3
-"""Small staging rings in d3d11-src.dll (tools/patch-d3d11-src-small-rings.py,
-env.DXMT_SMALL_RINGS); no Wine runs.
+"""Small staging rings in d3d11-src.dll (env.DXMT_SMALL_RINGS); no Wine runs.
 
-1. The selector on the host (the patch's HELPERS with stand-ins for DXMT's env
+1. The selector on the host (the helpers of dxmt_ring_bump_allocator.hpp, from
+   kStagingBlockLifetime to madeiraRingBlockSize, with stand-ins for DXMT's env
    and log helpers): unset, empty and 0 are off; a program list matches whole
    file names, case-insensitively, ';' or ',' separated, blanks trimmed; 1 and
    * match every program; the variable is read once per process, only by a
    ring larger than 4 MB, and one "[small-rings] madeira-bcd: <exe> uses 4 MB
    ..." line is logged; rings of 4 MB or less keep their size.
-2. With dxmt sources (dxmt/src/dxmt, or $DXMT_SRC/src/dxmt): the patch applies
-   to a copy and routes every use of the ring's BlockSize through
-   ring_block_size(); a second run changes nothing; the submodule stays
-   untouched; a moved anchor or a BlockSize use the script does not know is
-   refused with exit 1 and the file left as it was. The patched RingBumpState
-   then runs on the host (stand-ins for the Metal, log, thread and census
-   headers) with a counting allocator: off, a 32 MB ring serves the sequence
-   from one 32 MB block; on, from 4 MB blocks that are reused once the GPU is
-   done, and an upload larger than 4 MB gets a block of its own; the 2 MB and
-   4 MB rings are unchanged either way. With an arm64ec llvm-mingw ($MINGW, or
+2. With dxmt sources (the source d3d11-src.dll is built from,
+   build/src/dxmt-d3d11-src/src/dxmt, or $DXMT_SRC/src/dxmt): every use of the
+   ring's BlockSize goes through ring_block_size(). RingBumpState then runs on
+   the host (stand-ins for the Metal, log, thread and census headers) with a
+   counting allocator: off, a 32 MB ring serves the sequence from one 32 MB
+   block; on, from 4 MB blocks that are reused once the GPU is done, and an
+   upload larger than 4 MB gets a block of its own; the 2 MB and 4 MB rings
+   are unchanged either way. With an arm64ec llvm-mingw ($MINGW, or
    arm64ec-w64-mingw32-clang++ on PATH) the two DXMT files that hold the 32 MB
-   rings also compile from the copy.
-3. tools/build-d3d11-dll.sh copies dxmt/src/dxmt, patches the copy with a
-   warning-only fallback, compiles the DXMT core from both roots with each
-   root's headers, links the unpatched DLL with the submodule's core and
-   d3d11-src.dll with the copy's, and refuses a result without the marker; the
-   workflow checks this before the build; the script name stays out of the
-   workflow's DXMT patch chain and the i386 farm cache key.
+   rings also compile.
+3. tools/build-d3d11-dll.sh compiles the DXMT core with each root's headers,
+   links the plain DLL and d3d11-src.dll each with its own core, and refuses a
+   result without the marker the ring logs; mk/checks.txt runs this check with
+   llvm-mingw.
 4. The catalog lists env.DXMT_SMALL_RINGS (text, unset by default).
 """
 from pathlib import Path
-import fnmatch, importlib.util, os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-dxmt = Path(os.environ.get("DXMT_SRC", root / "dxmt"))
+dxmt = Path(os.environ.get("DXMT_SRC", root / "build/src/dxmt-d3d11-src"))
 core = dxmt / "src/dxmt"
 header = core / "dxmt_ring_bump_allocator.hpp"
-PATCH = root / "tools/patch-d3d11-src-small-rings.py"
 MB = 1 << 20
 ok = True
 
@@ -44,11 +39,6 @@ def check(what, cond):
     global ok
     print(("ok   " if cond else "FAIL ") + what)
     ok &= bool(cond)
-
-
-def run(path):
-    r = subprocess.run([sys.executable, str(PATCH), str(path)], capture_output=True, text=True)
-    return r.returncode, r.stdout + r.stderr
 
 
 def compile_and_run(cxx, src, incdir, cases, tmp, name):
@@ -71,9 +61,14 @@ def compile_and_run(cxx, src, incdir, cases, tmp, name):
     return outs
 
 
-spec = importlib.util.spec_from_file_location("small_rings", PATCH)
-patch_mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(patch_mod)
+
+def helpers(text):
+    """The selector: from kStagingBlockLifetime to the end of madeiraRingBlockSize()."""
+    a = text.index("constexpr size_t kStagingBlockLifetime = 300;\n")
+    b = text.index("\n}\n", text.index("madeiraRingBlockSize(size_t natural) {")) + 3
+    return text[a:b]
+
+
 cxx = shutil.which("clang++") or shutil.which("g++")
 
 # (DXMT_SMALL_RINGS, program, small rings expected)
@@ -95,7 +90,7 @@ CASES = [
     ("*", "dockhost.exe", True),
 ]
 
-# --- 1. the selector, from the patch's own HELPERS ---
+# --- 1. the selector, from the header's helpers ---
 SEL = r'''
 #include <cstddef>
 #include <cstdio>
@@ -135,12 +130,14 @@ int main() {
   return 0;
 }
 '''
-if not cxx:
+if not header.exists():
+    print("note: %s not checked out (set DXMT_SRC); selector checks skipped" % header)
+elif not cxx:
     print("note: no host C++ compiler; selector checks skipped")
 else:
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
-        (t / "sel.cpp").write_text(SEL.replace("@HELPERS@", patch_mod.HELPERS))
+        (t / "sel.cpp").write_text(SEL.replace("@HELPERS@", helpers(header.read_text())))
         outs = compile_and_run(cxx, t / "sel.cpp", t, [(v, p) for v, p, _ in CASES], t, "sel")
         check("selector compiles on the host (-Wall -Wextra -Werror)", outs is not None)
         for i, (value, prog, on) in enumerate(CASES if outs else []):
@@ -156,7 +153,7 @@ else:
             if outs[i].split("\n")[:-1] != want:
                 print(outs[i])
 
-# --- 2. the patch on a copy of dxmt/src/dxmt, and the patched ring ---
+# --- 2. the ring in the dxmt sources ---
 STUBS = {
     "Metal.hpp": r'''#pragma once
 #include <cstddef>
@@ -301,20 +298,11 @@ int main() {
 '''
 
 if not header.exists():
-    print("note: %s not checked out (set DXMT_SRC); patch and ring checks skipped" % header)
+    print("note: %s not checked out (set DXMT_SRC); ring checks skipped" % header)
 else:
-    before = header.read_text()
+    src = header.read_text()
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
-        copy = t / "dxmt"
-        shutil.copytree(core, copy)
-        rc, out = run(copy)
-        check("patch applies to the directory given as argument", rc == 0 and "patched" in out)
-        src = (copy / "dxmt_ring_bump_allocator.hpp").read_text()
-        once = src
-        rc, out = run(copy)
-        check("second run: already patched, file unchanged",
-              rc == 0 and "already patched" in out and (copy / "dxmt_ring_bump_allocator.hpp").read_text() == once)
         check("the ring asks ring_block_size() for its block size everywhere it used BlockSize",
               # the definition and six uses; one more in free_blocks_keep_first where the pin has DXMT_CMDLIST_KEEP_BLOCK
               # (willfaust/dxmt a4d8ab22, upstream merge 2026-11-14), which compares a block with the ring's size the same way
@@ -334,40 +322,18 @@ else:
               "constexpr size_t kStagingBlockSize = 0x2000000; // 32MB" in src
               and "constexpr size_t kStagingBlockSizeForDeferredContext = 0x200000; // 2MB" in src
               and "static constexpr size_t block_size = BlockSize;" in src)
-        check("the submodule is untouched", header.read_text() == before)
-
-        if "kMadeiraSmallRingBlockSize" in before:
-            # dxmt 128b297 (the 2026-10-15 upstream merge) carries the small rings
-            # itself (willfaust/dxmt#28): the refusals need a ring without them.
-            print("note: the dxmt pin carries the small rings; the moved-anchor refusals are not exercised")
-        else:
-            moved = t / "moved"
-            shutil.copytree(core, moved)
-            f = moved / "dxmt_ring_bump_allocator.hpp"
-            f.write_text(before.replace("    auto adhoc = front.total_size != BlockSize", "    auto adhoc_ = front.total_size != BlockSize"))
-            snap = f.read_text()
-            rc, out = run(moved)
-            check("moved anchor: exit 1, file untouched, anchor named",
-                  rc == 1 and f.read_text() == snap and "free_blocks: ad-hoc test" in out and "nothing written" in out)
-            f.write_text(before.replace("  void free_blocks(uint64_t coherent_id);\n",
-                                        "  void free_blocks(uint64_t coherent_id);\n  size_t twice() { return BlockSize * 2; }\n"))
-            snap = f.read_text()
-            rc, out = run(moved)
-            check("a BlockSize use the script does not know: exit 1, file untouched",
-                  rc == 1 and f.read_text() == snap and "does not expect" in out)
-
         if not cxx:
             print("note: no host C++ compiler; ring checks skipped")
         else:
             inc = t / "inc"
             inc.mkdir()
-            shutil.copy(copy / "dxmt_ring_bump_allocator.hpp", inc)
+            shutil.copy(header, inc)
             for name, text in STUBS.items():
                 (inc / name).parent.mkdir(parents=True, exist_ok=True)
                 (inc / name).write_text(text)
             (t / "ring.cpp").write_text(RING)
             outs = compile_and_run(cxx, t / "ring.cpp", inc, [(v, p) for v, p, _ in CASES], t, "ring")
-            check("the patched RingBumpState compiles on the host (-Wall -Wextra -Werror)", outs is not None)
+            check("RingBumpState compiles on the host (-Wall -Wextra -Werror)", outs is not None)
             for i, (value, prog, on) in enumerate(CASES if outs else []):
                 if on:
                     want = ["seq=%d,%d,%d,%d" % (4 * MB, 4 * MB, 4 * MB, 6 * MB), "pre=%d,%d" % (4 * MB, 4 * MB),
@@ -391,33 +357,23 @@ else:
             print("note: no arm64ec llvm-mingw ($MINGW); compile step skipped")
         else:
             for name in ("dxmt_command_queue", "dxmt_resource_initializer"):
-                r = subprocess.run([str(acxx), "-std=c++20", "-O2", "-c", "-o", str(t / (name + ".o")), str(copy / (name + ".cpp")),
-                                    "-I%s" % copy, "-I%s" % (dxmt / "src/util"), "-I%s" % (dxmt / "src/airconv"),
+                r = subprocess.run([str(acxx), "-std=c++20", "-O2", "-c", "-o", str(t / (name + ".o")), str(core / (name + ".cpp")),
+                                    "-I%s" % core, "-I%s" % (dxmt / "src/util"), "-I%s" % (dxmt / "src/airconv"),
                                     "-I%s" % (dxmt / "src/winemetal"), "-I%s" % (dxmt / "include"), "-I%s" % (dxmt / "libs"),
                                     "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1", "-DDXMT_PAGE_SIZE=4096",
                                     "-fblocks", "-Wno-microsoft-exception-spec", "-Werror=return-type"],
                                    capture_output=True, text=True)
-                check("patched %s.cpp compiles for arm64ec" % name, r.returncode == 0 and (t / (name + ".o")).exists())
+                check("%s.cpp compiles for arm64ec" % name, r.returncode == 0 and (t / (name + ".o")).exists())
                 if r.returncode:
                     print(r.stderr[-2000:])
 
-# --- 3. the build script and the workflow ---
+# --- 3. the build script and the check ---
 sh = (root / "tools/build-d3d11-dll.sh").read_text()
-check("build script copies the DXMT core and patches the copy, never the submodule",
-      'cp -R "$D/src/dxmt" "$OUT/tree/src/"' in sh
-      and 'tools/patch-d3d11-src-small-rings.py" "$OUT/tree/src/dxmt"' in sh
-      and sh.index('cp -R "$D/src/dxmt" "$OUT/tree/src/"') < sh.index('tools/patch-d3d11-src-small-rings.py" "$OUT/tree/src/dxmt"'))
-check("build script: a patch that does not apply only warns; d3d11-src.dll is still built for every game",
-      re.search(r'patch-d3d11-src-small-rings\.py" "\$OUT/tree/src/dxmt" \|\| \{\n    SMALL_RINGS=""\n'
-                r'    echo "::warning::tools/patch-d3d11-src-small-rings\.py did not apply', sh) is not None)
 cmp = sh[sh.index("compile_one() {"):sh.index("\n}\n", sh.index("compile_one() {"))]
 check("each object includes the dxmt headers of its own root (no fixed $X in compile_one)",
       'dxmt)   inc=(-I"$root/src/dxmt" ' in cmp and '"${INC_DXMT[@]}") ;;' in cmp   # 2026-11-15: and the root's util before it
       and '-I"$root/src/d3d11" -I"$G" -I"$root/src/dxmt"' in cmp and '-I"$X"' not in cmp
       and re.search(r'INC_DXMT=\([^)]*-I"\$X"', sh) is None)
-check("the DXMT core is compiled from the submodule and from the copy",
-      'job "$D" "$X/$s.cpp" "$o" dxmt; PLAIN_DXMT_OBJ+=("$o")' in sh
-      and 'job "$OUT/tree" "$OUT/tree/src/dxmt/$s.cpp" "$o" dxmt; DXMT_OBJ+=("$o")' in sh)
 check("the unpatched DLL links the submodule's core, d3d11-src.dll the copy's",
       '"$AR" csrDT "$OUT/plain/libdxmt.a" "${PLAIN_DXMT_OBJ[@]}"' in sh and '"$AR" csrDT "$OUT/libdxmt.a" "${DXMT_OBJ[@]}"' in sh
       and 'link_dll "$OUT/plain/d3d11.dll" "$OUT/plain/libdxmt.a" "$D/src/d3d11/d3d11.def" "${PLAIN_OBJ[@]}"' in sh
@@ -429,22 +385,11 @@ check("build script refuses a result that lacks the patch it applied, and an unp
       'if [ -n "$SMALL_RINGS" ]; then\n    LC_ALL=C grep -aqF "[small-rings] madeira-bcd" "$OUT/d3d11.dll" || fail' in sh
       and 'if [ "$PIN_RINGS" = 0 ] && LC_ALL=C grep -aqF "[small-rings] madeira-bcd" "$OUT/plain/d3d11.dll"; then\n    fail' in sh
       and 'PIN_RINGS=0; grep -qF "[small-rings] madeira-bcd" "$D/src/dxmt/dxmt_ring_bump_allocator.hpp" && PIN_RINGS=1' in sh)
-check("the marker the build greps is the one the patch logs",
-      'WARN("[small-rings] madeira-bcd: ", exe,' in patch_mod.HELPERS)
-wf = (root / "build/obj/build-definition.txt").read_text()
-chain = re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf)
-check("the script is not in the workflow's in-place DXMT patch chain nor in the i386 farm cache key",
-      "tools/patch-d3d11-src-small-rings.py" not in chain
-      and "python3 tools/patch-d3d11-src-small-rings.py" not in wf
-      and "'tools/patch-dxmt-*.py'" in wf
-      and not fnmatch.fnmatch("tools/patch-d3d11-src-small-rings.py", "tools/patch-dxmt-*.py"))
-steps = re.findall(r"\n      - name: (.+)", wf)
-b = next((i for i, n in enumerate(steps) if n.startswith("Build d3d11-src.dll")), None)
-c = next((i for i, n in enumerate(steps) if n == "Check opt-in small staging rings"), None)
-check("the workflow runs this check, with llvm-mingw, before it builds d3d11-src.dll",
-      b is not None and c is not None and c < b
-      and "MINGW: ${{ github.workspace }}/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin\n"
-          "        run: python3 tests/host/check-d3d11-small-rings.py" in wf)
+check("the marker the build greps is the one the ring logs",
+      header.exists() and 'WARN("[small-rings] madeira-bcd: ", exe,' in header.read_text())
+blocks = (root / "mk/checks.txt").read_text().split("\n## ")
+block = next((b for b in blocks if "python3 tests/host/check-d3d11-small-rings.py" in b), "")
+check("mk/checks.txt runs this check with llvm-mingw", 'export MINGW="$MINGW_DIR/bin"' in block)
 
 # --- 4. the catalog ---
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()

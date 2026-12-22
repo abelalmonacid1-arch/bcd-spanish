@@ -7,29 +7,16 @@
 
 The Witness (E9TQZT, J5NRJG), Rise/Shadow of the Tomb Raider, Transformers and Danganronpa ended with Metal's abort
 "MTLTextureDescriptor has height (3221225536) greater than the maximum allowed size of 32768" (a SIGABRT: Wine's exception
-0x80000101, not an Objective-C exception, so no @try/@catch can stop it). Two patches:
-  tools/patch-dxmt-texture-limit.py        the three public creation methods return E_INVALIDARG above Direct3D 11's limits
-                                           (1D/2D 16384, 3D 2048, 2048 slices) and log "[dxmt-tex-limit] ... prev=WxH,WxH,WxH";
-  tools/patch-winemetal-mtl-tex-fail.py    _MTLDevice_newTexture returns no texture above 32768 / 2048 (native, every API).
-This check applies both to copies of the pinned sources (or $DXMT_SRC_DIR), reads the result, and runs the guard blocks and the
-native condition as plain C++/Objective-C on the host with a fake descriptor: the Witness's 3221225536, an in-limit request, the
-boundaries, the prev= ring. SKIP of the source part when no dxmt sources exist.
+0x80000101, not an Objective-C exception, so no @try/@catch can stop it). DXMT's three public creation methods return
+E_INVALIDARG above Direct3D 11's limits (1D/2D 16384, 3D 2048, 2048 slices) and log "[dxmt-tex-limit] ... prev=WxH,WxH,WxH";
+winemetal's _MTLDevice_newTexture returns no texture above 32768 / 2048 (native, every API).
+This check reads the dxmt submodule's sources (or $DXMT_SRC_DIR), and runs the guard blocks and the native condition as plain
+C++/Objective-C on the host with a fake descriptor: the Witness's 3221225536, an in-limit request, the boundaries, the prev= ring.
+It also checks that d3d11-src.dll's build requires the guard's marker, the IPA's marker check and the auto-tune rule. SKIP of the
+source part when no dxmt sources exist.
 """
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
-
-def pinned(p):
-    """The file as the pinned DXMT commit has it. In a build the working copy already carries the workflow's DXMT patches (this one
-    among them), so the patch's own tests (applies once, a moved anchor) are run on the pinned original (night round 2026-11-11)."""
-    try:
-        top = subprocess.run(['git', '-C', str(p.parent), 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip()
-        rel = p.resolve().relative_to(pathlib.Path(top).resolve())
-        text = subprocess.run(['git', '-C', top, 'show', 'HEAD:' + rel.as_posix()], capture_output=True, text=True, check=True).stdout
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        return p
-    q = pathlib.Path(tempfile.mkdtemp(prefix='pinned-')) / p.name
-    q.write_text(text)
-    return q
 
 R = pathlib.Path(__file__).resolve().parents[2]
 ok = True
@@ -44,36 +31,19 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:1500])
 
 
-p1 = R / 'tools/patch-dxmt-texture-limit.py'
-p2 = R / 'tools/patch-winemetal-mtl-tex-fail.py'
-check('both patch scripts exist', p1.exists() and p2.exists())
 wf = (R / 'build/obj/build-definition.txt').read_text()
-fk = wf.index('name: i386 farm revision')
-check('CI applies the d3d11 guard before the i386 farm key (it is a tools/patch-dxmt-*.py: the farm key hashes it)',
-      'python3 tools/patch-dxmt-texture-limit.py' in wf and wf.index('python3 tools/patch-dxmt-texture-limit.py') < fk)
-check('CI applies the native one with the other winemetal patches (not a tools/patch-dxmt-*.py: the farm key is not touched)',
-      'python3 tools/patch-winemetal-mtl-tex-fail.py' in wf
-      and wf.index('python3 tools/patch-winemetal-null-fragment.py') < wf.index('python3 tools/patch-winemetal-mtl-tex-fail.py'))
 check('CI runs this check', 'python3 tests/host/check-dxmt-texture-limit.py' in wf)
 
 src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src'
 if not (src / 'd3d11/d3d11_device.cpp').exists():
     alt = pathlib.Path.home() / 'madeira-bcd/dxmt/src'
     src = alt if (alt / 'd3d11/d3d11_device.cpp').exists() else src
-dev = pinned(src / 'd3d11/d3d11_device.cpp')
-wm = pinned(src / 'winemetal/unix/winemetal_unix.c')
+dev = src / 'd3d11/d3d11_device.cpp'
+wm = src / 'winemetal/unix/winemetal_unix.c'
 if dev.exists() and wm.exists():
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
-        (t / 'dxmt/src/d3d11').mkdir(parents=True)
-        (t / 'dxmt/src/winemetal/unix').mkdir(parents=True)
-        shutil.copy(dev, t / 'dxmt/src/d3d11/d3d11_device.cpp')
-        shutil.copy(wm, t / 'dxmt/src/winemetal/unix/winemetal_unix.c')
-        runs = [subprocess.run([sys.executable, str(p)], cwd=t, capture_output=True, text=True) for p in (p1, p1, p2, p2)]
-        check('both apply to the pinned sources; a second run of each says "already patched"',
-              all(r.returncode == 0 for r in runs) and 'patched' in runs[0].stdout and 'already patched' in runs[1].stdout
-              and 'refuses' in runs[2].stdout and 'already patched' in runs[3].stdout, [r.stdout + r.stderr for r in runs])
-        d = (t / 'dxmt/src/d3d11/d3d11_device.cpp').read_text()
+        d = dev.read_text()
         # --- the Direct3D 11 guard blocks
         f1 = d[d.index('CreateTexture1D(const D3D11_TEXTURE1D_DESC *pDesc'):d.index('CreateTexture2D(const D3D11_TEXTURE2D_DESC *pDesc')]
         f2 = d[d.index('CreateTexture2D1(const D3D11_TEXTURE2D_DESC1 *pDesc'):d.index('CreateTexture3D1(const D3D11_TEXTURE3D_DESC1 *pDesc')]
@@ -147,7 +117,7 @@ int main() {
                   'edges: 1 1 0 1' in out, out)
             check('1D and 3D: the limits are 16384 / 2048 slices and 2048 per dimension; one over is refused', '1d/3d: 0 1 1 0 1 1' in out, out)
         # --- the native condition on the host (Objective-C, a real MTLTextureDescriptor; no device is needed for the properties)
-        w = (t / 'dxmt/src/winemetal/unix/winemetal_unix.c').read_text()
+        w = wm.read_text()
         fn = w[w.index('_MTLDevice_newTexture(void *obj) {'):]
         fn = fn[:fn.index('\n}\n')]
         a = fn.index('  /* madeira-bcd: mtl-tex-fail')
@@ -185,27 +155,12 @@ int main(void) { @autoreleasepool {
             out = subprocess.run([str(t / 'n')], capture_output=True, text=True).stdout
             check('native: 4096 and 32768 square pass; height 3221225536 and 32769, 3D depth 2049 and 2049 slices are refused; a 100M-texel buffer texture passes',
                   'native: 0 0 1 1 0 1 1 0' in out, out)
-        moved = t / 'moved'
-        (moved / 'dxmt/src/d3d11').mkdir(parents=True)
-        mf = moved / 'dxmt/src/d3d11/d3d11_device.cpp'
-        mf.write_text(dev.read_text().replace('return CreateDeviceTexture3D(this, pDesc, pInitialData, ppTexture3D);', 'return CreateDeviceTexture3DX(this, pDesc, pInitialData, ppTexture3D);'))
-        r3 = subprocess.run([sys.executable, str(p1)], cwd=moved, capture_output=True, text=True)
-        check('a moved anchor refuses the d3d11 patch and leaves the file alone',
-              r3.returncode != 0 and 'not found exactly once' in r3.stderr and 'madeira-bcd: texture limit' not in mf.read_text(), r3.stderr)
-        movedw = t / 'movedw'
-        (movedw / 'dxmt/src/winemetal/unix').mkdir(parents=True)
-        mw = movedw / 'dxmt/src/winemetal/unix/winemetal_unix.c'
-        mw.write_text(wm.read_text().replace('  id<MTLTexture> ret = [device newTextureWithDescriptor:desc];\n  params->ret = (obj_handle_t)ret;\n',
-                                             '  id<MTLTexture> ret = [device newTextureWithDescriptor:desc];\n  params->ret = (obj_handle_t)(ret);\n'))
-        r4 = subprocess.run([sys.executable, str(p2)], cwd=movedw, capture_output=True, text=True)
-        check('a moved anchor refuses the native patch and leaves the file alone',
-              r4.returncode != 0 and 'not found exactly once' in r4.stderr and 'madeira-bcd: mtl-tex-fail' not in mw.read_text(), r4.stderr)
 else:
-    print(f'SKIP the patch run: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
+    print(f'SKIP the source part: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
 
 sh = (R / 'tools/build-d3d11-dll.sh').read_text()
-check('d3d11-src.dll is built with the guard and refused without it (a 64-bit game takes it with env.MADEIRA_D3D11_SRC = 1)',
-      '"patch-dxmt-texture-limit.py" "[dxmt-tex-limit] CreateTexture2D refused "' in sh)
+check('d3d11-src.dll is built when the shipped d3d11.dll lacks the guard\'s marker (a 64-bit game takes it with env.MADEIRA_D3D11_SRC = 1)',
+      '"[dxmt-tex-limit] CreateTexture2D refused "' in sh)
 check('the IPA is refused when no 64-bit d3d11.dll carries the guard',
       '"[dxmt-tex-limit] CreateTexture2D refused "' in wf[wf.index('for m in "[copy-structure-count] skipped #"'):][:800])
 rules = (R / 'build/tools/autotune_rules.py').read_text()

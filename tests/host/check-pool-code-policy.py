@@ -22,7 +22,7 @@ Checks:
      starts on 16 MB);
   3. wiring: every new carve of the tail and region C paths takes the caller's class (the model's tail stands in for the
      production one); the catalog documents the key (off by default), a list may set it, the session end clears it and
-     BCD_GAME_FOLDER; CI runs this check and check-pool-carve-merge.py.
+     BCD_GAME_FOLDER; mk/checks.txt runs this check and check-pool-carve-merge.py in one block.
 NOT covered: the folder the app publishes (check-frontend.py); reading a live PEB; fresh tail placement (a model: bump down
 from the pool's end, no holes); thread scans (stubs); the log text beyond the [pool-fg] count; a device run.
 """
@@ -469,9 +469,9 @@ check("the catalog documents the key, off by default; a list may set it; the ses
       and re.search(r'key: "env\.MADEIRA_POOL_CODE_FOREGROUND"[^\n]*defaultValue: "0"', cat) is not None
       and '"MADEIRA_POOL_CODE_FOREGROUND",' in pol and 'case "MADEIRA_POOL_CODE_FOREGROUND":' in pol
       and 'unsetenv("MADEIRA_POOL_CODE_FOREGROUND");' in bridge and 'unsetenv("BCD_GAME_FOLDER");' in bridge)
-step = re.search(r"- name: Check the code-buffer merge and the policy for the program being played\n(.*?)(?=\n\s*- name:|\Z)",
-                 wf, re.S)
-check("CI runs this check and check-pool-carve-merge.py",
+step = re.search(r"^## Check the code-buffer merge and the policy for the program being played\n(.*?)(?=^## |\Z)",
+                 wf, re.S | re.M)
+check("mk/checks.txt runs this check and check-pool-carve-merge.py in one block",
       step is not None and "python3 tests/host/check-pool-code-policy.py" in step.group(1)
       and "python3 tests/host/check-pool-carve-merge.py" in step.group(1))
 print("PASS: pool-code-policy" if ok else "FAILED: pool-code-policy")

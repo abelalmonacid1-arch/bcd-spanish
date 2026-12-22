@@ -3,38 +3,36 @@
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """Value 2 of MADEIRA_MIP_CLAMP_AUTO: single-level BC textures at half size and the auto clamp from 256 px (round 677, agent G3 S1;
-the owner's decision of 2026-11-19; tools/patch-dxmt-bc-half.py, d3d11-src.dll only). No Wine, no GPU.
+the owner's decision of 2026-11-19; the dxmt-d3d11-src variant, d3d11-src.dll only). No Wine, no GPU.
 
 Shroom and Gloom (7 logs, build 665: killed at 4,043-4,087 of 4,095 MB, 958 of 960 BC textures single-level), Schedule I (EM08Q8)
 and Nunholy (DBG514) die of BC textures a GPU without BC sampling expands to RGBA8; neither existing clamp can shrink them.
 
 Checks:
-  1. tools/build-d3d11-dll.sh's BCD_PATCHES carries the script with the marker its code leaves in the DLL, before
-     patch-d3d11-src-all-arch.py (the copy steps and the idempotency of the whole list: tests/host/check-d3d11-src-fixes.py);
-  2. on a copy of the pinned dxmt/src (the copy steps of the build script up to it): the script applies, a second run says
-     "already patched", a tree with one of its files patched is refused, a moved anchor fails by name;
-  3. the policy header, compiled on the host: AutoLevel reads "2" (spaces allowed) as 2 and anything else as 1; the auto clamp
-     starts at 1,024 px for level 1 and 256 px for level 2; SingleLevelHalfEligible takes one level, one slice, sides that are whole
-     4x4 blocks and 65,536 texels or more; HalfFormat is BC1/BC2/BC3/BC7 (DXGI 70-78, 97-99);
-  4. bc_decode_image_half, cut out of the copy with bc_decode_image and compiled with dxmt_bcn: for random BC1, BC2, BC3 and BC7
+  1. tools/build-d3d11-dll.sh's BCD_PATCHES carries the marker "[bc-half] madeira-bcd ", which the variant's sources
+     (build/src/dxmt-d3d11-src) carry;
+  2. the variant's policy header, compiled on the host: AutoLevel reads "2" (spaces allowed) as 2 and anything else as 1; the auto
+     clamp starts at 1,024 px for level 1 and 256 px for level 2; SingleLevelHalfEligible takes one level, one slice, sides that are
+     whole 4x4 blocks and 65,536 texels or more; HalfFormat is BC1/BC2/BC3/BC7 (DXGI 70-78, 97-99);
+  3. bc_decode_image_half, cut out of the variant with bc_decode_image and compiled with dxmt_bcn: for random BC1, BC2, BC3 and BC7
      blocks it gives exactly the 2x2 box ((a+b+c+d+2)/4) of the full decode;
-  5. the patched code keeps the gates: the level is 0 when the switch is off and 2 only for "2"; a texture is halved only with
+  4. the variant's code keeps the gates: the level is 0 when the switch is off and 2 only for "2"; a texture is halved only with
      level 2, initial data, no mip bias, no misc flag, a half format, DEFAULT/IMMUTABLE, shader resource only, no CPU access, one
      sample, the size test and a GPU without BC, and only under pressure; the texture learns it right after its mip bias; the clone
      (shareTo) copies it; initWithData decodes to half size only for it and level 0 and skips any other upload into it; the copy
      path and both update paths drop an operation that touches it, before the mip-bias translation;
-  6. the app: the list policy takes 0, 1 or 2; the catalog note names value 2; the rows give "= 2" from build 681 and no
+  5. the app: the list policy takes 0, 1 or 2; the catalog note names value 2; the rows give "= 2" from build 681 and no
      env.MADEIRA_D3D11_SRC line, any "= 1" line ends at 680; CI runs this check;
-  7. (2026-11-20, the owner's rule that nothing that works may break) value 2 never moves a GPU that samples BC off the committed
+  6. (2026-11-20, the owner's rule that nothing that works may break) value 2 never moves a GPU that samples BC off the committed
      d3d11.dll: WineProcessBridge.m links d3d11-src.dll for it only when the game sets no MADEIRA_D3D11_SRC of its own and the GPU
      cannot sample BC (supportsBCTextureCompression), and reads "2" exactly as AutoLevel does (compiled on the host, same inputs);
-     the committed 64-bit and 32-bit d3d11.dll carry the ml2000 clamp, whose IsOffValue takes "2" as on (the pinned source, as in
-     dxmt 2dc8d16 that the committed d3d11.dll was built from), so there value 2 is value 1. The block itself runs on the host
-     with each case (a GPU with and without BC, the game's own 0, a build without d3d11-src.dll) in tests/host/check-dxmt-fresh.py.
-SKIP (exit 0) of 2-5 without dxmt sources (set DXMT_SRC_DIR to a directory holding an unpatched `src`), of 3-4 without a compiler.
+     the committed 64-bit and 32-bit d3d11.dll carry the ml2000 clamp, whose IsOffValue takes "2" as on (the dxmt submodule's
+     source, as in dxmt 2dc8d16 that the committed d3d11.dll was built from), so there value 2 is value 1. The block itself runs on
+     the host with each case (a GPU with and without BC, the game's own 0, a build without d3d11-src.dll) in
+     tests/host/check-dxmt-fresh.py.
+SKIP (exit 0) of 1 (the sources), 2-4 without the variant's worktree (tools/src.sh dxmt-d3d11-src), of 2-3 without a compiler.
 """
 import json
-import os
 import pathlib
 import random
 import re
@@ -44,7 +42,8 @@ import sys
 import tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
-SRC = pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt")) / "src"
+SRC = R / "dxmt/src"
+VSRC = R / "build/src/dxmt-d3d11-src/src"
 failures = 0
 
 
@@ -57,12 +56,8 @@ def check(cond, what, detail=""):
 
 sh = (R / "tools/build-d3d11-dll.sh").read_text()
 m = re.search(r"\nBCD_PATCHES=\((.*?)\)\n", sh, re.S)
-pairs = re.findall(r'"([^"]+\.py)" "((?:[^"\\]|\\.)*)"', m.group(1)) if m else []
-names = [p for p, _ in pairs]
-check(("patch-dxmt-bc-half.py", "[bc-half] madeira-bcd ") in pairs, "BCD_PATCHES carries patch-dxmt-bc-half.py with its marker")
-check("patch-dxmt-bc-half.py" in names and names.index("patch-dxmt-bc-half.py") < names.index("patch-d3d11-src-all-arch.py"),
-      "it runs before patch-d3d11-src-all-arch.py")
-script = R / "tools/patch-dxmt-bc-half.py"
+markers = re.findall(r'"[^"]+" "((?:[^"\\]|\\.)*)"', m.group(1)) if m else []
+check("[bc-half] madeira-bcd " in markers, "BCD_PATCHES carries the [bc-half] marker")
 
 cxx = shutil.which("clang++") or shutil.which("c++")
 
@@ -77,46 +72,14 @@ def compile_run(t, name, code, extra=()):
     return p, ""
 
 
-if not (SRC / "d3d11/d3d11_texture_device.cpp").is_file():
-    print(f"SKIP 2-5: no dxmt sources at {SRC} (check out the submodule or set DXMT_SRC_DIR)")
+if not (VSRC / "d3d11/d3d11_texture_device.cpp").is_file():
+    print(f"SKIP 1 (sources), 2-4: no worktree at {VSRC.parent} (tools/src.sh dxmt-d3d11-src)")
 else:
     with tempfile.TemporaryDirectory(prefix="bc-half-") as tmp:
         tmp = pathlib.Path(tmp)
-        tree = tmp / "tree/src"
-        tree.mkdir(parents=True)
-        for d in ("d3d11", "d3d10", "dxmt", "util", "winemetal"):
-            shutil.copytree(SRC / d, tree / d)
-        (tmp / "patchroot").mkdir()
-        os.symlink(tmp / "tree", tmp / "patchroot/dxmt")
-
-        def run(step, args=(), cwd=None):
-            return subprocess.run([sys.executable, str(R / "tools" / step), *map(str, args)], cwd=cwd or tmp, capture_output=True, text=True)
-
-        steps = [run("patch-dxmt-context-state-swap.py", [tree / "d3d11"]), run("patch-d3d11-src-small-rings.py", [tree / "dxmt"])]
-        for s in names[:names.index("patch-dxmt-bc-half.py")] if "patch-dxmt-bc-half.py" in names else []:
-            steps.append(run(s, cwd=tmp / "patchroot"))
-        check(all(p.returncode == 0 for p in steps), "the build script's copy steps before it apply",
-              [(p.args[1], (p.stdout + p.stderr)[-200:]) for p in steps if p.returncode])
-        pristine = tmp / "pristine"
-        shutil.copytree(tree, pristine)
-        first = run("patch-dxmt-bc-half.py", cwd=tmp / "patchroot")
-        second = run("patch-dxmt-bc-half.py", cwd=tmp / "patchroot")
-        check(first.returncode == 0 and "patched" in first.stdout and "already" not in first.stdout, "the script applies", first.stdout + first.stderr)
-        check(second.returncode == 0 and "already patched" in second.stdout, "a second run says already patched", second.stdout + second.stderr)
-
-        # A tree with one file patched (an interrupted run) and a moved anchor are refused by name.
-        for case in ("partial", "moved"):
-            alt = tmp / case
-            shutil.copytree(pristine, alt / "dxmt/src")
-            if case == "partial":
-                shutil.copy(tree / "dxmt/dxmt_texture.cpp", alt / "dxmt/src/dxmt/dxmt_texture.cpp")
-            else:
-                f = alt / "dxmt/src/dxmt/dxmt_texture.hpp"
-                f.write_text(f.read_text().replace("void setMipBias(uint32_t bias) { mip_bias_ = bias; }", "void setMipBias(uint32_t b) { mip_bias_ = b; }"))
-            p = run("patch-dxmt-bc-half.py", cwd=alt)
-            want = "only partly patched" if case == "partial" else "dxmt/dxmt_texture.hpp"
-            check(p.returncode != 0 and want in (p.stdout + p.stderr), f"a {case} tree is refused by name", p.stdout + p.stderr)
-
+        tree = VSRC
+        check(any("[bc-half] madeira-bcd " in f.read_text(errors="ignore") for f in (tree / "d3d11").glob("*.cpp")),
+              "the variant's sources carry the [bc-half] marker")
         policy = (tree / "d3d11/d3d11_mip_clamp_policy.hpp").read_text()
         dev = (tree / "d3d11/d3d11_texture_device.cpp").read_text()
         texh = (tree / "dxmt/dxmt_texture.hpp").read_text()
@@ -124,9 +87,9 @@ else:
         init = (tree / "dxmt/dxmt_resource_initializer.cpp").read_text()
         ctx = (tree / "d3d11/d3d11_context_impl.cpp").read_text()
 
-        # --- 3. the policy header on the host ---
+        # --- 2. the policy header on the host ---
         if not cxx:
-            print("SKIP 3-4: no C++ compiler")
+            print("SKIP 2-3: no C++ compiler")
         else:
             shutil.copy(tree / "d3d11/d3d11_mip_clamp_policy.hpp", tmp / "policy.hpp")
             p, err = compile_run(tmp, "policy", r'''#include "policy.hpp"
@@ -150,14 +113,14 @@ int main() {
             if p:
                 check(p.stdout.strip() == "221111112 1 01101 10000011 70,71,72,73,74,75,76,77,78,97,98,99,",
                       "AutoLevel, AutoSizeEligibleAtLevel, SingleLevelHalfEligible and HalfFormat answer as specified", p.stdout)
-            # 7: the clamp of the committed d3d11.dll (no level) takes "2" as on, like "1".
+            # 6: the clamp of the committed d3d11.dll (no level) takes "2" as on, like "1".
             shutil.copy(SRC / "d3d11/d3d11_mip_clamp_policy.hpp", tmp / "pinned_policy.hpp")
             p, err = compile_run(tmp, "offvalue", '#include "pinned_policy.hpp"\n#include <cstdio>\nusing namespace dxmt::mip_clamp;\n'
                                  'int main() { const char *v[] = {"2", " 2 ", "1", "0", "off", "No"}; for (auto s : v) printf("%d", IsOffValue(s)); }\n')
             check(p is not None and p.stdout.strip() == "000111", "the pinned clamp's IsOffValue takes 2 as on (value 1 there)",
                   (p.stdout if p else err))
 
-            # --- 4. the half decode against the full decode and a 2x2 box ---
+            # --- 3. the half decode against the full decode and a 2x2 box ---
             a = init.index("uint32_t bc_decode_texel_size(int kind) {")
             b = init.index("/* ml676: which REMAPPED formats")
             shutil.copy(tree / "dxmt/dxmt_bcn.hpp", tmp / "dxmt_bcn.hpp")
@@ -191,7 +154,7 @@ int main() {
             if p:
                 check(p.stdout.strip() == "8192 0", "the half decode is exactly the 2x2 box of the full decode (BC1, BC2, BC3, BC7)", p.stdout)
 
-        # --- 5. the gates in the patched code ---
+        # --- 4. the gates in the variant's code ---
         cfg = dev[dev.index("GetMipClampAutoConfig() {"):dev.index("/* MadeiraCtl op 7")]
         check("c.level = !c.enabled ? 0 : std::max(opt.empty() ? 1u : mip_clamp::AutoLevel(opt.c_str()),\n"
               "                                        env_v.empty() ? 1u : mip_clamp::AutoLevel(env_v.c_str()));" in cfg
@@ -234,7 +197,7 @@ int main() {
                         '        BcHalfDropped("update");\n        return;\n      }\n      /* ml745: TRANSLATE THE MIP INDEX THROUGH THE CLAMP.') == 2,
               "both update paths drop an update into such a texture, before the mip-bias translation")
 
-# --- 6. the app ---
+# --- 5. the app ---
 lst = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
 check('guard value == "0" || value == "1" || value == "2" else {\n                    throw RecommendationsError.policy("\\(path): '
       'MADEIRA_MIP_CLAMP_AUTO is 0, 1 or 2")' in lst, "the list policy takes 0, 1 or 2")
@@ -266,7 +229,7 @@ for rid in ("shroom-and-gloom", "schedule-i", "nunholy"):
           f"{rid}: '= 2' from build 681, no env.MADEIRA_D3D11_SRC line, any '= 1' line ends at 680", got)
 check("python3 tests/host/check-dxmt-bc-half.py" in (R / "build/obj/build-definition.txt").read_text(), "CI runs this check")
 
-# --- 7. value 2 keeps a GPU that samples BC on the committed d3d11.dll (2026-11-20) ---
+# --- 6. value 2 keeps a GPU that samples BC on the committed d3d11.dll (2026-11-20) ---
 for arch in ("arm64ec-windows", "i386-windows"):   # the 32-bit one is built in CI (a checkout without that step has none)
     f = R / "app/Madeira" / arch / "d3d11.dll"
     if arch == "i386-windows" and not f.is_file():
@@ -308,7 +271,7 @@ int main() {
   printf(" %d\n", bcd_mip_clamp_auto_level2(nullptr));
 }
 ''')
-        # AutoLevel gives 221111112 and 1 for nullptr (check 3): level 2 exactly where it gives 2.
+        # AutoLevel gives 221111112 and 1 for nullptr (check 2): level 2 exactly where it gives 2.
         check(p is not None and p.stdout.strip() == "110000001 0", "the app reads 2 exactly where DXMT's AutoLevel does", (p.stdout if p else err))
 
 print(("PASS" if not failures else "FAILED") + ": single-level BC textures at half size (MADEIRA_MIP_CLAMP_AUTO = 2)")

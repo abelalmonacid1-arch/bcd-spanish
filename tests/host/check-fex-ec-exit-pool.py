@@ -2,35 +2,33 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Check tools/patch-fex-ios-ec-exit-pool.py: ExitFunctionECJitPool, the lean JIT exit with a hint for targets that are
-already pool addresses (round 670, engine review I10; opt-in MADEIRA_FEX_EC_EXIT_POOL=1).
+"""Check ExitFunctionECJitPool, the lean JIT exit with a hint for targets that are already pool addresses (round 670, engine
+review I10; opt-in MADEIRA_FEX_EC_EXIT_POOL=1).
 
-Needs the FEX submodule (or FEX_SRC) and a host C++ compiler; no Wine, FEX build or game.
-1. The input is what the build gives the overlay: the pinned FEX with every overlay tools/build-xtajit64.sh applies before
-   it. The overlay is idempotent, refuses a moved anchor and a partial overlay, and the script writes what patch() returns.
-2. Module.S: ExitFunctionECJit and everything else is unchanged; the new stub's counting, CPU area and doorbell part is
-   ExitFunctionECJit's word for word, its PE walk too; it reads x28 only at the IOS_FRAME_* offsets, writes no register but
-   x4, x16, x17 and x23, and branches only inside itself, into ExitFunctionEC's tail or to the suspend point.
-3. CoreState.h compiled on the host for iOS ARM64EC: IosAliasPoolHint is at 4104, right after IosAliasHint, every other
-   field (x87_exact_int and x87_exact_valid included) keeps its offset and the frame its size; Module.cpp asserts the
-   offset; without FEX_IOS_HOST and ARCHITECTURE_arm64ec the field does not exist.
-4. Both stubs, ExitFunctionECJit and ExitFunctionECJitPool, run from the same states (unicorn where it is installed, else
+The change is in the ARM64EC module's source, build/src/fex-xtajit64 (tools/src.sh fex-xtajit64); the FEX submodule (bcd/main,
+or FEX_SRC) is the same source without it. Needs both and a host C++ compiler; no Wine, FEX build or game.
+1. Module.S: against the FEX submodule's, only the define and the new stub are added (ExitFunctionECJit and everything else is
+   the same); the new stub's counting, CPU area and doorbell part is ExitFunctionECJit's word for word, its PE walk too; it
+   reads x28 only at the IOS_FRAME_* offsets, writes no register but x4, x16, x17 and x23, and branches only inside itself,
+   into ExitFunctionEC's tail or to the suspend point.
+2. CoreState.h compiled on the host for iOS ARM64EC: IosAliasPoolHint is at 4104, right after IosAliasHint, every other
+   field (x87_exact_int and x87_exact_valid included) keeps the offset it has in the FEX submodule's and the frame its size;
+   Module.cpp asserts the offset; without FEX_IOS_HOST and ARCHITECTURE_arm64ec the field does not exist.
+3. Both stubs, ExitFunctionECJit and ExitFunctionECJitPool, run from the same states (unicorn where it is installed, else
    tests/host/a64mini.py): PE targets under every pair of hints, targets inside a pool copy (no hint, the right one, a
    wrong one, a retired one), targets in neither, the first byte of a neighbouring copy, aligned and misaligned stacks,
    exit-thunk returns, the doorbell: same stop, registers (x4 aside where ExitFunctionEC's tail leaves it), NZCV and memory
    apart from the pool hint; the pool hint is set by a pool target only and then skips the walks; the PE hint is never
    taken away; 130 calls are counted alike.
-5. The frontend: IosEcExitLean becomes 2 only with the lean exit on and MADEIRA_FEX_EC_EXIT_POOL exactly "1"; ThreadInit
+4. The frontend: IosEcExitLean becomes 2 only with the lean exit on and MADEIRA_FEX_EC_EXIT_POOL exactly "1"; ThreadInit
    installs ExitFunctionECJitPool for 2, ExitFunctionECJit for 1, ExitFunctionEC for 0, after the CPU area store and before
    it publishes the frame.
-6. Wiring: the build applies it once after the other overlays and restores the files; the workflow refuses a module without
-   its marker; the settings catalog documents the key (default off).
+5. The workflow refuses a module without its marker; the settings catalog documents the key (default off).
 """
 from pathlib import Path
 import importlib.util
 import os
 import re
-import shlex
 import shutil
 import struct
 import subprocess
@@ -48,67 +46,24 @@ def load(name, path):
     return module
 
 
-overlay = load('ec_exit_pool', root / 'tools/patch-fex-ios-ec-exit-pool.py')
 CORE_STATE = 'FEXCore/include/FEXCore/Core/CoreState.h'
 ASM = 'Source/Windows/ARM64EC/Module.S'
 MODULE = 'Source/Windows/ARM64EC/Module.cpp'
-assert set(overlay.EDITS) == {CORE_STATE, ASM, MODULE}
+FILES = (CORE_STATE, ASM, MODULE)
 if not (fex / MODULE).exists():
     sys.exit('FAIL: the FEX submodule (or FEX_SRC) has no ' + MODULE)
-TREES = ('FEXCore/Source', 'FEXCore/include', 'Source/Windows', 'External/rpmalloc/rpmalloc')
+ec = Path(subprocess.run(['bash', str(root / 'tools/src.sh'), 'fex-xtajit64'], check=True, capture_output=True,
+                         text=True).stdout.strip().splitlines()[-1])
+before = {rel: (fex / rel).read_text() for rel in FILES}
+patched = {rel: (ec / rel).read_text() for rel in FILES}
+assert 'ec-exit-pool-v1 madeira-bcd' in patched[MODULE]
 
-# 1. The overlay on what the build gives it.
-build = (root / 'tools/build-xtajit64.sh').read_text()
-pin_block_end = build.index('\nfi\n', build.index('if grep -q "ec-ret-direct-v1 madeira-bcd"')) + 4
-after_pin = build[pin_block_end:build.index('\nbuild\n', pin_block_end)]
-chain = [l.strip() for l in after_pin.splitlines() if l.strip().startswith('python3 "$R/tools/patch-fex-ios-')]
-mine = 'python3 "$R/tools/patch-fex-ios-ec-exit-pool.py" "$R/FEX"'
-assert chain.count(mine) == 1 and chain[-1] == mine, 'applied once, after every other ARM64EC overlay'
-with tempfile.TemporaryDirectory() as tmp:
-    tree = Path(tmp) / 'FEX'
-    for rel in TREES:
-        shutil.copytree(fex / rel, tree / rel)
-    applied = []
-    for line in chain[:-1]:
-        cmd = line.split(' || ')[0]
-        args = shlex.split(cmd.replace('$R/FEX', str(tree)).replace('$R', str(root)))
-        r = subprocess.run([sys.executable] + args[1:], capture_output=True, text=True)
-        assert r.returncode == 0 or ' || echo ' in line, (line, r.stderr)
-        applied.append(Path(args[1]).name)
-    before = {rel: (tree / rel).read_text() for rel in overlay.EDITS}
-    for _ in range(2):
-        r = subprocess.run([sys.executable, str(root / 'tools/patch-fex-ios-ec-exit-pool.py'), str(tree)], capture_output=True, text=True)
-        assert r.returncode == 0 and r.stdout.strip() == overlay.SUMMARY, r.stderr
-    written = {rel: (tree / rel).read_text() for rel in overlay.EDITS}
-patched = overlay.patch(before)
-assert written == patched, 'the script writes what patch() returns, and a second run changes nothing'
-assert all(patched[rel] != before[rel] for rel in overlay.EDITS)
-assert overlay.patch(patched) == patched, 'not idempotent'
-for rel, edits in overlay.edits_for(before).items():
-    for old, new in edits:
-        moved = dict(before)
-        moved[rel] = moved[rel].replace(old, old.replace('\n', '\n ', 1) if '\n' in old else old + ' ', 1)
-        try:
-            overlay.patch(moved)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f'{rel}: moved anchor accepted')
-    if len(edits) > 1:
-        partial = dict(patched)
-        partial[rel] = partial[rel].replace(edits[0][1], edits[0][0], 1)
-        try:
-            overlay.patch(partial)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f'{rel}: partial overlay accepted')
-assert overlay.MARKER in patched[MODULE]
-
-# 2. The stub's text.
+# 1. The stub's text.
 asm, old_asm = patched[ASM], before[ASM]
 pool_define, = re.findall(r'^#define IOS_FRAME_ALIAS_POOL_HINT \d+\n', asm, re.M)
-assert asm.replace(overlay.STUB, '', 1).replace(pool_define, '', 1) == old_asm, \
+stub_start = asm.index('\n\n  // madeira-bcd ec-exit-pool-v1')
+stub_end = asm.index('\n#endif\n', asm.index('\nExitFunctionECJitPool:\n'))
+assert asm[:stub_start].replace(pool_define, '', 1) + asm[stub_end:] == old_asm, \
     'only the define and the new stub are added'
 DEFINES = dict((m.group(1), int(m.group(2), 0)) for m in re.finditer(r'#define (IOS_FRAME_\w+) (\w+)', asm))
 assert DEFINES['IOS_FRAME_ALIAS_POOL_HINT'] == DEFINES['IOS_FRAME_ALIAS_HINT'] + 8
@@ -151,7 +106,7 @@ assert writes == ['str x16, [x28, #IOS_FRAME_XP_COUNT]', 'str x16, [x28, #IOS_FR
 assert pool.index('str x16, [x28, #IOS_FRAME_ALIAS_POOL_HINT]') > pool.index('ios_ec_pool_jit_loop:'), \
     'the pool hint is written by the pool walk only'
 
-# 3. The frame layout, compiled on the host.
+# 2. The frame layout, compiled on the host.
 FIELDS = ('State', 'State.rip', 'SuspendDoorbell', 'Pointers', 'Pointers.ExitFunctionEC', 'IosEcCodeBitMap', 'IosCpuArea',
           'IosXpCallCount', 'IosAliasHint', 'x87_exact_int', 'x87_exact_valid')
 layout = r'''
@@ -189,7 +144,7 @@ ev = load('fexpatch_eval', root / 'tests/host/fexpatch_eval.py')
 for macros in ({'FEX_IOS_HOST': 1}, {'ARCHITECTURE_arm64ec': 1}, {}):
     assert 'IosAliasPoolHint' not in ev.preprocess(ev.strip_comments(patched[CORE_STATE]), macros)
 
-# 4. Both stubs from the same states.
+# 3. Both stubs from the same states.
 emu = load('fexstub_emu', root / 'tests/host/fexstub_emu.py')
 engine = None if emu.Uc is not None else 'mini'
 TEXT, DATA, FRAME, CPUAREA, TEB, TSD, STACK, JIT, NATIVE = (emu.TEXT, emu.DATA, emu.FRAME, emu.CPUAREA, emu.TEB, emu.TSD,
@@ -348,7 +303,7 @@ def calls(entry, n):
 
 assert calls(symbols['ExitFunctionECJit'], 130) == calls(symbols['ExitFunctionECJitPool'], 130)
 
-# 5. The frontend.
+# 4. The frontend.
 module = patched[MODULE]
 block = module[module.index('    const char* LeanOpt = getenv("MADEIRA_FEX_EC_EXIT_LEAN");'):]
 block = block[:block.index('    LogMan::Msg::IFmt("FEX: ec-exit-pool-v1 madeira-bcd')]
@@ -398,16 +353,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 expect = '0' if not lean_on else ('2' if value == '1' else '1')
                 assert got == expect, (afp, lean, value, got)
 
-# 6. Wiring.
-restore = [line for line in build.splitlines() if line.startswith('git -C FEX checkout --')]
-assert len(restore) == 1 and all(f' {rel}' in restore[0] for rel in overlay.EDITS), 'every patched file is restored'
+# 5. Wiring.
 workflow = (root / 'build/obj/build-definition.txt').read_text()
 assert "b'ec-exit-pool-v1 madeira-bcd' not in module" in workflow and 'python3 tests/host/check-fex-ec-exit-pool.py' in workflow
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
-assert '"env.MADEIRA_FEX_EC_EXIT_POOL"' in catalog and '"tools/patch-fex-ios-ec-exit-pool.py"' in catalog
+assert re.search(r'"env\.MADEIRA_FEX_EC_EXIT_POOL": \{[^}]*"default": "0"', catalog, re.S)
 assert 'key: "env.MADEIRA_FEX_EC_EXIT_POOL"' in (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 
-print(f'pool-target exit hint: overlay idempotent after {len(applied)} build overlays, drift refused; stub text, frame offset '
+print(f'pool-target exit hint: stub text, frame offset '
       f'{frame_pool_offset} (no field moved) checked; {emulated} states run through ExitFunctionECJit and ExitFunctionECJitPool agree '
       f'({"unicorn" if engine is None else "a64mini"}), 130 calls counted alike; only with the lean exit and '
       f'MADEIRA_FEX_EC_EXIT_POOL=1')

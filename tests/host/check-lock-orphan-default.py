@@ -2,17 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-lock-orphan-default.py: the orphan-lock reaper's stamped mode is the default (round 660, M030/M141; owner 2026-11-15).
+"""The orphan-lock reaper's stamped mode is the default (round 660, M030/M141; owner 2026-11-15), in the wine submodule's
+dlls/ntdll/unix/sync.c.
 
-Checks: (a) the workflow checks and applies it after the opt-in lock-orphan script and the fault-safe waiter reads; (b) on the submodule's
-sync.c with those two applied (as the build has it; a tree that already carries this script's edit is undone first) it applies once
-("already patched" the second time), refuses a file without the lock-orphan script and a moved anchor, writing nothing, and changes only
-the mode selection and its log line; (c) the patched ios_orphan_check, compiled against stubs and run as the monitor would: unset gives
-stamped (a lock nobody stamped is never released; a stamped one whose holder vanished is released on the 3rd cycle) and says so once;
-"legacy" is the reaper as it was (released after ONE call with 3 waiters); "stamped" and any other value are stamped; "0" releases nothing.
+Checks: (a) the build runs this check; (b) sync.c carries the default's marker once; (c) ios_orphan_check, cut from sync.c, compiled
+against stubs and run as the monitor would: unset gives stamped (a lock nobody stamped is never released; a stamped one whose holder
+vanished is released on the 3rd cycle) and says so once; "legacy" is the reaper as it was (released after ONE call with 3 waiters);
+"stamped" and any other value are stamped; "0" releases nothing.
 """
 from pathlib import Path
-import importlib.util
 import os
 import shutil
 import subprocess
@@ -29,24 +27,8 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-def load(name):
-    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), root / 'tools' / (name + '.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 wf = (root / 'build/obj/build-definition.txt').read_text()
-step = 'python3 tools/patch-wine-lock-orphan-default.py wine/dlls/ntdll/unix/sync.c'
-sync_text_early = (root / 'wine/dlls/ntdll/unix/sync.c').read_text() if (root / 'wine/dlls/ntdll/unix/sync.c').is_file() else ''
-baked = 'madeira-bcd lock-orphan default stamped' in sync_text_early
-check('the fix is baked in Wine 12 or applied by the workflow, and CI runs this check',
-      'python3 tests/host/check-lock-orphan-default.py' in wf and (
-          baked or (
-              'python3 tests/host/check-lock-orphan-default.py\n          ' + step in wf
-              and wf.index('python3 tools/patch-wine-lock-orphan.py wine/dlls/ntdll/unix/sync.c') < wf.index(step)
-              and wf.index('python3 tools/patch-wine-waiter-read.py wine/dlls/ntdll/unix/sync.c') < wf.index(step)
-          )))
+check('the build runs this check', 'python3 tests/host/check-lock-orphan-default.py' in wf)
 
 sync = root / 'wine/dlls/ntdll/unix/sync.c'
 if not sync.is_file():
@@ -54,47 +36,16 @@ if not sync.is_file():
     print('PASS' if ok else 'FAILED: lock-orphan default')
     sys.exit(0 if ok else 1)
 
-d = load('patch-wine-lock-orphan-default')
-orphan = load('patch-wine-lock-orphan')
-waiter = load('patch-wine-waiter-read')
-start = sync.read_text().replace(d.NEW, d.OLD)          # a re-run's tree: this script's edit undone
-base = orphan.patch(waiter.patch(start))                 # both idempotent: the build's tree already has them
-patched = d.patch(base)
-check('applies once and is idempotent', patched != base and d.patch(patched) == patched and patched.count(d.MARKER) == 1)
-check('only the mode selection and its log line change (undoing them gives the file before)', patched.replace(d.NEW, d.OLD) == base)
-try:
-    d.patch(start.replace(d.NEEDS, 'madeira-bcd not yet') if d.NEEDS in start else waiter.patch(start))
-    refused = False
-except ValueError as e:
-    refused = 'patch-wine-lock-orphan.py' in str(e)
-check('refused without the lock-orphan script', refused)
-try:
-    d.patch(base.replace(d.OLD, d.OLD.replace('? 2 : 0;', '? 2 : 0; /* moved */')))
-    refused = False
-except ValueError as e:
-    refused = 'moved' in str(e)
-check('refused when the anchor moved', refused)
-with tempfile.TemporaryDirectory(prefix='bcd-lock-orphan-default-') as t:
-    f = Path(t) / 'sync.c'
-    f.write_text(base)
-    r1 = subprocess.run([sys.executable, str(root / 'tools/patch-wine-lock-orphan-default.py'), str(f)], capture_output=True, text=True)
-    r2 = subprocess.run([sys.executable, str(root / 'tools/patch-wine-lock-orphan-default.py'), str(f)], capture_output=True, text=True)
-    check('the script applies, then says it is already patched',
-          r1.returncode == 0 and 'applied' in r1.stdout and r2.returncode == 0 and 'already patched' in r2.stdout and f.read_text() == patched,
-          r1.stdout + r1.stderr + r2.stdout)
-    moved = Path(t) / 'moved.c'
-    moved.write_text(base.replace('orphan_mode = !e ? 0', 'orphan_mode = !e ?  0'))
-    r = subprocess.run([sys.executable, str(root / 'tools/patch-wine-lock-orphan-default.py'), str(moved)], capture_output=True, text=True)
-    check('a moved anchor is refused and nothing is written', r.returncode != 0 and d.MARKER not in moved.read_text(), r.stdout + r.stderr)
-
+src = sync.read_text()
+check('sync.c carries the stamped default once', src.count('madeira-bcd lock-orphan default stamped') == 1)
 
 def cut(text, start_, end):
     i = text.index(start_)
     return text[i:text.index(end, i) + len(end)]
 
 
-waiters = cut(patched, '#define IOS_ALERT_WAITER_MAX 512', '} ios_alert_waiters[IOS_ALERT_WAITER_MAX];')
-body = cut(patched, 'void ios_orphan_check( const unsigned long long *live_stamps, int nstamps )', '\n}\n')
+waiters = cut(src, '#define IOS_ALERT_WAITER_MAX 512', '} ios_alert_waiters[IOS_ALERT_WAITER_MAX];')
+body = cut(src, 'void ios_orphan_check( const unsigned long long *live_stamps, int nstamps )', '\n}\n')
 harness = r'''
 #include <stdio.h>
 #include <stdlib.h>
@@ -175,7 +126,7 @@ with tempfile.TemporaryDirectory(prefix='bcd-orphan-default-') as t:
     exe = Path(t) / 'o'
     c.write_text(harness)
     b = subprocess.run([cc, '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-function', str(c), '-o', str(exe)], capture_output=True, text=True)
-    check('the patched reaper compiles (-Wall -Werror)', b.returncode == 0, b.stderr[-2000:])
+    check('the reaper compiles (-Wall -Werror)', b.returncode == 0, b.stderr[-2000:])
     if b.returncode == 0:
         def run(scenario, value):
             env = {k: v for k, v in os.environ.items() if k != 'MADEIRA_LOCK_ORPHAN'}

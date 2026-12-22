@@ -8,10 +8,11 @@ the pool is one memfd mapped twice (a read-only RX view and the RW alias, so a
 write through the wrong view faults), kernel32's copy holds its linker import
 stubs and AuxiliaryIAT, and its main IAT slots hold ntdll's x64 fast-forward
 thunks as the loader leaves them (ml943). Checks:
-  - kernel32!timeGetTime's two calls (RVA 0x2574c, 0x25754) fault at
+  - kernel32!timeGetTime's two calls fault at
     ntdll!RtlQueryPerformanceCounter / RtlQueryPerformanceFrequency: each
     heal stores exactly the redirect's copy address in the stub's
-    AuxiliaryIAT slot (+0x6d0e0, +0x6d0e8), through the RW view only;
+    AuxiliaryIAT slot, through the RW view only (the call sites, stubs, slots
+    and thunks are read from the shipped images' exports, imports and code);
   - a slot already healed, or holding anything but the continuation, is left;
   - a copy shared with another process, a thread of another process, a main
     IAT value that does not decode to the faulting pc, a call that is not a
@@ -60,14 +61,84 @@ def layout(pe):
 k32_img, k32_size, k32_text = layout(k32)
 ntd_img, ntd_size, ntd_text = layout(ntd)
 
-# what the fixture relies on, read from the shipped files
-assert struct.unpack_from('<I', k32_img, 0x2574c)[0] >> 26 == 0x25, 'timeGetTime: BL'
-s0, s1, s2 = struct.unpack_from('<III', k32_img, 0x2b2f4)
-assert (s0 & 0x9F00001F) == 0x90000010 and (s1 & 0xFFC003FF) == 0xF9400210 and s2 == 0xD61F0200, 'import stub shape'
-c0, c1 = struct.unpack_from('<II', k32_img, 0x2b300)
-assert (c0 & 0x9F00001F) == 0x9000000B and (c1 & 0xFFC003FF) == 0xF940016B, 'continuation shape'
-assert ntd_img[0x92090:0x9209a] == bytes.fromhex('488bc448895820555de9'), 'RtlQueryPerformanceCounter FFS'
-assert ntd_img[0x920a0:0x920aa] == bytes.fromhex('488bc448895820555de9'), 'RtlQueryPerformanceFrequency FFS'
+def ddir(img, n):
+    off = struct.unpack_from('<I', img, 0x3c)[0]
+    return struct.unpack_from('<II', img, off + 24 + 112 + 8 * n)
+
+
+def cstr(img, rva):
+    return bytes(img[rva:img.index(b'\0', rva)]).decode()
+
+
+def exports(img):
+    """name -> RVA of an image's exports"""
+    rva, _ = ddir(img, 0)
+    n_names, funcs, names, ords = struct.unpack_from('<IIII', img, rva + 24)
+    out = {}
+    for i in range(n_names):
+        o = struct.unpack_from('<H', img, ords + 2 * i)[0]
+        out[cstr(img, struct.unpack_from('<I', img, names + 4 * i)[0])] = struct.unpack_from('<I', img, funcs + 4 * o)[0]
+    return out
+
+
+def iat_slot(img, dll, name):
+    """the RVA of the main IAT slot of an import by name"""
+    rva, _ = ddir(img, 1)
+    while True:
+        olt, _, _, dll_name, ft = struct.unpack_from('<IIIII', img, rva)
+        assert ft, f'{dll}!{name} is not imported'
+        if cstr(img, dll_name).lower() == dll:
+            i = 0
+            while (e := struct.unpack_from('<Q', img, (olt or ft) + 8 * i)[0]):
+                if not e >> 63 and cstr(img, (e & 0x7fffffff) + 2) == name:
+                    return ft + 8 * i
+                i += 1
+        rva += 20
+
+
+FFS = bytes.fromhex('488bc448895820555de9')   # the x64 fast-forward thunk: mov rax,rsp; mov [rax+20h],rbx; push rbp; pop rbp; jmp rel32
+
+
+def ffs_target(img, rva):
+    assert img[rva:rva + 10] == FFS, f'x64 fast-forward thunk at {rva:#x}'
+    return rva + 14 + struct.unpack_from('<i', img, rva + 10)[0]
+
+
+def adrp_page(pc, insn):
+    imm = (((insn >> 5) & 0x7FFFF) << 2) | ((insn >> 29) & 3)
+    return (pc & ~0xFFF) + ((imm ^ (1 << 20)) - (1 << 20) << 12)
+
+
+def bl_target(pc, insn):
+    return pc + (((insn & 0x3ffffff) ^ 0x2000000) - 0x2000000) * 4 if insn >> 26 == 0x25 else None
+
+
+# what the fixture relies on, read from the shipped files: ntdll's exports are x64 fast-forward thunks to the EC code;
+# kernel32 imports kernelbase!QueryPerformanceCounter / QueryPerformanceFrequency (forwarded to ntdll), and
+# timeGetTime calls each through a linker import stub whose AuxiliaryIAT slot holds the stub's continuation
+words = lambda img, rva, n: struct.unpack_from('<%dI' % n, img, rva)
+ntd_exports, k32_exports = exports(ntd_img), exports(k32_img)
+time_get_time = ffs_target(k32_img, k32_exports['timeGetTime'])
+fixture = {}
+for key, name in (('QPC', 'QueryPerformanceCounter'), ('QPF', 'QueryPerformanceFrequency')):
+    ffs = ntd_exports['Rtl' + name]
+    main_slot = iat_slot(k32_img, 'kernelbase.dll', name)
+    stubs = []
+    for pc in range(k32_text[0], k32_text[0] + k32_text[1] - 20, 4):
+        s0, s1, s2, c0, c1 = words(k32_img, pc, 5)
+        if ((s0 & 0x9F00001F) == 0x90000010 and (s1 & 0xFFC003FF) == 0xF9400210 and s2 == 0xD61F0200
+                and (c0 & 0x9F00001F) == 0x9000000B and (c1 & 0xFFC003FF) == 0xF940016B
+                and adrp_page(pc + 12, c0) + ((c1 >> 10) & 0xFFF) * 8 == main_slot):
+            stubs.append((pc, adrp_page(pc, s0) + ((s1 >> 10) & 0xFFF) * 8))
+    assert len(stubs) == 1, f'one import stub for {name}: {stubs}'
+    stub, aux_slot = stubs[0]
+    calls = [pc for pc in range(time_get_time, time_get_time + 0x100, 4) if bl_target(pc, words(k32_img, pc, 1)[0]) == stub]
+    assert calls, f'timeGetTime calls {name} through its stub'
+    fixture.update({'FFS_' + key: ffs, 'FN_' + key: ffs_target(ntd_img, ffs), 'MAIN_' + key: main_slot,
+                    'CONT_' + key: stub + 12, 'AUX_' + key: aux_slot, 'CALL_' + key: calls[0]})
+assert bl_target(fixture['CALL_QPC'] - 4, words(k32_img, fixture['CALL_QPC'] - 4, 1)[0]) is None, \
+    'the instruction before the QueryPerformanceCounter call is not a BL'
+print('fixture: ' + ', '.join('%s %#x' % kv for kv in sorted(fixture.items())))
 
 begin = virtual.index('/* madeira-bcd: aux-IAT heal (begin).')
 heal = virtual[begin:virtual.index('/* madeira-bcd: aux-IAT heal (end) */', begin)]
@@ -140,10 +211,10 @@ static void reset( unsigned char *k32, unsigned char *ntd, int heal_ok )
     /* copies = the images as laid out, slots as the loader and iat-sync leave them */
     memcpy( rw_view + 0x10000, k32, K32_SIZE );
     memcpy( rw_view + 0x10000 + K32_SIZE_ALIGNED, ntd, NTD_SIZE );
-    wr64_rw( K32_COPY + 0x6d0e0, K32_COPY + 0x2b300 );     /* aux: the continuation (copy address) */
-    wr64_rw( K32_COPY + 0x6d0e8, PE_K32 + 0x2b320 );       /* aux: the continuation (PE address) */
-    wr64_rw( K32_COPY + 0x510e0, PE_NTD + 0x92090 );       /* main IAT: x64 FFS of RtlQueryPerformanceCounter */
-    wr64_rw( K32_COPY + 0x510e8, PE_NTD + 0x920a0 );       /* main IAT: x64 FFS of RtlQueryPerformanceFrequency */
+    wr64_rw( K32_COPY + AUX_QPC, K32_COPY + CONT_QPC );     /* aux: the continuation (copy address) */
+    wr64_rw( K32_COPY + AUX_QPF, PE_K32 + CONT_QPF );       /* aux: the continuation (PE address) */
+    wr64_rw( K32_COPY + MAIN_QPC, PE_NTD + FFS_QPC );       /* main IAT: x64 FFS of RtlQueryPerformanceCounter */
+    wr64_rw( K32_COPY + MAIN_QPF, PE_NTD + FFS_QPF );       /* main IAT: x64 FFS of RtlQueryPerformanceFrequency */
     ios_jit_mapping_count = 2;
     memset( ios_jit_mappings, 0, sizeof(ios_jit_mappings) );
     ios_jit_mappings[0].pe_base = (void *)PE_K32; ios_jit_mappings[0].jit_base = (void *)K32_COPY;
@@ -160,7 +231,7 @@ int main( int argc, char **argv )
     unsigned char *k32 = malloc( K32_SIZE ), *ntd = malloc( NTD_SIZE );
     FILE *f;
     int fd = memfd_create( "pool", 0 );
-    uintptr_t qpc = PE_NTD + 0x71aac, qpf = PE_NTD + 0x71d04;
+    uintptr_t qpc = PE_NTD + FN_QPC, qpf = PE_NTD + FN_QPF;
     if (fd < 0 || ftruncate( fd, POOL_SIZE )) return 2;
     rw_view = mmap( NULL, POOL_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
     rx_view = mmap( NULL, POOL_SIZE, PROT_READ, MAP_SHARED, fd, 0 );   /* writes through it fault */
@@ -180,68 +251,68 @@ int main( int argc, char **argv )
         memcpy( rw_view + (NTD_COPY + NTD_SIZE_ALIGNED - (uintptr_t)rx_view), ntd, NTD_SIZE );
         ios_jit_mappings[2] = ios_jit_mappings[1]; ios_jit_mappings[2].owner_peb = PEB_A; ios_jit_mappings[2].map_peb = PEB_A;
         ios_jit_mappings[2].jit_base = (void *)(NTD_COPY + NTD_SIZE_ALIGNED); ios_jit_mapping_count = 3;
-        CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + NTD_SIZE_ALIGNED + 0x71aac ) );
-        CHECK( rd64( K32_COPY + 0x6d0e0 ) == K32_COPY + 0x2b300 );
+        CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + NTD_SIZE_ALIGNED + FN_QPC ) );
+        CHECK( rd64( K32_COPY + AUX_QPC ) == K32_COPY + CONT_QPC );
         if (!fails) puts( "PASS: MADEIRA_AUX_IAT_HEAL_CHILD=0 leaves a child's slot (shared targets only, as before build 665)" );
         return fails != 0;
     }
     if (argc > 3)   /* MADEIRA_AUX_IAT_HEAL=0 run */
     {
         reset( k32, ntd, 0 );
-        CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71aac ) );
-        CHECK( rd64( K32_COPY + 0x6d0e0 ) == K32_COPY + 0x2b300 );
+        CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) );
+        CHECK( rd64( K32_COPY + AUX_QPC ) == K32_COPY + CONT_QPC );
         if (!fails) puts( "PASS: MADEIRA_AUX_IAT_HEAL=0 leaves the slot" );
         return fails != 0;
     }
 
     reset( k32, ntd, 1 );
-    CHECK( (uintptr_t)ios_jit_translate_addr_for_owner( (void *)qpc, PEB_A ) == NTD_COPY + 0x71aac );
-    CHECK( ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71aac ) == 1 );
-    CHECK( rd64( K32_COPY + 0x6d0e0 ) == NTD_COPY + 0x71aac );
-    CHECK( ios_jit_heal_aux_iat( qpf, K32_COPY + 0x25758, PEB_A, NTD_COPY + 0x71d04 ) == 1 );
-    CHECK( rd64( K32_COPY + 0x6d0e8 ) == NTD_COPY + 0x71d04 );
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71aac ) );   /* healed already */
-    CHECK( rd64( K32_COPY + 0x6d0e0 ) == NTD_COPY + 0x71aac );
+    CHECK( (uintptr_t)ios_jit_translate_addr_for_owner( (void *)qpc, PEB_A ) == NTD_COPY + FN_QPC );
+    CHECK( ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) == 1 );
+    CHECK( rd64( K32_COPY + AUX_QPC ) == NTD_COPY + FN_QPC );
+    CHECK( ios_jit_heal_aux_iat( qpf, K32_COPY + CALL_QPF + 4, PEB_A, NTD_COPY + FN_QPF ) == 1 );
+    CHECK( rd64( K32_COPY + AUX_QPF ) == NTD_COPY + FN_QPF );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) );   /* healed already */
+    CHECK( rd64( K32_COPY + AUX_QPC ) == NTD_COPY + FN_QPC );
 
     reset( k32, ntd, 1 );                                                                   /* another process's thread */
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_B, NTD_COPY + 0x71aac ) );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_B, NTD_COPY + FN_QPC ) );
     reset( k32, ntd, 1 );                                                                   /* the image has a second copy */
     ios_jit_mappings[2] = ios_jit_mappings[0]; ios_jit_mappings[2].owner_peb = PEB_B;
     ios_jit_mappings[2].jit_base = (void *)(NTD_COPY + NTD_SIZE_ALIGNED); ios_jit_mapping_count = 3;
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71aac ) );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) );
     reset( k32, ntd, 1 );                                                                   /* an owned copy of this process */
     ios_jit_mappings[0].owner_peb = PEB_A; ios_jit_mappings[0].map_peb = NULL;
-    CHECK( ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71aac ) == 1 );
+    CHECK( ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) == 1 );
     reset( k32, ntd, 1 );                                                                   /* main IAT decodes elsewhere */
-    CHECK( !ios_jit_heal_aux_iat( qpc + 4, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71ab0 ) );
-    CHECK( rd64( K32_COPY + 0x6d0e0 ) == K32_COPY + 0x2b300 );
+    CHECK( !ios_jit_heal_aux_iat( qpc + 4, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC + 4 ) );
+    CHECK( rd64( K32_COPY + AUX_QPC ) == K32_COPY + CONT_QPC );
     reset( k32, ntd, 1 );                                                                   /* main IAT holds the target itself */
-    wr64_rw( K32_COPY + 0x510e0, qpc );
-    CHECK( ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71aac ) == 1 );
+    wr64_rw( K32_COPY + MAIN_QPC, qpc );
+    CHECK( ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) == 1 );
     reset( k32, ntd, 1 );                                                                   /* slot holds something else */
-    wr64_rw( K32_COPY + 0x6d0e0, NTD_COPY + 0x12340 );
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71aac ) );
-    CHECK( rd64( K32_COPY + 0x6d0e0 ) == NTD_COPY + 0x12340 );
+    wr64_rw( K32_COPY + AUX_QPC, NTD_COPY + 0x12340 );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) );
+    CHECK( rd64( K32_COPY + AUX_QPC ) == NTD_COPY + 0x12340 );
     reset( k32, ntd, 1 );                                                                   /* lr - 4 is not a BL */
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25748, PEB_A, NTD_COPY + 0x71aac ) );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC, PEB_A, NTD_COPY + FN_QPC ) );
     reset( k32, ntd, 1 );                                                                   /* redirect target is not the process's copy */
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71ab0 ) );
-    CHECK( rd64( K32_COPY + 0x6d0e0 ) == K32_COPY + 0x2b300 );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC + 4 ) );
+    CHECK( rd64( K32_COPY + AUX_QPC ) == K32_COPY + CONT_QPC );
     reset( k32, ntd, 1 );                                                                   /* a stale entry still claims the copy range */
     ios_jit_mappings[2] = ios_jit_mappings[0]; ios_jit_mappings[2].pe_base = (void *)(PE_NTD + NTD_SIZE_ALIGNED * 4);
     ios_jit_mapping_count = 3;
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71aac ) );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) );
     reset( k32, ntd, 1 );                                                                   /* the caller's image is gone (unmapped PE) */
     ios_jit_mappings[0].pe_base = (void *)(PE_NTD + NTD_SIZE_ALIGNED * 4);
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71aac ) );
-    CHECK( rd64( K32_COPY + 0x6d0e0 ) == K32_COPY + 0x2b300 );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) );
+    CHECK( rd64( K32_COPY + AUX_QPC ) == K32_COPY + CONT_QPC );
     reset( k32, ntd, 1 );                                                                   /* main slot outside the IAT directory */
     {
         unsigned char *pe = (unsigned char *)PE_K32;
         uint32_t lf; memcpy( &lf, pe + 0x3c, 4 );
         uint32_t save; memcpy( &save, pe + lf + 24 + 112 + 8 * 12, 4 );
         uint32_t moved = save + 0x2000; memcpy( pe + lf + 24 + 112 + 8 * 12, &moved, 4 );
-        CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71aac ) );
+        CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) );
         memcpy( pe + lf + 24 + 112 + 8 * 12, &save, 4 );
     }
     /* build 665: a child process. Its kernel32 copy has no owner and is mapped by it alone (map_peb = PEB_A); ntdll has
@@ -253,32 +324,32 @@ int main( int argc, char **argv )
         ios_jit_mappings[2] = ios_jit_mappings[1]; ios_jit_mappings[2].owner_peb = PEB_A; ios_jit_mappings[2].map_peb = PEB_A; \
         ios_jit_mappings[2].jit_base = (void *)CHILD_NTD; ios_jit_mapping_count = 3; } while (0)
     CHILD_SETUP();
-    CHECK( (uintptr_t)ios_jit_translate_addr_for_owner( (void *)qpc, PEB_A ) == CHILD_NTD + 0x71aac );
-    CHECK( ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, CHILD_NTD + 0x71aac ) == 1 );   /* its own ntdll copy */
-    CHECK( rd64( K32_COPY + 0x6d0e0 ) == CHILD_NTD + 0x71aac );
-    CHECK( ios_jit_heal_aux_iat( qpf, K32_COPY + 0x25758, PEB_A, CHILD_NTD + 0x71d04 ) == 1 );
-    CHECK( rd64( K32_COPY + 0x6d0e8 ) == CHILD_NTD + 0x71d04 );
+    CHECK( (uintptr_t)ios_jit_translate_addr_for_owner( (void *)qpc, PEB_A ) == CHILD_NTD + FN_QPC );
+    CHECK( ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, CHILD_NTD + FN_QPC ) == 1 );   /* its own ntdll copy */
+    CHECK( rd64( K32_COPY + AUX_QPC ) == CHILD_NTD + FN_QPC );
+    CHECK( ios_jit_heal_aux_iat( qpf, K32_COPY + CALL_QPF + 4, PEB_A, CHILD_NTD + FN_QPF ) == 1 );
+    CHECK( rd64( K32_COPY + AUX_QPF ) == CHILD_NTD + FN_QPF );
     CHILD_SETUP();                                                                          /* the parent's copy is not where it goes */
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, NTD_COPY + 0x71aac ) );
-    CHECK( rd64( K32_COPY + 0x6d0e0 ) == K32_COPY + 0x2b300 );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) );
+    CHECK( rd64( K32_COPY + AUX_QPC ) == K32_COPY + CONT_QPC );
     CHILD_SETUP();                                                                          /* another child's thread */
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_B, CHILD_NTD + 0x71aac ) );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_B, CHILD_NTD + FN_QPC ) );
     CHILD_SETUP();                                                                          /* only another process's ntdll copy */
     ios_jit_mappings[1] = ios_jit_mappings[2]; ios_jit_mappings[1].owner_peb = PEB_B; ios_jit_mappings[1].map_peb = PEB_B;
     ios_jit_mapping_count = 2;
-    CHECK( (uintptr_t)ios_jit_translate_addr_for_owner( (void *)qpc, PEB_A ) == CHILD_NTD + 0x71aac );   /* ml454's any-live */
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, CHILD_NTD + 0x71aac ) );
-    CHECK( rd64( K32_COPY + 0x6d0e0 ) == K32_COPY + 0x2b300 );
+    CHECK( (uintptr_t)ios_jit_translate_addr_for_owner( (void *)qpc, PEB_A ) == CHILD_NTD + FN_QPC );   /* ml454's any-live */
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, CHILD_NTD + FN_QPC ) );
+    CHECK( rd64( K32_COPY + AUX_QPC ) == K32_COPY + CONT_QPC );
     CHILD_SETUP(); reload_mode = 0;                                                         /* MADEIRA_IMAGE_RELOAD=0 */
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, CHILD_NTD + 0x71aac ) );
-    CHECK( rd64( K32_COPY + 0x6d0e0 ) == K32_COPY + 0x2b300 );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, CHILD_NTD + FN_QPC ) );
+    CHECK( rd64( K32_COPY + AUX_QPC ) == K32_COPY + CONT_QPC );
     reload_mode = 2;
-    CHECK( ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, CHILD_NTD + 0x71aac ) == 1 );   /* mode 2: always a new copy */
+    CHECK( ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, CHILD_NTD + FN_QPC ) == 1 );   /* mode 2: always a new copy */
     reload_mode = 1;
     CHILD_SETUP(); ios_jit_mappings[0].map_peb = PEB_B;                                     /* the kernel32 copy is another process's */
-    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + 0x25750, PEB_A, CHILD_NTD + 0x71aac ) );
+    CHECK( !ios_jit_heal_aux_iat( qpc, K32_COPY + CALL_QPC + 4, PEB_A, CHILD_NTD + FN_QPC ) );
     reset( k32, ntd, 1 );                                                                   /* lr outside the pool */
-    CHECK( !ios_jit_heal_aux_iat( qpc, PE_K32 + 0x25750, PEB_A, NTD_COPY + 0x71aac ) );
+    CHECK( !ios_jit_heal_aux_iat( qpc, PE_K32 + CALL_QPC + 4, PEB_A, NTD_COPY + FN_QPC ) );
     if (!fails) puts( "PASS: timeGetTime's QPC/QPF stubs healed to the process's ntdll copy through the RW view, a child's "
                       "to its own copy (build 665); shared or foreign copies, other targets, other slot values and non-BL calls left alone" );
     return fails != 0;
@@ -292,7 +363,7 @@ def align(x):
 defs = {
     'K32_SIZE': k32_size, 'K32_SIZE_ALIGNED': align(k32_size), 'K32_TEXT': k32_text[0], 'K32_TEXT_SIZE': k32_text[1],
     'NTD_SIZE': ntd_size, 'NTD_SIZE_ALIGNED': align(ntd_size), 'NTD_TEXT': ntd_text[0], 'NTD_TEXT_SIZE': ntd_text[1],
-    'PE_K32': 0x7e3c900000, 'PE_NTD': 0x7e42a00000,
+    'PE_K32': 0x7e3c900000, 'PE_NTD': 0x7e42a00000, **fixture,
 }
 assert 0x10000 + defs['K32_SIZE_ALIGNED'] + 2 * defs['NTD_SIZE_ALIGNED'] <= 0x400000
 

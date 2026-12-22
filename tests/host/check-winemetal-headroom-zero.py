@@ -2,33 +2,27 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""A zero local memory sample remains usable after the query has worked."""
+"""A zero local memory sample remains usable after the query has worked.
+
+Compiles and runs WineMetal's memory headroom query (case 7 in dxmt/src/winemetal/unix/winemetal_unix.c).
+"""
 
 import os
 from pathlib import Path
-import runpy
 import subprocess
 import tempfile
 
 
 root = Path(__file__).resolve().parents[2]
-overlay = runpy.run_path(str(root / "tools/patch-winemetal-headroom-zero.py"))
 dxmt = Path(os.environ.get("MADEIRA_DXMT_SRC", root / "dxmt"))
 native = dxmt / "src/winemetal/unix/winemetal_unix.c"
 start = '  case 7: {   /* ml2000: memory headroom for DXMT'
-if native.is_file():
-    source = overlay['patch'](native.read_text())
-    assert overlay['patch'](source) == source
-    case = source[source.index(start):source.index('\n  case 8:', source.index(start))]
-else:
-    case = """  case 7: {
-    task_vm_info_data_t vmi; mach_msg_type_number_t cnt = TASK_VM_INFO_COUNT;
-    uint64_t avail, foot;
-    if (wmtr_enabled()) break;
-    foot = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vmi, &cnt) == KERN_SUCCESS
-               ? (uint64_t)vmi.phys_footprint : 0;
-    avail = madeira_avail_memory(foot);
-""" + overlay['NEW'] + "\n    break;\n  }"
+source = native.read_text()
+assert source.count(start) == 1, native
+case = source[source.index(start):source.index('\n  case 8:', source.index(start))]
+assert "static atomic_bool headroom_measured;" in case
+assert "ret = 1 for a known metric." in case
+assert "ret stays 0 before the first usable sample" in case
 
 harness = r'''
 #include <assert.h>

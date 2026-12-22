@@ -2,40 +2,27 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Verify the exact COM flood is sampled without changing other PE debug writes."""
+"""Verify the exact COM flood is sampled without changing other PE debug writes.
+
+Compiles unixcall_wine_dbg_write and ios_skip_repeated_com_log from the committed wine/dlls/ntdll/unix/debug.c, with and
+without WINE_IOS, and replays the Great Ace Attorney flood and unrelated writes through them.
+"""
 
 from pathlib import Path
-import runpy
 import subprocess
 import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = ROOT / "tools/patch-ntdll-unix-com-log.py"
-apply_patch = runpy.run_path(str(PATCH))["patch"]
-debug_write = """#ifdef WINE_IOS
-extern void ios_steam_api_dbg_hook( const char *str, unsigned int len );
-#endif
-int unixcall_wine_dbg_write( void *args )
-{
-    struct wine_dbg_write_params *params = args;
-#ifdef WINE_IOS
-    int ret = write( 2, params->str, params->len );
-    ios_steam_api_dbg_hook( params->str, params->len );
-    return ret;
-#else
-    return write( 2, params->str, params->len );
-#endif
-}
-"""
-patched = apply_patch(debug_write)
-assert patched != debug_write and apply_patch(patched) == patched
-try:
-    apply_patch(debug_write.replace("int ret = write", "int res = write"))
-except ValueError:
-    pass
-else:
-    raise AssertionError("a missing Wine debug-write anchor was accepted")
+DEBUG_C = (ROOT / "wine/dlls/ntdll/unix/debug.c").read_text()
+start = DEBUG_C.index("#ifdef WINE_IOS\n/* madeira-bcd: ios_steam_api_dbg_hook")
+function = DEBUG_C.index("NTSTATUS unixcall_wine_dbg_write( void *args )\n{", start)
+debug_write = DEBUG_C[start:DEBUG_C.index("\n}\n", function) + 3]
+assert debug_write.count("ios_skip_repeated_com_log") == 2
+assert "    if (ios_skip_repeated_com_log( params->str, params->len )) return params->len;\n" \
+       "    int ret = write( 2, params->str, params->len );\n" \
+       "    ios_steam_api_dbg_hook( params->str, params->len );" in debug_write
+patched = debug_write
 
 before = r"""
 #include <assert.h>
@@ -44,6 +31,7 @@ before = r"""
 #include <string.h>
 #define BOOL bool
 #define FALSE false
+typedef int NTSTATUS;
 #define write check_write
 struct wine_dbg_write_params { const char *str; unsigned int len; };
 static unsigned int writes, calls, fail_write;

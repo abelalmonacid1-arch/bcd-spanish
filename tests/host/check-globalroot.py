@@ -4,30 +4,25 @@
 # Copyright 2026 thebcd69 (BCD) (the changes below)
 # Modified by BCD (thebcd69), 2026-10-24: ported into the tree behind the public repository (host check, build step, opt-in switch).
 # Not BCD Material: LICENSE-BCD.md section 1 keeps the other author's header and licence on a file that mixes in their text.
-r"""Wine's real DOS-prefix and drive resolver on \??\GLOBALROOT\??\C:\... paths (tools/patch-wine-globalroot.py).
+r"""Wine's real DOS-prefix and drive resolver on \??\GLOBALROOT\??\C:\... paths.
 
 Based on thebcd69/bcd-games#16 by le0-VV. The harness compiles the REAL get_dos_prefix_len and nt_to_unix_file_name_no_root
-out of the pinned wine/dlls/ntdll/unix/file.c (before and after the patch, with and without WINE_IOS) with AddressSanitizer and
-UBSan; only the final component lookup and the DOS device lookup are replaced by stand-ins. No Wine process runs and nothing
-tests the object manager or a game.
+out of the committed wine/dlls/ntdll/unix/file.c (with and without WINE_IOS), and the same resolver with upstream Wine's
+get_dos_prefix_len (OLD_PREFIX_LEN below), with AddressSanitizer and UBSan; only the final component lookup and the DOS device
+lookup are replaced by stand-ins. No Wine process runs and nothing tests the object manager or a game.
 
 What it shows, and why the change is safe as a default:
   * a name that does not carry \GLOBALROOT\ right behind a DOS prefix AND another DOS prefix behind that wrapper gets the SAME
-    answer from the patched get_dos_prefix_len as from the old one, value for value (an enumeration of every sequence of up to
+    answer from the committed get_dos_prefix_len as from upstream's, value for value (an enumeration of every sequence of up to
     4 name pieces, and every truncation of a long wrapped name, each in a buffer of exactly its length);
-  * a name that does carry the wrapper and a DOS path after it failed before (STATUS_BAD_DEVICE_TYPE from the client, then the
-    server finds no \??\C: in its object manager) and now opens the same inode as the plain \??\C:\... name, with the original
-    offsets, options and disposition forwarded;
-  * \??\GLOBALROOT\Device\..., GLOBALROOTx, a bare \??\GLOBALROOT and \Device\... keep the old answer (the object manager);
-  * without WINE_IOS the patched file answers exactly like the old one;
-  * the patch applies after the other file.c patches of build-ipa.yml (and before them), twice in a row, and refuses a file
-    whose anchor has moved, so a drifted pin stops the build instead of silently losing the fix.
+  * a name that does carry the wrapper and a DOS path after it fails with upstream's function (STATUS_BAD_DEVICE_TYPE from the
+    client, then the server finds no \??\C: in its object manager) and opens the same inode as the plain \??\C:\... name with
+    the committed one, with the original offsets, options and disposition forwarded;
+  * \??\GLOBALROOT\Device\..., GLOBALROOTx, a bare \??\GLOBALROOT and \Device\... keep upstream's answer (the object manager);
+  * without WINE_IOS the committed file answers exactly like upstream's function.
 """
 from pathlib import Path
-import importlib.util
 import os
-import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,36 +30,26 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 WINE = Path(os.environ.get('WINE_SRC', ROOT / 'wine'))
 CI = (ROOT / 'build/obj/build-definition.txt').read_text()
-spec = importlib.util.spec_from_file_location('globalroot_patch', ROOT / 'tools/patch-wine-globalroot.py')
-patcher = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(patcher)
-raw_source = (WINE / 'dlls/ntdll/unix/file.c').read_text()
-baked = patcher.MARKER in raw_source
-source = raw_source.replace(patcher.NEW, patcher.OLD) if baked else raw_source
-assert patcher.MARKER not in source, 'could not reconstruct unpatched get_dos_prefix_len'
+MARKER = 'madeira-bcd: GLOBALROOT DOS paths'
+# get_dos_prefix_len as upstream Wine has it.
+OLD_PREFIX_LEN = r'''static inline int get_dos_prefix_len( const UNICODE_STRING *name )
+{
+    static const WCHAR dosdev_prefixW[] = {'\\','D','o','s','D','e','v','i','c','e','s','\\'};
+
+    if (name->Length >= sizeof(nt_prefixW) &&
+        !memcmp( name->Buffer, nt_prefixW, sizeof(nt_prefixW) ))
+        return ARRAY_SIZE( nt_prefixW );
+
+    if (name->Length >= sizeof(dosdev_prefixW) &&
+        !wcsnicmp( name->Buffer, dosdev_prefixW, ARRAY_SIZE( dosdev_prefixW )))
+        return ARRAY_SIZE( dosdev_prefixW );
+
+    return 0;
+}'''
 
 
 def ok(text):
     print('PASS: ' + text)
-
-
-# ---------------------------------------------------------------- the patch itself
-patched = patcher.patch(source)
-assert patched != source and patcher.patch(patched) == patched
-ok('the patch changes the pinned file once and is idempotent')
-baseline = patched.replace(patcher.NEW, patcher.OLD)
-assert baseline == source, 'OLD is not the pinned function'
-for drift in (source.replace(patcher.OLD, '', 1), source + '\n' + patcher.OLD):
-    try:
-        patcher.patch(drift)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError('missing or ambiguous anchors must fail before writing')
-ok('a missing or doubled anchor is refused (a drifted pin stops the build)')
-
-# The patch changes get_dos_prefix_len only; its single caller is the resolver.
-assert source.count('get_dos_prefix_len( attr->ObjectName )') == 1 and source.count('get_dos_prefix_len(') == 2
 
 
 def function(text, signature):
@@ -74,38 +59,16 @@ def function(text, signature):
 
 prefix_signature = 'static inline int get_dos_prefix_len('
 resolver_signature = 'static NTSTATUS nt_to_unix_file_name_no_root('
-assert function(patched, resolver_signature) == function(source, resolver_signature)
-ok('nt_to_unix_file_name_no_root is untouched; only get_dos_prefix_len differs')
+patched = (WINE / 'dlls/ntdll/unix/file.c').read_text()
+assert patched.count(MARKER) == 1, 'the GLOBALROOT change is not in get_dos_prefix_len'
+source = patched.replace(function(patched, prefix_signature), OLD_PREFIX_LEN, 1)
+assert MARKER not in source, 'could not reconstruct upstream get_dos_prefix_len'
 
-# ---------------------------------------------------------------- the patch in the build's order of patches
-step_names = re.findall(r'python3 (tools/patch-wine-[a-z0-9-]+\.py) wine/dlls/ntdll/unix/file\.c', CI)   # in the build's order
-chain = [name for name in dict.fromkeys(step_names) if name != 'tools/patch-wine-globalroot.py']
-if not chain and baked:
-    chain = ['tools/patch-wine-guest-log.py', 'tools/patch-wine-guest-log-tag.py', 'tools/patch-wine-guest-log-service.py',
-             'tools/patch-wine-guest-log-renpy.py', 'tools/patch-wine-guest-log-trace.py', 'tools/patch-wine-guest-log-redact.py',
-             'tools/patch-wine-guest-log-secrets.py', 'tools/patch-wine-guest-log-ring.py', 'tools/patch-wine-file-trace.py',
-             'tools/patch-wine-file-census.py', 'tools/patch-wine-app-local-dll.py', 'tools/patch-wine-file-info-fstat.py',
-             'tools/patch-wine-hide-host-version-plist.py', 'tools/patch-wine-dir-storm.py', 'tools/patch-wine-file-xattr-one-list.py']
-assert chain, 'no other file.c patch found in build-ipa.yml'
-with tempfile.TemporaryDirectory(prefix='bcd-globalroot-chain-') as chain_dir:
-    for label, order in (('after', chain + ['tools/patch-wine-globalroot.py']), ('before', ['tools/patch-wine-globalroot.py'] + chain)):
-        target = Path(chain_dir) / (label + '-file.c')
-        target.write_text(source)
-        for tool in order:
-            run = subprocess.run([sys.executable, str(ROOT / tool), str(target)], capture_output=True, text=True)
-            assert run.returncode == 0, label + ': ' + tool + ' failed: ' + run.stdout + run.stderr
-        final = target.read_text()
-        assert patcher.MARKER in final and function(final, prefix_signature) == function(patched, prefix_signature), label
-ok('the patch applies %s the %d other file.c patches of build-ipa.yml' % ('before and after', len(chain)))
+# The change is in get_dos_prefix_len only; its single caller is the resolver.
+assert source.count('get_dos_prefix_len( attr->ObjectName )') == 1 and source.count('get_dos_prefix_len(') == 2
 
-ci_check = CI.index('python3 tests/host/check-globalroot.py')
-if baked:
-    assert ci_check < CI.index('bash build/ntdll-unix/build.sh')
-    ok('Wine 12 carries GLOBALROOT directly and build-ipa.yml checks it before ntdll-unix is compiled')
-else:
-    ci_patch = CI.index('python3 tools/patch-wine-globalroot.py wine/dlls/ntdll/unix/file.c')
-    assert ci_check < ci_patch < CI.index('bash build/ntdll-unix/build.sh')
-    ok('build-ipa.yml checks and patches before ntdll-unix is compiled')
+CI.index('python3 tests/host/check-globalroot.py')
+ok('the build runs this check')
 
 # ---------------------------------------------------------------- the compiled functions
 harness = r'''

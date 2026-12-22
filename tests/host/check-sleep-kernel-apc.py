@@ -1,38 +1,35 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Russell Barton
-"""env.MADEIRA_SLEEP_KERNEL_APC = 1 (tools/patch-wine-sleep-kernel-apc.py): a non-alertable NtDelayExecution waits in the server.
+"""env.MADEIRA_SLEEP_KERNEL_APC = 1: a non-alertable NtDelayExecution waits in the server.
 
 Why: on iOS send_thread_signal cannot reach a thread, so a system APC (an I/O completion) queued for a thread that sleeps
 non-alertably (a host select()) never runs until the thread enters the server. Far Cry 3 behind Ubisoft Connect reads its
 launcher pipe overlapped, sleeps, never sees the completion and exits after 15 s. On Windows that completion runs in any wait.
 
-Checks:
-  1. the patch adds the helper before NtDelayExecution and changes only its two non-alertable paths (iOS only); undoing the
-     edits gives back the stock text; a second run changes nothing; a moved anchor fails;
-  2. NtDelayExecution compiled on the host from the stock and the patched text (server_wait, NtYieldExecution,
-     NtQuerySystemTime and select are stand-ins that record their calls):
-       - patched, switch 1: a timed non-alertable sleep yields first (as before), then makes exactly one
+Checks, on wine/dlls/ntdll/unix/sync.c:
+  1. the helper madeira_sleep_kernel_apc() sits before NtDelayExecution, which uses it on its two non-alertable paths
+     only (iOS only); the alertable branch is the stock one;
+  2. NtDelayExecution compiled on the host (server_wait, NtYieldExecution, NtQuerySystemTime and select are stand-ins
+     that record their calls):
+       - switch 1: a timed non-alertable sleep yields first, then makes exactly one
          server_wait(NULL, 0, SELECT_INTERRUPTIBLE, <the caller's timeout>) and no select(); an infinite one makes
          server_wait(..., SELECT_INTERRUPTIBLE, NULL); a zero timeout (Sleep(0)) returns the yield's status and never
          reaches the server; an alertable sleep is unchanged (SELECT_INTERRUPTIBLE | SELECT_ALERTABLE);
-       - patched, switch unset, 0 or anything but 1: exactly the stock behaviour (select(), no server_wait for a
-         non-alertable sleep); the switch is read at each sleep;
-       - stock: the same cases, for comparison;
-  3. CI applies the patch before ntdll-unix is built and runs this check; the catalog documents the key (off by default), a list
-     may set it, the session end clears it.
+       - switch unset, 0 or anything but 1: Wine's own behaviour (select(), no server_wait for a non-alertable sleep;
+         Sleep(0) and alertable sleeps as with the switch on); the switch is read at each sleep;
+  3. CI runs this check; the catalog documents the key (off by default), a list may set it, the session end clears it.
 NOT covered: that the iOS server delivers the APC during the wait (server_select's STATUS_KERNEL_APC loop, which the
 alertable path already uses), the cost per sleep, timing on a device.
-Needs the wine submodule checked out and `cc` on PATH. In CI this runs after the patch step, so a patched sync.c is
-first restored to the stock text.
+Needs the wine submodule checked out and `cc` on PATH.
 """
 from pathlib import Path
-import importlib.util, os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("ska", root / "tools/patch-wine-sleep-kernel-apc.py")
-ska = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ska)
+MARKER = "madeira-bcd sleep-kernel-apc"
+HEAD = "NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeout )\n{"
+HELPER = "#ifdef WINE_IOS\n/* madeira-bcd sleep-kernel-apc"
 src_path = root / "wine/dlls/ntdll/unix/sync.c"
 if not src_path.is_file():
     print("FAIL: wine/dlls/ntdll/unix/sync.c missing (check out the wine submodule)")
@@ -48,26 +45,19 @@ def check(what, cond, detail=""):
 
 
 text = src_path.read_text()
-stock = ska.unpatch(text) if ska.MARKER in text else text
-patched = ska.patch(stock)
-check("the patch changes the stock text and adds its marker", patched != stock and ska.MARKER in patched)
-check("a second run changes nothing", ska.patch(patched) == patched)
-check("undoing the edits gives back the stock text", ska.unpatch(patched) == stock)
-try:
-    ska.patch(stock.replace(ska.TIMED_OLD, ska.TIMED_OLD.replace("if (!when)", "if ( !when)")))
-    check("a moved anchor fails", False)
-except SystemExit:
-    check("a moved anchor fails", True)
-fn_at = patched.index(ska.HEAD)
-fn = patched[fn_at:patched.index("\n}\n", fn_at) + 3]
-check("only NtDelayExecution's non-alertable paths change (the alertable branch is untouched)",
+check("sync.c has the helper right before NtDelayExecution",
+      HELPER in text and HEAD in text and 0 <= text.index(HEAD) - text.index(HELPER) < 1000
+      and "static int madeira_sleep_kernel_apc(void)" in text)
+fn_at = text.index(HEAD)
+fn = text[fn_at:text.index("\n}\n", fn_at) + 3]
+check("only NtDelayExecution's non-alertable paths use it (the alertable branch is untouched)",
       "server_wait( NULL, 0, SELECT_INTERRUPTIBLE | SELECT_ALERTABLE, timeout )" in fn
       and fn.count("SELECT_ALERTABLE") == 1 and fn.count("madeira_sleep_kernel_apc()") == 2)
 
 
 def function_with_helper(t):
-    start = t.index(ska.HELPER) if ska.HELPER in t else t.index(ska.HEAD)
-    end = t.index("\n}\n", t.index(ska.HEAD)) + 3
+    start = t.index(HELPER)
+    end = t.index("\n}\n", t.index(HEAD)) + 3
     return t[start:end]
 
 
@@ -148,27 +138,27 @@ def run(source_text, arg):
 if not cc:
     check("a C compiler is on PATH", False)
 else:
-    on, out_on = run(patched, "1")
-    offs = {v: run(patched, v) for v in ("-", "0", "11", "")}
-    base, out_base = run(stock, "1")
-    check("the stock and the patched NtDelayExecution compile on the host (-Werror, ASAN/UBSAN)",
-          on is not None and base is not None and all(r[0] is not None for r in offs.values()), out_on if on is None else out_base)
-    if on and base and all(r[0] for r in offs.values()):
-        check("patched: a timed non-alertable sleep yields, then one server_wait(SELECT_INTERRUPTIBLE, the caller's timeout), no select()",
+    on, out_on = run(text, "1")
+    offs = {v: run(text, v) for v in ("-", "0", "11", "")}
+    check("NtDelayExecution compiles on the host (-Werror, ASAN/UBSAN)",
+          on is not None and all(r[0] is not None for r in offs.values()), out_on)
+    if on and all(r[0] for r in offs.values()):
+        off = offs["-"][0]
+        check("switch 1: a timed non-alertable sleep yields, then one server_wait(SELECT_INTERRUPTIBLE, the caller's timeout), no select()",
               on["timed"] == "wait=1 flags=2 timeout_is_callers=1 select=0 yield=1 status=0", out_on)
-        check("patched: an infinite non-alertable sleep waits in the server with SELECT_INTERRUPTIBLE and no timeout",
+        check("switch 1: an infinite non-alertable sleep waits in the server with SELECT_INTERRUPTIBLE and no timeout",
               on["infinite"] == "wait=1 flags=2 null_timeout=1 select=0" and on["null"] == "wait=1 select=0", out_on)
-        check("patched: Sleep(0) returns the yield's status and never reaches the server", on["zero"] == base["zero"] and "wait=0" in on["zero"], out_on)
-        check("patched: an alertable sleep is unchanged (SELECT_INTERRUPTIBLE | SELECT_ALERTABLE)", on["alertable"] == base["alertable"] and "flags=3" in on["alertable"], out_on)
-        check("switch unset, 0, 11 or empty: exactly the stock behaviour", all(r[0] == base for r in offs.values()),
-              {k: r[1] for k, r in offs.items() if r[0] != base})
-        check("stock: a timed non-alertable sleep uses select() and not the server", base["timed"].startswith("wait=0") and "select=1" in base["timed"], out_base)
+        check("switch 1: Sleep(0) returns the yield's status and never reaches the server", on["zero"] == off["zero"] and "wait=0" in on["zero"], out_on)
+        check("switch 1: an alertable sleep is unchanged (SELECT_INTERRUPTIBLE | SELECT_ALERTABLE)", on["alertable"] == off["alertable"] and "flags=3" in on["alertable"], out_on)
+        check("switch unset, 0, 11 or empty: all the same", all(r[0] == off for r in offs.values()),
+              {k: r[1] for k, r in offs.items() if r[0] != off})
+        check("switch off: a timed non-alertable sleep uses select() and not the server",
+              off["timed"].startswith("wait=0") and "select=1" in off["timed"]
+              and off["infinite"].startswith("wait=0") and "select=1" in off["infinite"], offs["-"][1])
 
 wf = (root / "build/obj/build-definition.txt").read_text()
-baked_ska = ska.MARKER in text
-check("CI runs this check and sync.c has sleep-kernel-apc (baked in Wine 12 or patched in CI)",
-      "python3 tests/host/check-sleep-kernel-apc.py" in wf
-      and (baked_ska or "python3 tools/patch-wine-sleep-kernel-apc.py wine/dlls/ntdll/unix/sync.c" in wf))
+check("CI runs this check and sync.c has sleep-kernel-apc",
+      "python3 tests/host/check-sleep-kernel-apc.py" in wf and MARKER in text)
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()

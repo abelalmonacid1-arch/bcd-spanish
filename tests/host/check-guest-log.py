@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""[guest-log] mirror (tools/patch-wine-guest-log.py); no Wine runs.
+"""[guest-log] mirror in wine's dlls/ntdll/unix/file.c (the wine submodule, or $WINE_SRC); no Wine runs.
 
-1. Applies the patch to a copy of wine's dlls/ntdll/unix/file.c (the wine
-   submodule, or $WINE_SRC) twice: the second run must be a no-op, the hook
-   must sit after `err:` and before the fd is closed. Skipped with a note when
-   no wine checkout is present.
-2. Compiles the patched helper region on its own (Linux: the fd's path comes
-   from /proc/self/fd instead of Darwin's F_GETPATH) and writes real files:
+1. NtWriteFile hands the bytes to ios_guest_log_mirror() after `err:` and
+   before the fd is closed, and the mirror is defined before NtWriteFile.
+2. Compiles the helper region (between the guest-log-test markers) on its own
+   (Linux: the fd's path comes from /proc/self/fd instead of Darwin's
+   F_GETPATH) and writes real files:
    default mode mirrors error/GPU/display lines of *.log files only, names the
    file once, skips binary writes and other text files, dedups a repeated
    line and honours the line budget; MADEIRA_GUEST_LOG=all mirrors every line;
-   MADEIRA_GUEST_LOG=0 and the old MADEIRA_GUEST_LOG_ERRORS=0 turn it off;
+   MADEIRA_GUEST_LOG=0 and MADEIRA_GUEST_LOG_ERRORS=0 turn it off;
    errno is preserved. UTF-16 LE/BE (including a separately written BOM) is
    decoded; malformed UTF-16 and control-containing writes are refused.
 """
@@ -18,63 +17,15 @@ from pathlib import Path
 import os, re, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-patch = root / "tools/patch-wine-guest-log.py"
 wine = Path(os.environ.get("WINE_SRC", root / "wine"))
 real = wine / "dlls/ntdll/unix/file.c"
 
-# A file.c skeleton with the two anchors the patch needs (and its includes).
-skeleton = """#include <errno.h>
-#include <fcntl.h>
-#include <limits.h>
-
-static void other(void) {}
-
-/******************************************************************************
- *              NtWriteFile   (NTDLL.@)
- */
-NTSTATUS WINAPI NtWriteFile( void )
-{
-done:
-    send_completion = cvalue != 0;
-
-err:
-    if (needs_close) close( unix_handle );
-
-    if (type == FD_TYPE_SERIAL && (status == STATUS_SUCCESS || status == STATUS_PENDING))
-        set_pending_write( handle );
-}
-"""
-
-def apply(path):
-    out = subprocess.run([sys.executable, str(patch), str(path)], capture_output=True, text=True)
-    assert out.returncode == 0, out.stderr
-    return out.stdout
-
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
-    sources = [("skeleton", skeleton)]
-    if real.exists():
-        sources.append(("wine file.c", real.read_text()))
-    else:
-        print("note: no wine checkout (%s); only the skeleton is patched" % real)
-    patched = None
-    for name, text in sources:
-        p = t / "file.c"
-        p.write_text(text)
-        if name != "skeleton" and "static void ios_guest_log_mirror" in text:
-            # The wine pin carries the mirror itself (willfaust/wine#31, pinned since
-            # the 2026-10-15 upstream merge): the patch leaves it as it is.
-            assert "already patched" in apply(p), name
-            assert p.read_text() == text, name + ": the patch changed a file that has the mirror"
-        else:
-            assert "mirror added" in apply(p), name
-        once = p.read_text()
-        assert "already patched" in apply(p), name
-        assert p.read_text() == once, name + ": second run changed the file"
-        tail = once[once.index("err:\n#ifdef WINE_IOS"):]
-        assert tail.index("ios_guest_log_mirror( unix_handle, buffer, total )") < tail.index("close( unix_handle )"), name
-        assert once.index("static void ios_guest_log_mirror") < once.index(" *              NtWriteFile   (NTDLL.@)"), name
-        patched = once
+    patched = real.read_text()
+    tail = patched[patched.index("err:\n#ifdef WINE_IOS"):]
+    assert tail.index("ios_guest_log_mirror( unix_handle, buffer, total )") < tail.index("close( unix_handle )")
+    assert patched.index("static void ios_guest_log_mirror") < patched.index(" *              NtWriteFile   (NTDLL.@)")
 
     region = patched[patched.index("/* guest-log-test:begin"):patched.index("/* guest-log-test:end */")]
     wide_writes = {
@@ -227,5 +178,5 @@ int main( int argc, char **argv )
     assert len([l for l in run({"MADEIRA_GUEST_LOG_LIMIT": "2"}, "wide") if re.match(r"\[guest-log\] #\d+", l)]) == 2
     assert len(run({"MADEIRA_GUEST_LOG": "0"}, "wide")) == 1
 
-print("PASS: patch idempotent and hooked before close; UTF-8 and UTF-16 LE/BE logs including separate BOM, Unicode "
+print("PASS: hooked before close; UTF-8 and UTF-16 LE/BE logs including separate BOM, Unicode "
       "and bounded prefixes; malformed/binary/non-log writes refused; budget, dedup, modes, bytes and errno preserved")

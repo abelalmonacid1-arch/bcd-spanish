@@ -15,9 +15,8 @@ Behaviour (every host with swiftc / cc; --require-swift makes a missing swiftc a
 
 Source (every host):
   1. Licence headers on every new file; the core names no UI or engine type, the views and the menu no engine type.
-  2. The present path (tools/patch-winemetal-frame-ring.py): applies to the pinned DXMT once and again as "already patched", sits
-     after the frame-cap patch in the workflow, is a weak import, and the inserted block compiles; the ring itself has no lock, no
-     allocation and no log line.
+  2. The present path (dxmt/src/winemetal/unix/winemetal_unix.c): the call to the ring is a weak import inside
+     madeira_log_present_cadence and nowhere else, and its block compiles; the ring itself has no lock, no allocation and no log line.
   3. Nothing runs while the HUD is off (its sampler exists only while a layout is on; what a layout does not show is not read; the GPU
      meter and the battery monitor go off with it); it takes no touch except while the player moves it; the window's hit test reads only the
      HUD's frame, which is zero otherwise.
@@ -25,7 +24,7 @@ Source (every host):
      screen size, and they are read again when the window changes.
   5. The hooks in older files are the ones listed (Library, ContentView, the session layer and its menu, Settings, the game page),
      the old overlay's setting carries over, and the developer interface's overlay is untouched.
-  6. The files are in the Xcode project, the live files are left out of the preview build, CI runs this check and the patch step.
+  6. The files are in the Xcode project, the live files are left out of the preview build, CI runs this check.
 
   check-bcd-hud.py [--require-swift] [--require-preview]
 """
@@ -87,12 +86,18 @@ library = (APP / "Library.swift").read_text()
 content = (APP / "ContentView.swift").read_text()
 session = (APP / "BCDSession.swift").read_text()
 sessionlive = (APP / "BCDSessionLive.swift").read_text()
-patch_text = (R / "tools/patch-winemetal-frame-ring.py").read_text()
+WM = R / "dxmt/src/winemetal/unix/winemetal_unix.c"
+wm = WM.read_text() if WM.is_file() else None
+ring_block = ""
+if wm is not None:
+    _fn = block(wm, "static inline void madeira_log_present_cadence(const char *path, double after) {")
+    ring_block = _fn[_fn.index("{   /* madeira-bcd frame ring"):]
+    ring_block = ring_block[:ring_block.index("\n  }") + 4]
 
 # ---- 1. licence, layering --------------------------------------------------------------------------------------
 for name in (CORE, VIEW, MENU, LIVE, RING_C, RING_H):
     check(src[name].startswith(HEADER), f"{name}: BCD's licence header")
-for path in ("tools/patch-winemetal-frame-ring.py", "tests/host/bcd_hud_checks.swift", "tests/host/bcd_frame_ring_test.c", "tests/host/check-bcd-hud.py"):
+for path in ("tests/host/bcd_hud_checks.swift", "tests/host/bcd_frame_ring_test.c", "tests/host/check-bcd-hud.py"):
     check(HEADER.replace("// ", "# ").split("\n")[0] in (R / path).read_text() or HEADER.split("\n")[0] in (R / path).read_text(), f"{path}: BCD's licence header")
 core = code(src[CORE])
 check(re.findall(r"^import (\w+)", core, re.M) == ["Foundation", "CoreGraphics"], "the core imports Foundation and CoreGraphics only", re.findall(r"^import (\w+)", core, re.M))
@@ -109,8 +114,8 @@ for name in (VIEW, MENU, CORE):
     bad = [w for w in (".blur(", "Material", "repeatForever", "TimelineView", "ProgressView(", "Timer(", "Timer.", ".glassEffect") if w in body]
     check(not bad, f"{name}: no blur, material, spinner, timer or animation that runs on its own", ", ".join(bad))
 check(not re.search(r'"[^"\n]*\bMadeira\b[^"\n]*"', code(src[VIEW]) + code(src[MENU]) + code(src[LIVE])), "no Madeira in what the HUD shows")
-check(not re.search(r"(?i)auto-?tune", "\n".join(src[n] for n in (RING_C, RING_H)) + patch_text),
-      "the ring and its patch name no auto-tune (tests/host/check-autotune.py keeps native files free of it)")
+check(not re.search(r"(?i)auto-?tune", "\n".join(src[n] for n in (RING_C, RING_H)) + ring_block),
+      "the ring and its call in DXMT name no auto-tune (tests/host/check-autotune.py keeps native files free of it)")
 
 # ---- 2. the present path ----------------------------------------------------------------------------------------
 ring = code(src[RING_C])
@@ -120,53 +125,22 @@ check(not [w for w in ("malloc", "calloc", "pthread_mutex", "pthread_cond", "pri
 push = block(ring, "void bcd_frame_ring_push_at(uint64_t t) {")
 check(push.count("atomic_fetch_add_explicit") == 3 + 0 or push.count("atomic_fetch_add_explicit") >= 2, "a present takes a handful of atomics")
 check("memory_order_seq_cst" not in ring and "atomic_thread_fence" not in ring, "no sequentially consistent operation or fence on the present path")
-check("weak_import" in patch_text and "if (bcd_frame_ring_push)" in patch_text, "the call is a weak import: a link without the app's ring still links")
-check("python3 tools/patch-winemetal-frame-ring.py" in workflow, "CI runs the frame ring patch")
-steps = re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", workflow)
-check("tools/patch-winemetal-frame-ring.py" in steps and steps.index("tools/patch-winemetal-frame-ring.py") > steps.index("tools/patch-winemetal-fps-cap.py"),
-      "... after the frame-cap patch, which also edits the present call")
 check("python3 tests/host/check-bcd-hud.py" in workflow, "CI runs this check")
 check("#include \"BCDFrameRing.h\"" in (APP / "Madeira-Bridging-Header.h").read_text(), "Swift reads the ring through the bridging header")
 
-dxmt_src = None
-pin = subprocess.run(["git", "ls-tree", "HEAD", "dxmt"], cwd=R, capture_output=True, text=True).stdout.split()
-bare = Path.home() / "madeira-local/kaynak/dxmt.git"
-tmp = tempfile.TemporaryDirectory(prefix="bcd-hud-dxmt-")
-base = Path(tmp.name)
-if (R / "dxmt/src/winemetal/unix/winemetal_unix.c").is_file():
-    shutil.copytree(R / "dxmt/src", base / "dxmt/src")
-    dxmt_src = base / "dxmt"
-elif len(pin) >= 3 and bare.is_dir():
-    (base / "dxmt").mkdir()
-    a = subprocess.Popen(["git", "-C", str(bare), "archive", pin[2], "src"], stdout=subprocess.PIPE)
-    t = subprocess.run(["tar", "-x", "-C", str(base / "dxmt")], stdin=a.stdout)
-    a.wait()
-    if a.returncode == 0 and t.returncode == 0:
-        dxmt_src = base / "dxmt"
-if dxmt_src is None:
-    print("SKIP: no dxmt sources (the submodule is not checked out and the local bare repo is missing): the patch is not applied")
+if wm is None:
+    print(f"SKIP: no dxmt sources at {WM} (the submodule is not checked out): the present path is not checked")
 else:
-    cwd = base
-    first = subprocess.run([sys.executable, str(R / "tools/patch-winemetal-frame-ring.py")], cwd=cwd, capture_output=True, text=True)
-    second = subprocess.run([sys.executable, str(R / "tools/patch-winemetal-frame-ring.py")], cwd=cwd, capture_output=True, text=True)
-    check(first.returncode == 0 and "patched" in first.stdout and "already" not in first.stdout, "the patch applies to the pinned DXMT", first.stdout + first.stderr)
-    check(second.returncode == 0 and "already patched" in second.stdout, "... and says 'already patched' the second time", second.stdout + second.stderr)
-    wm = (cwd / "dxmt/src/winemetal/unix/winemetal_unix.c").read_text()
+    check("weak_import" in ring_block and "if (bcd_frame_ring_push)" in ring_block, "the call is a weak import: a link without the app's ring still links")
     fn = block(wm, "static inline void madeira_log_present_cadence(const char *path, double after) {")
     check(fn.count("bcd_frame_ring_push") == 3 and fn.index("atomic_fetch_add_explicit(&g_madeira_present_count") < fn.index("bcd_frame_ring_push"),
           "the call is inside madeira_log_present_cadence, after the present is counted, so every present of every API passes it")
     check(wm.count("bcd_frame_ring_push();") == 1, "and nowhere else")
-    snippet = fn[fn.index("{   /* madeira-bcd frame ring"):]
-    snippet = snippet[:snippet.index("\n  }") + 4]
-    cfile = base / "snippet.c"
-    cfile.write_text("void f(void) {\n" + snippet + "\n}\n")
-    cc = subprocess.run(["cc", "-fsyntax-only", "-Wall", "-Werror", str(cfile)], capture_output=True, text=True)
-    check(cc.returncode == 0, "the inserted block compiles as C (a weak import in a block)", cc.stderr)
-    # The whole chain, as the workflow runs it, twice
-    env = dict(os.environ, DXMT_SRC_DIR=str(dxmt_src))
-    chain = subprocess.run([sys.executable, str(R / "tests/host/check-dxmt-patch-chain.py")], cwd=R, env=env, capture_output=True, text=True)
-    check(chain.returncode == 0, "the DXMT patch chain still applies in the workflow's order, twice", (chain.stdout + chain.stderr)[-800:])
-tmp.cleanup()
+    with tempfile.TemporaryDirectory(prefix="bcd-hud-dxmt-") as tmp:
+        cfile = Path(tmp) / "snippet.c"
+        cfile.write_text("int madeira_made_next_take(void);\nvoid madeira_made_note(unsigned n);\nvoid f(void) {\n" + ring_block + "\n}\n")
+        cc = subprocess.run(["cc", "-fsyntax-only", "-Wall", "-Werror", str(cfile)], capture_output=True, text=True)
+        check(cc.returncode == 0, "the ring block compiles as C (a weak import in a block)", cc.stderr)
 
 # ---- 3. nothing while off, no touch ---------------------------------------------------------------------------
 live = code(src[LIVE])

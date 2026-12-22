@@ -196,6 +196,8 @@ def tracked(rootdir):
 
 allowed = {
     'build/ntdll-unix/ios_x86_fault_diag.h', 'build/ntdll-unix/signal_arm64_ios.c', 'tests/host/check-x86-fault-diag.py',
+    # the GitHub workflow the make build replaced, kept for reference: its comments name the switch
+    '.github/workflows/build-ipa.yml',
     'build/tools/gen-config-catalog.py', 'app/Madeira/ConfigCatalog.generated.swift', 'build/obj/build-definition.txt',
     'recommended/recommendations.json', 'recommended/recommendations.json.sig', 'app/Madeira/GameRecommendationsList.swift',
     'tests/host/check-game-recommendations.py',

@@ -2,37 +2,27 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""A Direct3D 9 query that never completes (round 624, agent D2 S18; Counter-Strike: Source W69RYK; tools/patch-dxmt-d9-query-stuck.py).
+"""A Direct3D 9 query that never completes (round 624, agent D2 S18; Counter-Strike: Source W69RYK).
 
 Counter-Strike: Source's render thread polled MTLD3D9Query::GetData 13.8 million times a second for good and no line said which query
-or in which state. The patch adds [d3d9-query-stuck] (a query still pending after 1,048,576 polls says once what it waits for: building,
-the GPU behind, or a lost occlusion result; 16 lines a process) and the opt-in watchdog DXMT_D9_QUERY_LOST_MS (an occlusion query
-whose work retired that many ms ago without its result is answered as visible, until the next Issue(END)).
+or in which state. DXMT's D3D9 frontend has [d3d9-query-stuck] (a query still pending after 1,048,576 polls says once what it waits for:
+building, the GPU behind, or a lost occlusion result; 16 lines a process) and the opt-in watchdog DXMT_D9_QUERY_LOST_MS (an occlusion
+query whose work retired that many ms ago without its result is answered as visible, until the next Issue(END)).
 
-Checks: the workflow (after the texture-format patch, before the i386 farm key that hashes it; CI runs this check); the whole CI patch
-chain applies with it, once, then "already patched"; a moved anchor fails by name with nothing written; the shape of what it adds
-(the watchdog only for OCCLUSION and only with the key, before the poll count; the report at the 1,048,576th poll, capped; the reset in
-Issue(END); debugState reads only); the decision function cut from the patched file, compiled on the host and driven over a table (the
-GPU behind, too early, just in time, the key off, never ended, no END seq, a clock that went back); the patched d3d9_query.cpp
-compiles for i686 (the 32-bit DLL) and arm64ec (d3d9-dxmt.dll) when the toolchain is there. SKIP of the patch part (exit 0) when no
-dxmt sources are available.
+Checks, on dxmt/src (or $DXMT_SRC_DIR/src): CI runs this check; the shape of the code (the watchdog only for OCCLUSION and only with
+the key, before the poll count; the report at the 1,048,576th poll, capped; the reset in Issue(END); debugState reads only); the
+decision function cut from d3d9_query.cpp, compiled on the host and driven over a table (the GPU behind, too early, just in time, the
+key off, never ended, no END seq, a clock that went back); d3d9_query.cpp compiles for i686 (the 32-bit DLL) and arm64ec
+(d3d9-dxmt.dll) when the toolchain is there. SKIP of the source part (exit 0) when no dxmt sources are available.
 """
-import importlib.util
-import io
 import json
 import os
 import pathlib
-import re
 import shlex
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-
-_spec = importlib.util.spec_from_file_location("dxmt_base", pathlib.Path(__file__).resolve().parent / "dxmt_base.py")
-dxmt_base = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(dxmt_base)
 
 R = pathlib.Path(__file__).resolve().parents[2]
 src = pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt")) / "src"
@@ -46,12 +36,6 @@ def check(what, cond, detail=""):
 
 
 wf = (R / "build/obj/build-definition.txt").read_text()
-scripts = re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf)
-me = "tools/patch-dxmt-d9-query-stuck.py"
-check("the workflow runs it right after the texture-format patch, before the i386 farm key (which hashes tools/patch-dxmt-*.py)",
-      me in scripts and scripts.index(me) == scripts.index("tools/patch-dxmt-d9-texfmt-log.py") + 1
-      and wf.index("python3 " + me) < wf.index("name: i386 farm revision")
-      and "'tools/patch-dxmt-*.py'" in wf[wf.index("name: i386 farm revision"):][:600])
 check("CI runs this check", "python3 tests/host/check-d9-query-stuck.py" in wf)
 
 if not (src / "d3d9" / "d3d9_query.cpp").is_file():
@@ -60,51 +44,10 @@ if not (src / "d3d9" / "d3d9_query.cpp").is_file():
     sys.exit(0 if ok else 1)
 
 FILES = ("dxmt/dxmt_occlusion_query.hpp", "d3d9/d3d9_query.hpp", "d3d9/d3d9_query.cpp")
+s_ = src
+after = {f: (s_ / f).read_text() for f in FILES}
 with tempfile.TemporaryDirectory() as tmp:
     t = pathlib.Path(tmp)
-    arc = subprocess.run(["git", "-C", str(src.parent), "archive", "--format=tar", dxmt_base.rev(src.parent), "src"], capture_output=True)
-    if arc.returncode == 0 and arc.stdout:
-        (t / "dxmt").mkdir()
-        with tarfile.open(fileobj=io.BytesIO(arc.stdout)) as tf:
-            try:
-                tf.extractall(t / "dxmt", filter="data")
-            except TypeError:
-                tf.extractall(t / "dxmt")
-    else:
-        shutil.copytree(src, t / "dxmt/src")
-    (t / "build").mkdir()
-    shutil.copy(R / "build/madeira_cfg.h", t / "build/madeira_cfg.h")
-    shutil.copytree(R / "research/remote-metal", t / "research/remote-metal")
-    s_ = t / "dxmt/src"
-    before, after = {}, {}
-    chain_ok = True
-    for s in scripts:
-        if s == me:
-            before = {f: (s_ / f).read_text() for f in FILES}
-        p = subprocess.run([sys.executable, str(R / s)], cwd=t, capture_output=True, text=True)
-        if p.returncode:
-            chain_ok = False
-            check(f"patch {s} applies in the chain", False, (p.stdout + p.stderr).strip())
-        if s == me:
-            p2 = subprocess.run([sys.executable, str(R / s)], cwd=t, capture_output=True, text=True)
-            check("applies once, then says already patched",
-                  p.returncode == 0 and "patched" in p.stdout and p2.returncode == 0 and "already patched" in p2.stdout, p.stdout + p2.stdout)
-            after = {f: (s_ / f).read_text() for f in FILES}
-    check("the whole CI patch chain applies with it", chain_ok and bool(after))
-
-    work = t / "moved"
-    shutil.copytree(t / "dxmt", work / "dxmt")
-    for f, text in before.items():
-        (work / "dxmt/src" / f).write_text(text)
-    moved = before["d3d9/d3d9_query.cpp"].replace("    m_poll_burst = 0;\n", "    m_poll_burst = 0u;\n", 1)
-    (work / "dxmt/src/d3d9/d3d9_query.cpp").write_text(moved)
-    p3 = subprocess.run([sys.executable, str(R / me)], cwd=work, capture_output=True, text=True)
-    check("a moved anchor fails by name and writes nothing",
-          p3.returncode != 0 and "Issue(END)'s poll reset" in p3.stdout + p3.stderr
-          and (work / "dxmt/src/d3d9/d3d9_query.cpp").read_text() == moved
-          and (work / "dxmt/src/d3d9/d3d9_query.hpp").read_text() == before["d3d9/d3d9_query.hpp"]
-          and (work / "dxmt/src/dxmt/dxmt_occlusion_query.hpp").read_text() == before["dxmt/dxmt_occlusion_query.hpp"], p3.stdout + p3.stderr)
-
     cpp = after["d3d9/d3d9_query.cpp"]
     get = cpp[cpp.index("MTLD3D9Query::GetData(void *pData, DWORD dwSize, DWORD dwGetDataFlags) {"):]
     get = get[:get.index("\n}\n")]
@@ -125,11 +68,6 @@ with tempfile.TemporaryDirectory() as tmp:
     dbg = occ[occ.index("debugState(uint64_t *begin, uint64_t *end, uint64_t *issued) const {"):]
     dbg = dbg[:dbg.index("\n  }\n")]
     check("debugState only reads (a const method, three stores to the caller's pointers)", dbg.count("= seq_id_") == 3 and "seq_id_issued =" not in dbg)
-    check("nothing else changes in the three files",
-          re.sub(r"  /\* madeira-bcd d9-query-stuck-v1.*?\n  \}\n\n", "", occ, count=1, flags=re.S) == before["dxmt/dxmt_occlusion_query.hpp"]
-          and after["d3d9/d3d9_query.hpp"].replace("  // madeira-bcd d9-query-stuck-v1 (round 624): DXMT_D9_QUERY_LOST_MS answered this OCCLUSION query as visible; until the next\n"
-                                                   "  // Issue(END) every poll gets the same answer.\n  bool m_lost_answered = false;\n", "") == before["d3d9/d3d9_query.hpp"])
-
     fn = cpp[cpp.index("/* d9-query-lost-test:begin */"):cpp.index("/* d9-query-lost-test:end */")]
     harness = r'''
 #include <cstdint>
@@ -180,28 +118,28 @@ int main() {
                     continue
                 if a.startswith("-I"):
                     p_ = a[2:] if os.path.isabs(a[2:]) else os.path.normpath(os.path.join(e["directory"], a[2:]))
-                    if p_.startswith(orig + "/src"):   # the patched sources; include/ and libs/ stay the checkout's (no patch touches them)
-                        p_ = p_.replace(orig, str(t / "dxmt"), 1)
+                    if p_.startswith(orig + "/src"):   # the sources checked here
+                        p_ = p_.replace(orig, str(src.parent), 1)
                     a = "-I" + p_
                 new.append(a)
             c = subprocess.run(new + ["-fsyntax-only", "-fno-color-diagnostics", str(s_ / "d3d9/d3d9_query.cpp")], cwd=e["directory"],
                                capture_output=True, text=True)
-            check("the patched d3d9_query.cpp compiles for i686 (the 32-bit d3d9.dll) without a diagnostic", c.returncode == 0 and not c.stderr.strip(),
+            check("d3d9_query.cpp compiles for i686 (the 32-bit d3d9.dll) without a diagnostic", c.returncode == 0 and not c.stderr.strip(),
                   c.stderr[-1500:])
     else:
         print("skip the i686 compile: no ~/madeira-bcd/dxmt/build-pe-i386/compile_commands.json")
     cxx64 = mingw / "arm64ec-w64-mingw32-clang++"
     if cxx64.exists():
-        d = t / "dxmt"
+        d = src.parent
         flags = ["-std=c++20", "-O3", "-DNDEBUG", "-Wimplicit-fallthrough", "-Wno-missing-field-initializers", "-Wno-unused-parameter",
                  "-Wno-cast-function-type", "-Wno-unused-private-field", "-Wno-microsoft-exception-spec", "-Wno-extern-c-compat",
                  "-Wno-unused-const-variable", "-Wno-missing-braces", "-fblocks", "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1",
                  "-DDXMT_PAGE_SIZE=4096"]   # tools/build-d3d9-x64-dll.sh's COMMON + CXXFLAGS
-        top = src.parent   # include/ and libs/ of the checkout: the archive holds src/ only, and no patch touches them
+        top = src.parent
         inc = [f"-I{d}/src/d3d9", f"-I{top}/include", f"-I{top}/libs", f"-I{d}/src/dxmt", f"-I{d}/src/util", f"-I{d}/src/winemetal", f"-I{d}/src/airconv"]
         c = subprocess.run([str(cxx64)] + flags + inc + ["-fsyntax-only", "-fno-color-diagnostics", str(s_ / "d3d9/d3d9_query.cpp")],
                            capture_output=True, text=True)
-        check("the patched d3d9_query.cpp compiles for arm64ec (d3d9-dxmt.dll) without a diagnostic", c.returncode == 0 and not c.stderr.strip(),
+        check("d3d9_query.cpp compiles for arm64ec (d3d9-dxmt.dll) without a diagnostic", c.returncode == 0 and not c.stderr.strip(),
               c.stderr[-1500:])
     else:
         print(f"skip the arm64ec compile: no {cxx64}")

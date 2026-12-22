@@ -6,13 +6,13 @@
 
 Dark Souls III (Steam 374320; 10 logs of builds 565-622) wrote through NULL 26 s in: it made SRVs with MipLevels = -1 ("all
 mips"), read the description back with GetDesc and sized an array with the count; DXMT returned 0xFFFFFFFF. With
-env.MADEIRA_SRV_GETDESC_RESOLVE = 1 (or d3d11.srvGetDescResolve=1) tools/patch-dxmt-srv-getdesc-mips.py resolves MipLevels and
-ArraySize = -1 in the description the view keeps; the Metal view is made from the translated copy as before. Default off.
+env.MADEIRA_SRV_GETDESC_RESOLVE = 1 (or d3d11.srvGetDescResolve=1) DXMT resolves MipLevels and ArraySize = -1 in the
+description the view keeps; the Metal view is made from the translated copy as before. Default off.
 
-This check applies the patch to a copy of the pinned file (dxmt/src or $DXMT_SRC_DIR), reads the result, compiles the resolver
-on the host with stand-in types and runs it over every view dimension, and checks the wiring: the CI patch step, the 64-bit
-d3d11-src.dll recipe, the catalog, the list policy, the auto-tune rule with its fixtures and the game's list row. The whole patch
-chain is applied twice by check-dxmt-patch-chain.py; tools/build-d3d11-dll.sh compiles and links the patched file for arm64ec.
+This check reads d3d11/d3d11_texture_device.cpp of the dxmt submodule (or $DXMT_SRC_DIR) and of the dxmt-d3d11-src variant
+(build/src/dxmt-d3d11-src, which tools/build-d3d11-dll.sh compiles and links for arm64ec), compiles each one's resolver on the host
+with stand-in types and runs it over every view dimension, and checks the wiring: CI runs this check, the 64-bit d3d11-src.dll's
+marker list, the IPA refusal, the catalog, the list policy, the auto-tune rule with its fixtures and the game's list row.
 """
 import json, os, pathlib, re, shutil, subprocess, sys, tempfile
 
@@ -29,64 +29,40 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:1500])
 
 
-script = R / 'tools/patch-dxmt-srv-getdesc-mips.py'
-check('the patch script exists', script.exists())
 wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI applies it', 'python3 tools/patch-dxmt-srv-getdesc-mips.py' in wf)
 check('CI runs this check', 'python3 tests/host/check-dxmt-srv-getdesc.py' in wf)
 d11 = (R / 'tools/build-d3d11-dll.sh').read_text()
-check('the 64-bit d3d11-src.dll is built with it (BCD_PATCHES, with the marker its code leaves in the DLL)',
-      '"patch-dxmt-srv-getdesc-mips.py" "[srv-getdesc] madeira-bcd #"' in d11)
+check('the 64-bit d3d11-src.dll is checked for it (BCD_PATCHES, with the marker its code leaves in the DLL)',
+      '" "[srv-getdesc] madeira-bcd #"' in d11)
 check('the IPA is refused when no 64-bit d3d11.dll carries it (round 624)',
       any('"[srv-getdesc] madeira-bcd #"' in line for line in wf.splitlines()
           if line.strip().startswith('for m in "[copy-structure-count] skipped #"')))
 
 F = 'd3d11/d3d11_texture_device.cpp'
-src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src'
-if (src / F).exists():
+trees = [(name, d) for name, d in (('dxmt', pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src'),
+                                   ('dxmt-d3d11-src', R / 'build/src/dxmt-d3d11-src/src')) if (d / F).exists()]
+if not trees:
+    print('skip the source checks: no dxmt sources (set DXMT_SRC_DIR, or tools/src.sh dxmt-d3d11-src)')
+for name, src in trees:
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
-        (t / 'dxmt/src' / F).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(src / F, t / 'dxmt/src' / F)
-        r1 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        # In CI the workflow's patch step has already run on dxmt/src, so the first run may say "already patched" too.
-        check('it applies to the pinned file (or finds it patched) and a second run says "already patched"',
-              r1.returncode == 0 and ('patched:' in r1.stdout) and r2.returncode == 0 and 'already patched' in r2.stdout,
-              r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-        text = (t / 'dxmt/src' / F).read_text()
-        check('the marker is there twice (the helpers and the call)', text.count('madeira-bcd: SRV GetDesc resolves') == 2)
-        check('the helpers sit in an anonymous namespace before the DeviceTexture region',
+        text = (src / F).read_text()
+        check(f'{name}: the marker is there twice (the helpers and the call)', text.count('madeira-bcd: SRV GetDesc resolves') == 2)
+        check(f'{name}: the helpers sit in an anonymous namespace before the DeviceTexture region',
               text.index('bool MadeiraSrvResolveOn() {') < text.index('#pragma region DeviceTexture')
               and text.index('namespace {') < text.index('bool MadeiraSrvResolveOn() {'))
         sw = text[text.index('bool MadeiraSrvResolveOn() {'):]
         sw = sw[:sw.index('\n}\n')]
-        check('the switch: the environment first ("0" off, anything else on), then the DXMT option, off when neither is set',
+        check(f'{name}: the switch: the environment first ("0" off, anything else on), then the DXMT option, off when neither is set',
               'env::getEnvVar("MADEIRA_SRV_GETDESC_RESOLVE")' in sw and 'return env_v != "0";' in sw
               and 'getOption<int>("d3d11.srvGetDescResolve", 0) > 0' in sw and 'static const bool on' in sw, sw)
         call = text[text.index('TextureViewKey key = underlying_texture_->createView(descriptor);\n    if (MadeiraSrvResolveOn())'):]
         call = call[:call.index('return S_OK;')]
-        check('the SRV path resolves the LOGICAL description after the Metal view is made from the translated copy, only with the switch',
+        check(f'{name}: the SRV path resolves the LOGICAL description after the Metal view is made from the translated copy, only with the switch',
               'MadeiraResolveSrvCounts(finalDesc, this->desc.MipLevels, arraySize);' in call
               and call.index('MadeiraResolveSrvCounts') < call.index('new TextureSRV(key, &finalDesc'), call)
-        check('nothing else of the file changes: one call site, the UAV and RTV paths untouched',
+        check(f'{name}: one call site, the UAV and RTV paths untouched',
               text.count('MadeiraResolveSrvCounts(') == 2 and text.count('MadeiraSrvResolveOn()') == 2)
-
-        # A mutated anchor fails by name, the file stays as it was. In CI (and a local build) the workflow's patch step has
-        # already run on dxmt/src, and a patched file only says "already patched" (build 624 stopped here): the mutation
-        # starts from the pinned file, the submodule's HEAD, whenever the work tree carries the marker.
-        pinned = (src / F).read_text()
-        if 'madeira-bcd: SRV GetDesc resolves' in pinned:
-            g = subprocess.run(['git', '-C', str(src.parent), 'show', 'HEAD:src/' + F], capture_output=True, text=True)
-            pinned = g.stdout if g.returncode == 0 else ''
-        check('the pinned file is at hand unpatched (the submodule HEAD when the work tree is patched)',
-              bool(pinned) and 'madeira-bcd: SRV GetDesc resolves' not in pinned and '#pragma region DeviceTexture' in pinned)
-        bad = t / 'bad'
-        (bad / 'dxmt/src' / F).parent.mkdir(parents=True, exist_ok=True)
-        (bad / 'dxmt/src' / F).write_text(pinned.replace('#pragma region DeviceTexture', '#pragma region DeviceTextureX'))
-        r3 = subprocess.run([sys.executable, str(script)], cwd=bad, capture_output=True, text=True)
-        check('a moved anchor fails by name', r3.returncode != 0 and 'anchor not found (namespace dxmt / DeviceTexture)' in (r3.stdout + r3.stderr),
-              r3.stdout + r3.stderr)
 
         # The resolver itself, compiled on the host with stand-in types (the names and members of d3d11.h's SRV description).
         helper = text[text.index('template <typename SrvDesc>'):]
@@ -137,15 +113,13 @@ int main() {
         if cxx:
             c = t / 'h.cpp'; c.write_text(harness)
             b = subprocess.run([cxx, '-std=c++17', '-Wall', '-Werror', '-o', str(t / 'h'), str(c)], capture_output=True, text=True)
-            check('the resolver compiles on the host with stand-in types', b.returncode == 0, b.stderr)
+            check(f'{name}: the resolver compiles on the host with stand-in types', b.returncode == 0, b.stderr)
             if b.returncode == 0:
                 r = subprocess.run([str(t / 'h')], capture_output=True, text=True)
-                check('it resolves -1 counts to what the resource has from the first mip / slice on, keeps explicit ones and never gives 0',
+                check(f'{name}: it resolves -1 counts to what the resource has from the first mip / slice on, keeps explicit ones and never gives 0',
                       r.returncode == 0 and 'resolver-ok' in r.stdout, r.stdout + r.stderr)
         else:
             print('skip the host compile: no C++ compiler')
-else:
-    print('skip the patch run: no dxmt sources (set DXMT_SRC_DIR)')
 
 # ---------------------------------------------------------------- wiring outside DXMT
 cat = (R / 'build/tools/gen-config-catalog.py').read_text()

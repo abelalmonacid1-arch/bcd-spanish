@@ -11,8 +11,8 @@ libraries at the size optimisation level and raises the shader cache cap. Only a
 
   1. the sources: the contributor's MIT header and BCD's changes marked; the marker the build step reads; the slow-compile dump capped;
      the compile census (a "[kk-retry] compiles" line every 10 s with activity; a compile past 60 s named while it runs);
-  2. CI: its own step after the KosmicKrisp cache steps (the cached library stays the real one), a failed run only warns, a failed
-     KosmicKrisp build also removes a _real left over; the packaging check knows the shim; the notices credit it;
+  2. make: its own step (mk/steps/2930-kk-retry.sh) after KosmicKrisp's (2900), left alone without a KosmicKrisp library, a failed run
+     only warns, a failed KosmicKrisp build also removes a _real left over; the packaging check knows the shim; the notices credit it;
   3. on a Mac with Xcode: build.sh against a stand-in KosmicKrisp (an arm64 iOS 26 dylib with the two entry points) in a scratch tree:
      the shim re-exports @rpath/libvulkan_kosmickrisp_real.dylib with @loader_path, a second run leaves the same real library, a fresh real
      library replaces an older _real, and a tree without KosmicKrisp is left alone.
@@ -74,11 +74,18 @@ check("build.sh: the contributor's header and BCD's changes; the shim told by it
       and 'MARK="kk-retry: shim in front of KosmicKrisp"' in b and 'if grep -q "$MARK" "$LIB"; then' in b
       and b.index('-o libvulkan_kosmickrisp.dylib') < b.index('mv "$REAL.tmp" "$REAL"') < b.index('mv "$LIB.tmp" "$LIB"'))
 ci = (R / "build/obj/build-definition.txt").read_text()
-step = "      - name: Put the kk-retry shim in front of KosmicKrisp\n        continue-on-error: true\n        run: bash build/mesa-ios/kk-retry/build.sh\n"
-check("CI: the shim's own step comes after the KosmicKrisp cache save and the stale-library drop, and only warns when it fails",
-      step in ci and ci.index("      - name: Save KosmicKrisp\n") < ci.index("      - name: Drop a stale KosmicKrisp after a failed build\n") < ci.index(step))
-check("CI: a failed KosmicKrisp build also drops a _real library an earlier run left", "          rm -f app/Madeira/gl/libvulkan_kosmickrisp_real.dylib\n" in ci)
-check("CI runs this check", "python3 tests/host/check-kk-retry.py" in ci)
+steps = sorted(p.name for p in (R / "mk/steps").glob("*.sh"))
+shim_step = (R / "mk/steps/2930-kk-retry.sh").read_text()
+kk_step = (R / "mk/steps/2900-kosmickrisp.sh").read_text()
+check("make: the shim's own step comes after KosmicKrisp's, does nothing without a KosmicKrisp library, and only warns when it fails",
+      "2900-kosmickrisp.sh" in steps and "2930-kk-retry.sh" in steps
+      and steps.index("2900-kosmickrisp.sh") < steps.index("2930-kk-retry.sh")
+      and "bash build/mesa-ios/kk-retry/build.sh" in shim_step and "# failure: warn" in shim_step
+      and "[ -f app/Madeira/gl/libvulkan_kosmickrisp.dylib ] || { echo 'no KosmicKrisp: nothing to wrap'; exit 0; }" in shim_step
+      and "build/mesa-ios/kk-retry" in shim_step.split("# inputs:", 1)[1].splitlines()[0])
+check("make: a failed KosmicKrisp build also drops a _real library an earlier run left",
+      "app/Madeira/gl/libvulkan_kosmickrisp_real.dylib" in kk_step[kk_step.index("if ! bash build/mesa-ios/build-kosmickrisp-bcd.sh; then"):])
+check("mk/checks.txt runs this check", "python3 tests/host/check-kk-retry.py" in ci)
 shipped = (R / "tools/check-vulkan-shipped.py").read_text()
 check("the packaging check: the shim needs its _real library and has to re-export it; a _real without the shim is refused",
       "is the kk-retry shim, but libvulkan_kosmickrisp_real.dylib is missing" in shipped and "is not the shim that loads it" in shipped

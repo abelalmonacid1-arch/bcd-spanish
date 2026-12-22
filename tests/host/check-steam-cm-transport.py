@@ -62,8 +62,8 @@ check("the connect loop tries at most three distinct endpoints and keeps the pon
       and "let once = SteamSession.LogonResumeGuard()" in function(conn, "private func connect(to server: CMServerList.CMServer)"))
 check("no TLS trust override: URLSession's certificate and host name checks are untouched",
       "didReceive challenge" not in conn and "serverTrust" not in conn and "ServerTrustPolicy" not in conn)
-check("the credit lines for the adapted code are in the three files and in docs/STEAM_LIBRARY.md",
-      all("kuscholar/iDeck" in t for t in (conn, error_swift, servers_swift)) and "kuscholar/iDeck" in (root / "docs/STEAM_LIBRARY.md").read_text())
+check("the credit lines for the adapted code are in the three files",
+      all("kuscholar/iDeck" in t for t in (conn, error_swift, servers_swift)))
 check("a log line never carries the error's text or URL: only the sanitized domain and code",
       "SteamLog.event(\"[steam-cm-transport] attempt=\\(attempt) reason=\\(failure)\")" in conn
       and "localizedDescription" not in function(conn, "actor SteamConnection {").split("// MARK: - Receive")[0])

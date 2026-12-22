@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""SwapDeviceContextState (tools/patch-dxmt-context-state-swap.py) and the
-opt-in source build of DXMT's 64-bit d3d11.dll around it; no Wine runs.
+"""SwapDeviceContextState in the dxmt-d3d11-src worktree (build/pins.txt) and
+the opt-in source build of DXMT's 64-bit d3d11.dll around it; no Wine runs.
 
-Applies the patch to a copy of dxmt/src/d3d11 (or $DXMT_SRC/src/d3d11) through
-its optional root argument and checks: IMPLEMENT_ME is gone from the method,
-the one-time "[d3d11] madeira-bcd: SwapDeviceContextState in use" line is in,
-a second run changes nothing, the submodule itself stays untouched. Then the
-wiring: tools/build-d3d11-dll.sh patches a copy, compares its exports and
-imported DLLs with the committed d3d11.dll, checks the marker and ships
-d3d11-src.dll (never d3d11.dll); the workflow builds it before any DXMT patch
-step without failing the run; WineProcessBridge.m links it in only for
-env.MADEIRA_D3D11_SRC = 1; the catalog lists the switch, off by default.
+Reads the worktree's src/d3d11 and checks: IMPLEMENT_ME is gone from the
+method, the one-time "[d3d11] madeira-bcd: SwapDeviceContextState in use" line
+is in, and the state object holds a D3D11ContextState. Then the wiring:
+tools/build-d3d11-dll.sh compares its exports and imported DLLs with the
+committed d3d11.dll, checks the marker and ships d3d11-src.dll (never
+d3d11.dll); a build step (mk/steps) runs it before the PE DLLs are verified; WineProcessBridge.m
+links it in only for env.MADEIRA_D3D11_SRC = 1; the catalog lists the switch,
+off by default.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-dxmt = Path(os.environ.get("DXMT_SRC", root / "dxmt"))
-d3d11 = dxmt / "src/d3d11"
+variant = Path(subprocess.run([str(root / "tools/src.sh"), "dxmt-d3d11-src"], check=True,
+                              capture_output=True, text=True).stdout.strip())
+d3d11 = variant / "src/d3d11"
 ok = True
 
 
@@ -27,36 +27,17 @@ def check(what, cond):
     ok &= bool(cond)
 
 
-if not (d3d11 / "d3d11_context_impl.cpp").exists():
-    print("note: %s not checked out (set DXMT_SRC); patch checks skipped" % d3d11)
-else:
-    before = (d3d11 / "d3d11_context_impl.cpp").read_text()
-    with tempfile.TemporaryDirectory() as t:
-        copy = Path(t) / "d3d11"
-        shutil.copytree(d3d11, copy)
-        run = lambda: subprocess.run([sys.executable, str(root / "tools/patch-dxmt-context-state-swap.py"), str(copy)],
-                                     capture_output=True, text=True, cwd=t)
-        r = run()
-        check("patch applies to the directory given as argument", r.returncode == 0 and "patched" in r.stdout)
-        src = (copy / "d3d11_context_impl.cpp").read_text()
-        body = src[src.index("SwapDeviceContextState(ID3DDeviceContextState *pState"):]
-        body = body[:body.index("\n  }\n")]
-        check("SwapDeviceContextState no longer IMPLEMENT_ME", "IMPLEMENT_ME" not in body and "state_ = std::move(next->state);" in body)
-        check("first swap logs the marker line once",
-              'Logger::info("[d3d11] madeira-bcd: SwapDeviceContextState in use (context state swap)")' in body
-              and "std::exchange(s_swapNoted, true)" in body)
-        check("state object holds a D3D11ContextState", "D3D11ContextState state;" in (copy / "d3d11_context_state.hpp").read_text())
-        once = src
-        r = run()
-        check("second run: already patched, file unchanged", r.returncode == 0 and "already patched" in r.stdout
-              and (copy / "d3d11_context_impl.cpp").read_text() == once)
-    check("the submodule is untouched", (d3d11 / "d3d11_context_impl.cpp").read_text() == before)
+src = (d3d11 / "d3d11_context_impl.cpp").read_text()
+body = src[src.index("SwapDeviceContextState(ID3DDeviceContextState *pState"):]
+body = body[:body.index("\n  }\n")]
+check("SwapDeviceContextState no longer IMPLEMENT_ME", "IMPLEMENT_ME" not in body and "state_ = std::move(next->state);" in body)
+check("first swap logs the marker line once",
+      'Logger::info("[d3d11] madeira-bcd: SwapDeviceContextState in use (context state swap)")' in body
+      and "std::exchange(s_swapNoted, true)" in body)
+check("state object holds a D3D11ContextState", "D3D11ContextState state;" in (d3d11 / "d3d11_context_state.hpp").read_text())
 
 # --- the build script ---
 sh = (root / "tools/build-d3d11-dll.sh").read_text()
-check("build script patches a copy, never the submodule",
-      'cp -R "$D/src/d3d11" "$D/src/d3d10" "$OUT/tree/src/"' in sh
-      and 'tools/patch-dxmt-context-state-swap.py" "$OUT/tree/src/d3d11"' in sh)
 check("build script compares exports and imported DLLs with the committed d3d11.dll",
       'exports "$SHIP/d3d11.dll" > "$OUT/exports.upstream"' in sh and 'diff "$OUT/exports.upstream" "$OUT/exports.built"' in sh
       and 'diff "$OUT/imports.upstream" "$OUT/imports.built"' in sh)
@@ -69,23 +50,14 @@ check("build script ships d3d11-src.dll and never overwrites d3d11.dll",
 check("build script failures are warnings that leave the bundle alone",
       "::warning::d3d11-src.dll NOT built" in sh and sh.index("fail()") < sh.index('mv -f "$DEST.tmp" "$DEST"'))
 
-# --- the workflow ---
-wf = (root / "build/obj/build-definition.txt").read_text()
-steps = re.findall(r"\n      - name: (.+)", wf)
-idx = {n: i for i, n in enumerate(steps)}
-b = next((i for i, n in enumerate(steps) if n.startswith("Build d3d11-src.dll")), None)
-package = next((i for i, n in enumerate(steps) if n.startswith("Package") and "unsigned IPA" in n), None)
-check("workflow has the d3d11-src.dll step", b is not None)
-check("workflow has the step that packages the unsigned IPA", package is not None)
-if b is not None and package is not None:
-    first_dxmt_patch = min(i for i, n in enumerate(steps) if n.startswith("Patch DXMT") or n.startswith("Patch winemetal")
-                           or n.startswith("Patch airconv"))
-    check("it runs after llvm-mingw and before every DXMT patch step",
-          idx["Install ninja/meson and fetch llvm-mingw"] < b < first_dxmt_patch)
-    check("it runs before the IPA is packaged", b < idx["Verify committed PE DLLs"] < package)
-    block = wf[wf.index("- name: " + steps[b]):]
-    block = block[:block.index("\n      - name:", 10)]
-    check("its failure does not fail the run", "continue-on-error: true" in block and "bash tools/build-d3d11-dll.sh" in block)
+# --- the build ---
+steps = sorted((root / "mk/steps").glob("*.sh"))
+step = next((f for f in steps if "bash tools/build-d3d11-dll.sh" in f.read_text()), None)
+check("a build step builds d3d11-src.dll", step is not None)
+if step is not None:
+    check("it runs before the shipped PE DLLs are verified",
+          step.name < next(f.name for f in steps if "bash build/verify-pe.sh" in f.read_text()))
+    check("it declares d3d11-src.dll as its output", "# outputs: app/Madeira/arm64ec-windows/d3d11-src.dll" in step.read_text())
 
 # --- the app ---
 m = (root / "app/Madeira/WineProcessBridge.m").read_text()

@@ -1,30 +1,27 @@
 #!/usr/bin/env python3
-"""Check the iOS ARM64EC call-ret shadow stack elision overlay.
+"""Check the iOS ARM64EC call-ret shadow stack elision in the xtajit64 source (build/src/fex-xtajit64).
 
-Needs the FEX submodule and a host C++ compiler; no Wine, FEX build or game.
-1. Applied after the other ARM64EC overlays in build order, the overlay is
-   idempotent and refuses a moved anchor or a partial overlay.
-2. Partial evaluation of the patched emitters (BranchOps.cpp ExitFunction,
-   Dispatcher::EmitDispatcher, Spill/FillStaticRegs, ExitFunctionLink) for each
-   build configuration: with CallRetStackUsed() true (the kill switch, every
-   non-iOS build) they equal the unpatched sources token for token; the iOS
-   WOW64 build (FEX_CALLRET_STACK_UNUSED) is unchanged too; with the stack
-   elided no call-ret stack access is left on the iOS ARM64EC paths.
-3. FEX's own emitter, built on the host, encodes both linked-CALL layouts: the
-   patched ExitFunctionLink marker test matches the elided layout (the call is
-   relinked as `bl`) and not the shadow-stack layout (relinked as `b`, as
-   before).
-4. MADEIRA_FEX_CALLRET_ELIDE: unset or anything but "0" elides, "0" keeps the
+Needs the xtajit64 worktree and a host C++ compiler; no Wine, FEX build or game.
+1. Partial evaluation of the emitters (BranchOps.cpp ExitFunction,
+   Dispatcher::EmitDispatcher, Spill/FillStaticRegs, ExitFunctionLink): with
+   the stack elided no call-ret stack access is left on the iOS ARM64EC paths,
+   with it kept every shadow-stack access is there; CallRetStackUsed() is
+   constexpr false on iOS WOW64 (FEX_CALLRET_STACK_UNUSED) and true on every
+   build but iOS ARM64EC.
+2. FEX's own emitter, built on the host, encodes both linked-CALL layouts: the
+   ExitFunctionLink marker test matches the elided layout (the call is
+   relinked as `bl`) and not the shadow-stack layout (relinked as `b`).
+3. MADEIRA_FEX_CALLRET_ELIDE: unset or anything but "0" elides, "0" keeps the
    stack; the switch is set before InitCore emits the dispatcher.
-5. The real ExitFunction body, Spill/FillStaticRegs' x17 access, the
+4. The real ExitFunction body, Spill/FillStaticRegs' x17 access, the
    dispatcher's EnterEC load and EC-exit store, the JIT callback's bound check
-   and sentinel and ExitFunctionLink's marker constants, before and after the
-   overlay, compiled into a host fixture with FEX's emitter and emitted for 14
-   shapes: the kill switch emits the unpatched bytes; elided, a linked CALL is
-   the marker and its `bl` where ExitFunctionLink looks, a RET is the L1 lookup
-   alone, an indirect CALL and an EC exit lose only their stack instructions,
-   and no shape touches x17. With Python's unicorn module (not on the macOS
-   CI runner, where this part is skipped with a note) both RETs run from one
+   and sentinel and ExitFunctionLink's marker constants, compiled into a host
+   fixture with FEX's emitter and emitted for 14 shapes with the stack kept
+   (the kill switch) and elided: elided, a linked CALL is the marker and its
+   `bl` where ExitFunctionLink looks, a RET is the L1 lookup alone, an
+   indirect CALL and an EC exit lose only their stack instructions, and no
+   shape touches x17. With Python's unicorn module (not on the macOS CI
+   runner, where this part is skipped with a note) both RETs run from one
    state, L1 hit and miss, and end at the same target with the same state.
 """
 from pathlib import Path
@@ -54,7 +51,7 @@ def load(name, path):
 
 
 ev = load('fexpatch_eval', root / 'tests/host/fexpatch_eval.py')
-overlay = load('callret_elide', root / 'tools/patch-fex-ios-callret-elide.py')
+FEX = root / 'build/src/fex-xtajit64'
 
 BRANCH = 'FEXCore/Source/Interface/Core/JIT/BranchOps.cpp'
 DISPATCH = 'FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp'
@@ -62,40 +59,13 @@ EMITTER = 'FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp'
 EMITTER_H = 'FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h'
 JIT = 'FEXCore/Source/Interface/Core/JIT/JIT.cpp'
 MODULE = 'Source/Windows/ARM64EC/Module.cpp'
-assert set(overlay.EDITS) == {BRANCH, DISPATCH, EMITTER, EMITTER_H, JIT, MODULE}
-
-# 1. The overlay on the output of the overlays before it.
+FILES = (BRANCH, DISPATCH, EMITTER, EMITTER_H, JIT, MODULE)
 CORE_STATE = 'FEXCore/include/FEXCore/Core/CoreState.h'
-with tempfile.TemporaryDirectory() as tmp:
-    fex, applied = ev.chain_tree(root, tmp, stop_before='patch-fex-ios-callret-elide.py')
-    before = {rel: (fex / rel).read_text() for rel in overlay.EDITS}
-    core_state = (fex / CORE_STATE).read_text()
-assert 'patch-fex-ios-smc-store-fastpath.py' in applied and 'patch-fex-ios-branch-history.py' in applied
-patched = overlay.patch(before)
-assert all(patched[rel] != before[rel] for rel in overlay.EDITS)
-assert overlay.patch(patched) == patched, 'not idempotent'
-for rel, edits in overlay.EDITS.items():
-    for old, new in edits:
-        moved = dict(before)
-        moved[rel] = moved[rel].replace(old, old.replace('\n', '\n ', 1) if '\n' in old else old + ' ', 1)
-        try:
-            overlay.patch(moved)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f'{rel}: moved anchor accepted')
-    if len(edits) > 1:
-        partial = dict(patched)
-        partial[rel] = partial[rel].replace(edits[0][1], edits[0][0], 1)
-        try:
-            overlay.patch(partial)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f'{rel}: partial overlay accepted')
-assert overlay.MARKER in patched[MODULE]
+source = {rel: (FEX / rel).read_text() for rel in FILES}
+core_state = (FEX / CORE_STATE).read_text()
+assert 'callret-elide-v1 madeira-bcd' in source[MODULE]
 
-# 2. Partial evaluation.
+# 1. Partial evaluation.
 FUNCS = {
     BRANCH: ['DEF_OP(ExitFunction) {'],
     DISPATCH: ['void Dispatcher::EmitDispatcher() {'],
@@ -173,49 +143,33 @@ def norm(text):
 
 
 IOS_EC = {'FEX_IOS_HOST': 1, 'ARCHITECTURE_arm64ec': 1, '_WIN32': 1}
-CONFIGS = {
-    'iOS ARM64EC, stack kept': (IOS_EC, True),
-    'iOS WOW64 (FEX_CALLRET_STACK_UNUSED)': ({'FEX_IOS_HOST': 1, 'FEX_CALLRET_STACK_UNUSED': 1, '_WIN32': 1}, False),
-    'ARM64EC': ({'ARCHITECTURE_arm64ec': 1, '_WIN32': 1}, True),
-    'Linux arm64': ({}, True),
-}
-compared = 0
-for rel, headers in FUNCS.items():
-    for header in headers:
-        for name, (macros, used) in CONFIGS.items():
-            a = norm(ev.body(evaluate(before[rel], macros), header))
-            b = norm(ev.body(evaluate(patched[rel], macros, used), header))
-            assert a == b, f'{rel} {header} differs under {name}'
-            compared += 1
-assert compared == 5 * len(CONFIGS)
-
 # Elided on iOS ARM64EC: no call-ret stack access is emitted.
-elided = {rel: evaluate(patched[rel], IOS_EC, False) for rel in FUNCS}
+elided = {rel: evaluate(source[rel], IOS_EC, False) for rel in FUNCS}
 for rel, headers in FUNCS.items():
     for header in headers:
         code = ev.body(elided[rel], header)
         assert 'REG_CALLRET_SP' not in code and 'callret_sp' not in code, f'{rel} {header}: call-ret access left'
-kept = ev.body(evaluate(patched[BRANCH], IOS_EC, True), FUNCS[BRANCH][0])
+kept = ev.body(evaluate(source[BRANCH], IOS_EC, True), FUNCS[BRANCH][0])
 assert kept.count('REG_CALLRET_SP') >= 10, 'the kill switch must keep every shadow-stack access'
 # The linked CALL keeps its marker and nothing is emitted between it and the branch.
 call = ev.body(elided[BRANCH], FUNCS[BRANCH][0])
 pro = call[call.index('if (Op->Hint == IR::BranchHint::Call) {'):call.index('} else if (Op->Hint == IR::BranchHint::CheckTF)')]
 emits = re.findall(r'\b(adr|stp|str|ldr|add|sub|lsr|cbz|bl|b|blr)\s*[<(]', pro)
 assert emits == ['adr'], f'linked CALL prologue emits {emits}'
-assert 'EmitLinkedBranch(NewRIP, Op->Hint == IR::BranchHint::Call);' in call
+assert 'EmitLinkedBranch(NewRIP, Op->Hint == IR::BranchHint::Call' in call
 
 # The header: constexpr for every build but iOS ARM64EC.
-hdr = patched[EMITTER_H]
+hdr = source[EMITTER_H]
 assert hdr.index('#define FEX_CALLRET_STACK_UNUSED 1') < hdr.index('inline bool CallRetStackUsed()')
 for macros, expect in ((IOS_EC, 'IosCallRetStackElided == 0'), ({'FEX_IOS_HOST': 1, 'FEX_CALLRET_STACK_UNUSED': 1}, 'return false;'),
                        ({}, 'return true;')):
     text = ev.preprocess(hdr, macros)
     tail = text[text.index('bool CallRetStackUsed()'):]
     assert expect in tail[:tail.index('}')], macros
-assert 'extern "C" uint32_t IosCallRetStackElided = 0;' in patched[EMITTER]
+assert 'extern "C" uint32_t IosCallRetStackElided = 0;' in source[EMITTER]
 
-# 3. ExitFunctionLink's marker test against FEX's own encodings.
-jit = patched[JIT]
+# 2. ExitFunctionLink's marker test against FEX's own encodings.
+jit = source[JIT]
 start = jit.index('  const uint32_t KnownCallMarkerImm')
 marker_setup = jit[start:jit.index('\n', jit.index('ExpectedKnownCallMarkerEmit.adr(TMP1, KnownCallMarkerImm);')) + 1]
 marker_read = re.search(r'\n(  uintptr_t KnownCallMarkerAddr = CallerAddress - KnownCallMarkerDisp;\n'
@@ -261,13 +215,13 @@ with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / 'marker.cpp'
     exe = Path(tmp) / 'marker'
     src.write_text(harness)
-    inc = [f'-I{root / "FEX" / d}' for d in ('CodeEmitter', 'FEXCore/include', 'FEXHeaderUtils', 'External/fmt/include')]
+    inc = [f'-I{FEX / d}' for d in ('CodeEmitter', 'FEXCore/include', 'FEXHeaderUtils', 'External/fmt/include')]
     subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-O1', *inc, str(src), '-o', str(exe)], check=True)
     rows = {tuple(map(int, l.split()[:2])): int(l.split()[2]) for l in subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.split('\n') if l}
 assert rows == {(0, 0): 0, (0, 1): 0, (1, 0): 0, (1, 1): 1}, rows
 
-# 4. The frontend switch.
-module = patched[MODULE]
+# 3. The frontend switch.
+module = source[MODULE]
 block = module[module.index('    const char* CallRetOpt = getenv("MADEIRA_FEX_CALLRET_ELIDE");'):]
 block = block[:block.index('    LogMan::Msg::IFmt("FEX: callret-elide-v1 madeira-bcd')]
 init = module.index('NTSTATUS ProcessInit() {')
@@ -296,7 +250,7 @@ with tempfile.TemporaryDirectory() as tmp:
         got = subprocess.run([str(exe)], env=env, capture_output=True, text=True, check=True).stdout.strip()
         assert got == expect, (value, got)
 
-# 5. Byte level: the real emitter code, before and after, for every exit shape.
+# 4. Byte level: the real emitter code, stack kept and elided, for every exit shape.
 def between(text, start, end):
     assert text.count(start) == 1, start
     i = text.index(start) + len(start)
@@ -313,7 +267,7 @@ def regions(src):
         '@SPILL@': between(spill, '  Options.GPRSpillMask &= ~PFAFSpillMask;\n', '\n  for (size_t i = 0; i < StaticRegisters.size()'),
         '@FILL@': between(fill[:fill.index('#ifdef FEX_GUEST_WINDOW') + 30], '  ldr(STATE, TmpReg, CPU_AREA_EMULATOR_DATA_OFFSET);\n#endif\n',
                           '#ifdef FEX_GUEST_WINDOW'),
-        '@ENTER@': between(disp, '  add(ARMEmitter::Size::i64Bit, ARMEmitter::Reg::rsp, TMP1, 0);\n', '\n  FillSpecialRegs(TMP1, TMP2, false, true);\n'),
+        '@ENTER@': between(disp, '  add(ARMEmitter::Size::i64Bit, ARMEmitter::Reg::rsp, TMP1, 0);\n', '\n  FillSpecialRegs(TMP1, TMP2, {.SetFIZ = false, .SetPredRegs = true});\n'),
         '@LOOPEC@': between(disp, '  (void)tbz(TMP1, 0, &l_NotECCode);\n',
                             '\n  add(ARMEmitter::Size::i64Bit, ARMEmitter::Reg::rsp, StaticRegisters[X86State::REG_RSP], 0);\n'
                             '  mov(EC_CALL_CHECKER_PC_REG, RipReg);\n'),
@@ -347,14 +301,17 @@ namespace FEXCore::IR {
 enum class BranchHint : uint8_t { None = 0, Call, Return, CheckTF };
 struct Operand { unsigned Kind; uint64_t Value; unsigned Reg; };  // 0 constant, 1 entry offset, 2 register
 struct BlockRef { uint32_t Id; bool IsInvalid() const { return Id == 0; } uint32_t ID() const { return Id; } };
-struct IROp_ExitFunction { Operand NewRIP; BranchHint Hint; Operand CallReturnAddress; BlockRef CallReturnBlock; };
+struct IROp_ExitFunction { Operand NewRIP; BranchHint Hint; Operand CallReturnAddress; BlockRef CallReturnBlock;
+                           uint64_t PatchSiteAddress; uint32_t PatchSiteSize; };
 struct Header { IROp_ExitFunction Op; template<typename T> const T* C() const { return &Op; } };
 }
 static bool FixtureEcTarget = false;
 static bool RtlIsEcCode(uint64_t) { return FixtureEcTarget; }
 extern "C" uint32_t IosCallRetStackElided = 0;
+extern "C" uint32_t IosEcReturnWithRet = 0;
 
 namespace FEXCore::CPU {
+enum class RelocationTypes { RELOC_GUEST_PATCHABLE_RIP_MOVE };
 constexpr auto STATE = ARMEmitter::XReg::x28;
 constexpr auto TMP1 = ARMEmitter::XReg::x10;
 constexpr auto TMP2 = ARMEmitter::XReg::x11;
@@ -398,7 +355,8 @@ struct Fixture : ARMEmitter::Emitter {
       if ((Value >> Shift) & 0xffff) movk(ARMEmitter::Size::i64Bit, Reg, (Value >> Shift) & 0xffff, Shift);
     }
   }
-  void EmitLinkedBranch(uint64_t, bool Call) {
+  void InsertGuestPatchableMove(RelocationTypes, ARMEmitter::Register, uint64_t, uint64_t, uint32_t) { std::abort(); }
+  void EmitLinkedBranch(uint64_t, bool Call, uint64_t = 0, uint32_t = 0) {
     if (Call) (void)bl(&Thunk); else (void)b(&Thunk);
   }
   template<typename T> void BindOrRestart(T* Label) { (void)Bind(Label); }
@@ -493,12 +451,12 @@ with tempfile.TemporaryDirectory(prefix='fex-callret-elide-') as tmp:
             unit = unit.replace(key, text)
         (tmp / (out + '.cpp')).write_text(unit)
         subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-O1', '-w', '-DARCHITECTURE_arm64ec', '-DFEX_IOS_HOST=1',
-                        '-I', str(tmp / 'include'), '-I', str(root / 'FEX/FEXCore/include'), '-I', str(root / 'FEX/CodeEmitter'),
-                        '-I', str(root / 'FEX/FEXHeaderUtils'), '-I', str(root / 'FEX/External/fmt/include'),
+                        '-I', str(tmp / 'include'), '-I', str(FEX / 'FEXCore/include'), '-I', str(FEX / 'CodeEmitter'),
+                        '-I', str(FEX / 'FEXHeaderUtils'), '-I', str(FEX / 'External/fmt/include'),
                         str(tmp / (out + '.cpp')), '-o', str(tmp / out)], check=True)
         return tmp / out
 
-    old_bin, new_bin = compile_fixture(before, 'old'), compile_fixture(patched, 'new')
+    new_bin = compile_fixture(source, 'new')
 
     def emit(binary, shape, elided):
         out = tmp / f'{binary.name}-{shape}-{elided}.bin'
@@ -519,10 +477,9 @@ with tempfile.TemporaryDirectory(prefix='fex-callret-elide-') as tmp:
         return False
 
     SHAPES = range(14)
-    old = {s: emit(old_bin, s, 0)[0] for s in SHAPES}
+    old = {}   # the stack kept (MADEIRA_FEX_CALLRET_ELIDE=0)
     for s in SHAPES:
-        kept, layout = emit(new_bin, s, 0)
-        assert kept == old[s], f'MADEIRA_FEX_CALLRET_ELIDE=0 changed the code of shape {s}'
+        old[s], layout = emit(new_bin, s, 0)
         assert layout['marker'] == 0x1000006a and layout['disp'] == 8, 'the kill switch changed the call marker'
     elided = {s: emit(new_bin, s, 1)[0] for s in SHAPES}
     layout = emit(new_bin, 0, 1)[1]
@@ -592,21 +549,13 @@ with tempfile.TemporaryDirectory(prefix='fex-callret-elide-') as tmp:
         assert all(regs_old[r] == regs_new[r] for r in range(31) if r not in (10, 11, 17)), 'guest registers differ'
         assert regs_new[17] == 0x5000 + 17, 'the elided RET must leave x17 alone'
 
-# Build wiring: after the other ARM64EC overlays, before the patched build; the tree is restored.
-build = (root / 'tools/build-xtajit64.sh').read_text()
-apply = 'python3 "$R/tools/patch-fex-ios-callret-elide.py" "$R/FEX"\n'
-assert build.count(apply) == 1
-assert build.index('patch-fex-ios-smc-store-fastpath.py') < build.index(apply) < build.index('\nbuild\n', build.index(apply))
-restore = [line for line in build.splitlines() if line.startswith('git -C FEX checkout --')]
-assert len(restore) == 1 and all(f' {rel}' in restore[0] for rel in overlay.EDITS), 'every patched file must be restored'
 workflow = (root / 'build/obj/build-definition.txt').read_text()
 assert "b'callret-elide-v1 madeira-bcd' not in module" in workflow
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
-assert '"env.MADEIRA_FEX_CALLRET_ELIDE"' in catalog and '"tools/patch-fex-ios-callret-elide.py"' in catalog
+assert '"env.MADEIRA_FEX_CALLRET_ELIDE"' in catalog
 assert 'key: "env.MADEIRA_FEX_CALLRET_ELIDE"' in (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 
-print(f'call-ret elision: overlay idempotent after {len(applied)} build overlays, drift refused; {compared} emitter '
-      'comparisons equal with the stack kept and on every other build; no shadow-stack access when elided; '
-      'linked CALL relinked as bl only when elided; 14 emitted shapes: kill switch = old bytes, elided = marker + bl, '
-      'RET = L1 lookup alone, no x17 traffic' + ('; old and elided RET reach the same target with the same state'
+print('call-ret elision: no shadow-stack access when elided; '
+      'linked CALL relinked as bl only when elided; 14 emitted shapes: elided = marker + bl, '
+      'RET = L1 lookup alone, no x17 traffic' + ('; kept and elided RET reach the same target with the same state'
                                                   if Uc is not None else '') + '; MADEIRA_FEX_CALLRET_ELIDE=0 keeps the stack')

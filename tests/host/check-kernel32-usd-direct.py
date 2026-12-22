@@ -2,23 +2,22 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""The 64-bit kernel32's tick count without a fault per call (build 663; tools/patch-wine-kernel32-usd-direct.py).
+"""The 64-bit kernel32's tick count without a fault per call (build 663).
 
-Checks:
- (a) the patch on the Wine fork's dlls/kernel32/sync.c: applies once ("already patched" the second time), is refused when the
-     line it replaces moved (writing nothing), changes nothing but that line, and leaves the i386 build's code as it was (#else);
+The change is in dlls/kernel32/sync.c of the wine-pe-kernel32-usd-direct worktree (build/src/wine-pe-kernel32-usd-direct, or
+the Wine directory in $WINE_SRC), built as kernel32-usd.dll. Checks:
+ (a) that sync.c: the ARM64 / ARM64EC branch carries the marker, the i386 build keeps the constant address (#else), and the
+     file reads nothing of the page but the tick count;
  (b) its ARM64 branch, compiled on the host against a stand-in NtQueryInformationProcess and driven: BCD's address is read from
      there and asked for once; a failed question gives 0x7ffe0000 for good; an answer of 0 gives 0x7ffe0000 and is asked again;
-     GetTickCount and GetTickCount64 read the page they are given (the high/low/high loop as before);
+     GetTickCount and GetTickCount64 read the page they are given (the high/low/high loop);
  (c) build/ntdll-unix/process_ios.c answers class 1011 with the real page's address, for the calling process only, before the
      switch;
- (d) tools/build-wine-extra-dlls.sh builds kernel32-usd.dll from a kernel32 the pin left as it is, checks it with
-     tools/verify-kernel32-usd.py and puts sync.c back; the verifier refuses the shipped kernel32.dll as a patched one;
+ (d) tools/verify-kernel32-usd.py refuses the shipped kernel32.dll as the changed one, and passes a built kernel32-usd.dll;
  (e) app/Madeira/WineProcessBridge.m links it as kernel32.dll (sysx64; system32 too in an ARM64EC session) unless
      env.MADEIRA_USD_DIRECT = 0, and the session end removes the variable; the catalog lists the key; .gitignore and the workflow.
 """
 from pathlib import Path
-import importlib.util
 import os
 import re
 import shutil
@@ -36,39 +35,28 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location('k32usd', root / 'tools/patch-wine-kernel32-usd-direct.py')
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-script = root / 'tools/patch-wine-kernel32-usd-direct.py'
+MARKER = 'madeira-bcd kernel32 usd-direct'
+OLD = 'static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;\n'
+ARM = '#if defined(__aarch64__) || defined(__arm64ec__)\n'
 
-# (a) the patch on the fork's sync.c
-sync = root / 'wine/dlls/kernel32/sync.c'
-if sync.is_file():
-    original = sync.read_text()
-    if mod.MARKER in original:
-        original = original.replace(mod.NEW, mod.OLD)
-    with tempfile.TemporaryDirectory(prefix='bcd-k32usd-') as t:
-        f = Path(t) / 'sync.c'
-        f.write_text(original)
-        r1 = subprocess.run([sys.executable, str(script), str(f)], capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(script), str(f)], capture_output=True, text=True)
-        after = f.read_text()
-        check('applies once, then says it is already patched',
-              r1.returncode == 0 and 'applied' in r1.stdout and r2.returncode == 0 and 'already patched' in r2.stdout, r1.stdout + r1.stderr + r2.stdout)
-        check('only the user_shared_data line changes (undoing it gives the file back)', after.replace(mod.NEW, mod.OLD) == original and after != original)
-        check('the i386 build keeps the constant (the #else branch is the old line)', '#else\n' + mod.OLD + '#endif\n' in after)
-        moved = Path(t) / 'moved.c'
-        moved.write_text(original.replace(mod.OLD, mod.OLD.replace('0x7ffe0000;', '0x7ffe0000; /* moved */')))
-        r = subprocess.run([sys.executable, str(script), str(moved)], capture_output=True, text=True)
-        check('a moved line is refused and nothing is written', r.returncode != 0 and mod.MARKER not in moved.read_text(), r.stdout + r.stderr)
-        uses = re.findall(r'user_shared_data->(\w+)', original)
-        check('sync.c reads nothing of the page but the tick count (the macro covers every use)',
-              uses and set(uses) == {'TickCount'}, uses)
-else:
-    print('skip: no wine sources (check out the submodule) for (a)')
+# (a) the worktree's sync.c
+sync = next((c / 'dlls/kernel32/sync.c' for c in (Path(os.environ.get('WINE_SRC', '/nonexistent')), root / 'build/src/wine-pe-kernel32-usd-direct')
+             if (c / 'dlls/kernel32/sync.c').is_file()), None)
+if not sync:
+    print('SKIP: no wine-pe-kernel32-usd-direct source (run tools/src.sh wine-pe-kernel32-usd-direct or set WINE_SRC)')
+    sys.exit(0 if ok else 1)
+text = sync.read_text()
+m = text.find(MARKER)
+start = text.rfind(ARM, 0, m) if m >= 0 else -1
+block = text[start:text.index('#endif\n', m) + len('#endif\n')] if start >= 0 else ''
+check('the ARM64 / ARM64EC branch carries the marker', MARKER in block, block[:300])
+check('the i386 build keeps the constant (the #else branch is the constant line)', block.endswith('#else\n' + OLD + '#endif\n'))
+uses = re.findall(r'user_shared_data->(\w+)', text)
+check('sync.c reads nothing of the page but the tick count (the macro covers every use)',
+      uses and set(uses) == {'TickCount'}, uses)
 
 # (b) the ARM64 branch on the host
-branch = mod.NEW.split('#if defined(__aarch64__) || defined(__arm64ec__)\n', 1)[1].split('#else\n', 1)[0]
+branch = block.split(ARM, 1)[1].split('#else\n', 1)[0] if block else ''
 harness = r'''
 #include <stdio.h>
 #include <stdlib.h>
@@ -153,21 +141,13 @@ check('process_ios.c answers class 1011 before the switch: the real page, the ca
 sig = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 check('ios_get_real_usd is the sub-floor service\'s own page (ios_exc_usd)', 'unsigned long long ios_get_real_usd(void)\n{\n    return (unsigned long long)ios_exc_usd;' in sig)
 
-# (d) the build and its check
-extras = (root / 'tools/build-wine-extra-dlls.sh').read_text()
-block = extras[extras.index('if [ -n "$KUD" ]; then'):]
-block = block[:block.index('\nfi\n') + 4]
-check('build-wine-extra-dlls.sh: only from a kernel32 the pin left as it is, patched, built, verified, put back',
-      'git -C "$R/wine" diff --quiet -- dlls/kernel32' in block and 'tools/patch-wine-kernel32-usd-direct.py' in block
-      and 'make -C "$B" -j"$JOBS" dlls/kernel32/arm64ec-windows/kernel32.dll' in block
-      and 'tools/verify-kernel32-usd.py" "$SHIP/kernel32-usd.dll.tmp" "$SHIP/kernel32.dll"' in block
-      and 'git -C "$R/wine" checkout -- dlls/kernel32/sync.c' in block and '$CMB$KUD' in extras)
+# (d) the verifier
 tools = os.environ.get('MINGW') or str(root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin')
 shipped = root / 'app/Madeira/arm64ec-windows/kernel32.dll'
 if shipped.is_file() and (shutil.which('llvm-objdump') or Path(tools, 'llvm-objdump').exists()):
     env = dict(os.environ, PATH=tools + os.pathsep + os.environ.get('PATH', ''))
     r = subprocess.run([sys.executable, str(root / 'tools/verify-kernel32-usd.py'), str(shipped), str(shipped)], capture_output=True, text=True, env=env)
-    check('verify-kernel32-usd.py refuses the shipped kernel32.dll as the patched one', r.returncode != 0 and 'still builds 0x7ffe0000' in (r.stdout + r.stderr),
+    check('verify-kernel32-usd.py refuses the shipped kernel32.dll as the changed one', r.returncode != 0 and 'still builds 0x7ffe0000' in (r.stdout + r.stderr),
           r.stdout + r.stderr)
     usd = root / 'app/Madeira/arm64ec-windows/kernel32-usd.dll'
     if usd.is_file():

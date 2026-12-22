@@ -9,8 +9,9 @@ Morales' crs-video.exe EVR.dll; the 64-bit set ships none, and the programs ende
 (testers' logs, builds 565-574). Shipping them for every game could change a program that loads one
 optionally today (Chromium loads dxva2 for video), so each is opt-in, as wer-optin.dll:
 
-  - tools/build-wine-extra-dlls.sh builds OPTIN_WANT and ships each as <name>-optin.dll, never as
-    <name>.dll, and not at all where <name>.dll already ships;
+  - build/wine12 stages each as <name>-optin.dll: Wine's arm64ec <name>.dll (build/wine12/modules.tsv; never
+    staged as <name>.dll), stripped and padded like the other modules, or an alias of a DLL that also ships under
+    its own name (build/wine12/profiles.py OPTIN);
   - app/Madeira/WineProcessBridge.m links each *-optin.dll the game lists as <name>.dll (sysx64, and
     system32 in an ARM64EC session), removes only a link of ours for every one it does not list, leaves
     wer and wintypes to their own switches, says what it did, and the switch ends with the session;
@@ -35,27 +36,24 @@ def check(what, cond):
     ok = ok and bool(cond)
 
 
-build = (root / 'tools/build-wine-extra-dlls.sh').read_text()
-want = build[build.index('WANT="'):]
-want = want[:want.index('"\n', 6)]
-optin = re.search(r'OPTIN_WANT="([^"]*)"', build)
-names = optin.group(1).split() if optin else []
-check('OPTIN_WANT lists dxva2, evr, xpsprint, sfc, sfc_os and tbs (Diablo II: Resurrected), twinapi.appcore (Hellblade II) (%s)' % names,
+# The 64-bit set: build/wine12/modules.tsv stages Wine 12's arm64ec modules; a row "<name>-optin.dll" is an opt-in DLL,
+# the others ship under their own name (want). build/wine12/profiles.py OPTIN adds -optin.dll aliases of DLLs that also ship.
+rows = [l.split('\t') for l in (root / 'build/wine12/modules.tsv').read_text().splitlines() if l.strip()]
+ec = {name.lower(): target for arch, name, target in rows if arch == 'arm64ec'}
+want = ' '.join(sorted(n[:-4] for n in ec if n.endswith('.dll') and not n.endswith('-optin.dll')))
+staged = sorted(n[:-10] for n in ec if n.endswith('-optin.dll'))
+sys.path.insert(0, str(root / 'build/wine12'))
+import profiles
+aliased = profiles.OPTIN.split()
+names = staged + aliased
+check('the opt-in DLLs include dxva2, evr, xpsprint, sfc, sfc_os and tbs (Diablo II: Resurrected), twinapi.appcore (Hellblade II) (%s)' % names,
       {'dxva2', 'evr', 'xpsprint', 'sfc', 'sfc_os', 'tbs', 'twinapi.appcore'} <= set(names))
-check('none of them is in the list shipped under its own name', not any(re.search(r'\b%s\b' % n, want) for n in names))
-opt = build[build.index('OPT=""'):]
-opt = opt[:opt.index('\nfi\n') + 4]
-check('each is built only where no <name>.dll ships, and MADEIRA_OPTIN_BUILD=0 skips them',
-      '"${MADEIRA_OPTIN_BUILD:-1}" != 0' in opt and 'shipped "$d" && continue' in opt and
-      'targets="$targets dlls/$d/arm64ec-windows/$d.dll"; OPT="$OPT $d"' in opt)
-check('the guard "nothing to build" counts them (and setupapi-optin.dll, SDL; dcomp-optin.dll, DCO, round 624; combase-optin.dll, CMB, round 2026-11-11; '
-      'kernel32-usd.dll, KUD, build 663; the ARM64EC cmd.exe, ECC, round 668)',
-      '$WER$WTY$OPT$SDL$DCO$CMB$KUD$ECC" ]' in build)
-ship = build[build.index('for d in $OPT; do'):]
-ship = ship[:ship.index('\ndone\n') + 6]
-check('each ships as <name>-optin.dll, stripped and padded, never as <name>.dll',
-      'cp "$f" "$SHIP/$d-optin.dll.tmp"' in ship and 'llvm-strip" "$SHIP/$d-optin.dll.tmp"' in ship and
-      '+ 0x10000' in ship and 'mv "$SHIP/$d-optin.dll.tmp" "$SHIP/$d-optin.dll"' in ship and '$SHIP/$d.dll' not in ship)
+check('none of the modules.tsv ones is in the list shipped under its own name', not any(re.search(r'\b%s\b' % n, want) for n in staged))
+check('each modules.tsv one is staged as <name>-optin.dll from Wine\'s arm64ec <name>.dll',
+      all(ec[n + '-optin.dll'] == 'dlls/%s/arm64ec-windows/%s.dll' % (n, n) for n in staged))
+stage = (root / 'build/wine12/stage-single-engine-pe.py').read_text()
+check('the staging strips and pads them like the other modules',
+      "FINISH(str(source), str(dest), str(strip), arch != 'i386',\n                   0x50000 if name in ('ntdll.dll', 'ntdll-sync.dll', 'ntdll-xsec.dll') else 0x10000)" in stage)
 
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
 blk = bridge[bridge.index('const char *optList = getenv("MADEIRA_OPTIN_DLLS");'):]
@@ -148,7 +146,7 @@ NEW3 = {'oledlg': ('oledlg.dll', 'digimon-story-cyber-sleuth-2026-10-22'), 'fwpu
         'xinputuap': ('XINPUTUAP.dll', 'dead-or-alive-6-xinputuap-2026-11-03'),
         # httpapi (round 630, agent G2 S7): GrandChase's cpprest_2_10.dll imports HTTPAPI.dll (QB5XMM, c0000135 at the loader).
         'httpapi': ('HTTPAPI.dll', 'grandchase-httpapi-2026-11-02')}
-check('OPTIN_WANT also lists oledlg, fwpuclnt, sensapi, glu32, tdh, gamingtcui, xinputuap and httpapi', set(NEW3) <= set(names))
+check('the opt-in DLLs also include oledlg, fwpuclnt, sensapi, glu32, tdh, gamingtcui, xinputuap and httpapi', set(NEW3) <= set(names))
 # round 630 (agent G2 S18): dbgcore has no -optin.dll; the bridge links dbgcore.dll to the shipped dbghelp.dll for a game that lists it,
 # and takes a link of ours away in a session that does not.
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
@@ -159,12 +157,13 @@ check('dbgcore: linked to the shipped dbghelp.dll only when listed, removed othe
       and 'else if (to && [to isEqualToString:dbghelp]) [fm removeItemAtPath:dst error:nil];' in bridge
       and 'MADEIRA_OPTIN_DLLS: dbgcore.dll -> dbghelp.dll' in bridge
       and bridge.index('BOOL wantDbgcore') < bridge.index('which this build does not ship as %s-optin.dll'))
-check('none of the three is in the list shipped under its own name', not any(re.search(r'\b%s\b' % n, want) for n in NEW3))
+check('none of them is in the list shipped under its own name (apart from the profiles.py OPTIN aliases)',
+      not any(re.search(r'\b%s\b' % n, want) for n in NEW3 if n not in aliased))
 wine = Path(os.environ.get('WINE_SRC') or (root / 'wine'))
 shipdir = root / 'app/Madeira/arm64ec-windows'
 # Wine 12 ships glu32.dll and bluetoothapis.dll in arm64ec-windows alongside their -optin.dll aliases (build/wine12/profiles.py OPTIN).
 WINE12_SHIPPED_OPTIN = {'bluetoothapis', 'dxva2', 'evr', 'glu32'}
-check('no oledlg.dll, fwpuclnt.dll or sensapi.dll ships in the 64-bit set (the script skips a DLL that ships)',
+check('no oledlg.dll, fwpuclnt.dll or sensapi.dll ships in the 64-bit set',
       not any((shipdir / (n + '.dll')).exists() or (shipdir / (n.upper() + '.dll')).exists()
               for n in NEW3 if n not in WINE12_SHIPPED_OPTIN))
 if (wine / 'dlls/oledlg/Makefile.in').exists():
@@ -181,7 +180,7 @@ else:
 # EABackgroundService.exe imports msi.dll and RstrtMgr.dll, msi.dll imports mspatcha, odbccp32 and sxs; none was in the 64-bit
 # set, the service never started (1053) and the MSI rolled back (1627). Only the EA app's launcher entry names them.
 EA5 = ['msi', 'mspatcha', 'odbccp32', 'sxs', 'rstrtmgr']
-check('OPTIN_WANT also lists msi, mspatcha, odbccp32, sxs and rstrtmgr', set(EA5) <= set(names))
+check('the opt-in DLLs also include msi, mspatcha, odbccp32, sxs and rstrtmgr', set(EA5) <= set(names))
 check('none of the five is in the list shipped under its own name', not any(re.search(r'\b%s\b' % n, want) for n in EA5))
 check('no msi.dll, mspatcha.dll, odbccp32.dll, sxs.dll or rstrtmgr.dll ships in the 64-bit set',
       not any((shipdir / (n + '.dll')).exists() for n in EA5))
@@ -193,7 +192,7 @@ if (wine / 'dlls/msi/Makefile.in').exists():
         check('Wine builds %s.dll; its imports %s ship in the 64-bit set or are among the five' % (n, imports),
               re.search(r'^MODULE\s*=\s*%s\.dll$' % n, mk, re.M) and
               all((shipdir / (i + '.dll')).exists() or re.search(r'\b%s\b' % i, want) or i in EA5 or i in ('uuid', 'dxguid', 'strmiids')
-                  for i in imports))   # want: the DLLs this script builds and ships under their own name (cabinet)
+                  for i in imports))   # want: the modules the 64-bit set ships under their own name
 # Round 707 (agents A1 S2, S1 S8, G2 S19): the EA games started through Steam (EASteamLauncher.exe -> the EA app) carry the EA app's own set.
 EA707 = ('battlefield-4', 'mass-effect-andromeda', 'need-for-speed-2015', 'need-for-speed-heat', 'star-wars-jedi-fallen-order', 'the-sims-4',
          'mass-effect-legendary-edition', 'unravel', 'fifa-22')
@@ -228,7 +227,7 @@ for n, (spelled, fixture) in NEW3.items():
 # imports qwave.dll (Windows' quality-of-service API); the 64-bit set lacks it, and Unity IL2CPP ends the process with "Unable to load DLL
 # 'discord_partner_sdk'". Mycopunk (Unity Mono; BP35FG, NEQQN0) has the same import failure but only logs the exception, so the DLL is
 # opt-in and the auto-tune rule needs Unity's fatal text as well as the import line.
-check('OPTIN_WANT also lists qwave', 'qwave' in names)
+check('the opt-in DLLs also include qwave', 'qwave' in names)
 check('qwave is not in the list shipped under its own name and no qwave.dll ships in the 64-bit set',
       not re.search(r'\bqwave\b', want) and not (shipdir / 'qwave.dll').exists() and not (shipdir / 'QWAVE.dll').exists())
 if (wine / 'dlls/qwave/Makefile.in').exists():
@@ -267,10 +266,10 @@ NEW6 = {
     'coremessaging': ('coremessaging-dll-optin-main-import', 'env.MADEIRA_OPTIN_DLLS = coremessaging', 'err:module:import_dll Library CoreMessaging.dll',
                       'momo-game-coremessaging-2026-11-05'),
 }
-check('OPTIN_WANT also lists msvcp_win, bluetoothapis, gameinput, ntdsapi, mfplay, avicap32 and coremessaging (round 2026-11-11)',
+check('the opt-in DLLs also include msvcp_win, bluetoothapis, gameinput, ntdsapi, mfplay, avicap32 and coremessaging (round 2026-11-11)',
       {'msvcp_win', 'bluetoothapis', 'gameinput', 'ntdsapi', 'mfplay', 'avicap32', 'coremessaging'} <= set(names))
-check('none of them is in the list shipped under its own name, and none ships in the 64-bit set (the script skips one that ships)',
-      not any(re.search(r'\b%s\b' % n, want) for n in list(NEW6) + ['mfplay'])
+check('none of them is in the list shipped under its own name, and none ships in the 64-bit set (apart from the profiles.py OPTIN aliases)',
+      not any(re.search(r'\b%s\b' % n, want) for n in list(NEW6) + ['mfplay'] if n not in aliased)
       and not any((shipdir / (n + '.dll')).exists() or (shipdir / (n.upper() + '.dll')).exists()
                   for n in list(NEW6) + ['mfplay'] if n not in WINE12_SHIPPED_OPTIN))
 if (wine / 'dlls/msvcp_win/Makefile.in').exists():
@@ -300,7 +299,7 @@ for n, (rid, line, spelled, fixture) in NEW6.items():
           and ('"%s"' % rid) in (root / 'tests/fixtures/autotune' / (fixture + '.expect')).read_text())
 # Round 668 (G1, merge N007): mscms, which Adobe AIR.dll imports with msi.dll (Brawlhalla 8C0WRA, H91CMC); built from dlls/mscms, whose
 # imports are lcms2 (the arm64ec configure's LCMS2_PE_LIBS, linked in), shlwapi and advapi32.
-check('OPTIN_WANT also lists mscms (round 668), and no mscms.dll ships in the 64-bit set',
+check('the opt-in DLLs also include mscms (round 668), and no mscms.dll ships in the 64-bit set',
       'mscms' in names and not re.search(r'\bmscms\b', want) and not (shipdir / 'mscms.dll').exists())
 if (wine / 'dlls/mscms/Makefile.in').exists():
     mk = (wine / 'dlls/mscms/Makefile.in').read_text()
@@ -391,6 +390,6 @@ int main(int argc, char **argv)
 # the catalog note names them
 check('the catalog note names the libraries and combase', 'msvcp_win (DRAGON BALL FighterZ' in gen and 'combase is the second name BCD ships for every game' in gen)
 wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-optin-dlls.py' in wf)
+check('mk/checks.txt runs this check', 'python3 tests/host/check-optin-dlls.py' in wf)
 print('PASS: opt-in DLLs' if ok else 'FAILED: opt-in DLLs')
 sys.exit(0 if ok else 1)

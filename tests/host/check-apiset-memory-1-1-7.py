@@ -2,19 +2,20 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Verify tools/patch-wine-apiset-memory-1-1-7.py and ApiSetQueryApiSetPresenceEx contract matching."""
+"""Check api-ms-win-core-memory-l1-1-7 in Wine's apisetschema.spec and ApiSetQueryApiSetPresenceEx's contract matching.
+
+The committed wine/dlls/apisetschema/apisetschema.spec maps api-ms-win-core-memory-l1-1-7 (not l1-1-4) to kernelbase.dll,
+and wine/dlls/ntdll/loader.c matches an equal or older contract revision (apiset_name_matches, compiled and run here).
+"""
 
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
 wine = Path(os.environ.get("WINE_SRC") or (root / "wine" if (root / "wine/dlls/ntdll/loader.c").is_file() else Path.home() / "madeira-bcd/wine"))
-patch = root / "tools/patch-wine-apiset-memory-1-1-7.py"
-fresh_sh = (root / "tools/build-wine-fresh-dlls.sh").read_text()
 workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
@@ -25,13 +26,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-baked = (wine / "dlls/ntdll/loader.c").is_file() and "memory-l1-1-7" in (wine / "dlls/ntdll/loader.c").read_text()
-check("build-wine-fresh-dlls.sh applies patch-wine-apiset-memory-1-1-7.py",
-      "patch-wine-apiset-memory-1-1-7.py @W@" in fresh_sh)
-check("apiset memory-l1-1-7 is baked into Wine 12 or applied by build-ipa.yml, and CI runs this check",
-      "python3 tests/host/check-apiset-memory-1-1-7.py" in workflow and (
-          baked or ("python3 tools/patch-wine-apiset-memory-1-1-7.py wine" in workflow
-                    and "dlls/apisetschema/apisetschema.spec" in workflow)))
+check("the build runs this check", "python3 tests/host/check-apiset-memory-1-1-7.py" in workflow)
 
 if not (wine / "dlls/ntdll/loader.c").is_file():
     print("Source wiring PASS. Wine tree checks skipped without WINE_SRC / ~/madeira-bcd/wine.")
@@ -39,32 +34,15 @@ if not (wine / "dlls/ntdll/loader.c").is_file():
 
 with tempfile.TemporaryDirectory(prefix="bcd-apiset-") as tmp:
     t = Path(tmp)
-    (t / "dlls/apisetschema").mkdir(parents=True)
-    shutil.copytree(wine / "dlls/ntdll", t / "dlls/ntdll")
-    shutil.copy(wine / "dlls/apisetschema/apisetschema.spec", t / "dlls/apisetschema/apisetschema.spec")
-
-    r1 = subprocess.run([sys.executable, str(patch), str(t)], capture_output=True, text=True)
-    r2 = subprocess.run([sys.executable, str(patch), str(t)], capture_output=True, text=True)
-    spec_out = (t / "dlls/apisetschema/apisetschema.spec").read_text()
-    loader_out = (t / "dlls/ntdll/loader.c").read_text()
-    check("patch applies idempotently to pinned apisetschema.spec and ntdll/loader.c",
-          r1.returncode == 0 and r2.returncode == 0 and "already in" in r2.stdout
-          and "apiset api-ms-win-core-memory-l1-1-7 = kernelbase.dll" in spec_out
-          and "apiset api-ms-win-core-memory-l1-1-4 = kernelbase.dll" not in spec_out,
-          r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-
-    # Also verify compatibility with i386 loader patches that touch ntdll/loader.c first.
-    diag = root / "tools/patch-wine-loader-import-diag.py"
-    appdir = root / "tools/patch-wine-loader-import-appdir.py"
-    shutil.copy(wine / "dlls/apisetschema/apisetschema.spec", t / "dlls/apisetschema/apisetschema.spec")
-    shutil.copy(wine / "dlls/ntdll/loader.c", t / "dlls/ntdll/loader.c")
-    if diag.is_file() and appdir.is_file():
-        d1 = subprocess.run([sys.executable, str(diag), str(t)], capture_output=True, text=True)
-        d2 = subprocess.run([sys.executable, str(appdir), str(t)], capture_output=True, text=True)
-        d3 = subprocess.run([sys.executable, str(patch), str(t)], capture_output=True, text=True)
-        check("patch composes after loader-import-diag and loader-import-appdir",
-              d1.returncode == 0 and d2.returncode == 0 and d3.returncode == 0,
-              d1.stderr + d2.stderr + d3.stderr)
+    spec_out = (wine / "dlls/apisetschema/apisetschema.spec").read_text()
+    loader_out = (wine / "dlls/ntdll/loader.c").read_text()
+    check("apisetschema.spec maps api-ms-win-core-memory-l1-1-7 to kernelbase.dll",
+          "apiset api-ms-win-core-memory-l1-1-7 = kernelbase.dll" in spec_out
+          and "apiset api-ms-win-core-memory-l1-1-4 = kernelbase.dll" not in spec_out)
+    check("ApiSetQueryApiSetPresenceEx uses apiset_name_matches",
+          loader_out.count("/* madeira-bcd (OpenSmash, memory-l1-1-7): match equal or older API-set revision */") == 1
+          and "*in_schema = apiset_name_matches( (WCHAR *)((char *)map + entry->NameOffset), entry->NameLength,\n"
+              "                                      name->Buffer, len );" in loader_out)
 
     # Extract and test apiset_name_matches on host.
     h_start = loader_out.index("/* madeira-bcd (OpenSmash, memory-l1-1-7):")

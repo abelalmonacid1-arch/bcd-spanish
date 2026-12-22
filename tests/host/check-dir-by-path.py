@@ -25,12 +25,10 @@ a listing found while the process's cwd is moved around by another thread (the o
 not asserted), the fallbacks (switch off, directory removed or replaced while open, path too long), a renamed directory; (b) the cache block of
 2. compiled on the host against Wine's list.h: arrays are kept apart per process id, come back intact, a flushed id starts empty,
 pid 0 is left alone, 5,000 random steps against a model; (c) the sources: every reader goes through the helper, the cwd is touched
-only on the fallback, the hook is called once in server_init_process_done after the fastsync flush; (d) on the pinned Wine source
-BCD's fourteen file.c patch scripts still apply after the fork's commits, in the workflow's order; (e) the workflow runs this check.
+only on the fallback, the hook is called once in server_init_process_done after the fastsync flush; (d) the workflow runs this check.
 """
 from pathlib import Path
 import os
-import importlib.util
 import re
 import subprocess
 import sys
@@ -513,49 +511,7 @@ with tempfile.TemporaryDirectory() as tmp:
               'steps agree with the model; nothing leaks (AddressSanitizer)',
               run.returncode == 0 and 'RESULT OK' in run.stdout, run.stdout[-300:] + run.stderr[-1500:])
 
-# ---- (d) BCD's fourteen file.c patch scripts after the fork's commits, in the workflow's order
-order = ['guest-log', 'guest-log-tag', 'guest-log-service', 'guest-log-renpy', 'guest-log-trace', 'guest-log-redact', 'file-trace',
-         'file-census', 'globalroot', 'app-local-dll', 'file-info-fstat', 'hide-host-version-plist', 'dir-storm', 'file-xattr-one-list']
-wf_order = [m.group(1) for m in re.finditer(r'python3 tools/patch-wine-([a-z-]+)\.py wine/dlls/ntdll/unix/file\.c', wf)]
-baked_chain = not wf_order and 'ios_guest_log_mirror' in src and 'madeira_dll_read_names' in src
-if baked_chain:
-    check('Wine 12 already carries BCD\'s file.c patches directly in wine/dlls/ntdll/unix/file.c', True)
-    order = ['guest-log', 'guest-log-tag', 'guest-log-service', 'guest-log-renpy', 'guest-log-trace', 'guest-log-redact',
-             'guest-log-secrets', 'guest-log-ring', 'file-trace', 'file-census', 'globalroot', 'app-local-dll',
-             'file-info-fstat', 'hide-host-version-plist', 'dir-storm', 'file-xattr-one-list']
-else:
-    # tools/patch-wine-guest-log-secrets.py (W07) may sit after the account-name script; nothing else may be added or moved
-    check('the workflow applies exactly these fourteen scripts to file.c, in this order (and the sign-in-value script after the account names, when present)',
-          [s_ for s_ in wf_order if s_ not in ('guest-log-secrets', 'guest-log-ring')] == order and (('guest-log-secrets' not in wf_order) or
-                                                                           wf_order.index('guest-log-secrets') == wf_order.index('guest-log-redact') + 1)
-          # round 660 (M032): the mirror's ring of 16 lines comes right after the sign-in values
-          and (('guest-log-ring' not in wf_order) or wf_order.index('guest-log-ring') == wf_order.index('guest-log-secrets') + 1), str(wf_order))
-    order = wf_order
-with tempfile.TemporaryDirectory() as t:
-    f = Path(t) / 'file.c'
-    f.write_text(src)
-    bad = []
-    for s_ in order:
-        r = subprocess.run([sys.executable, str(root / 'tools' / f'patch-wine-{s_}.py'), str(f)], capture_output=True, text=True)
-        if r.returncode:
-            bad.append(s_ + ': ' + (r.stdout + r.stderr).strip()[-160:])
-    check('all the workflow\'s file.c scripts apply on the Wine fork\'s file.c with the directory-read commits (none fails)', not bad, '\n     '.join(bad))
-    patched = f.read_text()
-    # night round 2026-11-11 (A2 S4): tools/patch-wine-dir-storm.py adds log-only timing to NtQueryDirectoryFile; take exactly its
-    # additions out again before comparing, so every other line of the reads must still be the fork's.
-    spec = importlib.util.spec_from_file_location('dir_storm', root / 'tools/patch-wine-dir-storm.py')
-    ds = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ds)
-    # (In a build the Wine checkout may already carry it when this runs, so the fork's blocks above are compared the same way.)
-    def without_dir_storm(text):
-        for new, old in ((ds.HELPER, ''), (ds.LOCALS_NEW, ds.LOCALS_OLD), (ds.START_NEW, ds.START_OLD), (ds.END_NEW, ds.END_OLD)):
-            text = text.replace(new, old)
-        return text
-    patched = without_dir_storm(patched)
-    check('and the patched file still holds the new reads and the cache block (the scripts touched neither)',
-          all(without_dir_storm(b) in patched for b in (reader, cache, query)))
-
-# ---- (e) the workflow
+# ---- (d) the workflow
 check('the workflow runs this check', 'python3 tests/host/check-dir-by-path.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

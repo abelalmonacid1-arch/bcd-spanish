@@ -88,6 +88,16 @@ OLD_PROBE = [
 ]
 
 
+def sections(path):
+    """(name, rva) of each section of a PE file."""
+    data = path.read_bytes()
+    pe = struct.unpack_from('<I', data, 0x3c)[0]
+    count, optional = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    table = pe + 24 + optional
+    return [(data[table + 40 * i:table + 40 * i + 8].rstrip(b'\0'), struct.unpack_from('<I', data, table + 40 * i + 12)[0])
+            for i in range(count)]
+
+
 def synthetic_image(path):
     """A minimal PE32+ DLL: .text (R-X) at RVA 0x57000 holds OLD_PROBE at RVA
     0x573b8, where the round-3 build had it; .data (RW-) follows."""
@@ -290,7 +300,8 @@ int main( int argc, char **argv )
         assert( ios_image_section_describe( (uintptr_t)img + rva, buf, sizeof(buf), &ib ) && ib == (uintptr_t)img );
         printf( "text: %s\n", buf );
         assert( strstr( buf, "'.text'" ) && strstr( buf, "(R-X CODE)" ) );
-        assert( ios_image_section_describe( (uintptr_t)img + 0xd0010, buf, sizeof(buf), NULL ) );
+        /* argv[3]: an rva inside the shipped image's .data, read from its section table */
+        assert( argc > 3 && ios_image_section_describe( (uintptr_t)img + strtoul( argv[3], NULL, 0 ), buf, sizeof(buf), NULL ) );
         printf( "data: %s\n", buf );
         assert( strstr( buf, "'.data'" ) && strstr( buf, "(RW-)" ) );
         assert( !ios_image_section_describe( 0x10000, buf, sizeof(buf), NULL ) );
@@ -418,6 +429,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     old = folder / 'old-layout.dll'
     synthetic_image(old)
+    data_rva = next(va + 0x10 for name, va in sections(ntdll) if name == b'.data')
     runs = [(image, value, 'off') for image in (ntdll, old) for value in (None, '0', '')]
     runs += [(ntdll, '1', 'fixed'), (old, '1', 'old')]
     for image, value, mode in runs:
@@ -425,7 +437,7 @@ with tempfile.TemporaryDirectory() as directory:
         env.pop('MADEIRA_EXECREQ_LEAVE', None)
         if value is not None:
             env['MADEIRA_EXECREQ_LEAVE'] = value
-        result = subprocess.run([str(executable), str(image), mode], env=env, capture_output=True, text=True)
+        result = subprocess.run([str(executable), str(image), mode, hex(data_rva)], env=env, capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         out, err = result.stdout, result.stderr
         print(f'{image.name} MADEIRA_EXECREQ_LEAVE={value!r}: ' + out.strip().splitlines()[-1])

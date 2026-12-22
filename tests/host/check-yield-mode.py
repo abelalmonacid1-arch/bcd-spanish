@@ -1,26 +1,24 @@
 #!/usr/bin/env python3
-"""bcd.cfg yield-mode (tools/patch-wine-yield-mode.py): the yield primitive
+"""bcd.cfg yield-mode in wine/dlls/ntdll/unix/sync.c: the yield primitive
 behind NtYieldExecution (SwitchToThread, Sleep(0), every non-alertable Sleep).
 
 Checks:
-  1. the patch adds the madeira_yield helper before NtYieldExecution and
-     replaces only its sched_yield() call (iOS only); undoing both edits gives
-     back the source; a second run changes nothing; a moved anchor fails;
-  2. NtYieldExecution compiled on the host from the stock and the patched text
-     (the Mach call and the config read are stand-ins):
+  1. the madeira_yield helper sits before NtYieldExecution, and only the iOS
+     build's sched_yield() call in NtYieldExecution becomes madeira_yield();
+  2. NtYieldExecution compiled on the host as committed and with its
+     madeira_yield() call put back to sched_yield() (the Mach call and the
+     config read are stand-ins):
        - unset (and any unknown value): sched_yield() on every yield, exactly as
-         the stock function does, and the adaptive sleep after yield-streak
+         sched_yield() itself, and the adaptive sleep after yield-streak
          back-to-back yields is unchanged;
        - switch: thread_switch(MACH_PORT_NULL, SWITCH_OPTION_NONE, 0);
        - depress: thread_switch(MACH_PORT_NULL, SWITCH_OPTION_DEPRESS, ms) with
          yield-depress-ms clamped to 1..10 (default 1);
-  3. CI applies the patch before ntdll-unix is built and runs this check; the
-     catalog documents both keys; no game list sets them.
-Needs the wine submodule checked out and `cc` on PATH. In CI this runs after
-the patch step, so a patched sync.c is first restored to the stock text.
+  3. mk/checks.txt runs this check; the catalog documents both keys; no game list sets
+     them.
+Needs the wine submodule checked out and `cc` on PATH.
 """
 from pathlib import Path
-import importlib.util
 import os
 import re
 import shutil
@@ -29,10 +27,7 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-script = root / 'tools/patch-wine-yield-mode.py'
-spec = importlib.util.spec_from_file_location('yieldmode', script)
-ym = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ym)
+MARKER = 'madeira-bcd yield-mode'
 src_path = root / 'wine/dlls/ntdll/unix/sync.c'
 if not src_path.is_file():
     print('FAIL: wine/dlls/ntdll/unix/sync.c missing (check out the wine submodule)')
@@ -47,50 +42,27 @@ def check(cond, what):
         failures.append(what)
 
 
-# build 666 (pull request #55): CI applies tools/patch-wine-overlapped-system-apc.py to the same file after this patch (its helper before
-# NtYieldExecution's comment block and one call at the top of its body); the stock text is the file with both taken out.
-_ovl_spec = importlib.util.spec_from_file_location('overlapped', root / 'tools/patch-wine-overlapped-system-apc.py')
-_ovl = importlib.util.module_from_spec(_ovl_spec)
-_ovl_spec.loader.exec_module(_ovl)
-_OVL_CALL = 'NTSTATUS WINAPI NtYieldExecution(void)\n{\n#ifdef WINE_IOS\n    ios_yield_system_apcs();\n#endif'
+HEAD = 'NTSTATUS WINAPI NtYieldExecution(void)\n{\n'
+OVL_CALL = '#ifdef WINE_IOS\n    ios_yield_system_apcs();\n#endif\n'
+YIELD_NEW = ('#ifdef WINE_IOS\n    madeira_yield();   /* madeira-bcd yield-mode: sched_yield unless madeira.cfg says otherwise */\n'
+             '#else\n    sched_yield();\n#endif\n')
+source = src_path.read_text()
+h0 = source.index('#ifdef WINE_IOS\n#include <mach/mach.h>\n#include <mach/thread_switch.h>\n/* ' + MARKER)
+h1 = source.index('\n#endif\n', source.index('static void madeira_yield(void)', h0)) + len('\n#endif\n')
+HELPER = source[h0:h1]
+check(h1 < source.index(HEAD), 'the madeira_yield helper sits before NtYieldExecution')
 
-
-def unpatch_overlapped(text):
-    return text.replace(_ovl.NATIVE, '').replace(_OVL_CALL, 'NTSTATUS WINAPI NtYieldExecution(void)\n{')
-
-
-def unpatch(text):
-    return text.replace(ym.HELPER + ym.HEAD, ym.HEAD).replace(ym.YIELD_NEW, ym.YIELD_OLD)
-
-
-current = unpatch_overlapped(src_path.read_text())
-stock = unpatch(current) if ym.MARKER in current else current
-patched = ym.patch(stock)
-check(patched != stock and patched.count(ym.MARKER) >= 1, 'the patch applies to the submodule\'s unix sync.c')
-check(unpatch(patched) == stock, 'undoing the helper and the call site gives back the source byte for byte')
-check(ym.patch(patched) == patched, 'a second run changes nothing')
-try:
-    ym.patch(stock.replace('    sched_yield();\n#ifdef RUSAGE_THREAD', '    sched_yield( );\n#ifdef RUSAGE_THREAD'))
-    moved = False
-except ValueError as e:
-    moved = 'yield-mode anchor' in str(e)
-check(moved, 'a moved anchor stops the patch with an error')
-with tempfile.TemporaryDirectory(prefix='madeira-yield-mode-') as d:
-    p = Path(d) / 'sync.c'
-    p.write_text(stock)
-    r1 = subprocess.run([sys.executable, str(script), str(p)], capture_output=True, text=True)
-    r2 = subprocess.run([sys.executable, str(script), str(p)], capture_output=True, text=True)
-    check(r1.returncode == 0 and 'patched' in r1.stdout and r2.returncode == 0 and 'already patched' in r2.stdout
-          and p.read_text() == patched, 'the command line patches once, then reports "already patched"')
-
-fn = patched[patched.index('NTSTATUS WINAPI NtYieldExecution(void)'):]
+fn = source[source.index(HEAD):]
 fn = fn[:fn.index('\n}\n') + 3]
-check('#ifdef WINE_IOS\n    madeira_yield();' in fn and '#else\n    sched_yield();\n#endif' in fn,
+check(fn.count(YIELD_NEW) == 1 and 'sched_yield();' not in fn.replace(YIELD_NEW, ''),
       'only the iOS build changes: its sched_yield() call becomes madeira_yield()')
-helper = ym.HELPER
-check('case 1: thread_switch( MACH_PORT_NULL, SWITCH_OPTION_NONE, 0 ); break;' in helper and
-      'case 2: thread_switch( MACH_PORT_NULL, SWITCH_OPTION_DEPRESS, madeira_yield_depress_ms ); break;' in helper and
-      'default: sched_yield(); break;' in helper, 'the three primitives')
+# the system APC dispatch at the top of NtYieldExecution is not part of this check
+fn = fn.replace(HEAD + OVL_CALL, HEAD)
+patched = HELPER + fn
+stock = fn.replace(YIELD_NEW, '    sched_yield();\n')
+check('case 1: thread_switch( MACH_PORT_NULL, SWITCH_OPTION_NONE, 0 ); break;' in HELPER and
+      'case 2: thread_switch( MACH_PORT_NULL, SWITCH_OPTION_DEPRESS, madeira_yield_depress_ms ); break;' in HELPER and
+      'default: sched_yield(); break;' in HELPER, 'the three primitives')
 
 HARNESS = r'''
 #define _GNU_SOURCE
@@ -159,7 +131,7 @@ def build(folder, kind, text):
     body = text[text.index('NTSTATUS WINAPI NtYieldExecution(void)'):]
     body = body[:body.index('\n}\n') + 3]
     if kind == 'patched':
-        h = ym.HELPER.replace('#include <mach/mach.h>\n', '').replace('#include <mach/thread_switch.h>\n', '')
+        h = HELPER.replace('#include <mach/mach.h>\n', '').replace('#include <mach/thread_switch.h>\n', '')
         body = h + body
     sub = folder / kind
     sub.mkdir()
@@ -184,11 +156,11 @@ def run(exe, env, n, gap):
 with tempfile.TemporaryDirectory(prefix='madeira-yield-mode-run-') as d:
     folder = Path(d)
     se, pa = build(folder, 'stock', stock), build(folder, 'patched', patched)
-    check(se is not None and pa is not None, 'the stock and the patched NtYieldExecution compile on the host')
+    check(se is not None and pa is not None, 'NtYieldExecution with sched_yield() and as committed compile on the host')
     if se and pa:
         # 200 yields 3 ms apart: no streak, every one reaches the primitive
         s, p = run(se, {}, 200, 3000), run(pa, {}, 200, 3000)
-        check(s == p == (200, 0, 0, 0, 0, 0, 200, 0), 'unset: sched_yield() on every yield, as the stock code (%s, %s)' % (s, p))
+        check(s == p == (200, 0, 0, 0, 0, 0, 200, 0), 'unset: sched_yield() on every yield, as sched_yield() itself (%s, %s)' % (s, p))
         p = run(pa, {'CFG_yield_mode': 'bogus'}, 50, 3000)
         check(p == (50, 0, 0, 0, 0, 0, 50, 0), 'an unknown yield-mode keeps sched_yield() (%s)' % (p,))
         p = run(pa, {'CFG_yield_mode': 'pri'}, 50, 3000)
@@ -211,12 +183,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-yield-mode-run-') as d:
         check(q and q[1] == 17 and q[4] == 383, 'and comes first in the other modes too (%s)' % (q,))
 
 ci = (root / 'build/obj/build-definition.txt').read_text()
-step = 'python3 tools/patch-wine-yield-mode.py wine/dlls/ntdll/unix/sync.c'
-baked_ym = ym.MARKER in src_path.read_text()
-check(baked_ym or (step in ci and ci.index('python3 tools/patch-wine-lock-orphan.py') < ci.index(step) < ci.index('- name: Build ntdll-unix')),
-      'unix sync.c has yield-mode before ntdll-unix is built (baked in Wine 12 or patched in CI)')
-check('- name: Check yield-mode\n        run: python3 tests/host/check-yield-mode.py' in ci and
-      ci.index('- name: Check quiet-log') < ci.index('- name: Check yield-mode'), 'CI runs this check after quiet-log')
+check('## Check yield-mode\npython3 tests/host/check-yield-mode.py\n' in ci, 'mk/checks.txt runs this check')
 cat = (root / 'build/tools/gen-config-catalog.py').read_text()
 gen = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('"yield-mode"' in cat and '"yield-depress-ms"' in cat and 'key: "yield-mode"' in gen and

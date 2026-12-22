@@ -8,7 +8,6 @@ Behaviour (swiftc; --require-swift makes its absence a failure):
   - app/Madeira/BCDPerfTraceCore.swift compiled with tests/host/bcd_perftrace_checks.swift: the row and its reading back, the frames of an
     interval (rate, mean and worst gap, a stall, a program that never presented), the cut (first 120 + newest 3480 of at most 3600),
     the file names, the store (what Send Log appends, the note for the comment box, keeping the newest 20), the digest;
-  - the block the app appends is read by tools/log-facts.py (its card says how the session went), field for field;
   - LogUploadCore.pack's trailer is tested in check-log-upload.py.
 
 Source (every host):
@@ -24,7 +23,6 @@ Source (every host):
   check-bcd-perftrace.py [--require-swift]
 """
 import argparse
-import importlib.util
 import re
 import shutil
 import subprocess
@@ -164,19 +162,6 @@ else:
             oks = [l for l in r.stdout.splitlines() if l.startswith("ok")]
             bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL") or l.startswith("     ")]
             check(r.returncode == 0 and len(oks) >= 30, f"the trace rules: {len(oks)} checks", "\n      ".join(bad[:12]))
-            # tools/log-facts.py reads the block the app appends
-            spec = importlib.util.spec_from_file_location("log_facts", R / "tools/log-facts.py")
-            facts = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(facts)
-            lines = ["[21:05:03.000] [INFO] [trace] recording one line a second to logs/traces/x.trace.csv", "last log line"]
-            lines += sent.read_text().split("\n") if sent.exists() else []
-            header, rows = facts.parse_trace(lines)
-            check(header is not None and header.get("jit_total") == "896" and header.get("rows") == "200" and header.get("start") == "21:05:03.120"
-                  and len(rows) == 200 and rows[0]["t"] == 0 and rows[-1]["t"] == 199 and rows[5]["mem"] == 1005 and rows[3]["fps"] == 58.1,
-                  "log-facts.py reads the block the app appends, field for field (the app's own timestamped [trace] line is no part of it)", str(header))
-            words = facts.trace_words(header, rows)
-            check("3 min" in words and "fps avg 58" in words and "memory peak 1199 MB" in words and "JIT pool peak 40 of 896 MB" in words, "... and says it in words", words)
-            check(facts.parse_trace(["[trace] 1,2,3", "x"])[1] == [] and facts.parse_trace([])[1] == [], "... nothing else is a trace")
 
 print("PASS: performance trace" if failures == 0 else f"FAILED: performance trace ({failures})")
 sys.exit(1 if failures else 0)

@@ -10,8 +10,8 @@ at once with c0000135 (testers' logs J7VAJV, TZB1JX, HXQQN1, build 574). Steam's
 loads wintypes.dll optionally and works without it, so it is opt-in per game, exactly as wer-optin.dll
 (tests/host/check-wer-optin.py):
 
-  - tools/build-wine-extra-dlls.sh builds Wine's wintypes and ships it as wintypes-optin.dll, never as
-    wintypes.dll, and not at all where a wintypes.dll already ships;
+  - build/wine12 stages Wine's arm64ec wintypes.dll (build/wine12/modules.tsv) as wintypes-optin.dll,
+    stripped and padded like the other modules, and never as wintypes.dll;
   - app/Madeira/WineProcessBridge.m links it as wintypes.dll for a session whose game has
     env.MADEIRA_WINTYPES = 1, removes only a link of ours when the line is gone, and the switch ends
     with the session;
@@ -32,22 +32,15 @@ def check(what, cond):
     ok = ok and bool(cond)
 
 
-build = (root / 'tools/build-wine-extra-dlls.sh').read_text()
-want = build[build.index('WANT="'):]
-want = want[:want.index('"\n', 6)]
-check('wintypes is not in the list of DLLs shipped under their own name', not re.search(r'\bwintypes\b', want))
-wty = build[build.index('WTY=""'):]
-wty = wty[:wty.index('\nfi\n') + 4]
-check('it is built only where no wintypes.dll ships, and MADEIRA_WTY_BUILD=0 skips it',
-      '"${MADEIRA_WTY_BUILD:-1}" != 0' in wty and '! shipped wintypes' in wty and
-      'targets="$targets dlls/wintypes/arm64ec-windows/wintypes.dll"; WTY=wintypes' in wty)
-check('the guard "nothing to build" counts it', '$WER$WTY' in build and '"nothing to build"' in build)
-ship = build[build.index('if [ -n "$WTY" ]; then'):]
-ship = ship[:ship.index('\nfi\n') + 4]
-check('it ships as wintypes-optin.dll, stripped and padded like the others, and never as wintypes.dll',
-      'cp "$f" "$SHIP/wintypes-optin.dll.tmp"' in ship and 'llvm-strip" "$SHIP/wintypes-optin.dll.tmp"' in ship and
-      '+ 0x10000' in ship and 'mv "$SHIP/wintypes-optin.dll.tmp" "$SHIP/wintypes-optin.dll"' in ship and
-      '$SHIP/wintypes.dll' not in build)
+# ---- the build: build/wine12 stages it ---------------------------------------
+rows = [l.split('\t') for l in (root / 'build/wine12/modules.tsv').read_text().splitlines() if l.strip()]
+ec = {name.lower(): target for arch, name, target in rows if arch == 'arm64ec'}
+check('build/wine12/modules.tsv stages Wine\'s arm64ec wintypes.dll as wintypes-optin.dll',
+      ec.get('wintypes-optin.dll') == 'dlls/wintypes/arm64ec-windows/wintypes.dll')
+check('and never stages wintypes.dll in the 64-bit set', 'wintypes.dll' not in ec)
+stage = (root / 'build/wine12/stage-single-engine-pe.py').read_text()
+check('the staging strips and pads it like the other modules',
+      "FINISH(str(source), str(dest), str(strip), arch != 'i386',\n                   0x50000 if name in ('ntdll.dll', 'ntdll-sync.dll', 'ntdll-xsec.dll') else 0x10000)" in stage)
 
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
 blk = bridge[bridge.index('const char *wtyOptIn = getenv("MADEIRA_WINTYPES");'):]

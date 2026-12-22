@@ -9,24 +9,26 @@ dxcompiler.dll, compiled with FXC (Wine's d3dcompiler_47.dll, vkd3d-shader), and
 every shader with a texture (`SamplerState nagaSamplerHeap[2048]`), which vkd3d-shader does not implement (E5017; upstream vkd3d
 master of 2026-11-12 neither). madeira-d3d12's DXBC backend would also refuse such a range (madeira_ir_unix.mm: only singletons, only
 space 0). With a dxcompiler.dll on the search path wgpu 30 (Dx12Compiler::Auto) compiles to DXIL, which madeira-d3d12 converts with
-Apple's Metal Shader Converter. BCD builds DXC from source for x86-64 Windows; nothing of it changes a game that does not list it:
+Apple's Metal Shader Converter. BCD builds DXC from source for ARM64EC Windows; nothing of it changes a game that does not list it:
 
-  - tools/build-dxcompiler.sh: DXC v1.9.2609 at its commit, the one patch, the host tablegen tools, the x86-64 DLL (no SPIR-V, no
-    tests, no DXBC converter, the C++ runtime linked in), stripped, checked (tools/check-dxcompiler-shipped.py) and shipped as
-    arm64ec-windows/dxcompiler-optin.dll; no llvm-mingw: nothing shipped, exit 0;
-  - the patch: Raed Rizqie's MinGW-w64 port (DXC pull request #8265) without its StringRef.h hunk that removes the is_nothrow_constructible specialisations and without its
-    MS_SUPPORT_VARIABLE_LANGOPTS define (with it the compiler read HLSL as C: "unknown type name 'float4'", found on the host);
-  - the workflow restores / builds / saves build/dxc-win/out before "Verify the opt-in DLLs the lists and rules name";
+  - the source: the pinned worktree build/src/dxc-arm64ec (build/pins.txt, tools/src.sh; the bcd-dxc fork), DXC v1.9.2609 with BCD's
+    two commits: Raed Rizqie's MinGW-w64 port (DXC pull request #8265) without its StringRef.h hunk that removes the
+    is_nothrow_constructible specialisations and without its MS_SUPPORT_VARIABLE_LANGOPTS define (with it the compiler read HLSL as C:
+    "unknown type name 'float4'", found on the host), and LLVM's generic host query on ARM64EC;
+  - tools/build-dxcompiler.sh: the host tablegen tools, the ARM64EC DLL (no SPIR-V, no tests, no DXBC converter, the C++ runtime
+    linked in, no build machine path), stripped, checked (tools/check-dxcompiler-shipped.py) and shipped as
+    arm64ec-windows/dxcompiler-optin.dll; the make step mk/steps/7870-dxcompiler.sh runs it with the pin as an input and only warns
+    when it fails;
   - RecommendationsPolicy lets a list name dxcompiler; the catalog note says what it is; auto-tune's wgpu-fxc-sm51-dxcompiler adds it
     after FXC's E5017 and comes before the noFix d3dcompile-sm51-resource-array; the skate. 2 row has it from build 663;
   - licences and notices: NCSA, kept as received; Microsoft's release binaries are not used.
 
-With a host Wine and a built DLL at hand (BCD_HOST_WINE = a wine binary that runs x86-64 programs, plus build/dxc-win/out/dxcompiler.dll
-or BCD_DXC_DLL), it also builds tests/host/dxc/dxc-probe.exe and fxc-probe.exe with llvm-mingw and runs them: FXC must stop with
+A built DLL (BCD_DXC_DLL, or build/obj/dxc/dxcompiler.dll) and the shipped one are held to tools/check-dxcompiler-shipped.py.
+With a host Wine and an x86-64 DXC at hand (BCD_HOST_WINE = a wine binary that runs x86-64 programs, plus BCD_DXC_DLL), it also builds tests/host/dxc/dxc-probe.exe and fxc-probe.exe with llvm-mingw and runs them: FXC must stop with
 E5017 on naga 30.0.1's HLSL (tests/host/dxc/naga-textured-wgpu.hlsl: naga-cli 30.0.1's output for textured.wgsl, its comparison heap
 moved to register(s2048, space0) as wgpu-hal's dx12/device.rs binds it), and DXC must compile both of its stages to hashed DXIL; with
 BCD_NATIVE_DXC (a dxc for the Mac built from the same tag) the DXIL must disassemble exactly as what the native compiler writes
-(shader hash and ident string aside: BCD's tree carries the patch). No Wine runs otherwise.
+(shader hash and ident string aside). No Wine runs otherwise.
 """
 from pathlib import Path
 import importlib.util
@@ -47,54 +49,58 @@ def check(what, cond):
     ok = ok and bool(cond)
 
 
-# ---------------------------------------------------------------- the build script and the patch
+# ---------------------------------------------------------------- the source and the build script
 build = (root / 'tools/build-dxcompiler.sh').read_text()
-patch = (root / 'build/dxc-win/0001-mingw-w64-build.patch').read_text()
-toolchain = (root / 'build/dxc-win/mingw-x86_64.cmake').read_text()
+toolchain = (root / 'build/dxc-win/mingw-arm64ec.cmake').read_text()
 source = (root / 'build/dxc-win/BCD-SOURCE.txt').read_text()
-check('the script pins DXC v1.9.2609 at commit 01b62ad4 and refuses any other commit',
-      'DXC_TAG=v1.9.2609' in build and 'DXC_COMMIT=01b62ad47db7dee3dd33f90e7339cf9e860b3f93' in build
-      and '[ "$(git -C "$SRC" rev-parse HEAD)" = "$DXC_COMMIT" ] || {' in build
-      and 'DXC_URL=https://github.com/microsoft/DirectXShaderCompiler.git' in build)
-check('it applies the one patch, and reuses a source tree only when it is that commit with that patch',
-      'git -C "$SRC" apply "$PATCH"' in build and 'SRC_STAMP="$DXC_COMMIT $(shasum -a 256 "$PATCH" | cut -c1-64)"' in build)
-check('the Windows build: llvm-mingw toolchain file, the host tablegen tools, SPIR-V, tests and the DXBC converter off, the runtime linked in',
-      '-DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN"' in build and '-DLLVM_TABLEGEN="$WORK/host/bin/llvm-tblgen"' in build
+pins = {l.split()[0]: l.split()[1:] for l in (root / 'build/pins.txt').read_text().splitlines() if l.strip() and not l.startswith('#')}
+check('build/pins.txt pins dxc-arm64ec to a commit of the bcd-dxc fork',
+      pins.get('dxc-arm64ec', [''])[0] == 'https://github.com/ssig33/bcd-dxc' and re.fullmatch(r'[0-9a-f]{40}', pins['dxc-arm64ec'][1]))
+dxc = root / 'build/src/dxc-arm64ec'
+if not (dxc / 'include/dxc/dxcapi.h').exists():
+    subprocess.run(['bash', str(root / 'tools/src.sh'), 'dxc-arm64ec'], capture_output=True, text=True)
+check('the pinned worktree build/src/dxc-arm64ec is there, at the pinned commit',
+      (dxc / 'include/dxc/dxcapi.h').exists()
+      and subprocess.run(['git', '-C', str(dxc), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() == pins['dxc-arm64ec'][1])
+if (dxc / 'include/dxc/dxcapi.h').exists():
+    msgs = subprocess.run(['git', '-C', str(dxc), 'log', '-2', '--format=%B%x00'], capture_output=True, text=True).stdout.split('\0')
+    check("its two BCD commits: the MinGW-w64 build (Raed Rizqie's DXC pull request #8265, on v1.9.2609 at 01b62ad4) and the generic host query",
+          len(msgs) >= 2 and 'generic host query' in msgs[0] and 'pull request #8265' in msgs[1] and 'Raed Rizqie' in msgs[1]
+          and '01b62ad47db7dee3dd33f90e7339cf9e860b3f93' in msgs[1] and 'c1d55772d52b54a28c69f713964295d7a407da7f' in msgs[1])
+    winadapter = (dxc / 'include/dxc/WinAdapter.h').read_text()
+    check('MS_SUPPORT_VARIABLE_LANGOPTS is not defined (HLSL language options stay fixed) and MinGW has the out-of-class definitions',
+          'MS_SUPPORT_VARIABLE_LANGOPTS' not in (dxc / 'tools/clang/CMakeLists.txt').read_text()
+          and '#if defined(LLVM_ON_UNIX) || defined(__MINGW32__)' in (dxc / 'tools/clang/lib/Basic/LangOptions.cpp').read_text())
+    check("MinGW-w64's own COM headers for the Windows build (the vtables a Windows program calls)",
+          '#include <unknwn.h>' in winadapter and '#include <objidl.h>' in winadapter and '#ifndef _MSC_VER' in winadapter)
+    stringref = (dxc / 'include/llvm/ADT/StringRef.h').read_text()
+    check("StringRef.h keeps its is_nothrow_constructible specialisations (v1.9.2609 skips them under libc++) and gains <cstdint>",
+          'struct is_nothrow_constructible <std::string, llvm::StringRef>' in stringref and '#include <cstdint>' in stringref)
+    check('ARM64EC takes LLVM\'s generic host query (no x86 CPUID on the host core)',
+          '#if !defined(__arm64ec__) && (defined(i386)' in (dxc / 'lib/Support/Host.cpp').read_text())
+check('the script builds the pinned worktree',
+      'SRC="$("$ROOT/tools/src.sh" dxc-arm64ec)"' in build and 'git -C "$SRC" apply' not in build)
+check('the Windows build: the ARM64EC llvm-mingw toolchain file, the host tablegen tools, SPIR-V, tests and the DXBC converter off, the runtime linked in',
+      '-DCMAKE_TOOLCHAIN_FILE="$ROOT/build/dxc-win/mingw-arm64ec.cmake"' in build and '-DLLVM_TABLEGEN="$WORK/host/bin/llvm-tblgen"' in build
       and '-DCLANG_TABLEGEN="$WORK/host/bin/clang-tblgen"' in build and '-DENABLE_SPIRV_CODEGEN=OFF' in build
       and '-DHLSL_INCLUDE_TESTS=OFF' in build and '-DHLSL_BUILD_DXILCONV=OFF' in build
-      and '-DCMAKE_SHARED_LINKER_FLAGS="-static -Wl,--gc-sections"' in build and 'ninja -C "$WORK/x64" -j"$JOBS" dxcompiler' in build)
-check('the toolchain file is x86_64-w64-mingw32 from MINGW_BIN',
-      'set(CMAKE_SYSTEM_NAME Windows)' in toolchain and 'set(CMAKE_SYSTEM_PROCESSOR x86_64)' in toolchain
-      and '"${MINGW_BIN}/x86_64-w64-mingw32-clang++"' in toolchain)
-check('the compiler\'s __FILE__ paths are mapped away (-ffile-prefix-map for WORK and SRC), so the DLL names no build machine path',
-      '-ffile-prefix-map=$WORK=build -ffile-prefix-map=$SRC=dxc' in build and '-DCMAKE_CXX_FLAGS="$MAPS"' in build
-      and '-DCMAKE_C_FLAGS="$MAPS"' in build)
-check('the result is stripped, checked, stamped, and shipped as dxcompiler-optin.dll (never as dxcompiler.dll)',
-      '"$MINGW/x86_64-w64-mingw32-strip" -o "$OUT/dxcompiler.dll"' in build and 'python3 "$CHECK" "$OUT/dxcompiler.dll"' in build
-      and 'echo "$STAMP" > "$OUT/stamp"' in build and '"$SHIP_DIR/dxcompiler-optin.dll"' in build
+      and '-DCMAKE_SHARED_LINKER_FLAGS="-static -Wl,--gc-sections,--no-insert-timestamp"' in build
+      and 'ninja -C "$WORK/ec" -j"$JOBS" dxcompiler' in build)
+check('the toolchain file is arm64ec-w64-mingw32 from MINGW_BIN',
+      'set(CMAKE_SYSTEM_NAME Windows)' in toolchain and 'set(CMAKE_SYSTEM_PROCESSOR arm64ec)' in toolchain
+      and '"${MINGW_BIN}/arm64ec-w64-mingw32-clang++"' in toolchain)
+check('the compiler\'s __FILE__ paths are mapped away (-ffile-prefix-map for WORK, SRC and the toolchain), so the DLL names no build machine path',
+      'FLAGS="-ffile-prefix-map=$WORK=build -ffile-prefix-map=$SRC=dxc -ffile-prefix-map=$(dirname "$MINGW")=toolchain"' in build
+      and '-DCMAKE_CXX_FLAGS="$FLAGS"' in build and '-DCMAKE_C_FLAGS="$FLAGS"' in build)
+check('the result is stripped, checked (tools/check-dxcompiler-shipped.py, ARM64EC code with x64 entry thunks), and shipped as '
+      'dxcompiler-optin.dll (never as dxcompiler.dll)',
+      '"$MINGW/arm64ec-w64-mingw32-strip" -o "$WORK/dxcompiler.dll"' in build and "tools/check-dxcompiler-shipped.py" in build
+      and "arch['kind'] == 'ARM64EC+x64'" in build and '"$SHIP_DIR/dxcompiler-optin.dll"' in build
       and not re.search(r'SHIP_DIR/dxcompiler\.dll', build))
-check('a current DLL in OUT is shipped without a build; no llvm-mingw ships nothing and exits 0',
-      '[ "$(cat "$OUT/stamp" 2>/dev/null)" = "$STAMP" ]' in build and 'dxcompiler-optin.dll is not built"\n    exit 0' in build)
-check("the patch credits Raed Rizqie's DXC pull request #8265 and says what BCD left out",
-      'pull request #8265' in patch and 'Raed Rizqie' in patch and 'c1d55772d52b54a28c69f713964295d7a407da7f' in patch
-      and 'StringRef.h' in patch.split('diff --git', 1)[0] and 'MS_SUPPORT_VARIABLE_LANGOPTS' in patch.split('diff --git', 1)[0])
-check('the patch does not define MS_SUPPORT_VARIABLE_LANGOPTS (HLSL language options stay fixed) and gives MinGW the definitions',
-      '+  add_definitions( -DMS_SUPPORT_VARIABLE_LANGOPTS )' not in patch
-      and '+#if defined(LLVM_ON_UNIX) || defined(__MINGW32__)' in patch and 'tools/clang/lib/Basic/LangOptions.cpp' in patch)
-check("the patch keeps MinGW-w64's own COM headers for the Windows build (the vtables a Windows program calls)",
-      '+#include <unknwn.h>' in patch and '+#include <objidl.h>' in patch and '-#ifndef _WIN32\n+#ifndef _MSC_VER' in patch)
-check("it does not touch StringRef.h's is_nothrow_constructible specialisations (v1.9.2609 skips them under libc++)",
-      'is_nothrow_constructible' not in ''.join(l for l in patch.splitlines(True) if l.startswith(('+', '-'))))
-dxc_src = os.environ.get('DXC_SRC')
-if dxc_src and (Path(dxc_src) / 'include/dxc/dxcapi.h').exists():
-    r = subprocess.run(['git', '-C', dxc_src, 'apply', '--check', str(root / 'build/dxc-win/0001-mingw-w64-build.patch')],
-                       capture_output=True, text=True)
-    check('the patch applies to the pristine tree in DXC_SRC', r.returncode == 0)
-else:
-    print('skip the patch-applies check (DXC_SRC names no pristine v1.9.2609 tree)')
-check('BCD-SOURCE.txt names the version, the commit, the licence, the PR and that Microsoft\'s binaries are not used',
+check('BCD-SOURCE.txt names the version, the commit, the fork, the licence, the PR and that Microsoft\'s binaries are not used',
       'DXC 1.9.2609' in source and '01b62ad47db7dee3dd33f90e7339cf9e860b3f93' in source and 'NCSA' in source
-      and 'pull request #8265 by Raed Rizqie' in source and 'NOT used: Microsoft\'s own release binaries' in source)
+      and 'https://github.com/ssig33/bcd-dxc' in source and 'pull request #8265 by Raed Rizqie' in source
+      and 'NOT used: Microsoft\'s own release binaries' in source)
 
 # ---------------------------------------------------------------- licences and notices
 lic = root / 'LICENSES/DirectXShaderCompiler-LICENSE.txt'
@@ -110,26 +116,17 @@ check('THIRD-PARTY-NOTICES.md has DXC\'s row (licence, the patch and its author,
       and '`arm64ec-windows/dxcompiler-optin.dll`' in notices and 'LICENSES/DirectXShaderCompiler-LICENSE.txt' in notices)
 check('the shipped short notice names it', 'DirectX Shader Compiler 1.9.2609' in short and 'dxcompiler-optin.dll' in short)
 gitignore = (root / '.gitignore').read_text()
-check('the source, the build trees and the DLL are not committed',
-      'build/dxc-win/work/\n' in gitignore and 'build/dxc-win/out/\n' in gitignore
-      and 'app/Madeira/arm64ec-windows/dxcompiler-optin.dll\n' in gitignore)
+check('the DLL is not committed', 'app/Madeira/arm64ec-windows/dxcompiler-optin.dll\n' in gitignore)
 
-# ---------------------------------------------------------------- the workflow
+# ---------------------------------------------------------------- the make step
 wf = (root / 'build/obj/build-definition.txt').read_text()
-key = "dxc-win-x64-v1-${{ hashFiles('build/dxc-win/0001-mingw-w64-build.patch', 'build/dxc-win/mingw-x86_64.cmake', 'tools/build-dxcompiler.sh') }}"
-i_restore = wf.find('- name: Restore dxcompiler.dll (DirectX Shader Compiler, x86-64)')
-i_build = wf.find('- name: Build dxcompiler.dll and ship it as dxcompiler-optin.dll')
-i_save = wf.find('- name: Save dxcompiler.dll')
-i_verify = wf.find('- name: Verify the opt-in DLLs the lists and rules name')
-i_mingw = wf.find('- name: Install ninja/meson and fetch llvm-mingw')
-check('CI restores, builds (continue-on-error) and saves build/dxc-win/out after llvm-mingw and before the opt-in DLL check',
-      -1 < i_mingw < i_restore < i_build < i_save < i_verify and wf.count(key) == 2
-      and 'bash tools/build-dxcompiler.sh' in wf[i_build:i_save] and 'continue-on-error: true' in wf[i_build:i_save]
-      and "if: env.MINGW_OK == '1'" in wf[i_build:i_save] and 'path: build/dxc-win/out' in wf[i_restore:i_build])
-key_lines = '\n'.join(l for l in wf.splitlines() if 'key:' in l)
-check('the cache key hashes the inputs only, never build/dxc-win/out or the work tree',
-      "hashFiles('build/dxc-win/**" not in key_lines and 'build/dxc-win/work' not in key_lines)
-check('CI runs this check', 'python3 tests/host/check-dxcompiler-optin.py' in wf)
+step = (root / 'mk/steps/7870-dxcompiler.sh').read_text()
+check('make: mk/steps/7870-dxcompiler.sh runs the script with the pin, the script, the toolchain file and the DLL check as inputs, '
+      'dxcompiler-optin.dll as its output, and only warns when it fails',
+      'bash tools/build-dxcompiler.sh' in step
+      and '# inputs: pin:dxc-arm64ec tools/build-dxcompiler.sh build/dxc-win/mingw-arm64ec.cmake tools/check-dxcompiler-shipped.py' in step
+      and '# outputs: app/Madeira/arm64ec-windows/dxcompiler-optin.dll' in step and '# failure: warn' in step)
+check('mk/checks.txt runs this check', 'python3 tests/host/check-dxcompiler-optin.py' in wf)
 
 # ---------------------------------------------------------------- the app: policy, bridge, catalog
 policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
@@ -182,8 +179,7 @@ named = [r['id'] for r in recs['rules'] if 'dxcompiler' in json.dumps(r.get('con
 check('no other list names dxcompiler (every other game is as before)', named == ['skate2-pc'])
 
 # ---------------------------------------------------------------- a built DLL, when there is one
-ec_dll = root / 'build/dxc-win/out-ec/dxcompiler.dll'
-dll = Path(os.environ.get('BCD_DXC_DLL') or (ec_dll if ec_dll.exists() else (root / 'build/dxc-win/out/dxcompiler.dll')))
+dll = Path(os.environ.get('BCD_DXC_DLL') or (root / 'build/obj/dxc/dxcompiler.dll'))
 shipped = root / 'app/Madeira/arm64ec-windows/dxcompiler-optin.dll'
 spec2 = importlib.util.spec_from_file_location('check_dxcompiler_shipped', root / 'tools/check-dxcompiler-shipped.py')
 cds = importlib.util.module_from_spec(spec2)
@@ -200,7 +196,7 @@ if dll.exists() and shipped.exists():
 # ---------------------------------------------------------------- the host run (optional)
 wine = os.environ.get('BCD_HOST_WINE')
 mingw = Path(os.environ.get('MINGW') or (root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin'))
-if wine and dll.exists() and (mingw / 'x86_64-w64-mingw32-clang').exists():
+if wine and os.environ.get('BCD_DXC_DLL') and dll.exists() and (mingw / 'x86_64-w64-mingw32-clang').exists():
     probe = root / 'tests/host/dxc'
     work = Path(tempfile.mkdtemp(prefix='check-dxc-'))
     env = dict(os.environ, WINEDEBUG='-all', WINEDLLOVERRIDES='mscoree,mshtml=')
@@ -237,13 +233,13 @@ if wine and dll.exists() and (mingw / 'x86_64-w64-mingw32-clang').exists():
 
             def listing(obj):
                 # the native compiler's disassembly without the two lines that differ by construction: the shader hash (it covers the
-                # ident string) and the ident "dxc(private) 1.9.0.1 (01b62ad4)" (BCD's tree carries the patch: "(01b62ad4-dirty)")
+                # ident string) and the ident "dxc(private) 1.9.0.1 (...)", which names the commit the DLL was built from
                 text = subprocess.run([native, '-dumpbin', str(obj)], cwd=work, capture_output=True, text=True).stdout
                 return [l for l in text.splitlines() if not l.startswith('; shader hash:') and 'dxc(private)' not in l]
             a, b = listing(work / outname), listing(ref)
             check('  ... the same DXIL as DXC 1.9.2609 for the Mac writes (disassembly, shader hash and ident string aside)', a and a == b)
 else:
-    print('skip the host run (BCD_HOST_WINE names no wine, or no built DLL or llvm-mingw here)')
+    print('skip the host run (BCD_HOST_WINE names no wine, or BCD_DXC_DLL no x86-64 DXC, or no llvm-mingw here)')
 
 print('PASS: dxcompiler opt-in' if ok else 'FAILED: dxcompiler opt-in')
 sys.exit(0 if ok else 1)

@@ -257,7 +257,7 @@ gen = GEN.read_text(encoding="utf-8")
 cat = CAT.read_text(encoding="utf-8")
 check('"env.MADEIRA_POWER_PROBE"' in gen and "env.MADEIRA_POWER_PROBE" in cat, "the catalog documents env.MADEIRA_POWER_PROBE")
 ci = CI.read_text(encoding="utf-8")
-check("- name: Check power-probe" in ci and "python3 tests/host/check-power-probe.py" in ci, "CI runs this check")
+check("## Check power-probe" in ci and "python3 tests/host/check-power-probe.py" in ci, "CI runs this check")
 
 if failures:
     print("FAILED: %d" % len(failures))

@@ -3,9 +3,9 @@
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """The madeira_d3d12.dll build scripts fail loudly instead of shipping something half-built
-(upstream Madeira #516; CI-only, nothing in the app or in a game changes).
+(upstream Madeira #516; the build only, nothing in the app or in a game changes).
 
-tools/build-madeira-d3d12-dll.sh (what CI runs) and build/madeira-d3d12/build-pe.sh (the developer's):
+tools/build-madeira-d3d12-dll.sh (what the build step runs) and build/madeira-d3d12/build-pe.sh (the developer's):
   1. The vtable stubs are regenerated into the OUT folder and must equal the committed
      madeira-d3d12/src/pe/madeira_d3d12_stubs.h; a difference stops the build with a message (it used to
      overwrite the committed header, so a toolchain header update changed the source behind the build's back).
@@ -152,11 +152,10 @@ if inc:
         check("the committed madeira_d3d12_stubs.h is what the pinned toolchain's d3d12.h generates",
               r.returncode == 0 and out.read_bytes() == (root / "madeira-d3d12/src/pe/madeira_d3d12_stubs.h").read_bytes())
 else:
-    print("note: the pinned llvm-mingw is not next to the sources; the stubs equality is checked where it is (CI does it in the build)")
+    print("note: the pinned llvm-mingw is not next to the sources; the stubs equality is checked where it is (the build does it)")
 
-check("CI runs this check before the DLL build", "tests/host/check-d3d12-build-safety.py" in wf
-      and wf.index("python3 tests/host/check-d3d12-build-safety.py") < wf.index("bash tools/build-madeira-d3d12-dll.sh"))
-check("the workflow does not set MADEIRA_REQUIRE_KERNELS (opt-in: the lead may add it to the build step's env)",
+check("mk/checks.txt runs this check", "python3 tests/host/check-d3d12-build-safety.py" in wf)
+check("the build definition does not set MADEIRA_REQUIRE_KERNELS (opt-in: the lead may add it to the build step's env)",
       "MADEIRA_REQUIRE_KERNELS:" not in wf and "MADEIRA_REQUIRE_KERNELS=1 " not in wf.replace("MADEIRA_REQUIRE_KERNELS=1 fails", ""))
 
 print("FAILED: D3D12 build safety" if failures else "PASS: D3D12 build safety")

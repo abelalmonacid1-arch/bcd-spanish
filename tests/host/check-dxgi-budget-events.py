@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Video-memory budget-change events for DXMT's DXGI adapter
-(tools/patch-dxgi-budget-events.py, env.MADEIRA_DXGI_BUDGET_EVENTS = 1); no
-Wine runs.
+(env.MADEIRA_DXGI_BUDGET_EVENTS = 1); no Wine runs.
 
-Applies the patch to a copy of dxmt/src/dxgi/dxgi_adapter.cpp (or
-$DXMT_SRC/src/dxgi/dxgi_adapter.cpp) and checks:
+Reads src/dxgi/dxgi_adapter.cpp of the dxmt-dxgi-src worktree
+(build/src/dxmt-dxgi-src, or $DXMT_SRC) and checks:
   - with the switch, Register signals the caller's (duplicated) event at once
     and starts one watcher thread, which signals every registered event when
     the budget moves by 32 MB; Unregister closes the duplicate; one registry
@@ -12,19 +11,18 @@ $DXMT_SRC/src/dxgi/dxgi_adapter.cpp) and checks:
   - without the switch the old paths run unchanged (DXGI_ERROR_UNSUPPORTED, or
     madeira-dxgi-budget.txt's registration), and the switch is read with
     GetEnvironmentVariableA;
-  - a second run changes nothing; moved anchors are refused with exit 1 and the
-    file is left as it was;
-  - tools/build-dxgi-dll.sh patches the copy after the UMD version patch and
-    fails the build when the patch is missing from the result; the catalog
-    lists the switch, off by default.
+  - the helpers, cut from the file and compiled on the host with stubs, behave
+    as described;
+  - tools/build-dxgi-dll.sh fails the build when the events are missing from
+    the result; the catalog lists the switch, off by default.
 With an arm64ec llvm-mingw ($MINGW, or arm64ec-w64-mingw32-clang++ on PATH) it
-also compiles the patched file.
+also compiles the file.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-dxmt = Path(os.environ.get("DXMT_SRC", root / "dxmt"))
+dxmt = Path(os.environ.get("DXMT_SRC", root / "build/src/dxmt-dxgi-src"))
 adapter = dxmt / "src/dxgi/dxgi_adapter.cpp"
 ok = True
 
@@ -35,35 +33,21 @@ def check(what, cond):
     ok &= bool(cond)
 
 
-def run(path):
-    r = subprocess.run([sys.executable, str(root / "tools/patch-dxgi-budget-events.py"), str(path)],
-                       capture_output=True, text=True)
-    return r.returncode, r.stdout + r.stderr
-
-
 def body(src, start, end="\n  }\n"):
     i = src.index(start)
     return src[i:src.index(end, i)]
 
 
+helpers = ""
 if not adapter.exists():
-    print("note: %s not checked out (set DXMT_SRC); patch checks skipped" % adapter)
+    print("note: %s not checked out (set DXMT_SRC); source checks skipped" % adapter)
 else:
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
-        cpp = t / "dxgi_adapter.cpp"
-        shutil.copy(adapter, cpp)
-        original = cpp.read_text()
-        # dxmt 128b297 (the 2026-10-15 upstream merge) carries the events itself
-        # (willfaust/dxmt#30): then the patch leaves the file as it is.
-        pinned = "madeira_budget_events_switch" in original
-        rc, out = run(cpp)
-        check("patch applies" + (" (the dxmt pin already carries it)" if pinned else ""),
-              rc == 0 and ("already patched" in out and cpp.read_text() == original if pinned
-                           else "budget-change events added" in out))
+        cpp = adapter
         src = cpp.read_text()
-        rc, out = run(cpp)
-        check("second run: idempotent, file unchanged", rc == 0 and "already patched" in out and cpp.read_text() == src)
+        hs = src.index("/* madeira-bcd: video-memory budget events")
+        helpers = src[hs:src.index("\n}\n", src.index("static void madeira_budget_queried(", hs)) + 3]
 
         check("helpers are inside namespace dxmt, before the adapter class",
               src.index("namespace dxmt {") < src.index("struct MadeiraBudgetEvents {")
@@ -124,19 +108,6 @@ else:
               < q.index("madeira_budget_queried(pVideoMemoryInfo->Budget, pVideoMemoryInfo->CurrentUsage);"))
         check("the query note does nothing without the switch",
               "if (!madeira_budget_events_switch())\n    return;" in body(src, "static void madeira_budget_queried(", "\n}\n"))
-        check("the patch only adds: every original line is still there",
-              all(line in src for line in original.splitlines()))
-
-        if pinned:
-            print("note: the dxmt pin carries the events; the moved-anchor refusal is not exercised")
-        else:
-            bad = t / "moved.cpp"
-            bad.write_text(original.replace("  UnregisterVideoMemoryBudgetChangeNotification(DWORD cookie) override {",
-                                            "  UnregisterVideoMemoryBudgetChangeNotification(DWORD c) override {"))
-            before = bad.read_text()
-            rc, out = run(bad)
-            check("moved anchors: exit 1, file untouched, anchor named",
-                  rc == 1 and bad.read_text() == before and "anchor for Unregister" in out)
 
         mingw = os.environ.get("MINGW")
         cxx = Path(mingw) / "arm64ec-w64-mingw32-clang++" if mingw else shutil.which("arm64ec-w64-mingw32-clang++")
@@ -151,14 +122,11 @@ else:
                                 "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1", "-DDXMT_PAGE_SIZE=4096",
                                 "-fblocks", "-Wno-microsoft-exception-spec", "-Werror=return-type"],
                                capture_output=True, text=True)
-            check("patched dxgi_adapter.cpp compiles for arm64ec", r.returncode == 0 and (t / "a.o").exists())
+            check("dxgi_adapter.cpp compiles for arm64ec", r.returncode == 0 and (t / "a.o").exists())
             if r.returncode:
                 print(r.stderr[-2000:])
 
 # --- the helpers on the host: register, watcher, query note, unregister ---
-spec = __import__("importlib.util").util.spec_from_file_location("patch_budget", root / "tools/patch-dxgi-budget-events.py")
-patch_mod = __import__("importlib.util").util.module_from_spec(spec)
-spec.loader.exec_module(patch_mod)
 prelude = r'''
 #include <atomic>
 #include <cstdint>
@@ -268,12 +236,12 @@ int main() {
 }
 '''
 cxx = shutil.which("clang++") or shutil.which("g++")
-if not cxx:
-    print("note: no host C++ compiler; runtime checks skipped")
+if not cxx or not helpers:
+    print("note: no host C++ compiler or no dxgi_adapter.cpp; runtime checks skipped")
 else:
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
-        (t / "w.cpp").write_text(prelude + patch_mod.HELPERS + runtime)
+        (t / "w.cpp").write_text(prelude + helpers + runtime)
         exe = t / "w"
         r = subprocess.run([cxx, "-std=c++20", "-Wall", "-Wno-unused-function", "-o", str(exe), str(t / "w.cpp")],
                            capture_output=True, text=True)
@@ -287,14 +255,7 @@ else:
 
 # --- the build script ---
 sh = (root / "tools/build-dxgi-dll.sh").read_text()
-check("build script patches the adapter copy after the UMD version patch",
-      'cp "$G/dxgi_adapter.cpp" "$OUT/src/dxgi_adapter.cpp"' in sh
-      and sh.index('tools/patch-dxgi-umd-version.py" "$OUT/src/dxgi_adapter.cpp"')
-      < sh.index('tools/patch-dxgi-budget-events.py" "$OUT/src/dxgi_adapter.cpp"'))
-check("build script: a patch that does not apply only warns; dxgi-src.dll is still built for every game",
-      '::warning::tools/patch-dxgi-budget-events.py did not apply' in sh
-      and re.search(r'patch-dxgi-budget-events\.py" "\$OUT/src/dxgi_adapter\.cpp" \|\| \{\n    BUDGET_EVENTS=""', sh) is not None)
-check("build script refuses a result that lacks the patch it applied",
+check("build script refuses a result that lacks the budget events",
       'if [ -n "$BUDGET_EVENTS" ]; then\n    LC_ALL=C grep -aq "\\[budget-event\\] registered cookie=" "$OUT/dxgi.dll" || fail' in sh)
 
 # --- the catalog ---

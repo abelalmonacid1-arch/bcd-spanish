@@ -5,20 +5,19 @@
 """DXMT Direct3D 9: an indexed draw refreshes only the index bytes it reads (round 624; on by default, env DXMT_D9_IB_RANGE=0 turns it off).
 
 Call of Duty: World at War (K8K2D3) locks its ~1 MB dynamic index buffer ~920 times a frame and the whole-mirror refresh copied the
-whole buffer for every draw after a lock (~0.9 GB a frame through a translated rep movs). tools/patch-dxmt-d9-ib-range.py stores
-only the bytes a draw reads, renaming first when an earlier draw of the generation read any of them (d3d9_ib_range.hpp).
+whole buffer for every draw after a lock (~0.9 GB a frame through a translated rep movs). The dxmt submodule stores only the
+bytes a draw reads, renaming first when an earlier draw of the generation read any of them (d3d9_ib_range.hpp).
 
 This check:
-  1. applies the patch to a copy of the pinned dxmt/src/d3d9 (or $DXMT_SRC_DIR) twice (the second run says "already patched"), and a
-     moved anchor fails by name with no file changed;
-  2. reads the result: the switch (on unless env DXMT_D9_IB_RANGE == "0", read once; the owner's decision of 2026-10-30), the dispatch in BuildDrawCapture (key off: the old
+  1. CI runs this check;
+  2. reads dxmt/src/d3d9 (or $DXMT_SRC_DIR/src/d3d9): every file carries the marker, the switch (on unless env DXMT_D9_IB_RANGE == "0", read once; the owner's decision of 2026-10-30), the dispatch in BuildDrawCapture (key off: the old
      refresh for every draw), the ordinary DrawIndexedPrimitive range, the seven draws that do not read the bound index buffer, the
-     one UP draw that keeps the whole refresh, the rename fallbacks, the census line;
+     one UP draw that keeps the whole refresh, the rename fallbacks, the census line, the vertex buffers' one census count;
   3. compiles d3d9_ib_range.hpp on the host and runs it: the interval set, then random lock / write / draw sequences against a model
      of the GPU generations (every draw's bytes, checked after everything ran, must be what the mirror held when it was recorded:
      no store overwrites bytes a draw of its generation reads, no skipped store leaves stale bytes), then the copy volume of a ring
      (Call of Duty) and of a static buffer drawn in many pieces (one whole copy, then nothing);
-  4. the wiring: the CI patch step and this check, the settings catalog, the list policy.
+  4. the wiring: the settings catalog, the list policy.
 """
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
@@ -35,39 +34,21 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:2000])
 
 
-script = R / 'tools/patch-dxmt-d9-ib-range.py'
-check('the patch script exists', script.exists())
 wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI applies it', 'python3 tools/patch-dxmt-d9-ib-range.py' in wf)
 check('CI runs this check', 'python3 tests/host/check-dxmt-d9-ib-range.py' in wf)
-if 'python3 tools/patch-dxmt-d9-ib-range.py' in wf:
-    at = wf.index('python3 tools/patch-dxmt-d9-ib-range.py')
-    check('the patch step runs before the i386 farm and the 64-bit Direct3D 9 build (both compile the patched tree)',
-          at < wf.index('id: i386rev') and at < wf.index('bash tools/build-d3d9-x64-dll.sh'))
 
 FILES = ['d3d9_buffer.hpp', 'd3d9_buffer.cpp', 'd3d9_device.hpp', 'd3d9_device.cpp', 'd3d9_census.hpp', 'd3d9_census.cpp']
 src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src' / 'd3d9'
 cxx = shutil.which('c++') or shutil.which('clang++')
 if not all((src / f).exists() for f in FILES):
-    print('skip the patch run: no dxmt sources (set DXMT_SRC_DIR)')
+    print('skip the source checks: no dxmt sources (set DXMT_SRC_DIR)')
 else:
     with tempfile.TemporaryDirectory() as tmp:
-        t = pathlib.Path(tmp)
-        d = t / 'dxmt/src/d3d9'
-        d.mkdir(parents=True)
-        for f in FILES:
-            shutil.copy(src / f, d / f)
-        if (src / 'd3d9_ib_range.hpp').exists():
-            shutil.copy(src / 'd3d9_ib_range.hpp', d / 'd3d9_ib_range.hpp')
-        r1 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        # In CI the workflow's patch step has already run on dxmt/src, so the first run may say "already patched" too.
-        check('it applies to the pinned files (or finds them patched) and a second run says "already patched"',
-              r1.returncode == 0 and r2.returncode == 0 and 'already patched' in r2.stdout and ('patched:' in r1.stdout or 'already patched' in r1.stdout),
-              r1.stdout + r1.stderr + r2.stdout + r2.stderr)
-        T = {f: (d / f).read_text() for f in FILES}
-        H = (d / 'd3d9_ib_range.hpp').read_text() if (d / 'd3d9_ib_range.hpp').exists() else ''
+        d = pathlib.Path(tmp)
+        T = {f: (src / f).read_text() for f in FILES}
+        H = (src / 'd3d9_ib_range.hpp').read_text() if (src / 'd3d9_ib_range.hpp').exists() else ''
         check('every file carries the marker and the header exists', all('madeira-bcd: DXMT_D9_IB_RANGE' in T[f] for f in FILES) and H)
+        (d / 'd3d9_ib_range.hpp').write_text(H)
 
         b = T['d3d9_buffer.cpp']
         sw = b[b.index('d9ib::rangeRefreshEnabled() {'):] if 'd9ib::rangeRefreshEnabled() {' in b else ''
@@ -93,7 +74,7 @@ else:
         check('a write lock of an index buffer forgets which stored bytes were current', 'm_range.onWriteLock();' in lock)
 
         dv = T['d3d9_device.cpp']
-        cap = dv[dv.index('MTLD3D9Device::BuildDrawCapture(uint32_t ib_lo, uint32_t ib_hi) {'):]
+        cap = dv[dv.index('MTLD3D9Device::BuildDrawCapture(uint32_t ib_lo, uint32_t ib_hi, uint32_t vb_first, uint64_t vb_count) {'):]
         cap = cap[:cap.index('// POD state read by Resolve')]
         check('BuildDrawCapture: key off, or no range, the whole refresh as before (and with the key the whole buffer counts as read); a '
               'range goes to refreshRange; a draw that does not read the bound index buffer leaves it alone',
@@ -107,38 +88,20 @@ else:
               and 'draw.cap = BuildDrawCapture(ib_lo, ib_hi);' in dip and 'const uint64_t isz = m_indexBuffer->indexFormat() == D3DFMT_INDEX32 ? 4u : 2u;' in dip)
         check('seven draws that do not read the bound index buffer on the GPU skip its refresh (DrawPrimitive x2, the fan and sentinel '
               'draws of DrawIndexedPrimitive, DrawPrimitiveUP x2, the fan of DrawIndexedPrimitiveUP)',
-              dv.count('BuildDrawCapture(d9ib::kNone, d9ib::kNone)') == 7)
+              dv.count('BuildDrawCapture(d9ib::kNone, d9ib::kNone') == 7)
         dipup = dv[dv.index('MTLD3D9Device::DrawIndexedPrimitiveUP('):]
         dipup = dipup[:dipup.index('\n}\n')]
         check('DrawIndexedPrimitiveUP\'s plain draw keeps the whole refresh (its own index handle is not checked before the draw)',
               dipup.count('BuildDrawCapture(d9ib::kNone, d9ib::kNone)') == 1 and '  draw.cap = BuildDrawCapture();\n' in dipup)
         check('every replaced draw is non-indexed or binds its own index buffer, which the fan / sentinel / UP-fan paths check for 0 first',
               all(dv[m.end():m.end() + 900].count('override_ib_buffer') or 'kNonIndexed' in dv[m.end():m.end() + 200]
-                  for m in re.finditer(r'BuildDrawCapture\(d9ib::kNone, d9ib::kNone\);', dv)))
+                  for m in re.finditer(r'BuildDrawCapture\(d9ib::kNone, d9ib::kNone[^;]*;', dv)))
         cen = T['d3d9_census.cpp']
         check('the census summary prints a "buffer refresh per frame" line before the query line, counted only with the census on',
               'reportRefresh(frames);\n  reportQueries(frames);' in cen and 'buffer refresh per frame: vb whole' in cen
               and 'void bufferRefresh(unsigned kind, uint64_t bytes) {\n  if (!g_on || kind >= kRefreshKinds)\n    return;' in cen)
-        check('the vertex buffers keep the whole refresh (one census count added, nothing else)',
-              b.count('census::bufferRefresh(census::kRefreshVbWhole, m_size);') == 1 and 'MTLD3D9VertexBuffer::refreshRange' not in b)
-
-        # A moved anchor fails by name and changes nothing (only on an unpatched tree: a tree the workflow already patched has no
-        # old anchor left to move).
-        pre_patched = 'madeira-bcd: DXMT_D9_IB_RANGE' in (src / 'd3d9_device.cpp').read_text()
-        if pre_patched:
-            print('note the dxmt tree is already patched: the moved-anchor test needs the pinned files')
-        bad = t / 'bad'
-        (bad / 'dxmt/src/d3d9').mkdir(parents=True)
-        for f in FILES:
-            shutil.copy(src / f, bad / 'dxmt/src/d3d9' / f)
-        p = bad / 'dxmt/src/d3d9/d3d9_device.cpp'
-        p.write_text(p.read_text().replace('MTLD3D9Device::BuildDrawCapture() {', 'MTLD3D9Device::BuildDrawCaptureX() {'))
-        before = {f: (bad / 'dxmt/src/d3d9' / f).read_text() for f in FILES}
-        r3 = subprocess.run([sys.executable, str(script)], cwd=bad, capture_output=True, text=True)
-        check('a moved anchor fails by name and no file changes', pre_patched or
-              r3.returncode != 0 and 'BuildDrawCapture definition: anchor not found once' in (r3.stdout + r3.stderr)
-              and all((bad / 'dxmt/src/d3d9' / f).read_text() == before[f] for f in FILES)
-              and not (bad / 'dxmt/src/d3d9/d3d9_ib_range.hpp').exists(), r3.stdout + r3.stderr)
+        check('the vertex buffers\' whole refresh has one census count',
+              b.count('census::bufferRefresh(census::kRefreshVbWhole, m_size);') == 1)
 
         # ---------------------------------------------------------------- 3. the state machine on the host
         if not cxx:

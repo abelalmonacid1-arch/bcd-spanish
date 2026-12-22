@@ -2,20 +2,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-veh-add-log.py: [veh] add, which of a 32-bit program's own modules registers an exception handler (round 624; log only).
+"""[veh] add: which of a 32-bit program's own modules registers an exception handler (round 624; log only).
 
-osu! (SV6C4C), Deadpool and Diablo II end after an exception one of the program's handlers took, and no log said whose handler. The patch logs
-the registration in ntdll (RtlAddVectoredExceptionHandler, RtlAddVectoredContinueHandler) and kernelbase (SetUnhandledExceptionFilter) with
-module+RVA, leaves Windows' and Wine's own files out (a path under \\windows\\), and stops at 16 lines a process.
+osu! (SV6C4C), Deadpool and Diablo II end after an exception one of the program's handlers took, and no log said whose handler. Wine (the
+wine submodule) logs the registration in ntdll (RtlAddVectoredExceptionHandler, RtlAddVectoredContinueHandler) and kernelbase
+(SetUnhandledExceptionFilter) with module+RVA, leaves Windows' and Wine's own files out (a path under \\windows\\), and stops at 16 lines a process.
 
-Checks: the helper (cut from the patch script) compiled on the host against a fake loader: a game module, a system module (left out, also in
-upper case), a handler in no module, the 16-line cap; the registration calls are unchanged around the new line; on the pinned Wine source
-(when checked out) it applies once to both files and compiles for i686 and x86_64 with the repo's llvm-mingw; the workflow applies it before
-the i386 farm and puts both files back before the arm64ec extra DLLs (they compare an unpatched ntdll/kernelbase with the shipped binaries).
+Checks: the helper (cut from wine/dlls/ntdll/exception.c; kernelbase/debug.c carries the same one) compiled on the host against a fake
+loader: a game module, a system module (left out, also in upper case), a handler in no module, the 16-line cap; each registration call
+logs first and then registers as before; both files compile for i686 and x86_64 with the repo's llvm-mingw (when present); CI runs this check.
 """
 from pathlib import Path
-import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -30,16 +29,34 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-spec = importlib.util.spec_from_file_location('vehpatch', root / 'tools/patch-wine-veh-add-log.py')
-vp = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(vp)
+wine = root / 'wine'
+exc, dbg = wine / 'dlls/ntdll/exception.c', wine / 'dlls/kernelbase/debug.c'
+if not (exc.is_file() and dbg.is_file()):
+    print('SKIP: no wine sources (check out the submodule)')
+    sys.exit(0)
+exc_text, dbg_text = exc.read_text(), dbg.read_text()
 
-check('the registration is unchanged: the line comes first, the call that registers is the same',
-      vp.NT_EXC_NEW.replace('    bcd_veh_log_owner( "exception", first, func );   /* madeira-bcd: [veh] add */\n', '') == vp.NT_EXC_OLD
-      and vp.NT_CONT_NEW.replace('    bcd_veh_log_owner( "continue", first, func );   /* madeira-bcd: [veh] add */\n', '') == vp.NT_CONT_OLD
-      and vp.KB_NEW.replace('    bcd_veh_log_owner( "unhandled-filter", 0, filter );   /* madeira-bcd: [veh] add */\n', '') == vp.KB_OLD)
+
+def helper(text):
+    a = text.index('/* madeira-bcd: [veh] add (')
+    b = text.index('static void bcd_veh_log_owner(', a)
+    return text[a:text.index('\n}\n', b) + 3]
+
+
+HELPER = helper(exc_text)
+check('kernelbase carries the same helper as ntdll', helper(dbg_text) == HELPER)
+check('the registration logs first, then registers as before',
+      re.search(r'RtlAddVectoredContinueHandler\( ULONG first, PVECTORED_EXCEPTION_HANDLER func \)\n\{\n'
+                r'    bcd_veh_log_owner\( "continue", first, func \);   /\* madeira-bcd: \[veh\] add \*/\n'
+                r'    return add_vectored_handler\( &vectored_continue_handlers, first, func \);\n\}', exc_text) is not None
+      and re.search(r'RtlAddVectoredExceptionHandler\( ULONG first, PVECTORED_EXCEPTION_HANDLER func \)\n\{\n'
+                    r'    bcd_veh_log_owner\( "exception", first, func \);   /\* madeira-bcd: \[veh\] add \*/\n'
+                    r'    return add_vectored_handler\( &vectored_exception_handlers, first, func \);\n\}', exc_text) is not None
+      and re.search(r'SetUnhandledExceptionFilter\(\n    LPTOP_LEVEL_EXCEPTION_FILTER filter \)\n\{\n'
+                    r'    bcd_veh_log_owner\( "unhandled-filter", 0, filter \);   /\* madeira-bcd: \[veh\] add \*/\n'
+                    r'    return InterlockedExchangePointer\( \(void \*\*\)&top_filter, filter \);\n\}', dbg_text) is not None)
 check('the helper only reads and prints (no write, no lock, no allocation)',
-      not [t for t in ('RtlAllocateHeap', 'RtlEnterCriticalSection', 'WriteFile', 'NtWrite', 'memcpy') if t in vp.HELPER])
+      not [t for t in ('RtlAllocateHeap', 'RtlEnterCriticalSection', 'WriteFile', 'NtWrite', 'memcpy') if t in HELPER])
 
 harness = r'''
 #include <stdarg.h>
@@ -66,7 +83,7 @@ static int LdrFindEntryForAddress(const void *a, LDR_DATA_TABLE_ENTRY **m)
     if ((const char *)a >= sys32 && (const char *)a < sys32 + sizeof(sys32)) { *m = &smod; return 0; }
     return 1;
 }
-''' + vp.HELPER.replace('L"\\\\windows\\\\"', 'u"\\\\windows\\\\"') + r'''
+''' + HELPER.replace('L"\\\\windows\\\\"', 'u"\\\\windows\\\\"') + r'''
 int main(int argc, char **argv)
 {
     int i;
@@ -99,47 +116,19 @@ with tempfile.TemporaryDirectory() as tmp:
         up = subprocess.run([str(exe), 'upper'], capture_output=True, text=True).stdout
         check('the system path test ignores case (C:\\WINDOWS\\SysWOW64)', 'kernelbase' not in up and 'ntdll' not in up)
 
-wine = root / 'wine'
-exc, dbg = wine / 'dlls/ntdll/exception.c', wine / 'dlls/kernelbase/debug.c'
-if exc.is_file() and dbg.is_file():
-    def committed(rel, fallback):
-        r = subprocess.run(['git', '-C', str(wine), 'show', 'HEAD:' + rel], capture_output=True, text=True)
-        return r.stdout if r.returncode == 0 and r.stdout else fallback.read_text()
-    with tempfile.TemporaryDirectory() as t:
-        w = Path(t) / 'wine'
-        (w / 'dlls/ntdll').mkdir(parents=True)
-        (w / 'dlls/kernelbase').mkdir(parents=True)
-        (w / 'dlls/ntdll/exception.c').write_text(committed('dlls/ntdll/exception.c', exc))
-        (w / 'dlls/kernelbase/debug.c').write_text(committed('dlls/kernelbase/debug.c', dbg))
-        p = root / 'tools/patch-wine-veh-add-log.py'
-        baked_veh = "[veh] add" in (w / 'dlls/ntdll/exception.c').read_text() and "[veh] add" in (w / 'dlls/kernelbase/debug.c').read_text()
-        r1 = subprocess.run([sys.executable, str(p), str(w)], capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(p), str(w)], capture_output=True, text=True)
-        check('baked or applies once to both files, then says already applied',
-              r1.returncode == 0 and r1.stdout.count('already applied' if baked_veh else '[veh] add applied') == 2
-              and r2.returncode == 0 and r2.stdout.count('already applied') == 2, r1.stdout + r1.stderr + r2.stdout)
-        tc = root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin'
-        if (tc / 'i686-w64-mingw32-clang').exists():
-            for tgt in ('i686', 'x86_64'):
-                for rel in ('dlls/ntdll/exception.c', 'dlls/kernelbase/debug.c'):
-                    r = subprocess.run([str(tc / (tgt + '-w64-mingw32-clang')), '-fsyntax-only', '-O2', '-Wall', '-Wno-unused-function', '-D__WINESRC__', '-D_NTSYSTEM_',
-                                        '-D_KERNELBASE_', '-DWINBASEAPI=', '-D_WIN32_WINNT=0x0A00', '-I' + str(wine / Path(rel).parent),
-                                        '-I' + str(wine / 'build-macos/include'), '-I' + str(wine / 'include'), str(w / rel)],
-                                       capture_output=True, text=True)
-                    check(f'{rel} compiles for {tgt} with the patch', r.returncode == 0 and ' warning' not in r.stderr, r.stderr[-1500:])
-        else:
-            print('note: no llvm-mingw in this tree; the compile runs in the full tree')
+tc = root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin'
+if (tc / 'i686-w64-mingw32-clang').exists():
+    for tgt in ('i686', 'x86_64'):
+        for rel in ('dlls/ntdll/exception.c', 'dlls/kernelbase/debug.c'):
+            r = subprocess.run([str(tc / (tgt + '-w64-mingw32-clang')), '-fsyntax-only', '-O2', '-Wall', '-Wno-unused-function', '-D__WINESRC__', '-D_NTSYSTEM_',
+                                '-D_KERNELBASE_', '-DWINBASEAPI=', '-D_WIN32_WINNT=0x0A00', '-I' + str(wine / Path(rel).parent),
+                                '-I' + str(wine / 'build-macos/include'), '-I' + str(wine / 'include'), str(wine / rel)],
+                               capture_output=True, text=True)
+            check(f'{rel} compiles for {tgt}', r.returncode == 0 and ' warning' not in r.stderr, r.stderr[-1500:])
 else:
-    print('SKIP: no wine sources (check out the submodule)')
+    print('note: no llvm-mingw in this tree; the compile runs in the full tree')
 
 wf = (root / 'build/obj/build-definition.txt').read_text()
-apply_step = 'python3 tools/patch-wine-veh-add-log.py wine'
-restore = 'git -C wine checkout -- dlls/ntdll/env.c dlls/kernelbase/process.c dlls/ntdll/exception.c dlls/kernelbase/debug.c'
-baked_veh_wf = exc.is_file() and '[veh] add' in exc.read_text()
-check('veh-add-log is baked in Wine 12 or applied by workflow, and CI runs this check',
-      'python3 tests/host/check-veh-add-log.py' in wf and (baked_veh_wf or (apply_step in wf and restore in wf)))
-if apply_step in wf and restore in wf:
-    farm = wf.index('- name: Build i386 farm (WoW64)')
-    check('applied before the i386 farm is built', wf.index(apply_step) < farm)
+check('CI runs this check', 'python3 tests/host/check-veh-add-log.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

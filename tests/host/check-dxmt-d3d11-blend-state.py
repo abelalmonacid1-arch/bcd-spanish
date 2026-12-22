@@ -2,26 +2,23 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Run the DXMT wrapper with failing, validation-only and successful requests."""
+"""Run DXMT's CreateBlendState wrapper (dxmt/src/d3d11/d3d11_device.cpp) with failing, validation-only and successful requests."""
 
 import os
 from pathlib import Path
-import runpy
 import subprocess
 import tempfile
 
 
 root = Path(__file__).resolve().parents[2]
-overlay = runpy.run_path(str(root / "tools/patch-dxmt-d3d11-blend-state.py"))
 dxmt = Path(os.environ.get("DXMT_SRC_DIR", root / "dxmt"))
 source = dxmt / "src/d3d11/d3d11_device.cpp"
 if not source.is_file():
     source = Path.home() / "madeira-bcd/dxmt/src/d3d11/d3d11_device.cpp"
-patched = overlay["patch"](source.read_text())
-assert overlay["patch"](patched) == patched
-start = patched.index("  HRESULT STDMETHODCALLTYPE\n  CreateBlendState(")
-end = patched.index("\n  HRESULT STDMETHODCALLTYPE CreateDepthStencilState(", start)
-wrapper = patched[start:end]
+text = source.read_text()
+start = text.index("  HRESULT STDMETHODCALLTYPE\n  CreateBlendState(")
+end = text.index("\n  HRESULT STDMETHODCALLTYPE CreateDepthStencilState(", start)
+wrapper = text[start:end]
 
 prefix = r'''
 #include <atomic>

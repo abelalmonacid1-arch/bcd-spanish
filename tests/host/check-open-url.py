@@ -12,12 +12,12 @@ Not now). This checks:
   - bcd-openurl/core.h: the command lines, the page test, the host for the log, the file name and the switch (core_test.c, with the
     host's clang and the sanitizers);
   - the three tracked programs: the machine of each farm, a GUI program, imports of kernel32 and the C runtime only, the marker line,
-    and (with llvm-mingw at hand, as in CI and the local build) the same bytes as a build of the source;
+    and (with llvm-mingw at hand, as in the build) the same bytes as a build of the source;
   - the build step: the three farms, the 32-bit one after the i386 farm in place of Wine's own, and the farms a session links;
   - BCDOpenURL.swift, compiled with a driver: the page test again, the oldest-first requests (a .part file is left), the read limit,
     one question at a time and three a minute, the words;
   - Library.swift: the watcher's guards and order, the question's four answers, nothing opened without a tap, the host only in the log,
-    the leftovers cleared at a start; the Xcode project, the catalog (default on), the auto-tune rule of the code fix, CI.
+    the leftovers cleared at a start; the Xcode project, the catalog (default on), the auto-tune rule of the code fix, mk/checks.txt.
 """
 from pathlib import Path
 import os
@@ -137,11 +137,14 @@ check('the build puts x86-64 into arm64ec-windows, aarch64 into aarch64-windows 
       and 'build i686 14C "$TRACKED_X86"' in sh and 'cp "$TRACKED_X86" "$X86/winebrowser.exe"' in sh
       and sh.index('cp "$TRACKED_X86" "$X86/winebrowser.exe"') > sh.index('build i686 14C'))
 wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI builds them after the i386 farm and says whether each farm has BCD\'s',
-      'run: |\n          bash tools/build-bcd-openurl.sh' in wf
-      and wf.index("- name: Build BCD's winebrowser.exe (three farms)") > wf.index('- name: Save i386 farm')
-      and 'is not BCD\'s winebrowser.exe' in wf)
-check('CI runs this check', 'python3 tests/host/check-open-url.py' in wf)
+steps = sorted((root / 'mk/steps').glob('*.sh'))
+def step_of(cmd):
+    return next((f for f in steps if cmd in f.read_text()), None)
+wb, farm = step_of('bash tools/build-bcd-openurl.sh'), step_of('bash build/wine-i386/build.sh')
+check('a build step builds them after the i386 farm and says whether each farm has BCD\'s',
+      wb is not None and farm is not None and farm.name < wb.name
+      and 'is not BCD\'s winebrowser.exe' in wb.read_text())
+check('mk/checks.txt runs this check', 'python3 tests/host/check-open-url.py' in wf)
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
 check('a session links every file of its farm into system32 and the 32-bit farm into syswow64 (so C:\\windows\\system32\\winebrowser.exe '
       'is BCD\'s in each session)',

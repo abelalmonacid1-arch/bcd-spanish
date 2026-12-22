@@ -2,12 +2,13 @@
 # Modified by BCD 2026-12-17 for the relocation-aware FEX 2612.1 byte validator.
 """Exercise the Launcher policy and actual FEX ARM64 code-byte validator.
 
-Requires C++20, pinned fmt headers and Python unicorn. This does not run the
+The policy is the "Launcher full SMC v1" block of the ARM64EC build's
+Source/Windows/ARM64EC/Module.cpp (build/src/fex-xtajit64), cut out and
+compiled. Requires C++20, pinned fmt headers and Python unicorn. This does not run the
 full JIT or a game. The production validator body uses the real FEX emitter;
 the fixture supplies operands, constant loads and short-range label bindings.
 """
 from pathlib import Path
-import importlib.util
 import json
 import os
 import subprocess
@@ -18,39 +19,15 @@ from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM
 from unicorn.arm64_const import UC_ARM64_REG_X0, UC_ARM64_REG_NZCV, UC_ARM64_REG_SP
 
 root = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('smc', root / 'tools/patch-fex-ios-launcher-smc.py')
-overlay = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(overlay)
-module = (root / 'FEX/Source/Windows/ARM64EC/Module.cpp').read_text()
-patched = overlay.patch(module)
-assert overlay.patch(patched) == patched
-history_spec = importlib.util.spec_from_file_location('history', root / 'tools/patch-fex-ios-branch-history.py')
-history = importlib.util.module_from_spec(history_spec)
-history_spec.loader.exec_module(history)
-history_sources = {name: (root/'FEX'/name).read_text() for name in history.EDITS}
-# Since the 2026-10-15 merge the FEX pin carries the branch-history overlay inside its combined files, where the overlay's own
-# check ("partial or changed overlay") stops; build-xtajit64.sh does not run it on such a pin. Use the pin's files as they are.
-pin_has_history = all(history.MARKER in source for source in history_sources.values())
-if not pin_has_history:
-    history_sources = history.patch(history_sources)
-history_sources[history.MODULE] = overlay.patch(history_sources[history.MODULE])
-if not pin_has_history:
-    assert history.patch(history_sources) == history_sources
-assert overlay.patch(history_sources[history.MODULE]) == history_sources[history.MODULE]
-for source in (module.replace(overlay.ANCHOR, 'changed-anchor'),
-               patched.replace(overlay.ADD, overlay.MARKER)):
-    try:
-        overlay.patch(source)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError('changed or partial policy accepted')
-assert patched.index(overlay.ADD) < patched.index('Context::CreateNewContext(')
-build = (root / 'tools/build-xtajit64.sh').read_text()
-# build-xtajit64.sh names the launcher-smc overlay first in its branch for a pin that already carries the others; the order that matters is the
-# one of the older-pin sequence, which is the LAST place both appear.
-assert build.rindex('patch-fex-ios-branch-history.py') < build.rindex('patch-fex-ios-launcher-smc.py')
-assert "b'launcher-smc-v1 madeira-bcd' not in module" in (root / 'build/obj/build-definition.txt').read_text()
+xtajit64 = Path(subprocess.run([str(root / 'tools/src.sh'), 'fex-xtajit64'], check=True, capture_output=True, text=True).stdout.strip())
+module = (xtajit64 / 'Source/Windows/ARM64EC/Module.cpp').read_text()
+POLICY_START = '#ifdef FEX_IOS_HOST\n  /* madeira-bcd: Launcher full SMC v1.'
+assert module.count(POLICY_START) == 1
+policy_start = module.index(POLICY_START)
+policy_end = module.index('#endif\n', policy_start) + len('#endif\n')
+policy_block = module[policy_start:policy_end]
+assert 'FEX: launcher-smc-v1 madeira-bcd' in policy_block
+assert policy_end < module.index('Context::CreateNewContext(')
 config = (root / 'FEX/FEXCore/include/FEXCore/Config/Config.h').read_text()
 start = config.index('enum ConfigSMCChecks {')
 smc_enum = config[start:config.index('\n};', start)+3]
@@ -110,7 +87,7 @@ struct Value { unsigned operator()() const { return Current; } };
 }
 #define FEX_CONFIG_OPT(Name, Option) FEXCore::Config::Value Name
 void policy(const char* ExecutableName) {
-''' + overlay.ADD + r'''
+''' + policy_block + r'''
 }
 struct Operand { int unused; };
 struct OpType {

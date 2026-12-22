@@ -5,19 +5,17 @@
 """env.MADEIRA_PAUSE_IN_BACKGROUND = 1 (opt-in): Metal work waits while the app is not active.
 
 iOS refuses GPU work from the background; what a game submitted in the seconds after Home was
-lost (gameplay.md section 2.2 of the iOS 18 audit). tools/patch-winemetal-pause-inactive.py makes
-winemetal's commit and present call madeira_app_wait_active (WineProcessBridge.m) first.
+lost (gameplay.md section 2.2 of the iOS 18 audit). winemetal's commit and present
+(dxmt/src/winemetal/unix/winemetal_unix.c) call madeira_app_wait_active (WineProcessBridge.m) first.
 
 Checks:
-  - the patch applies to the pinned winemetal_unix.c once (a second run only says so); the call
-    comes after the remote-Metal branch of _MTLCommandBuffer_commit and of
-    _MTLCommandBuffer_presentDrawable, before anything else they do;
+  - in winemetal_unix.c the call comes after the remote-Metal branch of _MTLCommandBuffer_commit
+    and of _MTLCommandBuffer_presentDrawable, before anything else they do;
   - the bridge: the flag that makes it wait is set only by the resign-active observer, only with
     the switch; become-active always clears it; no observer is registered without a switch;
   - compiled (macOS): while active the call returns at once; the main thread never waits; a worker
     thread waits until the app is active again, then goes on;
-  - the catalog entry, off by default; the workflow runs the patch after the other winemetal
-    patches, before the i386 farm key, and this check before it.
+  - the catalog entry, off by default; the build runs this check.
 """
 from pathlib import Path
 import re, shutil, subprocess, sys, tempfile
@@ -37,17 +35,7 @@ def check(what, cond):
 
 
 if wm_pin.is_file():
-    with tempfile.TemporaryDirectory() as t:
-        dst = Path(t) / "dxmt/src/winemetal/unix/winemetal_unix.c"
-        dst.parent.mkdir(parents=True)
-        shutil.copy(wm_pin, dst)
-        patch = root / "tools/patch-winemetal-pause-inactive.py"
-        r1 = subprocess.run([sys.executable, str(patch)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(patch)], cwd=t, capture_output=True, text=True)
-        check("the patch applies once; a second run only says it is there",
-              r1.returncode == 0 and "pause while inactive patched" in r1.stdout and "already" not in r1.stdout
-              and r2.returncode == 0 and "already patched" in r2.stdout)
-        wm = dst.read_text()
+    wm = wm_pin.read_text()
     commit = wm[wm.index("_MTLCommandBuffer_commit(void *obj) {"):]
     commit = commit[:commit.index("\n}\n")]
     present = wm[wm.index("_MTLCommandBuffer_presentDrawable(void *obj) {"):]
@@ -59,12 +47,12 @@ if wm_pin.is_file():
           commit.count('madeira_app_wait_active("commit");') == 1
           and commit.index("wmtr_call(RM_OP_COMMIT") < commit.index('madeira_app_wait_active("commit");')
           < commit.index("[(id<MTLCommandBuffer>)params->handle commit];"))
-    check("present: the wait comes right after the remote branch, before the pacing mode is read",
+    check("present: the wait comes after the remote branch, before the pacing mode is read",
           present.count('madeira_app_wait_active("present");') == 1
           and present.index("wmtr_call(RM_OP_PRESENT_DRAWABLE") < present.index('madeira_app_wait_active("present");')
-          < present.index("int mode = g_madeira_vsync_mode;"))
+          < present.index("int mode = madeira_lsfg_present_mode(g_madeira_vsync_mode,"))
 else:
-    print("SKIP: no dxmt sources for the patch (check out the submodule)")
+    print("SKIP: no dxmt sources (check out the submodule)")
 
 wait = bridge[bridge.index("int madeira_app_wait_active(const char *where)"):]
 wait = wait[:wait.index("\n}\n")]
@@ -79,10 +67,7 @@ inst = bridge[bridge.index("static void madeira_engine_observers_install(void)")
 check("no observer without a switch", inst.index("if (!audio && !pause) return;") < inst.index("addObserverForName:"))
 check("the catalog lists env.MADEIRA_PAUSE_IN_BACKGROUND, off by default",
       re.search(r'ConfigOption\(key: "env\.MADEIRA_PAUSE_IN_BACKGROUND", [^\n]*kind: \.bool, defaultValue: "0"', catalog) is not None)
-p = workflow.index("run: python3 tools/patch-winemetal-pause-inactive.py")
-check("CI runs the patch after the other winemetal patches, before the i386 farm key, and this check first",
-      workflow.index("run: python3 tools/patch-winemetal-heap-untracked.py") < p < workflow.index("- name: i386 farm revision")
-      and workflow.index("python3 tests/host/check-gpu-pause-inactive.py") < p)
+check("the build runs this check", "python3 tests/host/check-gpu-pause-inactive.py" in workflow)
 
 code = bridge[bridge.index("static pthread_mutex_t g_madeira_active_lock"):bridge.index("/* Activate the session and ask the driver")]
 harness = r"""

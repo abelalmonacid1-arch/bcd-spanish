@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Exercise BCD staging, manifests, email links and legacy retention.
+"""Exercise the OTA tools (tools/ota-variants.py, tools/sign-and-publish-ota.sh): BCD staging, ad-hoc signing,
+the unsigned IPA packager, manifests, email links, legacy retention, and the signing script's flow with local tool doubles.
+The make build itself publishes nothing: this also checks that it archives once (mk/archive.sh) and that one build step
+stamps the version from docs/local-build/BUILD-NUMBER.
 
 No Apple signing material, network requests or outgoing mail are used here.
-Real codesign and IPA packaging run in the macOS IPA workflow.
 """
 import hashlib
 import html
@@ -196,26 +198,23 @@ with tempfile.TemporaryDirectory(prefix="madeira-ota-contracts-") as directory:
     print("PASS: legacy pairs count as one build, and retrying a BCD upload still budgets any legacy IPA alongside it")
 
 subprocess.run(["bash", "-n", str(ROOT / "tools/sign-and-publish-ota.sh")], check=True)
-workflow = (ROOT / "build/obj/build-definition.txt").read_text()
-assert workflow.count("xcodebuild -project app/Madeira.xcodeproj") == 1
-assert workflow.count("bash tools/sign-and-publish-ota.sh") == 1
-assert "Madeira2" not in workflow
-assert "build-out/BCD-0.1.${{ steps.bn.outputs.n }}-unsigned.ipa ${{ steps.bn.outputs.n }}\n" in workflow
-# madeira-bcd FORK-ONLY: the version is the fork's one build-number sequence
-# (docs/local-build/BUILD-NUMBER), read once before anything is built; GitHub's
-# run_number appears only in that step's notice.
-bn = workflow.index("      - name: Build number\n        id: bn\n")
-assert bn < workflow.index("      - name: Toolchain versions") < workflow.index("Stamp version 0.1.${{ steps.bn.outputs.n }}")
-assert "grep -v '^#' docs/local-build/BUILD-NUMBER" in workflow
-assert workflow.count("github.run_number") == 1  # only the notice
+definition = (ROOT / "build/obj/build-definition.txt").read_text()
+# The make build archives once (mk/archive.sh) and stamps the version from docs/local-build/BUILD-NUMBER in a build step.
+assert definition.count("xcodebuild -project app/Madeira.xcodeproj") == 1
+assert "xcodebuild -project app/Madeira.xcodeproj" in (ROOT / "mk/archive.sh").read_text()
+assert "Madeira2" not in definition
+version_steps = [f for f in sorted((ROOT / "mk/steps").glob("*.sh"))
+                 if "grep -v '^#' docs/local-build/BUILD-NUMBER" in f.read_text() and "CFBundleShortVersionString 0.1.$n" in f.read_text()]
+assert len(version_steps) == 1, version_steps
+assert "run_number" not in definition
 bn_file = ROOT / "docs/local-build/BUILD-NUMBER"
 if bn_file.is_file():
     numbers = [l.strip() for l in bn_file.read_text().splitlines() if l.strip() and not l.startswith("#")]
     assert len(numbers) == 1 and numbers[0].isdigit(), numbers
-    print("PASS: the version is docs/local-build/BUILD-NUMBER (%s), read once before the build; run_number only in a notice" % numbers[0])
+    print("PASS: the version is docs/local-build/BUILD-NUMBER (%s), stamped by one build step; one archive in mk/archive.sh" % numbers[0])
 else:
-    print("SKIP: docs/local-build/BUILD-NUMBER is absent (the public export has no docs/); run_number only in a notice")
-assert "python3 tests/host/check-ota-variants.py" in workflow
+    print("SKIP: docs/local-build/BUILD-NUMBER is absent (the public export has no docs/)")
+assert "python3 tests/host/check-ota-variants.py" in definition
 signer = (ROOT / "tools/sign-and-publish-ota.sh").read_text()
 assert signer.count('python3 "$OTA_HELPER" mail') == 1
 assert signer.index('for try in 1 2 3 4 5; do') < signer.index('python3 "$OTA_HELPER" mail')
@@ -223,7 +222,7 @@ assert signer.index('for try in 1 2 3 4 5; do') < signer.index('python3 "$OTA_HE
 assert '[ -n "${OTA_IPA_UPLOADER:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]' in signer
 # An IPA that fails all its tries stops the script before the mail.
 assert 'did not upload after 5 tries"; exit 1; }' in signer
-print("PASS: one archive, one signing invocation and one email invocation; shell syntax valid")
+print("PASS: tools/sign-and-publish-ota.sh: one email invocation after the upload tries; shell syntax valid")
 
 # Run the actual shell orchestration with local tool doubles. The macOS-only
 # signing commands are substituted; storage, links and SMTP never use a network.

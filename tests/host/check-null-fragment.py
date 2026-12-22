@@ -6,10 +6,9 @@ function ("fragmentFunction must not be nil", MTLReportFailure -> abort).
 Horizon Zero Dawn's vertex + geometry shader pipelines without a pixel shader
 killed its pipeline thread in the geometry-emulation builder, and the game
 hung after its first frame (build 469, log 2026-10-09 13:57).
-tools/patch-winemetal-null-fragment.py gives such pipelines an empty fragment
-function. Checks, on winemetal_unix.c as the CI build has it (patched in
-place, or a patched copy of the pinned source):
-  - the patch applies once and a second run only says it is already there;
+winemetal (dxmt/src/winemetal/unix/winemetal_unix.c) gives such pipelines an
+empty fragment function. Checks, on winemetal_unix.c:
+  - the helpers are in once;
   - all three mesh builders (DXMT's mesh pipeline, the geometry-emulation
     builder and its DXIL tessellation branch) run the check after their
     fragment function is set and before Metal builds the pipeline; a refusal
@@ -21,15 +20,13 @@ place, or a patched copy of the pinned source):
     gs-null-fragment = 0, or without the function, it refuses;
   - the function is `fragment void madeira_null_fragment() {}`, compiled once
     per process and kept;
-  - build-ipa.yml runs the patch after the other winemetal patches and before
-    the DXMT build, and runs this test; the catalog lists gs-null-fragment, on
-    by default.
+  - the build runs this test; the catalog lists gs-null-fragment, on by
+    default.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-patch = root / "tools/patch-winemetal-null-fragment.py"
 wm = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
 workflow = (root / "build/obj/build-definition.txt").read_text()
 catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
@@ -47,17 +44,7 @@ if not wm.exists():
     sys.exit(0)
 
 marker = "madeira-bcd: empty fragment function"
-with tempfile.TemporaryDirectory() as t:
-    dst = Path(t) / "dxmt/src/winemetal/unix/winemetal_unix.c"
-    dst.parent.mkdir(parents=True)
-    shutil.copy(wm, dst)
-    already = marker in dst.read_text()
-    r1 = subprocess.run([sys.executable, str(patch)], cwd=t, capture_output=True, text=True)
-    r2 = subprocess.run([sys.executable, str(patch)], cwd=t, capture_output=True, text=True)
-    check("the patch applies (or is already in place) and a second run only says so",
-          r1.returncode == 0 and r2.returncode == 0 and "already patched" in r2.stdout
-          and (already or ("empty fragment function patched" in r1.stdout and "already" not in r1.stdout)))
-    src = dst.read_text()
+src = wm.read_text()
 
 check("the helpers are in once", src.count(marker) == 1 and src.count("static int madeira_null_fs_fix(") == 1)
 
@@ -118,11 +105,6 @@ check("no mesh pipeline reaches Metal unchecked",
       src.count("newRenderPipelineStateWithMeshDescriptor:") == 3
       and src.count("madeira_null_fs_fix((id<MTLDevice>)params->device,") == 3)
 
-steps = re.findall(r"python3 (tools/patch-[\w.-]+\.py)", workflow)
-check("build-ipa.yml runs the patch after the other winemetal patches and before the DXMT build",
-      "tools/patch-winemetal-null-fragment.py" in steps
-      and steps.index("tools/patch-winemetal-null-fragment.py") > steps.index("tools/patch-winemetal-pso-warm.py")
-      and workflow.index("python3 tools/patch-winemetal-null-fragment.py") < workflow.index("build/dxmt-ios/build.sh"))
 check("build-ipa.yml runs this test", "python3 tests/host/check-null-fragment.py" in workflow)
 check("the catalog lists gs-null-fragment, on by default",
       re.search(r'key: "gs-null-fragment".*defaultValue: "1"', catalog) is not None)

@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """Check the ARM64EC SMC-path store fast path against FEXCore's handler.
 
-Needs the FEX submodule and a host C++ compiler; no Wine, FEX build or game.
-1. The overlay is idempotent, refuses drift (anchors, handler body, encoding
-   constants) and composes with the other Module.cpp overlays in build order.
+Reads xtajit64's FEX (build/src/fex-xtajit64) and needs a host C++ compiler;
+no Wine, FEX build or game.
+1. Module.cpp: the call sits on the iOS SMC branch before HandleUnalignedAccess,
+   and the switch is read after HandlerConfig exists.
 2. Encoding algebra on the constants read from FEXCore's Arm64.cpp: no family
    that HandleUnalignedAccess emulates or backpatches can match an encoding the
    fast path claims, so the handler could only decline, return 0, or (DMB +
    STR/STUR in JIT code, half-barrier mode) return -4.
-3. The overlay's own function, compiled on the host with stub types, gives the
-   same Pc as that model for every case, and declines everything else.
+3. The fast path function, cut from Module.cpp and compiled on the host with
+   stub types, gives the same Pc as that model for every case, and declines
+   everything else.
 """
 from pathlib import Path
-import importlib.util
 import json
 import os
 import random
@@ -21,54 +22,15 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
+FEX = root / 'build/src/fex-xtajit64'
+MARKER = 'madeira-bcd: smc-store-fastpath v1'
+HANDLER_START = 'std::optional<int32_t> HandleUnalignedAccess(FEXCore::Core::InternalThreadState* Thread'
 
+patched = (FEX / 'Source/Windows/ARM64EC/Module.cpp').read_text()
+arm64 = (FEX / 'FEXCore/Source/Utils/ArchHelpers/Arm64.cpp').read_text()
+assert MARKER in patched
 
-def load(name, file):
-    spec = importlib.util.spec_from_file_location(name, root / 'tools' / file)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-overlay = load('fastpath', 'patch-fex-ios-smc-store-fastpath.py')
-history = load('history', 'patch-fex-ios-branch-history.py')
-launcher = load('launcher', 'patch-fex-ios-launcher-smc.py')
-
-module = (root / 'FEX' / overlay.MODULE).read_text()
-arm64 = (root / 'FEX' / overlay.ARM64).read_text()
-
-# FEX f59cab9 (the 2026-10-15 upstream merge) carries the fast path itself
-# (willfaust/FEX#18): its Module.cpp is then the patched one, and the drift and
-# build-order checks, which need a Module.cpp without it, are not exercised.
-pinned = overlay.MARKER in module
-if pinned:
-    patched = module
-    print('note: the FEX pin carries the SMC store fast path; drift and build-order checks not exercised')
-else:
-    # 1. Idempotence and drift.
-    patched = overlay.patch(module, arm64)
-    assert patched != module and overlay.MARKER in patched
-    assert overlay.patch(patched, arm64) == patched
-
-
-    def refused(source, handler):
-        try:
-            overlay.patch(source, handler)
-        except ValueError:
-            return True
-        return False
-
-
-    for anchor, after in overlay.EDITS:
-        assert refused(module.replace(anchor, 'changed-anchor', 1), arm64), 'anchor drift accepted'
-        assert refused(patched.replace(after, anchor, 1), arm64), 'partial overlay accepted'
-    assert refused(module, arm64.replace('  LogMan::Msg::EFmt("Unhandled JIT SIGBUS: PC:',
-                                         '  LogMan::Msg::DFmt("Unhandled JIT SIGBUS: PC:', 1)), 'handler drift accepted'
-    assert refused(module, arm64.replace("constexpr uint32_t STUR_INST = 0b0011'1000'0000",
-                                         "constexpr uint32_t STUR_INST = 0b0011'1000'0001", 1)), 'constant drift accepted'
-
-
-# The call sits on the iOS SMC branch, after the byte-release-store rewrite and
+# 1. The call sits on the iOS SMC branch, after the byte-release-store rewrite and
 # before the unchanged HandleUnalignedAccess call; the switch is read after
 # HandlerConfig exists, and the function is defined before ProcessInit uses it.
 smc = patched.index('const uint64_t SmcPc = NativeContext->Pc;')
@@ -81,33 +43,6 @@ assert patched.index('static bool IosSmcStoreFastPath(') < patched.index('NTSTAT
 init = patched.index('const char* SmcFastOpt = getenv("MADEIRA_FEX_SMC_FASTPATH");')
 assert patched.index('Exception::HandlerConfig.emplace(*CTX);') < init < patched.index('InvalidationTracker.emplace(*CTX, Threads);')
 assert patched.index('std::optional<FEX::Windows::TSOHandlerConfig> HandlerConfig;') < patched.index('static bool IosSmcStoreFastPath(')
-
-if not pinned:
-    # Build order: the other Module.cpp overlays first, then this one; every one
-    # stays idempotent on the combined result.
-    with tempfile.TemporaryDirectory() as tmp:
-        copy = Path(tmp) / 'Module.cpp'
-        copy.write_text(module)
-        subprocess.run(['python3', str(root / 'tools/patch-fex-ios-mapview-selfshared.py'), str(copy)],
-                       check=True, capture_output=True)
-        combined = copy.read_text()
-    assert combined != module
-    sources = {name: (root / 'FEX' / name).read_text() for name in history.EDITS}
-    sources[history.MODULE] = combined
-    sources = history.patch(sources)
-    sources[history.MODULE] = launcher.patch(sources[history.MODULE])
-    sources[history.MODULE] = overlay.patch(sources[history.MODULE], arm64)
-    assert history.patch(sources) == sources
-    assert launcher.patch(sources[history.MODULE]) == sources[history.MODULE]
-    assert overlay.patch(sources[history.MODULE], arm64) == sources[history.MODULE]
-
-build = (root / 'tools/build-xtajit64.sh').read_text()
-apply = 'python3 "$R/tools/patch-fex-ios-smc-store-fastpath.py" "$R/FEX"\n'
-assert build.count(apply) == 1
-assert build.index('patch-fex-ios-launcher-smc.py') < build.index(apply) < build.index('\nbuild\n', build.index(apply))
-restore = [line for line in build.splitlines() if line.startswith('git -C FEX checkout --')]
-assert len(restore) == 1 and ' Source/Windows/ARM64EC/Module.cpp' in restore[0], 'Module.cpp must be restored'
-assert overlay.ARM64 not in restore[0], 'Arm64.cpp is read, never written'
 
 # 2. Encoding algebra on FEXCore's own constants.
 def constant(name):
@@ -145,7 +80,8 @@ final = {
     'DMB': (0xFFFFFFFF, C['DMB']),
 }
 
-add = overlay.DEF_ADD
+start = patched.index('/* ' + MARKER + '. On the iOS SMC path')
+add = patched[start:patched.index('\n}\n', patched.index('static bool IosSmcStoreFastPath(', start)) + 3]
 
 
 def pattern(mask_name, inst_name):
@@ -174,7 +110,7 @@ for word, form in ((0x39000028, str_imm), (0x38000028, stur)):
 # The handler's JIT path, in order, as reviewed: CASPAL, CASAL, LDAR/LDAPR/STLR
 # fall through to the lock, ATOMIC_MEM, LDAXR, LDAXP; under the lock LDAR/LDAPR,
 # STLR, LDAPUR, STLUR are backpatched; then the final check. Pin that order.
-body_start = arm64.index(overlay.HANDLER_START)
+body_start = arm64.index(HANDLER_START)
 body = arm64[body_start:arm64.index('\n}\n', body_start)]
 jit = body[body.index('const auto Frame = Thread->CurrentFrame;'):]
 order = [jit.index(token) for token in (
@@ -206,7 +142,7 @@ def reference(word, prev, is_jit, non_atomic):
     return None
 
 
-# 3. The overlay's function on the host.
+# 3. The fast path function on the host.
 harness = r'''
 #include <cstdint>
 #include <cstdio>
@@ -290,5 +226,4 @@ for (word, prev, is_jit, non_atomic), (claimed, delta), (off_claimed, off_delta)
     claimed_total += 1
 assert claimed_total > 1000
 print(f'SMC store fast path: {len(cases)} cases, {claimed_total} claimed with the handler\'s Pc result; '
-      'encodings disjoint from every handler family; '
-      + ('the FEX pin carries it' if pinned else 'overlay idempotent, drift refused, wired before build'))
+      'encodings disjoint from every handler family')

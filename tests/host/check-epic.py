@@ -25,7 +25,7 @@ Source checks (every host):
   - BCDLiveStore calls every Epic hook, each doing nothing with env.BCD_EPIC = 0; the catalog lists
     env.BCD_EPIC (on) and epic-user-agent; Steam's and GOG's files name nothing of Epic;
   - Send Log's scrub knows Epic's token shapes (tests/host/check-log-upload.py holds the details);
-  - CI runs this check.
+  - mk/checks.txt runs this check.
 Milestone 1, source checks: the new files (header, Xcode IDs E50-E54, Foundation-only where the host compiles
 them); the install root named in one place and no external drive; no sign-in argument, account ID, name or
 token anywhere in what Play passes; every shared-file hook pinned (BCDLiveStore, the game page's backend, the
@@ -388,7 +388,7 @@ gog_files = sorted((APP / "BCDGOG").glob("*.swift")) + [p for p in sorted(CONTEN
 touched = [p.name for p in steam_files + gog_files if re.search(r"BCDEpic", p.read_text())]
 check(not touched, "Steam's, GOG's and the content engine's files name nothing of Epic", touched)
 workflow = (R / "build/obj/build-definition.txt").read_text()
-check("python3 tests/host/check-epic.py --require-swift --require-preview" in workflow, "CI runs this check")
+check("python3 tests/host/check-epic.py --require-swift --require-preview" in workflow, "mk/checks.txt runs this check")
 scrub = (APP / "LogUploadCore.swift").read_text()
 check('(#"\\beg1~[A-Za-z0-9._~+/=-]+"#, "eg1~<token>")' in scrub and '(#"\\begoc1~[A-Za-z0-9._~+/=-]+"#, "egoc1~<token>")' in scrub
       and '"authorizationCode"' in scrub, "Send Log's scrub knows Epic's two token families and the sign-in page's code")
@@ -461,8 +461,8 @@ check(all(f'ConfigOption(key: "{k}", title: "", kind: .bool, defaultValue: "1"' 
       "Settings › All settings lists env.BCD_EPIC_SIGNIN, env.BCD_EPIC_HOST and env.BCD_EPIC_TREE (all on)")
 wf = (R / "build/obj/build-definition.txt").read_text()
 check("python3 tests/host/check-epic-mask.py" in wf and "python3 tests/host/check-bcd-host.py" in wf
-      and re.search(r"\n\s+(run: |)bash build/bcd-host/build.sh", wf) is not None,
-      "CI runs the host's and the masks' checks and builds bcdhost.exe")
+      and any(re.search(r"^bash build/bcd-host/build\.sh$", f.read_text(), re.M) for f in (R / "mk/steps").glob("*.sh")),
+      "mk/checks.txt runs the host's and the masks' checks and a build step (mk/steps) builds bcdhost.exe")
 
 # ---- the Swift harness ---------------------------------------------------------------------
 swiftc = shutil.which("swiftc")

@@ -20,7 +20,7 @@ Checks (the Wine source is wine/ of this checkout, $BCD_WINE_SRC or ~/madeira-bc
 lacks the change and is not this checkout's pin): get_free_bytes_for_important_data cut from the Wine fork and compiled on the host with
 stand-ins for the CoreFoundation calls: a non-zero answer is returned as it is; 0 becomes -1; a failing call, a failing URL and a failing
 F_GETPATH are -1 as before; nothing leaks (every created object is released once). get_full_size_info still overrides statfs only when the
-answer is not -1. BCD's 15 file.c patch scripts still apply. The CI runs this.
+answer is not -1. The CI runs this.
 Needs python3 and a C compiler.
 """
 from pathlib import Path
@@ -117,23 +117,6 @@ if wine:
         shutil.rmtree(tmp, ignore_errors=True)
     check('get_full_size_info overrides statfs only when the answer is not -1',
           'important_free_bytes = get_free_bytes_for_important_data( fd );\n    if (important_free_bytes != -1) stfs.f_bavail = stfs.f_bfree = important_free_bytes / bsize;' in file_c)
-
-    scripts = ['patch-wine-guest-log.py', 'patch-wine-guest-log-tag.py', 'patch-wine-guest-log-service.py', 'patch-wine-guest-log-renpy.py',
-               'patch-wine-guest-log-trace.py', 'patch-wine-guest-log-redact.py', 'patch-wine-guest-log-secrets.py', 'patch-wine-guest-log-ring.py', 'patch-wine-file-trace.py',
-               'patch-wine-file-census.py', 'patch-wine-globalroot.py', 'patch-wine-app-local-dll.py', 'patch-wine-file-info-fstat.py',
-               'patch-wine-hide-host-version-plist.py', 'patch-wine-dir-storm.py', 'patch-wine-file-xattr-one-list.py']
-    tmp = Path(tempfile.mkdtemp(prefix='free-space-fallback-scripts-'))
-    try:
-        copy = tmp / 'file.c'
-        shutil.copy(wine / 'dlls/ntdll/unix/file.c', copy)
-        failed = []
-        for s in scripts:
-            r = subprocess.run([sys.executable, str(root / 'tools' / s), str(copy)], capture_output=True, text=True)
-            if r.returncode:
-                failed.append(s + ': ' + (r.stdout + r.stderr)[-200:])
-        check('BCD\'s %d file.c patch scripts apply to the changed file in the build\'s order' % len(scripts), not failed, '; '.join(failed))
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 ci = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-wine-free-space-fallback.py' in ci)

@@ -13,7 +13,8 @@ no Wine runs.
    the counter frequency, mode and count parsing, the Environment values.
 3. FEX ($FEX_SRC, default ./FEX): every mirrored number read back out of
    CPUID.cpp/CPUID.h, Source/Windows/Common/CPUFeatures.cpp, the FEX winternl.h,
-   Core.cpp, Context.h, Config.json.in and tools/patch-fex-ios-avx.py.
+   Core.cpp, Context.h, Config.json.in, and the MADEIRA_FEX_AVX opt-in in
+   build/src/fex-xtajit64's CPUFeatures.cpp (the ARM64EC module's source).
 4. wineboot ($WINE_SRC, default ./wine): the value names and constants, and
    the SMBIOS rules -- wineboot's own find_smbios_entry / get_smbios_string /
    create_bios_*_values and ntdll's own append_smbios_* generator, extracted and
@@ -178,7 +179,7 @@ int main( void )
         core = (fex / "FEXCore/Source/Interface/Core/Core.cpp").read_text()
         ctx = (fex / "FEXCore/Source/Interface/Context/Context.h").read_text()
         cfgj = (fex / "FEXCore/Source/Interface/Config/Config.json.in").read_text()
-        avxp = (root / "tools/patch-fex-ios-avx.py").read_text()
+        avxp = (root / "build/src/fex-xtajit64/Source/Windows/Common/CPUFeatures.cpp").read_text()
         hdef = dict((k, v.strip().rstrip("uU") if v.strip().startswith("0x") else v.strip())
                     for k, v in re.findall(r"^#define (HWREG_\w+)[ \t]+([^\n]*?)[ \t]*(?:/\*[^\n]*)?$", header, re.M))
         check("FEX: CPUID_AMD stays undefined (Intel branch)",
@@ -249,11 +250,11 @@ int main( void )
               and re.search(r'"SmallTSCScale": \{\s*"Type": "bool",\s*"Default": "true"', cfgj) is not None
               and "Res.ebx = 1U << CTX->Config.TSCScale;\n    Res.ecx = FrequencyHz;" in cpp
               and int(hdef["HWREG_TSC_SCALE_MAXIMUM"].rstrip("ul"), 0) == 1000000000)
-        check("tools/patch-fex-ios-avx.py: MADEIRA_FEX_AVX starting with '1' sets SupportsAVX, ARM64EC module only (what we mirror)",
-              "getenv(\"MADEIRA_FEX_AVX\"); Avx && Avx[0] == '1'" in avxp and "HostFeatures.SupportsAVX = true;" in avxp
+        check("FEX (build/src/fex-xtajit64): MADEIRA_FEX_AVX starting with '1' sets SupportsAVXInst, not for WOW64; ARM64EC module only (what we mirror)",
+              "getenv(\"MADEIRA_FEX_AVX\");\n      Avx && (Avx[0] == '1'" in avxp and "HostFeatures.SupportsAVXInst = true;" in avxp
+              and "&& HostType != FEXCore::HostFeatures::HostTypeEnum::Wow64) {" in avxp
               and "avx && avx[0] == '1' && !ios_main_image_i386" in pub
-              and "-avx.dll" in (root / "tools/build-xtajit64.sh").read_text()
-              and "patch-fex-ios-avx" not in (root / "tools/build-xtajit-wow64.sh").read_text())
+              and "-avx.dll" in (root / "tools/build-xtajit64.sh").read_text())
 
     # ------------------------------------------------------------ 4. wineboot
     wb_c = wine / "programs/wineboot/wineboot.c"

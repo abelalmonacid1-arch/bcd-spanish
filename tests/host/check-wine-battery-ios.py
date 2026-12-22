@@ -2,41 +2,29 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Check tools/patch-wine-battery-ios.py idempotency and CoreFoundation NULL guards."""
+"""Check that Wine's fill_battery_state() returns STATUS_NOT_IMPLEMENTED on iOS and guards NULL CoreFoundation
+properties (wine/dlls/ntdll/unix/system.c), and that the function compiles and runs on the host."""
 
-import os
 from pathlib import Path
-import runpy
 import subprocess
 import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-wine = Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else (
-    root / "wine" if (root / "wine/dlls/ntdll/unix/system.c").is_file() else Path.home() / "madeira-bcd/wine"
-)
-tool = root / "tools/patch-wine-battery-ios.py"
+wine = root / "wine"
 workflow = (root / "build/obj/build-definition.txt").read_text()
 assert "python3 tests/host/check-wine-battery-ios.py" in workflow
-baked_src = (wine / "dlls/ntdll/unix/system.c").read_text() if (wine / "dlls/ntdll/unix/system.c").is_file() else ""
-assert (f"python3 tools/{tool.name} wine/dlls/ntdll/unix/system.c" in workflow
-        or ("TARGET_OS_IPHONE" in baked_src and "fill_battery_state" in baked_src))
 
-if not (wine / "dlls/ntdll/unix/system.c").is_file():
-    print("Source wiring PASS. Wine tree checks require WINE_SRC or ~/madeira-bcd/wine.")
-    sys.exit(0)
-
-original = subprocess.check_output(["git", "-C", str(wine), "show", "HEAD:dlls/ntdll/unix/system.c"], text=True)
-patched_fn = runpy.run_path(str(tool))["patched"]
-once = patched_fn(original)
-if "TARGET_OS_IPHONE" in original and "fill_battery_state" in original:
-    assert once == original and patched_fn(once) == once
-else:
-    assert once != original and patched_fn(once) == once
+once = (wine / "dlls/ntdll/unix/system.c").read_text()
+assert "# include <TargetConditionals.h>\n# include <IOKit/ps/IOPowerSources.h>\n" in once
+assert "madeira-bcd (DQH5TE, Spider-Man Launcher 32-bit WPF)" in once
 assert "TARGET_OS_IPHONE" in once and "return STATUS_NOT_IMPLEMENTED;" in once
+assert "CFArrayRef sources = blob ? IOPSCopyPowerSourcesList( blob ) : NULL;" in once
+assert "is_internal = (prop && CFGetTypeID( prop ) == CFStringGetTypeID()) ? !CFStringCompare( prop, CFSTR(kIOPSInternalType), 0 ) : FALSE;" in once
+assert "is_charging = (prop && CFGetTypeID( prop ) == CFBooleanGetTypeID()) ? CFBooleanGetValue( prop ) : FALSE;" in once
 
 if sys.platform != "darwin":
-    print("Patch idempotency PASS. CoreFoundation compile check requires macOS.")
+    print("Source PASS. CoreFoundation compile check requires macOS.")
     sys.exit(0)
 
 apple_block = once.rindex("#elif defined(__APPLE__)")

@@ -6,26 +6,12 @@
 
 The Battle for Wesnoth (CF2N9T, build 634): SDL2's Direct3D 11 renderer calls SetRotation right after CreateSwapChain; DXMT's
 `{ IMPLEMENT_ME; }` logged "src\\d3d11\\d3d11_swapchain.cpp:SetRotation is not implemented." and abort()ed (exit code 3).
-tools/patch-dxmt-d11-swapchain-rotation.py answers S_OK for the identity ("unspecified" too) and DXGI_ERROR_INVALID_CALL for a real
-rotation, GetRotation reports the identity (E_INVALIDARG for a null pointer). This check applies the patch to a copy of the pinned
-dxmt/src (or $DXMT_SRC_DIR), reads the result, and compiles the two answers as plain C++ on the host against the DXGI enum values
-(the DXMT sources themselves need the Windows toolchain). SKIP of the source part when no dxmt sources exist.
+src/d3d11/d3d11_swapchain.cpp of the dxmt submodule (the 32-bit d3d11.dll) and of build/src/dxmt-d3d11-src (d3d11-src.dll, 64-bit)
+answer S_OK for the identity ("unspecified" too) and DXGI_ERROR_INVALID_CALL for a real rotation; GetRotation reports the identity
+(E_INVALIDARG for a null pointer). This check reads both files, compares their `{ IMPLEMENT_ME; }` stubs with build/src/dxmt-base's, and
+compiles the two answers as plain C++ on the host against the DXGI enum values (the DXMT sources themselves need the Windows toolchain).
 """
 import os, pathlib, re, shutil, subprocess, sys, tempfile
-
-
-def pinned(p):
-    """The file as the pinned DXMT commit has it. In a build the working copy already carries the workflow's DXMT patches (this one
-    among them), so the patch's own tests (applies once, a moved anchor) are run on the pinned original (night round 2026-11-11)."""
-    try:
-        top = subprocess.run(['git', '-C', str(p.parent), 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip()
-        rel = p.resolve().relative_to(pathlib.Path(top).resolve())
-        text = subprocess.run(['git', '-C', top, 'show', 'HEAD:' + rel.as_posix()], capture_output=True, text=True, check=True).stdout
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        return p
-    q = pathlib.Path(tempfile.mkdtemp(prefix='pinned-')) / p.name
-    q.write_text(text)
-    return q
 
 R = pathlib.Path(__file__).resolve().parents[2]
 ok = True
@@ -40,34 +26,34 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:1500])
 
 
-script = R / 'tools/patch-dxmt-d11-swapchain-rotation.py'
-check('the patch script exists', script.exists())
+def worktree(name):
+    wt = R / 'build/src' / name
+    if not (wt / 'src').is_dir():
+        subprocess.run(['bash', str(R / 'tools/src.sh'), name], check=True, capture_output=True)
+    return wt
+
+
+def stubs(text):
+    return set(re.findall(r'^\s*(\w+)\([^)]*\) final \{ IMPLEMENT_ME; \};', text, re.M))
+
+
 wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI applies it before the i386 farm key', 'python3 tools/patch-dxmt-d11-swapchain-rotation.py' in wf
-      and wf.index('python3 tools/patch-dxmt-d11-swapchain-rotation.py') < wf.index('name: i386 farm revision'))
 check('CI runs this check', 'python3 tests/host/check-dxmt-d11-swapchain-rotation.py' in wf)
 
-src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src'
-if not (src / 'd3d11/d3d11_swapchain.cpp').exists():
-    alt = pathlib.Path.home() / 'madeira-bcd/dxmt/src'
-    src = alt if (alt / 'd3d11/d3d11_swapchain.cpp').exists() else src
-target = pinned(src / 'd3d11/d3d11_swapchain.cpp')
-if target.exists():
+REL = 'src/d3d11/d3d11_swapchain.cpp'
+base_stubs = stubs((worktree('dxmt-base') / REL).read_text())
+for label, tree in (('dxmt (32-bit d3d11.dll)', R / 'dxmt'), ('dxmt-d3d11-src (d3d11-src.dll)', worktree('dxmt-d3d11-src'))):
+    print('-- ' + label)
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
-        (t / 'dxmt/src/d3d11').mkdir(parents=True)
-        shutil.copy(target, t / 'dxmt/src/d3d11/d3d11_swapchain.cpp')
-        r1 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        r2 = subprocess.run([sys.executable, str(script)], cwd=t, capture_output=True, text=True)
-        check('it applies to the pinned source and a second run says "already patched"',
-              r1.returncode == 0 and 'patched' in r1.stdout and 'already patched' in r2.stdout, r1.stdout + r1.stderr + r2.stdout)
-        s = (t / 'dxmt/src/d3d11/d3d11_swapchain.cpp').read_text()
+        s = (tree / REL).read_text()
+        check('the marker is in the source', 'madeira-bcd: d11-swapchain-rotation' in s)
         a = s.index('SetRotation(DXGI_MODE_ROTATION Rotation) final {')
         b = s.index('HRESULT STDMETHODCALLTYPE SetSourceSize(UINT width, UINT height)')
         body = s[a:b]
-        check('neither method calls IMPLEMENT_ME any more; the other stubs are untouched',
-              '{ IMPLEMENT_ME; }' not in body and 'IMPLEMENT_ME;' not in body
-              and s.count('IMPLEMENT_ME;') == target.read_text().count('IMPLEMENT_ME;') - 2)
+        check('neither method calls IMPLEMENT_ME; the other stubs are those of dxmt-base',
+              'IMPLEMENT_ME;' not in body and stubs(s) == base_stubs - {'SetRotation', 'GetRotation'}
+              and {'SetRotation', 'GetRotation'} <= base_stubs, sorted(stubs(s)))
         check('the first four SetRotation calls are logged (the marker the 64-bit DLL is checked for)',
               '++madeira_rotation_calls <= 4' in body and '[swapchain-rotation] madeira-bcd: SetRotation(' in body)
         check('<atomic> is included for the counter', '#include <atomic>' in s)
@@ -109,20 +95,10 @@ int main() {
             check('SetRotation: S_OK for unspecified and identity, DXGI_ERROR_INVALID_CALL for 90/180/270; the first four calls are logged',
                   'set0=0 set1=0 set2=1 set3=1 set4=1' in run and run.count('log: [swapchain-rotation] madeira-bcd: SetRotation(') == 4, run)
             check('GetRotation: the identity (1), S_OK; a null pointer is E_INVALIDARG', 'get=0 rot=1 null=1' in run, run)
-        moved = t / 'moved'
-        (moved / 'dxmt/src/d3d11').mkdir(parents=True)
-        mf = moved / 'dxmt/src/d3d11/d3d11_swapchain.cpp'
-        mf.write_text(target.read_text().replace('GetRotation(DXGI_MODE_ROTATION *pRotation) final { IMPLEMENT_ME; };',
-                                                 'GetRotation(DXGI_MODE_ROTATION *pRotation) final { return S_OK; };'))
-        r3 = subprocess.run([sys.executable, str(script)], cwd=moved, capture_output=True, text=True)
-        check('a moved anchor refuses the patch and leaves the file alone',
-              r3.returncode != 0 and 'not found once each' in r3.stderr and 'madeira-bcd: d11-swapchain-rotation' not in mf.read_text(), r3.stderr)
-else:
-    print(f'SKIP the patch run: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
 
 sh = (R / 'tools/build-d3d11-dll.sh').read_text()
-check('d3d11-src.dll is built with the patch and refused without it (a 64-bit game takes it with env.MADEIRA_D3D11_SRC = 1)',
-      '"patch-dxmt-d11-swapchain-rotation.py" "[swapchain-rotation] madeira-bcd: SetRotation("' in sh)
+check('d3d11-src.dll is refused without the marker (a 64-bit game takes it with env.MADEIRA_D3D11_SRC = 1)',
+      '"[swapchain-rotation] madeira-bcd: SetRotation("' in sh)
 check('the IPA is refused when no 64-bit d3d11.dll carries the patch',
       '"[swapchain-rotation] madeira-bcd: SetRotation("' in wf[wf.index('for m in "[copy-structure-count] skipped #"'):][:700])
 rules = (R / 'build/tools/autotune_rules.py').read_text()

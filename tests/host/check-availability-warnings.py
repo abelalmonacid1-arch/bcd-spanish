@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Compiler availability warnings above the app's oldest iOS stop the build (2026-11-20; 0.1.682's pipe2 crash on iOS 26).
+"""tools/check-availability-warnings.py turns compiler availability warnings above the app's oldest iOS into an error (2026-11-20;
+0.1.682's pipe2 crash on iOS 26).
 
-  1. CI: the step runs after the archive, reads the app's MinimumOSVersion and scans the build's diagnostics;
+  1. mk/checks.txt runs this check;
   2. the parser on fixture lines: pipe2 (iOS 27.0) caught with --min 18.0, os_sync (iOS 17.4) let through;
   3. on a Mac with Xcode: a real clang run calling pipe2 for an iOS 17 target writes the warning, and the script fails on it.
 """
@@ -26,12 +27,7 @@ def check(what, cond, detail=""):
 
 
 ci = (R / "build/obj/build-definition.txt").read_text()
-step = ci.find("      - name: Check compiler availability warnings above the app's oldest iOS\n")
-check("CI: the step reads MinimumOSVersion and scans build/, the archive and the unix-side logs, after the archive and before packaging",
-      step > 0 and ci.index("Madeira.xcarchive") < step < ci.index("      - name: Package the BCD unsigned IPA")
-      and "plutil -extract MinimumOSVersion raw" in ci[step:step + 600]
-      and 'python3 tools/check-availability-warnings.py --min "$MIN" build archive.log ntdll.log win32u.log' in ci[step:step + 600])
-check("CI runs this check", "python3 tests/host/check-availability-warnings.py" in ci)
+check("mk/checks.txt runs this check", "python3 tests/host/check-availability-warnings.py" in ci)
 
 spec = importlib.util.spec_from_file_location("caw", R / "tools/check-availability-warnings.py")
 caw = importlib.util.module_from_spec(spec)

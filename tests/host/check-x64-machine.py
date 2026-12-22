@@ -2,29 +2,26 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""tools/patch-wine-x64-machine.py: env.MADEIRA_X64_MACHINE = 1, a 32-bit program hears AMD64 as the native machine
+"""env.MADEIRA_X64_MACHINE = 1: a 32-bit program hears AMD64 as the native machine
 (BeamNG.drive's launcher started its native ARM64 build, BinArm64\\BeamNG.drive.arm64.exe, which cannot load: SYDJDY,
 DZ6BN4, VV1FQ4, PEVMEQ).
 
 Checks:
-  1. the patch applies once to Wine's kernelbase/process.c and ntdll/env.c (when the Wine sources are there), is
-     idempotent, reports a moved anchor by name, keeps every original line but the three it replaces, and touches
-     nothing below those two answers (not the unix library's SystemSupportedProcessorArchitectures, not wow64, which
-     reads it at start-up to pick the CPU backend);
-  2. both files compile for i686 (llvm-mingw, syntax only, when the toolchain and the configured i386 includes exist);
-  3. the patched functions, compiled on the host with small stand-ins, in forked children (a static caches the first
-     read): IsWow64Process2 hears ARM64 as native -> AMD64 only with the variable set to exactly 1; the process machine,
-     other native machines, failures and a NULL out parameter are untouched; the log line is limited to 4; the
-     environment helper of ntdll reads the variable from the environment block it is given;
-  4. the workflow applies the patch only around the i386 farm (the arm64ec extra-DLL builds compare an unpatched
-     ntdll/kernelbase byte for byte), the farm's cache key hashes the script, and the key is wired through the catalog,
-     the recommendation list's policy, the session's unsetenv, auto-tune (rule, fixture) and the BeamNG rule.
+  1. in Wine's kernelbase/process.c the AMD64 answer is only IsWow64Process2's out parameter, and nothing below those
+     two answers changes (not the unix library's SystemSupportedProcessorArchitectures, not wow64, which reads it at
+     start-up to pick the CPU backend);
+  2. kernelbase/process.c and ntdll/env.c compile for i686 (llvm-mingw, syntax only, when the toolchain and the
+     configured i386 includes exist);
+  3. the functions, cut from those files and compiled on the host with small stand-ins, in forked children (a static
+     caches the first read): IsWow64Process2 hears ARM64 as native -> AMD64 only with the variable set to exactly 1; the
+     process machine, other native machines, failures and a NULL out parameter are untouched; the log line is limited
+     to 4; the environment helper of ntdll reads the variable from the environment block it is given;
+  4. the build runs this check, and the key is wired through the catalog, the recommendation list's policy, the
+     session's unsetenv, auto-tune (rule, fixture) and the BeamNG rule.
 Needs a C compiler (cc) and the Wine source tree (BCD_WINE_SRC, or wine/ in the repository, or ~/madeira-bcd/wine).
 """
 from pathlib import Path
 import ctypes
-import fnmatch
-import importlib.util
 import json
 import os
 import re
@@ -41,11 +38,6 @@ def check(what, cond, extra=""):
     global ok
     print(("ok   " if cond else "FAIL ") + what + ((" :: " + str(extra)) if (extra and not cond) else ""))
     ok &= bool(cond)
-
-
-spec = importlib.util.spec_from_file_location("patch_x64", root / "tools/patch-wine-x64-machine.py")
-patch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(patch)
 
 
 def wine_tree():
@@ -167,31 +159,12 @@ wine = wine_tree()
 if wine is None or not shutil.which("cc"):
     print("SKIP: no Wine source tree or no C compiler (set BCD_WINE_SRC)")
 else:
-    texts, patched_texts = {}, {}
-    for name, edits in patch.FILES:
-        text = (wine / name).read_text()
-        if patch.MARKER in text:          # a clone the workflow already patched: step back to the pinned text
-            for old, new in edits:
-                text = text.replace(new, old)
-        texts[name] = text
-        patched_texts[name] = patch.patch(text, edits)
-        check(name + ": the patch changes the pinned file and a second run changes nothing",
-              patched_texts[name] != text and patch.MARKER in patched_texts[name] and
-              patch.patch(patched_texts[name], edits) == patched_texts[name])
-        try:
-            patch.patch(text.replace(edits[-1][0].splitlines()[0], "/* moved */", 1), edits)
-            check(name + ": a moved anchor is reported", False)
-        except ValueError as error:
-            check(name + ": a moved anchor is reported by name", "anchor missing" in str(error))
-        gone = [l for l in text.splitlines() if l.strip() and l not in patched_texts[name].splitlines()]
-        check(name + ": only the replaced line goes (%d)" % len(gone), len(gone) <= 2, gone)
-    check("the patch touches kernelbase/process.c and ntdll/env.c only",
-          sorted(n for n, _ in patch.FILES) == ["dlls/kernelbase/process.c", "dlls/ntdll/env.c"])
+    texts = {name: (wine / name).read_text() for name in ("dlls/kernelbase/process.c", "dlls/ntdll/env.c")}
     wow = (wine / "dlls/wow64/syscall.c").read_text()
     check("wow64's start-up still reads the native machine from RtlWow64GetProcessMachines (so that call must keep "
           "saying ARM64)", "RtlWow64GetProcessMachines( GetCurrentProcess(), &current_machine, &native_machine )" in wow)
-    check("the patched kernelbase answer is only IsWow64Process2's out parameter",
-          patched_texts["dlls/kernelbase/process.c"].count("*native_machine = IMAGE_FILE_MACHINE_AMD64;") == 1 and
+    check("the kernelbase answer is only IsWow64Process2's out parameter",
+          texts["dlls/kernelbase/process.c"].count("*native_machine = IMAGE_FILE_MACHINE_AMD64;") == 1 and
           "native_machine != IMAGE_FILE_MACHINE_AMD64" in (wine / "dlls/kernelbase/memory.c").read_text())
 
     # 2. the two files still compile for i686
@@ -200,7 +173,7 @@ else:
     inc = wine / "build-i386/include"
     if cc and inc.is_dir():
         with tempfile.TemporaryDirectory() as t:
-            for name, text in patched_texts.items():
+            for name, text in texts.items():
                 src = Path(t) / Path(name).name
                 src.write_text(text)
                 mod = Path(name).parts[1]
@@ -211,10 +184,10 @@ else:
     else:
         print("SKIP: no i686 llvm-mingw or configured build-i386 includes to compile with")
 
-    # 3. behaviour of the patched functions
-    kb = patched_texts["dlls/kernelbase/process.c"]
+    # 3. behaviour of the functions
+    kb = texts["dlls/kernelbase/process.c"]
     kb_snip = between(kb, "static BOOL madeira_x64_machine(void)", "    return ret;\n}\n")
-    env = patched_texts["dlls/ntdll/env.c"]
+    env = texts["dlls/ntdll/env.c"]
     env_snip = between(env, "static BOOL madeira_x64_machine( WCHAR *env )", "buf[0] == '1';\n}\n")
     ext = ".dylib" if sys.platform == "darwin" else ".so"
     with tempfile.TemporaryDirectory() as t:
@@ -289,16 +262,7 @@ else:
 
 # 4. the workflow and the app side
 wf = (root / "build/obj/build-definition.txt").read_text()
-apply_step = "python3 tools/patch-wine-x64-machine.py wine"
-restore = "git -C wine checkout -- dlls/ntdll/env.c dlls/kernelbase/process.c"
-baked_x64 = (root / "wine/dlls/ntdll/env.c").is_file() and "madeira_x64_machine" in (root / "wine/dlls/ntdll/env.c").read_text()
-check("x64-machine is baked in Wine 12 or applied by workflow, and CI runs this check",
-      "python3 tests/host/check-x64-machine.py" in wf and (baked_x64 or (apply_step in wf and restore in wf)))
-if apply_step in wf and restore in wf:
-    farm = wf.index("- name: Build i386 farm (WoW64)")
-    check("applied before the i386 farm is built", wf.index(apply_step) < farm)
-check("the script is named so that the i386 farm's cache key (tools/patch-wine-*.py) hashes it",
-      fnmatch.fnmatch("patch-wine-x64-machine.py", "patch-wine-*.py") and "'tools/patch-wine-*.py'" in wf)
+check("the build runs this check", "python3 tests/host/check-x64-machine.py" in wf)
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 entry = gen[gen.index('"env.MADEIRA_X64_MACHINE"'):][:900]
 check("the catalog documents env.MADEIRA_X64_MACHINE, off by default", '"kind": "bool", "default": "0"' in entry)
