@@ -8,6 +8,7 @@ it depends on:
     # outputs: <path> ...      files or directories it makes; their hashes are kept with the key
     # failure: warn            a failure is reported and the build goes on (default: stop)
     # resets: later            running it forgets every later step (it replaces what they made)
+    # runs: always             it runs on every build (checks of what the earlier steps made)
 
 Inputs:
     <path>         a file or directory of this repository: the content of every file in it
@@ -43,7 +44,7 @@ def steps():
         if not f.endswith(".sh"):
             continue
         name = f[:-3].split("-", 1)[1]
-        meta = {"inputs": [], "outputs": [], "failure": "stop", "resets": ""}
+        meta = {"inputs": [], "outputs": [], "failure": "stop", "resets": "", "runs": ""}
         for line in open(os.path.join(STEPS, f)):
             if not line.startswith("#"):
                 if line.strip() and not line.startswith("#!"):
@@ -52,7 +53,7 @@ def steps():
             k, sep, v = line[1:].strip().partition(":")
             if sep and k in ("inputs", "outputs"):
                 meta[k] += v.split()
-            elif sep and k in ("failure", "resets"):
+            elif sep and k in ("failure", "resets", "runs"):
                 meta[k] = v.strip()
         out.append((name, os.path.join(STEPS, f), meta))
     return out
@@ -231,6 +232,8 @@ def main():
                 break
             continue
         k, why = state(name, script, meta)
+        if meta["runs"] == "always":
+            why = "always"
         if name in redo:
             why = "asked"
         if a.list:

@@ -98,8 +98,8 @@ make check
 
 ### Steps
 
-- `mk/run.py` runs `mk/steps/NNNN-<name>.sh` in order with `bash -e`, after `mk/env.sh`. Each step's header declares `# inputs:` (paths, `sub:<submodule>`, `pin:<name>`, `env:<VAR>`, `cmd:<command>`), `# outputs:`, `# failure: warn` (the build goes on without that part) and `# resets: later`.
-- A step runs when its key (the step, `mk/env.sh` and its inputs) changed, when an output is missing or changed, or when asked with `REDO`. Keys and output hashes are in `build/stamps/`, logs in `build/logs/<step>.log`.
+- `mk/run.py` runs `mk/steps/NNNN-<name>.sh` in order with `bash -e`, after `mk/env.sh`. Each step's header declares `# inputs:` (paths, `sub:<submodule>`, `pin:<name>`, `env:<VAR>`, `cmd:<command>`), `# outputs:`, `# failure: warn` (the build goes on without that part), `# resets: later` and `# runs: always` (the checks of what the steps made, `8800-verify`).
+- A step runs when its key (the step, `mk/env.sh` and its inputs) changed, when an output is missing or changed, or when asked with `REDO`. Steps do not depend on each other: a step that reads what an earlier step made lists that step's sources among its own inputs. Keys and output hashes are in `build/stamps/`, logs in `build/logs/<step>.log`.
 - Build directories persist (`build/obj/<name>` and the projects' own build directories), so a rebuild after a change is incremental.
 - `mk/archive.sh` signs and packages; `mk/install.sh` installs. The MemoryHost extension's bundle ID is `$(MADEIRA_BUNDLE_IDENTIFIER).MemoryHost`, so `BUNDLE_ID` is enough for all three targets. An old wildcard provisioning profile that does not include the device makes the install fail with `0xe8008012`; move it out of `~/Library/Developer/Xcode/UserData/Provisioning Profiles/` and build again.
 
@@ -124,7 +124,6 @@ To change a file the build does not produce (for example after rebuilding the te
 ### Known issues
 
 - The d3d8to9 and cnc-ddraw steps fail their `SHA256SUMS` check (`third-party/d3d8to9` lacks `README.md` and `LICENSE.md`, `third-party/cnc-ddraw` lacks `README.md`) and are `failure: warn`, so `env.MADEIRA_D3D8 = d3d9` and `env.MADEIRA_DDRAW = cnc` do not work.
-- `check-ctx-null` fails: the NULL-CONTEXT guard of `NtGetContextThread` / `NtSetContextThread` (`ios_ctx_null_resume` in `build/ntdll-unix/signal_arm64_ios.c`) matches the instructions of an older ntdll.dll, not the Wine 12 one the app ships (the same as BCD 0.1.1023's).
 - `check-midi-synth` sometimes fails on macOS: the memory measured after closing the synthesizer does not go down.
 - After an Xcode or Homebrew meson update, build directories made with the old SDK or meson can fail; delete them so they are recreated (for example `build/mesa-ios/obj`, `wine/build-arm64ec`, `wine/build-i386`, `FEX/build-arm64ec`, `FEX/build-wow64`, `dxmt/build-pe-i386`, the worktrees' build directories).
 

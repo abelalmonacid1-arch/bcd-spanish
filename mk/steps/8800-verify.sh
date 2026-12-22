@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The checks of what the build put in app/Madeira.
+# runs: always
 python3 tools/check-wine-fresh-shipped.py app/Madeira
 python3 tools/check-wine-media-dlls.py app/Madeira/arm64ec-windows
 python3 tools/check-optin-dlls-shipped.py app/Madeira/arm64ec-windows
