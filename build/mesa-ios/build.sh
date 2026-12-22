@@ -13,72 +13,35 @@
 # without LLVM. At runtime GALLIUM_DRIVER=zink selects Zink through the same
 # software-winsys helper.
 #
-# Source: toolchains/mesa-25.0.7 (https://archive.mesa3d.org/mesa-25.0.7.tar.xz,
-# sha256 592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6, checked
-# here when the script downloads it), with build/mesa-ios/patches/*.patch applied.
-# The patches modify Mesa and are offered under Mesa's licence (MIT), so they can
-# go upstream as they are. Python deps (meson, mako, pyyaml, ninja) come from
-# toolchains/mesa-venv, created here when missing; bison and flex are the ones
-# that ship with macOS.
+# Source: build/src/mesa-osmesa (build/pins.txt, tools/src.sh): Mesa 25.0.7 (the release tarball,
+# sha256 592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6) with Madeira's changes
+# committed, from the bcd/osmesa-25.0.7 branch of ssig33/bcd-mesa. The changes modify Mesa and are
+# offered under Mesa's licence (MIT). Python deps (meson, mako, pyyaml, ninja) come from
+# toolchains/mesa-venv, created here when missing; bison and flex are the ones that ship with macOS.
+# MoltenVK's headers come from build/src/moltenvk-stock (build/moltenvk-ios/build.sh).
 #
-# madeira-bcd: the same script and patches as Madeira's (MIT patches, GPL script);
-# only the places of the sources changed (toolchains/ is where CI keeps downloads
-# and its caches), and the tarball is downloaded and checked here.
+# madeira-bcd: the same script as Madeira's apart from the places of the sources. Modified by BCD 2026-12-22.
 set -eu
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="$R/build/mesa-ios"
-SRC="${MESA_SRC:-$R/toolchains/mesa-25.0.7}"
-MVK="${MOLTENVK_SRC:-$R/toolchains/MoltenVK}"
+SRC="${MESA_SRC:-$("$R/tools/src.sh" mesa-osmesa)}"
+MVK="${MOLTENVK_SRC:-$("$R/tools/src.sh" moltenvk-stock)}"
 VENV="${MESA_VENV:-$R/toolchains/mesa-venv}"
-B="${MESA_BUILD:-$HERE/obj}"
+B="${MESA_BUILD:-$R/build/obj/mesa-osmesa}"
 OUT="$R/app/Madeira/gl"
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
-MESA_TAR_SHA256=592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
 
-# madeira-bcd (2026-11-22, the build time study's S2): a kept tree whose patches are not the series any more (a patch corrected
-# under the same name, one gone from the series, or the old empty markers) is removed first and unpacked again below; the
-# KosmicKrisp recipe has done the same since build 676.
-sh "$HERE/kk-stale-source.sh" "$SRC" "$HERE/patches" osmesa
-if [ ! -f "$SRC/meson.build" ]; then
-    tar_dir="$(dirname "$SRC")"
-    mkdir -p "$tar_dir"
-    # The kept tarball is unpacked again when it is the pinned one; anything else is downloaded and checked.
-    if [ "$(shasum -a 256 "$tar_dir/mesa-25.0.7.tar.xz" 2>/dev/null | awk '{print $1}')" != "$MESA_TAR_SHA256" ]; then
-        echo "Mesa source not found at $SRC; downloading mesa-25.0.7.tar.xz"
-        curl -fsSL -o "$tar_dir/mesa-25.0.7.tar.xz" https://archive.mesa3d.org/mesa-25.0.7.tar.xz
-    else
-        echo "Mesa source not found at $SRC; unpacking the kept mesa-25.0.7.tar.xz"
-    fi
-    got="$(shasum -a 256 "$tar_dir/mesa-25.0.7.tar.xz" | awk '{print $1}')"
-    if [ "$got" != "$MESA_TAR_SHA256" ]; then
-        echo "mesa-25.0.7.tar.xz has sha256 $got, expected $MESA_TAR_SHA256" >&2
-        exit 1
-    fi
-    tar -xf "$tar_dir/mesa-25.0.7.tar.xz" -C "$tar_dir"
-    [ "$tar_dir/mesa-25.0.7" = "$SRC" ] || mv "$tar_dir/mesa-25.0.7" "$SRC"
-fi
 if [ ! -x "$VENV/bin/meson" ] || [ ! -x "$VENV/bin/ninja" ]; then
     echo "Python build tools not found at $VENV; creating it"
     python3 -m venv "$VENV"
-    "$VENV/bin/pip" install -q meson mako pyyaml packaging ninja
+    "$VENV/bin/pip" install -q meson==1.12.1 mako==1.4.3 pyyaml==6.0.4 packaging==26.4 ninja==1.13.2
 fi
-if [ ! -d "$MVK" ]; then
-    echo "MoltenVK not found at $MVK; run build/moltenvk-ios/build.sh first" >&2
+if [ ! -d "$MVK/Package" ]; then
+    echo "MoltenVK is not built at $MVK; run build/moltenvk-ios/build.sh first" >&2
     exit 1
 fi
 
 export PATH="$VENV/bin:$PATH"
-
-# Patches are applied once; the marker keeps re-runs idempotent. It holds the patch's SHA-256, so kk-stale-source.sh above can
-# tell a patch changed under the same name (an empty marker named the file only and kept the old code: build 676).
-for p in "$HERE"/patches/[0-9]*.patch; do
-    [ -e "$p" ] || continue
-    m="$SRC/.madeira-applied-$(basename "$p")"
-    if [ ! -f "$m" ]; then
-        patch -d "$SRC" -p1 --forward < "$p"
-        shasum -a 256 < "$p" | cut -d' ' -f1 > "$m"
-    fi
-done
 
 mkdir -p "$B"
 sed "s|@SDK@|$SDK|g" "$HERE/ios-arm64.cross" > "$B/ios-arm64.cross"
@@ -113,5 +76,5 @@ cp "$B/src/gallium/targets/osmesa/libOSMesa.8.dylib" "$OUT/libOSMesa.dylib"
 install_name_tool -id @rpath/libOSMesa.dylib "$OUT/libOSMesa.dylib"
 xcrun -sdk iphoneos strip -x "$OUT/libOSMesa.dylib"
 cp "$SRC/docs/license.rst" "$R/app/Madeira/licenses/Mesa-license.rst"
-echo "$(basename "$SRC")" > "$OUT/libOSMesa.version"
+echo mesa-25.0.7 > "$OUT/libOSMesa.version"
 ls -l "$OUT"

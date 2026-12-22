@@ -14,14 +14,8 @@
 # Step 1 builds them natively (Linux or macOS), step 2 cross-compiles the
 # driver with -Dmesa-clc=system -Dprecomp-compiler=system.
 #
-# Source: Mesa 26.2.4 (https://archive.mesa3d.org/mesa-26.2.4.tar.xz, sha256
-# bce5f7fbebb934373b86c999a064d52fb5065878dc57f287f95346648ec832e9), with
-# build/mesa-ios/kosmickrisp-patches/kosmickrisp-ios-*.patch applied (MIT, like Mesa).
-#
-# madeira-bcd: the same script as Madeira's; only the folder of the six release patches changed (kosmickrisp-patches/ instead of
-# patches/, whose *.patch files are the cache key of the OSMesa build). BCD's builds run it through build-kosmickrisp-bcd.sh, which
-# fetches the sources by checksum, builds the host tools it needs and chooses the profile (KK_PROFILE). Its JOBS (at most 4 there)
-# also limits the two ninja runs here; run alone, without JOBS, ninja chooses as before.
+# Source: KK_MESA_SRC, the Mesa tree with BCD's KosmicKrisp changes committed (build-kosmickrisp-bcd.sh passes build/src/mesa-kosmickrisp).
+# Modified by BCD 2026-12-22.
 #
 # Build-machine needs: meson >= 1.9.1, ninja, python3 with mako/pyyaml/packaging,
 # LLVM 21 with clang development files (libclang-cpp + headers + the clang
@@ -33,7 +27,7 @@ set -eu
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="$R/build/mesa-ios"
 WORK="${KK_WORK:-$HOME/.cache/mesa-kk}"
-SRC="${KK_MESA_SRC:-$WORK/mesa-26.2.4}"
+SRC="${KK_MESA_SRC:?KK_MESA_SRC names the Mesa source}"
 NATIVE="$WORK/build-native"
 TOOLS="$WORK/host-tools"
 B="$WORK/build-ios"
@@ -41,27 +35,7 @@ OUT="${KK_OUT:-$WORK/out}"
 LLVM_CONFIG="${KK_LLVM_CONFIG:-llvm-config}"
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 
-if [ ! -f "$SRC/src/kosmickrisp/meson.build" ]; then
-    echo "Mesa >= 25.3 source not found at $SRC" >&2
-    echo "  curl -LO https://archive.mesa3d.org/mesa-26.2.4.tar.xz && tar -xf mesa-26.2.4.tar.xz -C \"$WORK\"" >&2
-    exit 1
-fi
-
-if [ "${KK_PROFILE:-madeira}" = playport ]; then
-    set -- "$HERE"/playport-patches/*.patch
-else
-    set -- "$HERE"/kosmickrisp-patches/kosmickrisp-ios-*.patch
-fi
-for p in "$@"; do
-    [ -e "$p" ] || continue
-    m="$SRC/.madeira-applied-$(basename "$p")"
-    if [ ! -f "$m" ]; then
-        patch -d "$SRC" -p1 --forward < "$p"
-        # madeira-bcd (build 676): the marker holds the patch's SHA-256, so kk-stale-source.sh can tell a patch changed
-        # under the same name (an empty marker named the file only and kept the old code).
-        shasum -a 256 < "$p" | cut -d' ' -f1 > "$m"
-    fi
-done
+[ -f "$SRC/src/kosmickrisp/meson.build" ] || { echo "Mesa >= 25.3 source not found at $SRC" >&2; exit 1; }
 
 # Step 1: build-machine compilers.
 if [ ! -x "$TOOLS/bin/kk_clc" ]; then
@@ -116,5 +90,4 @@ mkdir -p "$OUT"
 cp "$B/src/kosmickrisp/vulkan/libvulkan_kosmickrisp.dylib" "$OUT/libvulkan_kosmickrisp.dylib"
 install_name_tool -id @rpath/libvulkan_kosmickrisp.dylib "$OUT/libvulkan_kosmickrisp.dylib"
 xcrun -sdk iphoneos strip -x "$OUT/libvulkan_kosmickrisp.dylib"
-echo "$(basename "$SRC")" > "$OUT/libvulkan_kosmickrisp.version"
 ls -l "$OUT"
