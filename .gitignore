@@ -306,3 +306,4 @@ app/Madeira/*-windows/mmdevapi-spatial.dll
 /tools/local-build/logs/
 /tools/local-build/cmake-venv/
 /tools/local-build/shim/
+/tools/local-build/sign-install.sh
