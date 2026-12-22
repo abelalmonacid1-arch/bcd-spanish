@@ -141,12 +141,13 @@ for src in "$WINE_SRC"/dlls/win32u/*.c "$WINE_SRC"/dlls/win32u/dibdrv/*.c; do
             continue
             ;;
         freetype)
-            # Statically-linked freetype (build/freetype-ios). The wrapper
+            # Statically-linked freetype (build/freetype-ios; source build/src/freetype,
+            # Modified by BCD 2026-12-22). The wrapper
             # re-defines HAVE_FT2BUILD_H itself; config_ios.h's #undefs win
             # for every other TU.
             compile_one "$BUILD_DIR/freetype_ios.c" "freetype" \
                 -I"$FREETYPE_DIR/build/include" \
-                -I"$REPO_ROOT/research/freetype/include"
+                -I"$REPO_ROOT/build/src/freetype/include"
             continue
             ;;
     esac

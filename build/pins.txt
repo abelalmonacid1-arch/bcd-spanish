@@ -29,3 +29,4 @@ spirv-cross                    https://github.com/ssig33/bcd-spirv-cross 9132c92
 luajit-stock                   https://github.com/ssig33/bcd-luajit   b5185362a6f1ad20b8cee51370bb92fa8f59eea9
 luajit-comments                https://github.com/ssig33/bcd-luajit   6bacd2c87d29e5fb8d405c8a35688b26b6f5fd2a
 dxc                            https://github.com/ssig33/bcd-dxc      2581ff6684c000fad464fde315b440b0fd565fcd
+freetype                       https://github.com/freetype/freetype   42608f77f20749dd6ddc9e0536788eaad70ea4b5

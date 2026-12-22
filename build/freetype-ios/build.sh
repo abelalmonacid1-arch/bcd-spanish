@@ -3,16 +3,14 @@
 # which compiles freetype_ios.c against these headers and merges
 # build/libfreetype.a into libwin32u_unix.a (no Xcode project changes).
 #
-# Source: shallow clone of freetype 2.13.3 in research/freetype
-#   git clone --depth 1 --branch VER-2-13-3 https://github.com/freetype/freetype.git research/freetype
+# Source: freetype 2.13.3 (VER-2-13-3), build/src/freetype (build/pins.txt, tools/src.sh).
+# Modified by BCD 2026-12-22.
 # All optional deps disabled — fonts are plain TTFs from wine/fonts/.
 set -e
 
 BUILD_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$BUILD_DIR/../.." && pwd)"
-SRC="$REPO_ROOT/research/freetype"
-
-[ -d "$SRC" ] || { echo "ERROR: clone freetype first (see header)"; exit 1; }
+SRC="$("$REPO_ROOT/tools/src.sh" freetype)"
 
 cmake -S "$SRC" -B "$BUILD_DIR/build" -G "Unix Makefiles" \
   -DCMAKE_SYSTEM_NAME=iOS \
