@@ -93,7 +93,7 @@ def tasks():
 
 
 def tool(name):
-    return ROOT / 'tools' / ('patch-wine-' + name + '.py')
+    return ROOT / 'tools' / ('verify-wine-' + name + '.py')
 
 
 def source(name):
@@ -260,7 +260,7 @@ def verify(folder, previous=None):
             require(digest(variant) != digest(default), 'Inactive RC2 profile ' + name)
             if script in ('ntdll-sync', 'ntdll-xsec', 'kernelbase-fibertrace',
                           'dcomp-null', 'combase-implicit-mta', 'ucrtbase-x64-math'):
-                args = [sys.executable, '-B', tool(script), '--verify', variant]
+                args = [sys.executable, '-B', tool(script), variant]
                 subprocess.run(args if script == 'ucrtbase-x64-math' else args + [default], check=True)
         if previous:
             def names(p):
