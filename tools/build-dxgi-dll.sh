@@ -1,10 +1,10 @@
 #!/bin/bash
-# Build DXMT's dxgi.dll (dxmt/src/dxgi) for arm64ec from the submodule source,
-# with IDXGIFactory7 and EnumAdapterByLuid added (tools/patch-dxgi-factory7.py)
-# and CheckInterfaceSupport's UMD version taken from D3DKMT when
-# env.MADEIRA_KMT_ADAPTER = 1 (tools/patch-dxgi-umd-version.py), with
-# video-memory budget-change events when env.MADEIRA_DXGI_BUDGET_EVENTS = 1
-# (tools/patch-dxgi-budget-events.py), and ship it NEXT TO upstream's
+# Build DXMT's dxgi.dll (src/dxgi) for arm64ec from build/src/dxmt-dxgi-src
+# (the bcd/dxgi-src branch of the DXMT fork; build/pins.txt): IDXGIFactory7 and
+# EnumAdapterByLuid, CheckInterfaceSupport's UMD version taken from D3DKMT when
+# env.MADEIRA_KMT_ADAPTER = 1, video-memory budget-change events when
+# env.MADEIRA_DXGI_BUDGET_EVENTS = 1, opt-in composition swap chains and any-bpp
+# display mode lists. Ship it NEXT TO upstream's
 # committed binary as app/Madeira/arm64ec-windows/dxgi-src.dll.
 #
 # Why: the 64-bit dxgi.dll in the bundle is a prebuilt binary upstream
@@ -23,10 +23,9 @@
 # project's flags and defines, util/dxmt sources in thin archives so only what
 # dxgi references is linked and in the same order, meson's default Windows
 # libraries), with the llvm-mingw upstream used (20260421, clang 22.1.4),
-# against an import library derived from the shipped winemetal.dll. The
-# workflow runs it BEFORE the DXMT patch steps, so the sources are the pristine
-# pin. To prove the recipe, the factory is also linked WITHOUT the patch
-# (OUT/plain/dxgi.dll) and compared with upstream's committed dxgi.dll: the same
+# against an import library derived from the shipped winemetal.dll. To prove
+# the recipe, the factory is also linked from the unpatched files of
+# build/src/dxmt-base (OUT/plain/dxgi.dll) and compared with upstream's committed dxgi.dll: the same
 # symbols at the same addresses means this source build is upstream's binary
 # plus the patch and nothing else (a mismatch is reported, not fatal).
 #
@@ -39,7 +38,8 @@
 set -eu
 R="$(pwd)"
 MINGW="${MINGW:-$R/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin}"
-D="$R/dxmt"
+D="$(tools/src.sh dxmt-dxgi-src)"
+P="$(tools/src.sh dxmt-base)/src/dxgi"
 U="$D/src/util"
 G="$D/src/dxgi"
 SHIP="$R/app/Madeira/arm64ec-windows"
@@ -65,7 +65,7 @@ fail() {
 # now also supplies opt-in x64 COM entry points, which the tracked DLL lacks.
 
 rm -rf "$OUT"
-mkdir -p "$OUT/obj" "$OUT/src" "$OUT/plain"
+mkdir -p "$OUT/obj" "$OUT/plain"
 REV="$(git -C "$D" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
 # winemetal.dll's import library, from the binary that ships beside it.
@@ -73,42 +73,12 @@ REV="$(git -C "$D" rev-parse --short HEAD 2>/dev/null || echo unknown)"
   "$READOBJ" --coff-exports "$SHIP/winemetal.dll" | awk '$1 == "Name:" && $2 != "" { print $2 }' | sort -u; } > "$OUT/winemetal.def"
 "$MINGW/llvm-dlltool" -m arm64ec -d "$OUT/winemetal.def" -l "$OUT/libwinemetal.a" || fail "llvm-dlltool failed for winemetal.dll"
 
-# The factory with IDXGIFactory7, on a copy (the submodule stays untouched).
-cp "$G/dxgi_factory.cpp" "$OUT/src/dxgi_factory.cpp"
-python3 "$R/tools/patch-dxgi-factory7.py" "$OUT/src/dxgi_factory.cpp" || fail "tools/patch-dxgi-factory7.py did not apply"
-python3 "$R/tools/patch-dxgi-x64-entry.py" "$OUT/src/dxgi_factory.cpp" || fail "tools/patch-dxgi-x64-entry.py did not apply"
-# Opt-in for one game (round 624, Slay the Spire 2): a composition swap chain served on the game's window under
-# env.MADEIRA_DXGI_COMPOSITION = 1. A missed anchor must not cost every game dxgi-src.dll: the copy keeps today's answer.
+# The patched files (dxgi_factory.cpp, dxgi_adapter.cpp, dxgi_output.cpp) are the dxmt-dxgi-src variant's (build/pins.txt);
+# the unpatched link takes them from dxmt-base.
 COMPOSITION=" + opt-in composition swap chains"
-python3 "$R/tools/patch-dxgi-composition.py" "$OUT/src/dxgi_factory.cpp" || {
-    COMPOSITION=""
-    echo "::warning::tools/patch-dxgi-composition.py did not apply: dxgi-src.dll is built without composition swap chains (env.MADEIRA_DXGI_COMPOSITION has no effect)"
-}
-# The adapter with the D3DKMT UMD version (run-time switch MADEIRA_KMT_ADAPTER), also on a copy,
-# and with video-memory budget-change events (run-time switch MADEIRA_DXGI_BUDGET_EVENTS).
-cp "$G/dxgi_adapter.cpp" "$OUT/src/dxgi_adapter.cpp"
-python3 "$R/tools/patch-dxgi-umd-version.py" "$OUT/src/dxgi_adapter.cpp" || fail "tools/patch-dxgi-umd-version.py did not apply"
-# Opt-in for one game, so a missed anchor must not cost every game dxgi-src.dll:
-# the copy is left unpatched and the build goes on.
 BUDGET_EVENTS=" + opt-in budget events"
-python3 "$R/tools/patch-dxgi-budget-events.py" "$OUT/src/dxgi_adapter.cpp" || {
-    BUDGET_EVENTS=""
-    echo "::warning::tools/patch-dxgi-budget-events.py did not apply: dxgi-src.dll is built without budget events (env.MADEIRA_DXGI_BUDGET_EVENTS has no effect)"
-}
-
-# Opt-in for one game (night round 2026-11-11, Crash Bandicoot N. Sane Trilogy): a display mode list for a format whose bits per pixel differ
-# from the monitor's modes' under env.DXMT_MODE_LIST_ANY_BPP = 1, on a copy of the output too. A missed anchor must not cost every game
-# dxgi-src.dll: the copy is left unpatched and the build goes on.
-cp "$G/dxgi_output.cpp" "$OUT/src/dxgi_output.cpp"
 MODE_ANY_BPP=" + opt-in any-bpp display mode lists"
-python3 "$R/tools/patch-dxgi-modes-any-bpp.py" "$OUT/src/dxgi_output.cpp" || {
-    MODE_ANY_BPP=""
-    echo "::warning::tools/patch-dxgi-modes-any-bpp.py did not apply: dxgi-src.dll is built without any-bpp mode lists (env.DXMT_MODE_LIST_ANY_BPP has no effect)"
-}
 
-# DXMT's meson.build: compiler_args, the project defines, buildtype=release
-# (-O3, b_ndebug=if-release -> NDEBUG), C++20, the include paths of dxgi's
-# dependencies (dxmt_dep, util_dep, winemetal_dep, airconv_forward_dep).
 COMMON=(
     -O3 -DNDEBUG
     -Wimplicit-fallthrough -Wno-missing-field-initializers -Wno-unused-parameter
@@ -159,12 +129,12 @@ if [ -f "$G/dxgi_swapchain_vk.cpp" ]; then
     compile "$G/dxgi_swapchain_vk.cpp" "$OUT/obj/dxgi_swapchain_vk.o"
     VK_OBJ="$OUT/obj/dxgi_swapchain_vk.o"
 fi
-compile "$G/dxgi_output.cpp" "$OUT/obj/dxgi_output_plain.o"
-compile "$OUT/src/dxgi_output.cpp" "$OUT/obj/dxgi_output.o"
-compile "$G/dxgi_adapter.cpp" "$OUT/obj/dxgi_adapter_plain.o"
-compile "$OUT/src/dxgi_adapter.cpp" "$OUT/obj/dxgi_adapter.o"
-compile "$G/dxgi_factory.cpp" "$OUT/obj/dxgi_factory_plain.o"
-compile "$OUT/src/dxgi_factory.cpp" "$OUT/obj/dxgi_factory.o" "-DMADEIRA_DXGI_SRC_REV=\"$REV\""
+compile "$P/dxgi_output.cpp" "$OUT/obj/dxgi_output_plain.o"
+compile "$G/dxgi_output.cpp" "$OUT/obj/dxgi_output.o"
+compile "$P/dxgi_adapter.cpp" "$OUT/obj/dxgi_adapter_plain.o"
+compile "$G/dxgi_adapter.cpp" "$OUT/obj/dxgi_adapter.o"
+compile "$P/dxgi_factory.cpp" "$OUT/obj/dxgi_factory_plain.o"
+compile "$G/dxgi_factory.cpp" "$OUT/obj/dxgi_factory.o" "-DMADEIRA_DXGI_SRC_REV=\"$REV\""
 "$WINDRES" -i "$G/version.rc" -o "$OUT/obj/version.o" 2>> "$OUT/build.err" || fail "windres version.rc failed"
 
 # meson: dxgi_src in order, the resource, the module definition file, the
@@ -192,10 +162,10 @@ exports "$OUT/dxgi.dll" > "$OUT/exports.built"
 diff "$OUT/exports.upstream" "$OUT/exports.built" > "$OUT/exports.diff" \
     || { cat "$OUT/exports.diff"; fail "its exports differ from the committed dxgi.dll"; }
 "$READOBJ" --file-headers "$OUT/dxgi.dll" | grep -q "IMAGE_FILE_MACHINE_ARM64EC" || fail "the result is not an ARM64EC image"
-if ! grep -q "MTLDXGIObject<IDXGIFactory7>" "$G/dxgi_factory.cpp"; then
+if ! grep -q "MTLDXGIObject<IDXGIFactory7>" "$P/dxgi_factory.cpp"; then
     LC_ALL=C grep -aq "madeira-bcd dxgi.dll from DXMT source" "$OUT/dxgi.dll" || fail "the Factory7 patch is not in the result"
 fi
-if ! grep -q "GetUmdDriverVersion()" "$G/dxgi_adapter.cpp"; then
+if ! grep -q "GetUmdDriverVersion()" "$P/dxgi_adapter.cpp"; then
     LC_ALL=C grep -aq "CheckInterfaceSupport: UMD version" "$OUT/dxgi.dll" || fail "the UMD version patch is not in the result"
 fi
 "$NM" --defined-only "$OUT/dxgi.dll" | grep -q "RegisterAdaptersChangedEvent" || fail "RegisterAdaptersChangedEvent is not in the result"

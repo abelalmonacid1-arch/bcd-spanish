@@ -49,7 +49,7 @@
 set -eu
 R="$(pwd)"
 MINGW="${MINGW:-$R/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin}"
-D="${DXMT_DIR:-$R/dxmt}"
+D="${DXMT_DIR:-$(tools/src.sh dxmt-d3d9-x64)}"
 U="$D/src/util"
 X="$D/src/dxmt"
 N="$D/src/d3d9"
@@ -151,26 +151,21 @@ fi
 
 # madeira-bcd (2026-11-15): DXMT's internal shaders compiled from this tree's dxmt_command.metal with the Metal flags of DXMT's meson
 # build and build/dxmt-ios/build.sh, embedded as dxmt_command_fresh next to upstream's library and loaded instead of it only when the
-# process has MADEIRA_DXMT_FRESH=1 (tools/patch-d3d11-src-metallib.py on a COPY of dxmt_command.cpp, which this DLL then compiles; the
-# tree itself stays as it is). Without a Metal compiler, or if the patch does not apply, the tree's dxmt_command.cpp is compiled as
-# before and the build goes on.
+# process has MADEIRA_DXMT_FRESH=1 (the dxmt-d3d9-x64 variant's dxmt_command.cpp, build/pins.txt). Without a Metal compiler the
+# dxmt_command_fresh library is left out and the build goes on.
 FRESH_SHADERS=0
 DXMT_COMMAND_CPP="$X/dxmt_command.cpp"
 DXMT_METAL_STD="${DXMT_METAL_STD:-metal3.1}"
-mkdir -p "$OUT/tree/src/dxmt"
-cp "$X/dxmt_command.cpp" "$OUT/tree/src/dxmt/dxmt_command.cpp"
 if command -v xcrun > /dev/null 2>&1 \
         && (cd "$OUT/gen" && xcrun -sdk macosx metal -std="$DXMT_METAL_STD" --target=air64-apple-macos14.0 \
                 -o dxmt_command_fresh.air -c "$X/dxmt_command.metal" \
             && xcrun -sdk macosx metallib -o dxmt_command_fresh.metallib dxmt_command_fresh.air \
-            && xxd -n dxmt_command_fresh -i dxmt_command_fresh.metallib dxmt_command_fresh.h) > "$OUT/gen/metal-fresh.log" 2>&1 \
-        && python3 "$R/tools/patch-d3d11-src-metallib.py" "$OUT/tree/src/dxmt/dxmt_command.cpp"; then
+            && xxd -n dxmt_command_fresh -i dxmt_command_fresh.metallib dxmt_command_fresh.h) > "$OUT/gen/metal-fresh.log" 2>&1; then
     FRESH_SHADERS=1
-    DXMT_COMMAND_CPP="$OUT/tree/src/dxmt/dxmt_command.cpp"
     METAL_NOTE="$METAL_NOTE; plus the library compiled from this tree for MADEIRA_DXMT_FRESH=1 ($(wc -c < "$OUT/gen/dxmt_command_fresh.metallib" | tr -d ' ') bytes, -std=$DXMT_METAL_STD)"
 else
     tail -5 "$OUT/gen/metal-fresh.log" 2> /dev/null || true
-    echo "::warning::DXMT's internal shaders were not compiled from the tree (no Metal compiler, or tools/patch-d3d11-src-metallib.py did not apply): d3d9-dxmt.dll embeds upstream's library only"
+    echo "::warning::DXMT's internal shaders were not compiled from the tree (no Metal compiler): d3d9-dxmt.dll embeds upstream's library only"
 fi
 
 # DXMT's meson.build: compiler_args, the project defines, buildtype=release
@@ -201,8 +196,8 @@ compile_one() {  # compile_one <source> <object> <flag set>
         d3d9) inc=("${INC_D3D9[@]}") ;;
     esac
     case "$src" in
-        *.c) "$CC" "${CFLAGS[@]}" -fmacro-prefix-map="$D/=" -fmacro-prefix-map="$OUT/tree/=" "${inc[@]}" -c "$src" -o "$obj" ;;
-        *)   "$CXX" "${CXXFLAGS[@]}" -fmacro-prefix-map="$D/=" -fmacro-prefix-map="$OUT/tree/=" "${inc[@]}" -c "$src" -o "$obj" ;;
+        *.c) "$CC" "${CFLAGS[@]}" -fmacro-prefix-map="$D/=" "${inc[@]}" -c "$src" -o "$obj" ;;
+        *)   "$CXX" "${CXXFLAGS[@]}" -fmacro-prefix-map="$D/=" "${inc[@]}" -c "$src" -o "$obj" ;;
     esac > "$obj.err" 2>&1 || { echo "$src" >> "$OUT/failed"; return 1; }
 }
 run_jobs() {

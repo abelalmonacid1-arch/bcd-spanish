@@ -79,7 +79,8 @@
 set -eu
 R="$(pwd)"
 MINGW="${MINGW:-$R/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin}"
-D="$R/dxmt"
+D="$(tools/src.sh dxmt-base)"
+V="$(tools/src.sh dxmt-d3d11-src)"
 U="$D/src/util"
 X="$D/src/dxmt"
 G="$D/src/dxgi"
@@ -192,7 +193,7 @@ if [ "$PIN_SWAP" = 1 ] && [ "$PIN_RINGS" = 1 ] && [ "$SHIP_HAS_BCD" = 1 ] \
 fi
 
 rm -rf "$OUT"
-mkdir -p "$OUT/obj" "$OUT/plain/obj" "$OUT/gen" "$OUT/tree/src"
+mkdir -p "$OUT/obj" "$OUT/plain/obj" "$OUT/gen"
 REV="$(git -C "$D" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
 exports() { "$READOBJ" --coff-exports "$1" | awk '$1 == "Name:" && $2 != "" { print $2 }' | sort -u; }
@@ -265,50 +266,17 @@ if command -v xcrun > /dev/null 2>&1 && xcrun -sdk macosx metal --version > /dev
     fi
 fi
 
-# The d3d11 and d3d10 sources with SwapDeviceContextState, on a copy (the
-# submodule stays untouched). The patch changes d3d11_context_state.hpp, so
-# every d3d11/d3d10 file is compiled from the copy.
-cp -R "$D/src/d3d11" "$D/src/d3d10" "$OUT/tree/src/"
-python3 "$R/tools/patch-dxmt-context-state-swap.py" "$OUT/tree/src/d3d11" || fail "tools/patch-dxmt-context-state-swap.py did not apply"
-grep -q "madeira-bcd: context state swap" "$OUT/tree/src/d3d11/d3d11_context_impl.cpp" || fail "the swap patch left d3d11_context_impl.cpp unchanged"
-# madeira-bcd: the DXMT core on a copy as well, with small staging rings
-# (run-time switch DXMT_SMALL_RINGS). Opt-in per game, so a missed anchor must
-# not cost every game d3d11-src.dll: the copy is left unpatched and the build
-# goes on.
-cp -R "$D/src/dxmt" "$OUT/tree/src/"
-# madeira-bcd (2026-11-15): util too (patch-dxmt-wsi-tiny-fullscreen.py; this DLL links the copy's util, the recipe DLL the
-# submodule's), and winemetal as the target of patch-dxmt-d3d11-fault-info.py's unix-side edit (nothing of it is compiled here).
-cp -R "$D/src/util" "$D/src/winemetal" "$OUT/tree/src/"
+# The sources with SwapDeviceContextState, the small staging rings, BCD's Direct3D 11 changes (BCD_PATCHES) and the Lossless
+# Scaling bridge for Direct3D 12 games are the dxmt-d3d11-src variant's ($V, build/pins.txt). The unpatched recipe build takes
+# dxmt-base ($D), the commit the variant is made on.
 SMALL_RINGS=" + opt-in small staging rings"
-python3 "$R/tools/patch-d3d11-src-small-rings.py" "$OUT/tree/src/dxmt" || {
-    SMALL_RINGS=""
-    echo "::warning::tools/patch-d3d11-src-small-rings.py did not apply: d3d11-src.dll is built without small staging rings (env.DXMT_SMALL_RINGS has no effect)"
-}
-# madeira-bcd (round 620): BCD's Direct3D 11 patches on the copy. The scripts
-# patch "dxmt/src/..." under the directory they run in, so they run in one whose
-# "dxmt" is the copy. A patch that does not apply fails the build: d3d11-src.dll
-# exists for them now, and a 64-bit game's list line asks for it by name.
-mkdir -p "$OUT/patchroot"
-ln -sfn "$OUT/tree" "$OUT/patchroot/dxmt"
 BCD_NOTE=""
 for ((i = 0; i < ${#BCD_PATCHES[@]}; i += 2)); do
-    (cd "$OUT/patchroot" && python3 "$R/tools/${BCD_PATCHES[$i]}") || fail "tools/${BCD_PATCHES[$i]} did not apply to the copy"
     BCD_NOTE="$BCD_NOTE + ${BCD_PATCHES[$i]%.py}"
 done
-# madeira-bcd (Porthole port, item 1): the Lossless Scaling bridge for Direct3D 12 games (tools/patch-d3d11-src-lsfg-bridge.py:
-# d3d11_lsfg_bridge.cpp, a fence whose shared event is handed out, three exports), on the copy only: the 32-bit d3d11.dll never gets
-# it (Direct3D 12 games are 64-bit) and upstream's d3d11.dll does not have it. It needs patch-dxmt-lsfg.py's d3d11_lsfg.hpp, applied
-# just above. Opt-in per game, so a missed anchor must not cost every game d3d11-src.dll: the copy is then left without the bridge
-# (a Direct3D 12 game gets no generated frames; Direct3D 11 games are not affected) and the build goes on.
 LSFG_BRIDGE=1
-PATCHED_DEF="$OUT/tree/src/d3d11/d3d11.def"
-python3 "$R/tools/patch-d3d11-src-lsfg-bridge.py" "$OUT/tree/src/d3d11" || {
-    LSFG_BRIDGE=0
-    PATCHED_DEF="$D/src/d3d11/d3d11.def"
-    rm -f "$OUT/tree/src/d3d11/d3d11_lsfg_bridge.cpp"
-    echo "::warning::tools/patch-d3d11-src-lsfg-bridge.py did not apply: d3d11-src.dll is built without the Lossless Scaling bridge for Direct3D 12 games"
-}
-[ "$LSFG_BRIDGE" = 1 ] && BCD_NOTE="$BCD_NOTE + patch-d3d11-src-lsfg-bridge"
+PATCHED_DEF="$V/src/d3d11/d3d11.def"
+BCD_NOTE="$BCD_NOTE + patch-d3d11-src-lsfg-bridge"
 # madeira-bcd (2026-11-15): DXMT's internal shaders compiled from the copy's dxmt_command.metal (the pin's: the GS/TS marshal fix
 # d811847f among them) with the Metal flags of DXMT's meson build and build/dxmt-ios/build.sh, embedded as dxmt_command_fresh next to
 # upstream's library (dxmt_command, above) and loaded instead of it only when the process has MADEIRA_DXMT_FRESH=1
@@ -319,15 +287,14 @@ FRESH_SHADERS=0
 DXMT_METAL_STD="${DXMT_METAL_STD:-metal3.1}"
 if command -v xcrun > /dev/null 2>&1 \
         && (cd "$OUT/gen" && xcrun -sdk macosx metal -std="$DXMT_METAL_STD" --target=air64-apple-macos14.0 \
-                -o dxmt_command_fresh.air -c "$OUT/tree/src/dxmt/dxmt_command.metal" \
+                -o dxmt_command_fresh.air -c "$V/src/dxmt/dxmt_command.metal" \
             && xcrun -sdk macosx metallib -o dxmt_command_fresh.metallib dxmt_command_fresh.air \
-            && xxd -n dxmt_command_fresh -i dxmt_command_fresh.metallib dxmt_command_fresh.h) > "$OUT/gen/metal-fresh.log" 2>&1 \
-        && python3 "$R/tools/patch-d3d11-src-metallib.py" "$OUT/tree/src/dxmt/dxmt_command.cpp"; then
+            && xxd -n dxmt_command_fresh -i dxmt_command_fresh.metallib dxmt_command_fresh.h) > "$OUT/gen/metal-fresh.log" 2>&1; then
     FRESH_SHADERS=1
     BCD_NOTE="$BCD_NOTE + patch-d3d11-src-metallib ($(wc -c < "$OUT/gen/dxmt_command_fresh.metallib" | tr -d ' ') bytes, -std=$DXMT_METAL_STD)"
 else
     tail -5 "$OUT/gen/metal-fresh.log" 2> /dev/null || true
-    echo "::warning::DXMT's internal shaders were not compiled from the pin (no Metal compiler, or tools/patch-d3d11-src-metallib.py did not apply): d3d11-src.dll embeds upstream's library only, and env.MADEIRA_DXMT_FRESH = 1 gets that one"
+    echo "::warning::DXMT's internal shaders were not compiled from the pin (no Metal compiler): d3d11-src.dll embeds upstream's library only, and env.MADEIRA_DXMT_FRESH = 1 gets that one"
 fi
 
 # DXMT's meson.build: compiler_args, the project defines, buildtype=release
@@ -420,21 +387,21 @@ obj_name() { echo "$1" | tr '/.' '__'; }
 UTIL_OBJ=(); PLAIN_UTIL_OBJ=(); DXMT_OBJ=(); PLAIN_DXMT_OBJ=(); PARSER_OBJ=(); PLAIN_OBJ=(); PATCHED_OBJ=()
 for s in "${UTIL_SRC[@]}"; do   # madeira-bcd (2026-11-15): the submodule's util for the recipe DLL, the copy's for d3d11-src.dll
     o="$OUT/plain/obj/util_$(obj_name "$s").o"; job "$D" "$U/$s" "$o" util; PLAIN_UTIL_OBJ+=("$o")
-    o="$OUT/obj/util_$(obj_name "$s").o"; job "$OUT/tree" "$OUT/tree/src/util/$s" "$o" util; UTIL_OBJ+=("$o")
+    o="$OUT/obj/util_$(obj_name "$s").o"; job "$V" "$V/src/util/$s" "$o" util; UTIL_OBJ+=("$o")
 done
 for s in "${DXMT_SRC[@]}"; do
     o="$OUT/plain/obj/dxmt_$s.o"; job "$D" "$X/$s.cpp" "$o" dxmt; PLAIN_DXMT_OBJ+=("$o")
-    o="$OUT/obj/dxmt_$s.o"; job "$OUT/tree" "$OUT/tree/src/dxmt/$s.cpp" "$o" dxmt; DXMT_OBJ+=("$o")
+    o="$OUT/obj/dxmt_$s.o"; job "$V" "$V/src/dxmt/$s.cpp" "$o" dxmt; DXMT_OBJ+=("$o")
 done
 for s in "${PARSER_SRC[@]}"; do
     o="$OUT/obj/parser_$s.o"; job "$D" "$P/$s.cpp" "$o" parser; PARSER_OBJ+=("$o")
 done
 for s in "${D3D11_SRC[@]}"; do
     o="$OUT/plain/obj/$(obj_name "$s").o"; job "$D" "$D/src/$s.cpp" "$o" d3d11; PLAIN_OBJ+=("$o")
-    o="$OUT/obj/$(obj_name "$s").o"; job "$OUT/tree" "$OUT/tree/src/$s.cpp" "$o" d3d11; PATCHED_OBJ+=("$o")
+    o="$OUT/obj/$(obj_name "$s").o"; job "$V" "$V/src/$s.cpp" "$o" d3d11; PATCHED_OBJ+=("$o")
 done
 if [ "$LSFG_BRIDGE" = 1 ]; then   # madeira-bcd: the Lossless Scaling bridge, in d3d11-src.dll only
-    o="$OUT/obj/d3d11_d3d11_lsfg_bridge.o"; job "$OUT/tree" "$OUT/tree/src/d3d11/d3d11_lsfg_bridge.cpp" "$o" d3d11; PATCHED_OBJ+=("$o")
+    o="$OUT/obj/d3d11_d3d11_lsfg_bridge.o"; job "$V" "$V/src/d3d11/d3d11_lsfg_bridge.cpp" "$o" d3d11; PATCHED_OBJ+=("$o")
 fi
 echo "compiling $(wc -l < "$OUT/jobs" | tr -d ' ') files, $JOBS at a time"
 run_jobs

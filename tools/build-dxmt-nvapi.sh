@@ -28,24 +28,10 @@ for dll in winemetal dxgi; do
     "$MINGW/llvm-dlltool" -m arm64ec -d "$OUT/$dll.def" -l "$OUT/lib$dll.a"
 done
 
-# The entry points Nixxes ports need on top of DXMT's (a patched copy; the
-# submodule stays untouched).
-cp "$D/src/nvapi/nvapi.cpp" "$OUT/nvapi.cpp"
-python3 "$R/tools/patch-dxmt-nvapi.py" "$OUT/nvapi.cpp"
-# Strings handed back without their NUL (driver branch, adapter name).
-python3 "$R/tools/patch-nvapi-strings.py" "$OUT/nvapi.cpp"
-# The driver the registry names (581.57) instead of 999.99: GTA V Enhanced
-# requires 572.60 or newer.
-python3 "$R/tools/patch-nvapi-driver-version.py" "$OUT/nvapi.cpp"
-# Frame-buffer sizes and the core count GTA V Enhanced asks for after it
-# created its device (docs/madeira-bcd.md "NVAPI GPU memory").
-python3 "$R/tools/patch-nvapi-gpu-info.py" "$OUT/nvapi.cpp"
-# The query trace and the adapter / display / driver answers in the session
-# log; the one display found by its adapter name (docs/got-gpu-check.md).
-python3 "$R/tools/patch-nvapi-trace.py" "$OUT/nvapi.cpp"
-
+# BCD's entry points and answers for Nixxes ports and GTA V Enhanced are in the
+# DXMT fork's nvapi.cpp. Modified by BCD 2026-12-22.
 "$MINGW/arm64ec-w64-mingw32-clang++" -std=c++20 -O2 -shared -o "$OUT/nvapi64.dll" \
-    "$OUT/nvapi.cpp" "$D/src/nvapi/nvapi64.def" \
+    "$D/src/nvapi/nvapi.cpp" "$D/src/nvapi/nvapi64.def" \
     "$U/util_env.cpp" "$U/util_string.cpp" "$U/util_futex.cpp" "$U/thread.cpp" \
     "$U/com/com_guid.cpp" "$U/com/com_private_data.cpp" "$U/config/config.cpp" "$U/log/log.cpp" \
     "$U/wsi_monitor_win32.cpp" "$U/wsi_platform_win32.cpp" \
