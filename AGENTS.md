@@ -11,12 +11,13 @@ Notes for people and agents working on this repository: what it is, how it is ma
 
 | Path | Upstream project | Repository | Branch pinned by `main` |
 | --- | --- | --- | --- |
-| `wine` | Wine | https://github.com/ssig33/bcd-wine | `wine-12.0-rc2-ios` |
-| `FEX` | FEX-Emu | https://github.com/ssig33/bcd-fex | `ios-port-2612` |
-| `dxmt` | DXMT | https://github.com/ssig33/bcd-dxmt | `ios-port` |
-| `madeira-dock` | Madeira Dock | https://github.com/ssig33/bcd-dock | `main` |
+| `wine` | Wine | https://github.com/ssig33/bcd-wine | `bcd/main` |
+| `FEX` | FEX-Emu | https://github.com/ssig33/bcd-fex | `bcd/main` |
+| `dxmt` | DXMT | https://github.com/ssig33/bcd-dxmt | `bcd/main` |
+| `madeira-dock` | Madeira Dock | https://github.com/ssig33/bcd-dock | `bcd/main` |
 
-  Every submodule commit pinned by this repository since BCD 0.1.573 is reachable from those branches. Older pins (from Madeira's history) are in Madeira's own forks under `willfaust/`.
+  `bcd/main` is BCD's last branch (`wine-12.0-rc2-ios`, `ios-port-2612`, `ios-port`, `main`) plus the changes BCD applied at build time, one commit each. Every submodule commit pinned by this repository since BCD 0.1.573 is reachable from the forks' branches. Older pins (from Madeira's history) are in Madeira's own forks under `willfaust/`.
+- Other sources are pinned in `build/pins.txt` (see "Sources"): variant branches of the submodule forks (`bcd/xtajit64`, `bcd/d3d11-src`, `bcd/wine12-pe-*`, …) and forks of Mesa, MoltenVK, SPIRV-Cross, LuaJIT and DXC (https://github.com/ssig33/bcd-mesa, `bcd-moltenvk`, `bcd-spirv-cross`, `bcd-luajit`, `bcd-dxc`).
 
 ## Maintenance policy
 
@@ -32,28 +33,27 @@ Notes for people and agents working on this repository: what it is, how it is ma
 
 - Wine: upstream source is imported whole as one commit ("Import upstream Wine 12.0-rc2 (sha256 …)") and the iOS changes are applied on top. BCD 0.1.1023 moved from the Wine 11 based `madeira-lgpl` branch to Wine 12.0-rc2.
 - FEX-Emu: a new branch per upstream release (`ios-port-2607`, then `ios-port-2612`), keeping upstream history.
-- Besides commits in the submodule forks, many changes are applied at build time by patch scripts: `tools/patch-*.py` (about 270: Wine 90, FEX 55, DXMT 45, winemetal 34, Dock 16, …). The workflow expects the submodules to be pristine when it applies them.
+- BCD also changed sources at build time with about 270 patch scripts (`tools/patch-*.py`) and patch series. Here each of those changes is a commit in a fork: on `bcd/main` when the shipped build used it, on a variant branch when only one variant DLL did. Make a change as a commit in the fork, then move the pin (the submodule, or the commit in `build/pins.txt`).
 - Each submodule fork has a `LICENSE-MADEIRA.md` recording where changes came from.
 
 ### Pinned dependencies
 
 - Everything fetched from outside is pinned by SHA-256 and checked during the build (`third-party/*/SHA256SUMS`, `build/madeira-d3d12/deps.sh`, …).
 - Apple's Metal Shader Converter is pinned in `build/madeira-d3d12/deps.sh`: the installer package and the macOS and iOS dylibs inside it (currently 4.0 beta 4). The package comes from developer.apple.com (Apple Developer Program). The iOS dylib, `app/Madeira/d3d12/libmetalirconverter.dylib`, is distributed under Apple's agreement and is not committed; place it before building. Moving to a newer converter means updating those hashes (and possibly code, if the API changed); a different converter also invalidates every cached shader.
-- Toolchain changes (Xcode, Homebrew's llvm and meson) are absorbed by workflow steps (for example Xcode 27's Metal atomics and its `ld` refusing `-z`).
+- Toolchain changes (Xcode, Homebrew's llvm and meson) are absorbed by the build steps or by commits in the forks (for example Xcode 27's Metal atomics and its `ld` refusing `-z`).
 
 ### Compatibility work
 
-- The main work is finding why a game fails and fixing Wine / FEX / DXMT / the driver layers. Changes land mostly in `app/Madeira`, `build/` (`ntdll-unix`, `win32u-unix`, `wineserver`, `wine12`, …), `tools/` (patches) and `tests/`.
-- Every fix comes with a check: `tests/host/` holds about 1000 files (890 Python scripts), run by the workflow's "Check …" steps (681 of its 894 steps). They verify, for example, that a patch applied, that a DLL is in the app, or that imports resolve.
+- The main work is finding why a game fails and fixing Wine / FEX / DXMT / the driver layers. Changes land mostly in `app/Madeira`, `build/` (`ntdll-unix`, `win32u-unix`, `wineserver`, `wine12`, …), the forks, and `tests/`.
+- Every fix comes with a check: `tests/host/` holds about 1000 files, run by `make check` (about 760 checks in `mk/checks.txt`). They verify, for example, that a change is in the source, that a DLL is in the app, or that imports resolve.
 - Per-game settings were shipped in two signed lists, fetched by the app:
   - Recommended settings, `recommended/recommendations.json` (+ `.sig`, Ed25519, `tools/publish-recommendations.py`): environment variables and switches per game, sometimes limited to a build range (`minBuild`).
   - Compatibility list, `recommended/compatibility.json` (+ `.sig`, `tools/prepare-compatibility.py`, `tools/audit-compatibility-inbox.py`): user reports, reviewed.
 
 ### Release machinery (not continued)
 
-- `docs/local-build/BUILD-NUMBER` numbers builds; `.github/workflows/build-ipa.yml` produced an unsigned IPA and `BCD-source.tar.xz` for GitHub Releases.
-- `.github/workflows/altsource.yml` published an AltStore / SideStore source hourly to GitHub Pages (disabled in this repository).
-- `tools/sign-and-publish-ota.sh` signed builds for over-the-air installs from a private bucket.
+- BCD built every release with a GitHub workflow (an unsigned IPA and `BCD-source.tar.xz` for GitHub Releases), published an AltStore / SideStore source hourly, and signed over-the-air builds with `tools/sign-and-publish-ota.sh`. The workflows are not in this repository.
+- `docs/local-build/BUILD-NUMBER` still gives the build number the app and the logs show.
 
 ## What broke when `thebcd69` disappeared
 
@@ -74,91 +74,59 @@ Notes for people and agents working on this repository: what it is, how it is ma
 
 ## Building on a Mac
 
-The build is `.github/workflows/build-ipa.yml`. `tools/local-build/run-workflow.py` runs its `run:` steps on a Mac in the order a GitHub runner would, and stops before "Archive (unsigned)".
+The build is `make` (`Makefile`). Every step and check runs on the Mac; nothing depends on GitHub Actions.
 
-- Skipped: `uses:` steps (checkout, cache, artifact), "Select newest Xcode" (the current Xcode is used), "Check …" steps unless `--checks`.
-- Emulated: `GITHUB_ENV` / `GITHUB_PATH` / `GITHUB_OUTPUT`, `if:`, `continue-on-error`, `${{ … }}`. Caches never hit.
-- State is `tools/local-build/state.json`, one log per step in `tools/local-build/logs/`. State is keyed by step number: when the workflow gains or loses steps, delete `state.json` and run from the start.
+```sh
+git clone --recursive https://github.com/ssig33/bcd-games.git
+cd bcd-games
+make build TEAM_ID=<team> BUNDLE_ID=<bundle id> MSC_PKG="<path>/Metal Shader Converter 4.0 beta 4.pkg"
+make install TEAM_ID=<team> BUNDLE_ID=<bundle id> DEVICE=<udid or name>
+make check
+```
 
-### Prebuilt seed
-
-`app/Madeira/{arm64ec,aarch64,i386}-windows` and `app/Madeira/nls` are not tracked. The workflow's first step, "Fetch the prebuilt seed" (`tools/fetch-prebuilt-seed.sh`), empties them and unpacks the archive pinned in `build/prebuilt-seed.txt` (URL and SHA-256; cached in `~/.cache/bcd-prebuilt`). The build then writes its output there. Part of the seed is rebuilt; the rest is used as is (for example the 64-bit `ntdll.dll` and `shell32.dll`, the committed DXMT set used unless `MADEIRA_DXMT_FRESH = 1`, and the test programs).
-
-To change a file the build does not produce (for example after rebuilding the test programs with `tools/build-dx-tests.sh`), make a new seed instead of committing binaries: pack the four directories in their pre-build state into `madeira-windows-seed-N.tar.xz`, publish it as a release asset of https://github.com/ssig33/bcd-prebuilt, and update `build/prebuilt-seed.txt`.
-
-Build logs at the top level (`*.log`, `defined-syms.txt`) are ignored too.
+- `make build`: the build steps whose inputs changed, then the signed archive (`build/out/Madeira.xcarchive`) and `build/out/BCD.ipa`. `MSC_PKG` is needed only while `app/Madeira/d3d12/libmetalirconverter.dylib` is missing.
+- `make install`: `make build`, then `xcrun devicectl device install app` on `DEVICE`. It fails while the device is locked.
+- `make check`: the checks (`CHECK=<name substring>` runs only those). About 5 minutes with 8 jobs.
+- `make steps` (the steps without signing), `make list` (each step and why it would run), `make sources` (all worktrees of `build/pins.txt`), `make pristine` (the submodules back at their pins), `make clean` (the steps' state, logs and output).
+- `REDO=<step,...>` runs steps again; `ONLY=<step,...>` runs only those.
 
 ### Prerequisites
 
 - Xcode (checked with 27.3), an Apple Development certificate, and the device registered in the team.
-- `xcodebuild -downloadComponent MetalToolchain`
-- `brew install llvm@22` (for KosmicKrisp and DXC; the workflow installs bison, llvm, lld, ninja, meson and the rest with Homebrew).
-- A pip cmake for FEX's mingw builds:
+- Homebrew, `uv` and `rustup`. The first step installs the Homebrew formulae it needs (bison, llvm, lld, llvm@22, ninja, meson, cabextract, msitools), llvm-mingw 20260421 under `toolchains/`, the Metal toolchain and Rust's iOS target; a pip cmake for FEX's mingw builds is made in `build/obj/cmake-venv`.
+- Apple's "Metal Shader Converter 4.0 beta 4.pkg" (developer.apple.com, Apple Developer Program), given as `MSC_PKG` the first time. The step checks the library against the hashes in `build/madeira-d3d12/deps.sh`.
 
-```sh
-uv venv tools/local-build/cmake-venv
-uv pip install --python tools/local-build/cmake-venv/bin/python cmake
-```
+### Steps
 
-- The Metal Shader Converter iOS dylib, from the pinned package:
+- `mk/run.py` runs `mk/steps/NNNN-<name>.sh` in order with `bash -e`, after `mk/env.sh`. Each step's header declares `# inputs:` (paths, `sub:<submodule>`, `pin:<name>`, `env:<VAR>`, `cmd:<command>`), `# outputs:`, `# failure: warn` (the build goes on without that part) and `# resets: later`.
+- A step runs when its key (the step, `mk/env.sh` and its inputs) changed, when an output is missing or changed, or when asked with `REDO`. Keys and output hashes are in `build/stamps/`, logs in `build/logs/<step>.log`.
+- Build directories persist (`build/obj/<name>` and the projects' own build directories), so a rebuild after a change is incremental.
+- `mk/archive.sh` signs and packages; `mk/install.sh` installs. The MemoryHost extension's bundle ID is `$(MADEIRA_BUNDLE_IDENTIFIER).MemoryHost`, so `BUNDLE_ID` is enough for all three targets. An old wildcard provisioning profile that does not include the device makes the install fail with `0xe8008012`; move it out of `~/Library/Developer/Xcode/UserData/Provisioning Profiles/` and build again.
 
-```sh
-pkgutil --expand-full "Metal Shader Converter 4.0 beta 4.pkg" /tmp/msc
-cp /tmp/msc/MetalShaderConverter.pkg/Payload/usr/local/lib_iOS/libmetalirconverter.dylib app/Madeira/d3d12/libmetalirconverter.dylib
-bash build/madeira-d3d12/deps.sh   # checks the hashes
-```
+### Sources
 
-### Running
+- The submodules are built as checked out. Steps never change them.
+- `build/pins.txt` lists the other sources: `<name> <repository> <commit>`, where the repository is a submodule path (a variant branch of that fork) or a URL. `tools/src.sh <name>` makes the worktree `build/src/<name>` at that commit (URL repositories are cached in `~/.cache/bcd/git`, shallow). A step names its sources as `pin:<name>` inputs.
+- To change a variant: commit on the fork's branch, push it, and put the new commit in `build/pins.txt`.
 
-```sh
-git clone --recursive https://github.com/ssig33/bcd-games.git
-uv run --script tools/local-build/run-workflow.py              # resume from the first step not done
-uv run --script tools/local-build/run-workflow.py --list       # steps and their state
-uv run --script tools/local-build/run-workflow.py --redo 280-283,455
-uv run --script tools/local-build/run-workflow.py --from N     # forget steps >= N
-```
+### Checks
 
-After changing sources, `--redo` the steps that build the changed part, then make the signed build. Swift / Objective-C changes need only the signed build.
+- `mk/checks.txt` holds the checks, one `## <name>` block of shell commands each. `mk/check.py` runs them in parallel after `mk/env.sh` (logs in `build/logs/check/NNN.log`).
+- Before running, `mk/check.py` writes `build/obj/build-definition.txt`: the Makefile, `mk/*.sh`, the steps, the scripts they run inline and `mk/checks.txt`. Tests that check how the build runs something read that file.
+- Some checks need the archived app (`make build` first). Tests that read sources read the submodules and the worktrees in `build/src`.
 
-### Local overrides
+### Prebuilt seed
 
-`LOCAL_OVERRIDES` in `run-workflow.py` absorbs differences from the GitHub runner, keyed by step name (update the keys when the workflow renames a step):
+`app/Madeira/{arm64ec,aarch64,i386}-windows` and `app/Madeira/nls` are not tracked. The first step (`tools/fetch-prebuilt-seed.sh`) empties them and unpacks the archive pinned in `build/prebuilt-seed.txt` (URL and SHA-256; cached in `~/.cache/bcd-prebuilt`); later steps write their output there. Most of the seed is rebuilt; the rest is used as is (the committed DXMT set, used unless `MADEIRA_DXMT_FRESH = 1`, the test programs, 7-Zip and some NLS files).
 
-- "Build KosmicKrisp for iOS": `KK_LLVM_CONFIG=/opt/homebrew/opt/llvm@22/bin/llvm-config`; Homebrew's llvm is 23 and the script supports only 21 and 22.
-- The two "Build xtajit…" steps: the pip cmake first on `PATH`, `/opt/homebrew/bin` replaced by a directory of symlinks to it, `/opt/homebrew/sbin` removed. Otherwise CMake searches `/opt/homebrew`, picks up Homebrew's `fmt`, and FEX's configure fails.
-- "Build dxcompiler.dll …": `/opt/homebrew/opt/llvm@22/bin` first on `PATH`; DXC checks generated headers against clang-format's output, and llvm 23's clang-format formats differently.
+To change a file the build does not produce (for example after rebuilding the test programs with `tools/build-dx-tests.sh`), make a new seed instead of committing binaries: pack the four directories in their pre-build state into `madeira-windows-seed-N.tar.xz`, publish it as a release asset of https://github.com/ssig33/bcd-prebuilt, and update `build/prebuilt-seed.txt`.
 
-### Known differences from CI
+### Known issues
 
-- "Build LLVM 15.0.7 for iOS", "Build d3d8to9.dll" and "Build cnc-ddraw.dll" fail under `continue-on-error`. d3d8to9 and cnc-ddraw fail their `SHA256SUMS` check (`third-party/d3d8to9`, `third-party/cnc-ddraw` lack `README.md` and `LICENSE.md`), so only `env.MADEIRA_D3D8 = d3d9` and `env.MADEIRA_DDRAW = cnc` stop working. Whether the LLVM step succeeds from a completely fresh clone has not been checked.
-- The workflow rewrites `app/Madeira/Info.plist` (the build number) and the submodules (patches). This is what CI does; keep them while building.
-
-### Rebuilding in the same tree
-
-The workflow assumes one pass over a pristine clone. Rebuilding in the same tree fails in these ways:
-
-- Patches are applied to the submodules during the build. Re-running part of the build applies them twice, and steps such as "Build d3d11-src.dll" refuse to build ("the submodule is not pristine"). To start over: `git reset --hard && git clean -fd` in each submodule, `git submodule update --init --recursive`, delete `state.json`, run from the start.
-- A leftover `research/freetype` makes the clone step fail; delete it.
-- After an Xcode or Homebrew meson update, build directories made with the old SDK or meson fail; delete them so they are recreated: `build/mesa-ios/obj`, `toolchains/kosmickrisp/playport/build-ios`, `toolchains/kosmickrisp/playport/build-native`, `wine/build-arm64ec`, `wine/build-i386`, `FEX/build-arm64ec`, `FEX/build-wow64`, `dxmt/build-pe-i386`.
-
-### Signed build and install
-
-Keep the signing script out of the repository (`tools/local-build/sign-install.sh` is ignored). What it has to do:
-
-- Use `archive`, not `build`: `build` adds `Madeira.debug.dylib` and the app aborts at launch (`abort_could_not_find_entry_point___debug_dylib`).
-
-```sh
-xcodebuild -project app/Madeira.xcodeproj -scheme Madeira -sdk iphoneos -configuration Debug \
-  -destination 'generic/platform=iOS' -allowProvisioningUpdates \
-  DEVELOPMENT_TEAM=<team> MADEIRA_BUNDLE_IDENTIFIER=<bundle id> CODE_SIGN_STYLE=Automatic \
-  archive -archivePath build/xcode-derived/Madeira-signed.xcarchive
-xcrun devicectl device install app --device <device> \
-  build/xcode-derived/Madeira-signed.xcarchive/Products/Applications/Madeira.app
-```
-
-- During the build, change the MemoryHost extension's bundle ID in `app/Madeira.xcodeproj/project.pbxproj` from `com.thebcd69.bcd.MemoryHost` to `$(MADEIRA_BUNDLE_IDENTIFIER).MemoryHost`, and restore it afterwards: an embedded extension's ID must start with the app's ID.
-- The extensions (JITHelper, MemoryHost) are signed with the team's wildcard provisioning profile. An old wildcard profile that does not include the device makes the install fail with `0xe8008012 (This provisioning profile cannot be installed on this device.)`. Move it out of `~/Library/Developer/Xcode/UserData/Provisioning Profiles/` and rebuild; Xcode fetches a new one.
-- `devicectl device process launch` fails while the device is locked.
+- The d3d8to9 and cnc-ddraw steps fail their `SHA256SUMS` check (`third-party/d3d8to9` lacks `README.md` and `LICENSE.md`, `third-party/cnc-ddraw` lacks `README.md`) and are `failure: warn`, so `env.MADEIRA_D3D8 = d3d9` and `env.MADEIRA_DDRAW = cnc` do not work.
+- `check-ctx-null` fails: the NULL-CONTEXT guard of `NtGetContextThread` / `NtSetContextThread` (`ios_ctx_null_resume` in `build/ntdll-unix/signal_arm64_ios.c`) matches the instructions of an older ntdll.dll, not the Wine 12 one the app ships (the same as BCD 0.1.1023's).
+- `check-midi-synth` sometimes fails on macOS: the memory measured after closing the synthesizer does not go down.
+- After an Xcode or Homebrew meson update, build directories made with the old SDK or meson can fail; delete them so they are recreated (for example `build/mesa-ios/obj`, `wine/build-arm64ec`, `wine/build-i386`, `FEX/build-arm64ec`, `FEX/build-wow64`, `dxmt/build-pe-i386`, the worktrees' build directories).
 
 ### Reading logs from the device
 
@@ -194,7 +162,7 @@ xcrun devicectl device copy from --device <device> --domain-type appDataContaine
 
 ### `MADEIRA_WGI_HOST_PADS`
 
-- `tools/patch-wine-wgi-host-pads.py` patches Wine's `dlls/windows.gaming.input` (`provider.c`, `main.c`); built by `tools/build-wine-extra-dlls.sh`.
+- Wine's `dlls/windows.gaming.input` (`provider.c`, `main.c`), commit `6f9e8e884d6` on the wine fork's `bcd/main`; built with the other Wine 12 PE DLLs.
 - Off: unchanged behaviour. Wine's WGI only picks up HID devices, so by default WGI shows no pad.
 - `MADEIRA_WGI_HOST_PADS=1`: uses `XInputGetState` / `XInputSetState` from `xinput1_4.dll`. A monitor thread checks slots 0–3 every 0.5 s and publishes each connected slot as a WGI Gamepad ("Controller (Xbox 360 For Windows)", 045E:028E); the first check runs before `DllGetActivationFactory` returns. Rumble goes back through `XInputSetState`. Logs: `[wgi-host] XInput pads are published …`, `[wgi-host] XInput slot N connected …`.
 - Only the WGI DLL changes; XInput, DirectInput, HID, raw input and Steam Input are untouched.
