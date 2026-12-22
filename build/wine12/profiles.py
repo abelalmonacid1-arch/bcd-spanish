@@ -2,20 +2,21 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Rebuild BCD's selectable PE profiles from the pinned RC2 source, outside the standard objects."""
+"""Rebuild BCD's selectable PE profiles from the pinned RC2 source, outside the standard objects.
+Modified by BCD 2026-12-22: each variant's sources come from its wine-pe-* worktree (build/pins.txt)."""
 from pathlib import Path
 import re
 import runpy
 import shutil
 import subprocess
 import sys
-import tempfile
 
 from prepare import ROOT, RELEASE, digest, require
 
 # A small copied source set per variant. Unchanged objects come from the
 # same RC2 architecture build. Never patch in place or copy a stock Wine PE.
-# Values are the public name, RC2 target, BCD source transform and input files.
+# Values are the public name, RC2 target, variant (build/pins.txt: wine-pe-<variant>)
+# and input files.
 EC = 'arm64ec'
 AA = 'aarch64'
 PROFILES = {
@@ -95,9 +96,17 @@ def tool(name):
     return ROOT / 'tools' / ('patch-wine-' + name + '.py')
 
 
-def transform(name, root):
-    arg = root / 'dlls/kernel32/sync.c' if name == 'kernel32-usd-direct' else root
-    subprocess.run([sys.executable, '-B', tool(name), arg], check=True)
+def source(name):
+    out = subprocess.run([str(ROOT / 'tools/src.sh'), 'wine-pe-' + name], cwd=ROOT, check=True,
+                         stdout=subprocess.PIPE, text=True).stdout.strip()
+    return Path(out)
+
+
+def variant_files(root, folder, inputs):
+    # The input files, and the files the variant adds in the folder.
+    added = subprocess.run(['git', '-C', str(root), 'diff', '--name-only', '--diff-filter=A',
+                            'HEAD~1', 'HEAD', '--', folder], check=True, stdout=subprocess.PIPE, text=True).stdout.split()
+    return sorted(set(inputs.split()) | {Path(f).name for f in added})
 
 
 def directory(name):
@@ -140,16 +149,10 @@ def isolated_recipe(wine, arch, make, build, public, original, change, inputs):
     for path in (stage, stage / 'obj', stage / 'bin', stage / 'src', stage / 'src' / folder):
         require(build in (build / path).resolve().parents and not (build / path).is_symlink(), str(path))
         (build / path).mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='bcd-rc2-', dir=build / 'bcd-profiles') as tmp:
-        scratch = Path(tmp)
-        work = scratch / folder
-        work.mkdir(parents=True)
-        for name in inputs.split():
-            shutil.copyfile(wine / folder / name, work / name)
-        transform(change, scratch)
-        files = sorted(f.name for f in work.iterdir() if f.suffix in ('.c', '.spec', '.h'))
-        for f in files:
-            write_changed(build / stage / 'src' / folder / f, (work / f).read_bytes())
+    root = source(change)
+    files = [f for f in variant_files(root, folder, inputs) if f.endswith(('.c', '.spec', '.h'))]
+    for f in files:
+        write_changed(build / stage / 'src' / folder / f, (root / folder / f).read_bytes())
     ld = rule(make, common + original).replace(common + original + ':', str(output) + ':')
     cc = []
     for file in files:

@@ -4,7 +4,9 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 # Build Wine 12.0-rc2 PE modules (arm64ec, aarch64, i386) from the pinned wine/ submodule
 # directly inside wine/build-<arch>, with BCD's ASF, Win64 CRT ABI, Gecko, Vulkan and
-# selectable profile variants.
+# selectable profile variants. The ASF source, the Win64 CRT export lists and the profile
+# sources come from the wine-pe-* variants in build/pins.txt (tools/src.sh).
+# Modified by BCD 2026-12-22.
 # Usage: bash build/wine12/build-single-engine-pe.sh [arm64ec|aarch64|i386|all]
 set -euo pipefail
 
@@ -20,16 +22,8 @@ MODE="${1:-all}"
 [ -x "$W/build-native/tools/widl/widl" ] || { echo "Missing native Wine tools in $W/build-native" >&2; exit 2; }
 [ -x "$MINGW/arm64ec-w64-mingw32-clang" ] || { echo "Missing llvm-mingw at $MINGW" >&2; exit 2; }
 
-restore_editions() {
-    git -C "$W" checkout -- \
-        dlls/msvcp70/Makefile.in dlls/msvcp71/Makefile.in \
-        dlls/msvcr70/Makefile.in dlls/msvcr71/Makefile.in \
-        dlls/msvcrt20/Makefile.in dlls/msvcrt40/Makefile.in \
-        programs/iexplore/Makefile.in 2>/dev/null || true
-}
-trap restore_editions EXIT
-
-python3 -B "$D/editions.py" enable "$W"
+ASF="$(cd "$R" && tools/src.sh wine-pe-mfasfsrcsnk-winedmo)"
+CRT="$(cd "$R" && tools/src.sh wine-pe-win64-crt)"
 
 case "$MODE" in
     all) ARCHES=(arm64ec aarch64 i386) ;;
@@ -85,8 +79,8 @@ for arch in "${ARCHES[@]}"; do
     if [ "$arch" = arm64ec ] || [ "$arch" = i386 ]; then
         asf_tool="$R/tools/patch-wine-mfasfsrcsnk-winedmo.py"
         mkdir -p bcd-asf/dlls/mfsrcsnk
-        cp ../dlls/mfsrcsnk/media_source.c bcd-asf/dlls/mfsrcsnk/media_source.c
-        python3 -B "$asf_tool" bcd-asf
+        cmp -s "$ASF/dlls/mfsrcsnk/media_source.c" bcd-asf/dlls/mfsrcsnk/media_source.c \
+            || cp "$ASF/dlls/mfsrcsnk/media_source.c" bcd-asf/dlls/mfsrcsnk/media_source.c
         python3 -B - "$arch" <<'ASF'
 from pathlib import Path
 import sys
@@ -101,7 +95,7 @@ if text.count(recipe) != 1:
 Path('Makefile.bcd-asf').write_text(text.replace(recipe, recipe.replace(original, 'bcd-asf/' + source)))
 ASF
         if [ "$arch" = arm64ec ]; then
-            python3 -B "$D/editions.py" win64 "$PWD"
+            python3 -B "$D/editions.py" win64 "$PWD" "$CRT"
         fi
         make -f Makefile.bcd-asf -j"$JOBS" "${targets[@]}"
         if [ "$arch" = arm64ec ]; then
