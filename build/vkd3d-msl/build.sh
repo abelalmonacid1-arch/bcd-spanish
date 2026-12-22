@@ -8,14 +8,14 @@
 #
 #   build.sh <wine-dir> <out-dir> [ios|macos]
 #
-#   <wine-dir>  Wine's tree (the `wine` submodule); only libs/vkd3d is read, and it is copied, never changed: other steps patch
-#               some of vkd3d's HLSL files in place.
+#   <wine-dir>  Wine's tree with BCD's vkd3d change committed (build/src/wine-vkd3d-msl, build/pins.txt); only libs/vkd3d and
+#               two of Wine's headers are read. Modified by BCD 2026-12-22.
 #   <out-dir>   gets libbcd-dxbc-msl.dylib, libbcd-dxbc-msl.LICENSE.txt and libbcd-dxbc-msl.SOURCE.txt.
 #   ios         (default) arm64, iPhoneOS SDK, minimum iOS 26.0, install name @rpath/libbcd-dxbc-msl.dylib.
 #   macos       the build machine's own architecture, for build/vkd3d-msl's check (tests/host/check-vkd3d-msl.py).
 #
 # Only DXBC is translated, so vkd3d's HLSL compiler and preprocessor are left out (host/hlsl_stubs.c stands in for the few symbols
-# the rest names): no bison, no flex, no Homebrew and no network are needed, only clang, patch, cp and the SDK.
+# the rest names): no bison, no flex, no Homebrew and no network are needed, only clang, cp and the SDK.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,9 +31,6 @@ case "$variant" in ios | macos) ;; *) die "unknown variant '$variant' (ios or ma
 [ -f "$wine/libs/vkd3d/libs/vkd3d-shader/msl.c" ] || die "no vkd3d in '$wine' (libs/vkd3d/libs/vkd3d-shader/msl.c is missing)"
 [ -f "$wine/libs/vkd3d/config.h" ] || die "'$wine/libs/vkd3d/config.h' is missing"
 
-patches=("$here"/0001-*.patch)
-[ -f "${patches[0]}" ] || die "BCD's vkd3d patch ($here/0001-*.patch) is missing"
-
 case "$variant" in
 ios)
     cc=(xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=26.0)
@@ -47,16 +44,9 @@ esac
 work="$(mktemp -d "${TMPDIR:-/tmp}/bcd-dxbc-msl.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-# 1. our own copy of vkd3d, patched there
-mkdir -p "$work/src/libs"
-cp -R "$wine/libs/vkd3d" "$work/src/libs/vkd3d"
-for p in "${patches[@]}"; do
-    # -f: never ask (an already patched tree is refused, not questioned); stdin is closed for the same reason
-    patch -p1 -f -s --no-backup-if-mismatch --dry-run -d "$work/src" -i "$p" </dev/null >/dev/null 2>&1 \
-        || die "$(basename "$p") does not apply to $wine/libs/vkd3d"
-    patch -p1 -f -s --no-backup-if-mismatch -d "$work/src" -i "$p" </dev/null || die "$(basename "$p") failed half way (see above)"
-done
-root="$work/src/libs/vkd3d"
+# 1. vkd3d
+wine="$(cd "$wine" && pwd)"
+root="$wine/libs/vkd3d"
 
 # vkd3d-shader names two of Wine's own headers (the list and the red-black tree); the rest of Wine's include/ stays out of reach,
 # so that host/windows.h is the only Windows header it finds
@@ -78,7 +68,7 @@ for f in "${vkd3d_files[@]}"; do
     [ -f "$root/$f" ] || die "$wine/libs/vkd3d/$f is missing (is this the vkd3d 1.19 that BCD's patch is for?)"
 done
 
-common=(-O2 -fPIC -fvisibility=hidden -ffile-prefix-map="$work/src=vkd3d" -ffile-prefix-map="$here=bcd")
+common=(-O2 -fPIC -fvisibility=hidden -ffile-prefix-map="$wine=vkd3d" -ffile-prefix-map="$here=bcd")
 vkd3d_flags=("${common[@]}" -I "$here/host" -I "$work/wine-headers" -I "$root" -I "$root/include" -I "$root/include/private" -I "$root/libs/vkd3d-shader"
     -DLIBVKD3D_SHADER_SOURCE -DVKD3D_NO_WIN32_TYPES -DVKD3D_NO_VULKAN_H -DVKD3D_SHADER_UNSUPPORTED_MSL
     -include "$root/config.h" -include "$here/host/host-config.h")
@@ -146,8 +136,7 @@ commit=unknown
 if top="$(git -C "$wine" rev-parse --show-toplevel 2>/dev/null)" && [ "$(cd "$top" && pwd -P)" = "$(cd "$wine" && pwd -P)" ]; then
     commit="$(git -C "$wine" rev-parse HEAD 2>/dev/null || echo unknown)"
 fi
-patch_names="$(for p in "${patches[@]}"; do printf 'build/vkd3d-msl/%s ' "$(basename "$p")"; done)"
-echo "$lib.dylib is vkd3d-shader ${version:-unknown} (LGPL-2.1-or-later) from Wine's libs/vkd3d at Wine commit $commit, with ${patch_names}applied, built with BCD's build/vkd3d-msl/bcd_dxbc_msl.c, build/vkd3d-msl/host/ and build/vkd3d-msl/build.sh (all in the BCD repository)." \
+echo "$lib.dylib is vkd3d-shader ${version:-unknown} (LGPL-2.1-or-later) from Wine's libs/vkd3d at commit $commit of https://github.com/ssig33/bcd-wine (BCD's vkd3d change committed), built with BCD's build/vkd3d-msl/bcd_dxbc_msl.c, build/vkd3d-msl/host/ and build/vkd3d-msl/build.sh (all in the BCD repository)." \
     >"$out/$lib.SOURCE.txt"
 
 echo "built $out/$lib.dylib ($variant)"
