@@ -8,7 +8,7 @@ import runpy
 import subprocess
 import sys
 
-from prepare import ROOT, RELEASE, require
+from common import ROOT, RELEASE, require
 
 TOOLS = ROOT / 'tools'
 

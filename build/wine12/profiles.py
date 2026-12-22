@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 
-from prepare import ROOT, RELEASE, digest, require
+from common import ROOT, RELEASE, digest, require
 
 # A small copied source set per variant. Unchanged objects come from the
 # same RC2 architecture build. Never patch in place or copy a stock Wine PE.

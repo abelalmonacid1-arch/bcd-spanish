@@ -6,7 +6,7 @@
 from pathlib import Path
 import shutil
 import sys
-from prepare import HERE, RELEASE, ROOT, digest, require
+from common import HERE, RELEASE, ROOT, digest, require
 
 
 def apply(wine):

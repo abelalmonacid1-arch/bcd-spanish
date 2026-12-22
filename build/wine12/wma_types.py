@@ -10,7 +10,7 @@ import runpy
 import shlex
 import subprocess
 import tempfile
-from prepare import ROOT, digest, require
+from common import ROOT, digest, require
 
 DLL = 'arm64ec-windows/winegstreamer.dll'
 SOURCE = 'd0b939f74c32f8e025d34d35451fb9d98949ebaeb9abcee9201bd0078f8951cb'

@@ -7,7 +7,7 @@ Modified by BCD 2026-12-22."""
 from pathlib import Path
 import sys
 
-from prepare import require
+from common import require
 
 CRT = ('msvcp70', 'msvcp71', 'msvcr70', 'msvcr71', 'msvcrt20', 'msvcrt40')
 

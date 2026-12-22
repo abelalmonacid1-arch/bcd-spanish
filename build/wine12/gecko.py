@@ -5,7 +5,7 @@
 import runpy
 import shutil
 
-from prepare import ROOT, digest, require
+from common import ROOT, digest, require
 
 FOLDER = 'gecko-x64'
 TARGETS = {

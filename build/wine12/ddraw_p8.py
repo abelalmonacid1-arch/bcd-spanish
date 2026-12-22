@@ -10,7 +10,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from prepare import ROOT, digest, require
+from common import ROOT, digest, require
 
 declaration = 'static HRESULT ddraw_surface_blt(struct ddraw_surface *dst_surface, const RECT *dst_rect,'
 dispatch = '''    return wined3d_device_context_blt(ddraw->immediate_context,

@@ -19,7 +19,7 @@ import struct
 import subprocess
 import tempfile
 
-from prepare import ROOT, digest, require
+from common import ROOT, digest, require
 from legacy_shaders import SHADERS
 
 

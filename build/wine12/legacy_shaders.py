@@ -5,7 +5,7 @@
 """Apply BCD's older HLSL compatibility to RC2 without replacing its compiler."""
 import runpy
 
-from prepare import require
+from common import require
 from runtime import TOOLS, apply, replace
 
 SHADERS = 'libs/vkd3d/libs/vkd3d-shader'

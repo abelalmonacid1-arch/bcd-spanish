@@ -19,7 +19,7 @@ import ddraw_p8
 import gecko
 import profiles
 import wma_types
-from prepare import HERE, ROOT, digest, require
+from common import HERE, ROOT, digest, require
 
 FINISH = runpy.run_path(str(ROOT / 'tools/wine-fresh-pe.py'))['finish']
 MACHINES = {'arm64ec': 0x8664, 'aarch64': 0xaa64, 'i386': 0x14c}
