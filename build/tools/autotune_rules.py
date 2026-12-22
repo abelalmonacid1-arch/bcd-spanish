@@ -6593,6 +6593,28 @@ RULES = [
                      "slay-the-spire-2-runonce-crashpad-2026-11-01 (58D8SD, build 626)",
                      "tests/host/check-keyed-event-per-process.py (build 598)"],
     },
+    {
+        "id": "runonce-stale-waiter-keyed-event-ntdll-1023",
+        # The same crash as runonce-stale-waiter-keyed-event, in the ARM64EC ntdll.dll of BCD 0.1.1023 and this fork's build, where the two
+        # waiter-release loops of RtlRunOnceComplete (`ldr x19,[x1]`) are at +0x6ab14 and +0x6abb0 (tests/host/check-keyed-event-per-process.py
+        # checks the two instructions in the file).
+        "lines": ["env.MADEIRA_KEYED_EVENT_PER_PROCESS = 1"],
+        "priority": 5,
+        "noRetry": True,
+        "all": [s("[mach_exc] pc PE: ntdll.dll+0x6ab")],
+        "any": [s("Unhandled page fault on read access to"), s("[fault-full] x0=c0000024 x1="), s("x0=0xc0000024 x1=")],
+        "none": [s("[madeira-env] game MADEIRA_KEYED_EVENT_PER_PROCESS=1"), s("[keyed-event] ml2200:")],
+        "outcomes": ["crashed"],
+        "reason": "Two threads of the game raced to run the same one-time initialisation and the one that waited never slept, because a program "
+                  "started by another one had no keyed event of its own; the line gives every such program its own.",
+        "evidence": ["control-runonce-keyed-event-2026-10-23 (X49WBQ and three more, build 592)",
+                     "slay-the-spire-2-runonce-keyed-event-2026-10-22 (GZFVM3, build 579)",
+                     "control-launcher-child-runonce-2026-10-29 (FGTGM8, build 623)",
+                     "spider-man-remastered-runonce-keyed-event-2026-10-28 (6TA2RD, build 622)",
+                     "mechabellum-runonce-failpath-2026-10-29 (75TW3Y, build 622)",
+                     "slay-the-spire-2-runonce-crashpad-2026-11-01 (58D8SD, build 626)",
+                     "tests/host/check-keyed-event-per-process.py (build 598)"],
+    },
     # ajan38/tur600 ---------------------------------------------------------------------------------------------------------------------
     {
         "id": "chakracore-cfg-policy-failfast",

@@ -1,0 +1,14 @@
+{
+ "dialogs": [],
+ "end": {},
+ "matched": [
+  "runonce-stale-waiter-keyed-event-ntdll-1023"
+ ],
+ "next": [
+  "env.MADEIRA_KEYED_EVENT_PER_PROCESS = 1"
+ ],
+ "note": "control-runonce-keyed-event-2026-10-23.log with the fault moved to +0x6ab14, where the ARM64EC ntdll.dll this build ships has the first waiter loop of RtlRunOnceComplete (+0x68008 in builds 579 to 1022); everything else is that log.",
+ "outcome": "crashed",
+ "stage": 3,
+ "status": "trying"
+}
