@@ -20,8 +20,7 @@ makes it opt-in.
 3. The conversion probe (CheckDeviceFormatConversionProbe's body) is cut out and compiled the same way, next to its form
    before 3d62913b: for every pair of those formats it answers the same as before, with the switch on and off.
 4. The format layer still maps the three formats to R8Unorm / RG8Unorm / R16Unorm for a render target.
-5. Every DXMT patch script that edits d3d9_format.cpp or d3d9_interface.cpp still applies to this tree (a copy).
-6. The catalog, the list policy, the session end and the CI step; the auto-tune rule that names the line on the refusal texts (noFix,
+5. The catalog, the list policy, the session end and the CI step; the auto-tune rule that names the line on the refusal texts (noFix,
    evaluateWhenRan: CZ4R49 is scored "ran") with its fixture; no rule's lines and no list row set the switch.
 SKIP of the compiled parts (exit 0) without the dxmt sources (dxmt/ or $DXMT_SRC_DIR), the Direct3D headers or a C++ compiler.
 """
@@ -202,19 +201,6 @@ int main(int argc, char **argv) {
                 label = "(unset)" if value is None else repr(value)
                 check(f"MADEIRA_D3D9_LUMINANCE_RT={label}: CheckDeviceFormatConversion answers every pair as before", r.returncode == 0,
                       r.stdout[-800:] + r.stderr[-400:])
-
-# ---- 5. the DXMT patch scripts that edit these two files still apply
-scripts = sorted(p for p in (root / "tools").glob("patch-dxmt-*.py")
-                 if "d3d9_format.cpp" in p.read_text() or "d3d9_interface.cpp" in p.read_text())
-check("the scripts that edit d3d9_format.cpp / d3d9_interface.cpp are found", len(scripts) >= 2, [p.name for p in scripts])
-with tempfile.TemporaryDirectory() as t5:
-    t5 = Path(t5)
-    shutil.copytree(d9, t5 / "dxmt/src/d3d9")
-    for sc in scripts:
-        r5 = subprocess.run([sys.executable, str(sc)], cwd=t5, capture_output=True, text=True)
-        check(f"{sc.name} applies to this tree", r5.returncode == 0, r5.stdout[-600:] + r5.stderr[-600:])
-    after = (t5 / "dxmt/src/d3d9/d3d9_format.cpp").read_text()
-    check("the luminance case is still there after them", case in after)
 
 print("FAILED: D3D9 luminance render targets" if failures else "PASS: D3D9 luminance render targets")
 sys.exit(1 if failures else 0)

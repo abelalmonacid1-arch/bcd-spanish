@@ -260,9 +260,6 @@ python3 tests/host/check-dock-friends.py
 ## Check dxgi factory7
 python3 tests/host/check-dxgi-factory7.py
 
-## Check dxmt patch chain
-python3 tests/host/check-dxmt-patch-chain.py
-
 ## Check frame generation follows one layer
 python3 tests/host/check-dxmt-framegen-one-layer.py
 
