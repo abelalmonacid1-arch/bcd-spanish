@@ -28,10 +28,10 @@ moltenvk                       https://github.com/ssig33/bcd-moltenvk d06a04292b
 spirv-cross                    https://github.com/ssig33/bcd-spirv-cross 9132c9256a6e83ba7c7f6618b11b02ea200312fb
 luajit-stock                   https://github.com/ssig33/bcd-luajit   b5185362a6f1ad20b8cee51370bb92fa8f59eea9
 luajit-comments                https://github.com/ssig33/bcd-luajit   6bacd2c87d29e5fb8d405c8a35688b26b6f5fd2a
-dxc                            https://github.com/ssig33/bcd-dxc      2581ff6684c000fad464fde315b440b0fd565fcd
 freetype                       https://github.com/freetype/freetype   42608f77f20749dd6ddc9e0536788eaad70ea4b5
 moltenvk-stock                 https://github.com/ssig33/bcd-moltenvk db66022459ffb663aa2b50f6b018bc2e124f5edf
 spirv-tools                    https://github.com/KhronosGroup/SPIRV-Tools ef96ed763b43b59b33b31b362f09a02b729fa1c9
 spirv-headers-tools            https://github.com/KhronosGroup/SPIRV-Headers 496543121ce6419f23d6fa5d7194ba66c36212d2
 spirv-llvm-translator          https://github.com/KhronosGroup/SPIRV-LLVM-Translator a2c6155836cfb24e4d6a3fe704fb60122422e5b4
 spirv-headers-translator       https://github.com/KhronosGroup/SPIRV-Headers cb42dec3830d3ac67fa449ecdc0c0f73d5e74498
+dxc-arm64ec                    https://github.com/ssig33/bcd-dxc      2590ef454ff0f260e6e52f0a7e21e300534b9210
