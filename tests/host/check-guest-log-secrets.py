@@ -46,7 +46,7 @@ spec.loader.exec_module(sp)
 chain = ['patch-wine-guest-log', 'patch-wine-guest-log-tag', 'patch-wine-guest-log-service', 'patch-wine-guest-log-renpy',
          'patch-wine-guest-log-trace', 'patch-wine-guest-log-redact']
 secrets = root / 'tools/patch-wine-guest-log-secrets.py'
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 step = 'python3 tools/patch-wine-guest-log-secrets.py wine/dlls/ntdll/unix/file.c'
 real_early = root / 'wine/dlls/ntdll/unix/file.c'
 baked_secrets = real_early.is_file() and sp.MARKER in real_early.read_text()

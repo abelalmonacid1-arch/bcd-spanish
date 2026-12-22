@@ -237,8 +237,8 @@ assert build.rindex('\nfi\n', 0, i) > build.index('if grep -q "' + ev.PIN_MARKER
 assert ' || ' not in build[i:build.index('\n', i)], 'an opt-in key the lists rely on must not be dropped silently'
 restore = [line for line in build.splitlines() if line.startswith('git -C FEX checkout --')]
 assert len(restore) == 1 and all(f' {rel}' in restore[0] for rel in overlay.EDITS), 'every patched file must be restored'
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
-assert 'run: python3 tests/host/check-fex-callret-small.py' in workflow
+workflow = (root / 'build/obj/build-definition.txt').read_text()
+assert 'python3 tests/host/check-fex-callret-small.py' in workflow
 assert "b'callret-small-v1 madeira-bcd' not in module" in workflow
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
 assert '"env.MADEIRA_FEX_CALLRET_RESERVE_KB"' in catalog and '"tools/patch-fex-ios-callret-small.py"' in catalog

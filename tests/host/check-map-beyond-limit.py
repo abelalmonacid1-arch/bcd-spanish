@@ -61,7 +61,7 @@ check("auto-tune says why the program cannot start (no line, known)", '"noFix": 
 exp = root / "tests/fixtures/autotune/splatterhouse-rexglue-fixed-window-2026-10-31.expect"
 check("the fixture is there and expects the message", exp.is_file() and "fixed-window-2n-unavailable" in json.loads(exp.read_text()).get("matched", [])
       and json.loads(exp.read_text()).get("next") == [])
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-map-beyond-limit.py" in wf)
 
 # --- the real file still compiles for iOS (when the wine headers exist) --------------------------------

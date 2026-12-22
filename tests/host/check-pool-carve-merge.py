@@ -405,7 +405,7 @@ gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 bridge = cut((root / "app/Madeira/WineProcessBridge.m").read_text(), "static void wine_session_end(void)\n{")
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("the catalog documents the key, off by default; a list may set it; the session end clears it",
       re.search(r'"env\.MADEIRA_POOL_CARVE_MERGE": \{[^}]*"default": "0"', gen) is not None
       and re.search(r'key: "env\.MADEIRA_POOL_CARVE_MERGE"[^\n]*defaultValue: "0"', cat) is not None

@@ -59,7 +59,7 @@ bridge = (APP / "WineProcessBridge.m").read_text()
 header = (APP / "WineProcessBridge.h").read_text()
 recorder = (APP / "BCDSessionRecorderLive.swift").read_text()
 project = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
+workflow = (R / "build/obj/build-definition.txt").read_text()
 
 check(rules.startswith(HEADER) and (R / "tests/host/session_force_end_checks.swift").read_text().startswith(HEADER), "licence headers")
 check(re.findall(r"^import (\w+)", rules, re.M) == ["Foundation"], "the rules import Foundation only")
@@ -128,7 +128,7 @@ check(game.index("switch model.forceEnd {") < game.index('title: BCDDuoFeatures.
 check('case ("quit", "force"): model.endGameNow()' in sessionlive and 'case ("quit", "quit"): model.requestQuit()' in sessionlive, "the answer ends the game; Quit game asks it to close as before")
 check(project.count("/* SessionForceEnd.swift in Sources */") == 2 and project.count("path = SessionForceEnd.swift;") == 1, "SessionForceEnd.swift is in the Xcode project")
 if "python3 tests/host/check-session-force-end.py" not in workflow:
-    print("NOTE: .github/workflows/build-ipa.yml does not run this check yet (the step is in the hand-back)")
+    print("NOTE: build/obj/build-definition.txt does not run this check yet (the step is in the hand-back)")
 
 swiftc = shutil.which("swiftc")
 if not swiftc:

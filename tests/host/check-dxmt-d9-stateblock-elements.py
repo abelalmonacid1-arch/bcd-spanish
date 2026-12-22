@@ -325,7 +325,7 @@ with tempfile.TemporaryDirectory() as t:
             print(r.stderr[-1500:])
         check("the host harness passes", r.returncode == 0)
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("this check runs in the workflow", "tests/host/check-dxmt-d9-stateblock-elements.py" in wf)
 print("FAILED: D3D9 state block elements" if failures else "PASS: D3D9 state block elements")
 sys.exit(1 if failures else 0)

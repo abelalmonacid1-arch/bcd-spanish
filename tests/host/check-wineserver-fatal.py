@@ -149,7 +149,7 @@ with tempfile.TemporaryDirectory(prefix='bcd-wineserver-fatal-') as directory:
         if run.returncode:
             print(run.stderr[-4000:])
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 require('python3 tests/host/check-wineserver-fatal.py' in wf, 'CI runs this check')
 print('PASS' if not failures else f'FAILED ({failures})')
 sys.exit(1 if failures else 0)

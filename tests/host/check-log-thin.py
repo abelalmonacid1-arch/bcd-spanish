@@ -182,7 +182,7 @@ check("BCDLogThin.swift keeps Porthole's licence and copyright", thin_src.starts
 notices = (R / "THIRD-PARTY-NOTICES.md").read_text()
 check("its row in the notices", "| `app/Madeira/BCDLogThin.swift` |" in notices)
 check("the new file is in the project", "BCDLogThin.swift in Sources" in (R / "app/Madeira.xcodeproj/project.pbxproj").read_text())
-check("the workflow runs this check", "run: python3 tests/host/check-log-thin.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("the workflow runs this check", "python3 tests/host/check-log-thin.py" in (R / "build/obj/build-definition.txt").read_text())
 
 print("FAILED: log thinning and the benchmark line" if failures else "PASS: log thinning and the benchmark line")
 sys.exit(1 if failures else 0)

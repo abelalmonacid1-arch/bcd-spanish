@@ -390,7 +390,7 @@ int main(int argc, char **argv)
                 print('     link harness exit status', result.returncode)
 # the catalog note names them
 check('the catalog note names the libraries and combase', 'msvcp_win (DRAGON BALL FighterZ' in gen and 'combase is the second name BCD ships for every game' in gen)
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-optin-dlls.py' in wf)
 print('PASS: opt-in DLLs' if ok else 'FAILED: opt-in DLLs')
 sys.exit(0 if ok else 1)

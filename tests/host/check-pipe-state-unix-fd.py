@@ -186,7 +186,7 @@ if wine:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-pipe-state-unix-fd.py' in ci)
 
 print('PASS: pipe state on a unix descriptor' if ok else 'FAILED: pipe state on a unix descriptor')

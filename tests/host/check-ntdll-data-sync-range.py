@@ -214,7 +214,7 @@ with tempfile.TemporaryDirectory() as tmp:
 lst = (root / 'recommended/recommendations.json').read_text()
 policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
 catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 check('only the D2R list carries the line, from build 598', lst.count('"env.MADEIRA_NTDLL_DATA_SYNC_RANGE = 1"') == 1
       and '{"line": "env.MADEIRA_NTDLL_DATA_SYNC_RANGE = 1", "minBuild": 598}' in lst)
 check('the list policy allows the name; the settings catalog has it', '"MADEIRA_NTDLL_DATA_SYNC_RANGE"' in policy and 'env.MADEIRA_NTDLL_DATA_SYNC_RANGE' in catalog)

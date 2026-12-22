@@ -114,7 +114,7 @@ r = r[:r.index("\n    },")] if r else ""
 check("auto-tune knows the crash of the builds before it (fixedIn 626)", '"fixedIn": 626' in r and "hinsn=0xb9403288" in r, r[:300])
 exp = root / "tests/fixtures/autotune/thps12-getcontext-null-2026-10-30.expect"
 check("the fixture is there and expects the known verdict", exp.is_file() and "get-context-thread-null-context" in json.loads(exp.read_text()).get("matched", []))
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-ctx-null.py" in wf)
 print("PASS: NULL CONTEXT answer" if ok else "FAILED: NULL CONTEXT answer")
 sys.exit(0 if ok else 1)

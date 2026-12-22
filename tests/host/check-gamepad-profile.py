@@ -32,7 +32,7 @@ args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
 src = (root / 'app/Madeira/GamepadInput.swift').read_text()
 catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 failures = 0
 
 
@@ -81,7 +81,7 @@ check('state.' not in re.sub(r'abs\(Int\(state\.\w+\)\)', '', diag) and 'LogStor
       and 'stickDiagLeft[i] -= 1' in diag, 'the stick diagnostic reads the state and writes the log only, at most eight times a slot')
 check(re.search(r'ConfigOption\(key: "env\.MADEIRA_XINPUT_PROFILE_CHECK", [^\n]*kind: \.bool, defaultValue: "1"', catalog) is not None,
       'the settings catalog lists env.MADEIRA_XINPUT_PROFILE_CHECK, on by default')
-check('run: python3 tests/host/check-gamepad-profile.py' in workflow, 'CI runs this check')
+check('python3 tests/host/check-gamepad-profile.py' in workflow, 'CI runs this check')
 
 main = r'''
 import Foundation

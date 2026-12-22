@@ -64,7 +64,7 @@ else:
         r2 = subprocess.run([sys.executable, str(test_path), str(base)], capture_output=True, text=True)
         check("the same check FAILS on the source with the clear removed (it bites)", r2.returncode != 0)
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("this check runs in the workflow", "tests/host/check-dxmt-d9-ffp-lights.py" in wf)
 print("FAILED: D3D9 fixed-function light upload" if failures else "PASS: D3D9 fixed-function light upload")
 sys.exit(1 if failures else 0)

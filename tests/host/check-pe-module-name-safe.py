@@ -169,7 +169,7 @@ r = r[:r.index("\n    },")] if r else ""
 check("auto-tune knows the crash of the builds before it (fixedIn 626)", '"fixedIn": 626' in r and "[image-reload] unmapped image" in r, r[:300])
 exp = root / "tests/fixtures/autotune/tomb-raider-goty-stale-image-bus-2026-10-30.expect"
 check("the fixture is there and expects the known verdict", exp.is_file() and "fex-exports-stale-image-read" in json.loads(exp.read_text()).get("matched", []))
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-pe-module-name-safe.py" in wf)
 print("PASS: fault-safe module names" if ok else "FAILED: fault-safe module names")
 sys.exit(0 if ok else 1)

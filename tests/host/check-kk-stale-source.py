@@ -107,10 +107,10 @@ wrap = (MESA / "build-kosmickrisp-bcd.sh").read_text()
 check('    SRC="$KK_WORK/mesa-$MESA_PLAYPORT"\n    sh "$HERE/kk-stale-source.sh" "$SRC" "$HERE/playport-patches"' in wrap
       and '    SRC="$KK_WORK/mesa-$MESA_RELEASE"\n    sh "$HERE/kk-stale-source.sh" "$SRC" "$HERE/kosmickrisp-patches"' in wrap,
       "build-kosmickrisp-bcd.sh checks the tree of either profile before its recipe unpacks and patches it")
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check(wf.count("'build/mesa-ios/fetch-playport.py', 'build/mesa-ios/kk-stale-source.sh',") == 2,
       "the KosmicKrisp cache key (restore and save) covers kk-stale-source.sh")
-check("run: python3 tests/host/check-kk-stale-source.py" in wf, "CI runs this check")
+check("python3 tests/host/check-kk-stale-source.py" in wf, "CI runs this check")
 
 print(("PASS" if not failures else "FAILED") + ": KosmicKrisp source trees follow the patch series (kk-stale-source.sh)")
 sys.exit(1 if failures else 0)

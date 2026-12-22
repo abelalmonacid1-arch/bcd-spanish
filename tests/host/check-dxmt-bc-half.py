@@ -264,7 +264,7 @@ for rid in ("shroom-and-gloom", "schedule-i", "nunholy"):
     one = [(mn, mx) for l, mn, mx in got if l == "env.MADEIRA_MIP_CLAMP_AUTO = 1"]
     check(two == [(681, None)] and not src and all(mx is not None and mx <= 680 for mn, mx in one),
           f"{rid}: '= 2' from build 681, no env.MADEIRA_D3D11_SRC line, any '= 1' line ends at 680", got)
-check("run: python3 tests/host/check-dxmt-bc-half.py" in (R / ".github/workflows/build-ipa.yml").read_text(), "CI runs this check")
+check("python3 tests/host/check-dxmt-bc-half.py" in (R / "build/obj/build-definition.txt").read_text(), "CI runs this check")
 
 # --- 7. value 2 keeps a GPU that samples BC on the committed d3d11.dll (2026-11-20) ---
 for arch in ("arm64ec-windows", "i386-windows"):   # the 32-bit one is built in CI (a checkout without that step has none)

@@ -131,9 +131,9 @@ check("the rule reads the assertion's text",
 fx = R / "tests/fixtures/autotune/robobeat-gs-input-assert-2026-10-23.log"
 check("a fixture from the ROBOBEAT log proves it", fx.is_file() and 'unhandled geometry shader input' in fx.read_text())
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs the check and the patch, the patch after the siv patch",
-      "run: python3 tests/host/check-airconv-gs-instance-id.py" in wf and "run: python3 tools/patch-airconv-gs-instance-id.py" in wf and
+      "python3 tests/host/check-airconv-gs-instance-id.py" in wf and "run: python3 tools/patch-airconv-gs-instance-id.py" in wf and
       wf.index("run: python3 tools/patch-airconv-gs-input-siv.py") < wf.index("run: python3 tools/patch-airconv-gs-instance-id.py"))
 
 print("PASS: airconv gs instance id" if ok else "FAILED: airconv gs instance id")

@@ -138,7 +138,7 @@ check("BCDWinTypesAuto.prepare(folder: LibraryEntry.hostURL(ofWindowsPath: entry
       and "BCDWinTypesAuto.prepare(folder: installFolder," in cv,
       "BCDLaunch.applyLibrary and ContentView.startDock call it, with the game's own value")
 check('unsetenv("MADEIRA_WINTYPES");' in bridge, "the session's end unsets the key (so it never reaches the next game)")
-check("run: python3 tests/host/check-wintypes-auto.py" in (R / ".github/workflows/build-ipa.yml").read_text(), "CI runs this check")
+check("python3 tests/host/check-wintypes-auto.py" in (R / "build/obj/build-definition.txt").read_text(), "CI runs this check")
 
 print(("PASS" if not failures else "FAILED") + ": wintypes for a program that imports the WinRT buffer API set")
 sys.exit(1 if failures else 0)

@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix="madeira-ntdll-rtcs-") as tmp:
     other.write_bytes(d[:0x61378] + b"\x00\x00\x00\x00" + d[0x6137C:] if d else b"")
     r4 = subprocess.run([sys.executable, str(patch), str(other)], capture_output=True, text=True)
     check("a different DLL (other bytes at the site) is refused and left alone", r4.returncode != 0 and other.read_bytes()[0x61378:0x6137C] == b"\x00\x00\x00\x00", r4.stdout + r4.stderr)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-ntdll-rtcs-null-area.py" in wf)
 print("PASS: ntdll [rtcs] pre byte patch" if ok else "FAILED: ntdll [rtcs] pre byte patch")
 sys.exit(0 if ok else 1)

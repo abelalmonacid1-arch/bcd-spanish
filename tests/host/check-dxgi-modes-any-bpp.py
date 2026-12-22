@@ -48,9 +48,9 @@ check("the plain build links the unpatched output object and the shipped one the
       and '"$OUT/obj/dxgi_adapter_plain.o" "$OUT/obj/dxgi_output_plain.o"' in sh and '"$OUT/obj/dxgi_adapter.o" "$OUT/obj/dxgi_output.o"' in sh)
 check("the build fails when the patched DLL lacks the log string",
       '[ -n "$MODE_ANY_BPP" ]' in sh and 'madeira-bcd any-bpp #" "$OUT/dxgi.dll" || fail' in sh)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check before the dxgi-src.dll build", "python3 tests/host/check-dxgi-modes-any-bpp.py" in wf
-      and wf.index("python3 tests/host/check-dxgi-modes-any-bpp.py") < wf.index("run: bash tools/build-dxgi-dll.sh"))
+      and wf.index("python3 tests/host/check-dxgi-modes-any-bpp.py") < wf.index("bash tools/build-dxgi-dll.sh"))
 
 if not out_cpp.exists():
     print("note: %s not checked out (set DXMT_SRC); patch checks skipped" % out_cpp)

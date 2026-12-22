@@ -31,7 +31,7 @@ def check(what, cond, detail=""):
 
 
 drv = (root / "build/win32u-unix/driver_ios.c").read_text()
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-winios-tree-child-text.py" in wf)
 dump = drv[drv.index("void winios_dump_window_tree(void)"):]
 dump = dump[:dump.index("\n}\n")]

@@ -93,6 +93,6 @@ check("Steam's PC address field (a decimal pad, no Return key): Done ends its fo
       ".bcdKeyboardDone { lanFieldFocused = false }" in acc and ".focused($lanFieldFocused)" in acc)
 others = [f.name for f in APP.glob("*.swift") if ".bcdKeyboardDone" in f.read_text() and f.name not in set(screens) | {"BCDComponents.swift"}]
 check("no other file has one", not others, others)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("the workflow runs this check", "tests/host/check-bcd-keyboard-done.py" in wf)
 sys.exit(0 if ok else 1)

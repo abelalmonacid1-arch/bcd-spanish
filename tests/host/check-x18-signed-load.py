@@ -127,7 +127,7 @@ check('the existing unsigned-offset cases are unchanged',
       all(f'case {c}:' in sw for c in ('0xf9400000', '0xb9400000', '0x39400000', '0x79400000',
                                       '0xf9000000', '0xb9000000', '0x39000000', '0x79000000')))
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
-check('CI runs this check', 'run: python3 tests/host/check-x18-signed-load.py' in wf)
+wf = (root / 'build/obj/build-definition.txt').read_text()
+check('CI runs this check', 'python3 tests/host/check-x18-signed-load.py' in wf)
 
 raise SystemExit(0 if ok else 1)

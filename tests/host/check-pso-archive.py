@@ -41,7 +41,7 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 wm_path = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
 d12 = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 failures = []
 
 

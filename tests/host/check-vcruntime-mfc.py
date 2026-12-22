@@ -29,7 +29,7 @@ def check(what, cond):
     ok &= bool(cond)
 
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 step = wf[wf.index("- name: Fetch the VC++ runtime DLLs from Microsoft"):]
 step = step[:step.index("\n      - name:", 10)]
 want = re.search(r'WANT="([^"]+)"', step)

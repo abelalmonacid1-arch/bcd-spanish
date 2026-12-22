@@ -36,7 +36,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 ci = (root / "tools/build-madeira-d3d12-dll.sh").read_text()
 dev = (root / "build/madeira-d3d12/build-pe.sh").read_text()
 bcn_shim = root / "madeira-d3d12/src/pe/mad_bcn.cpp"

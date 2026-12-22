@@ -106,7 +106,7 @@ say("4 " + (BCDBrkTrail.takeUnfinished() ?? "nil"))
 else:
     print('skip the compiled part: no swiftc')
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-jit-brk-trail.py' in wf)
 print('PASS: jit-brk trail' if ok else 'FAIL: jit-brk trail')
 raise SystemExit(0 if ok else 1)

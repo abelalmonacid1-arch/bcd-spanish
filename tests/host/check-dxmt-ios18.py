@@ -26,7 +26,7 @@ import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 dxmt = root / "dxmt"
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -103,7 +103,7 @@ i = {s: workflow.index(f"run: python3 {s}") for s in steps}
 check("CI runs both after the other winemetal patches, before the i386 farm key",
       workflow.index("run: python3 tools/patch-winemetal-heap-untracked.py") < i[steps[0]] < i[steps[1]]
       < workflow.index("- name: i386 farm revision"))
-check("CI runs this check before them", workflow.index("run: python3 tests/host/check-dxmt-ios18.py") < i[steps[0]])
+check("CI runs this check before them", workflow.index("python3 tests/host/check-dxmt-ios18.py") < i[steps[0]])
 
 print("PASS: winemetal for iOS 18" if ok else "FAILED: winemetal for iOS 18")
 sys.exit(0 if ok else 1)

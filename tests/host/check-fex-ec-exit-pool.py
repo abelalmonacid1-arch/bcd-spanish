@@ -401,7 +401,7 @@ with tempfile.TemporaryDirectory() as tmp:
 # 6. Wiring.
 restore = [line for line in build.splitlines() if line.startswith('git -C FEX checkout --')]
 assert len(restore) == 1 and all(f' {rel}' in restore[0] for rel in overlay.EDITS), 'every patched file is restored'
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 assert "b'ec-exit-pool-v1 madeira-bcd' not in module" in workflow and 'python3 tests/host/check-fex-ec-exit-pool.py' in workflow
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
 assert '"env.MADEIRA_FEX_EC_EXIT_POOL"' in catalog and '"tools/patch-fex-ios-ec-exit-pool.py"' in catalog

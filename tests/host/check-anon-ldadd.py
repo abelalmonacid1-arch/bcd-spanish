@@ -133,5 +133,5 @@ assert '!(fault_addr & 3)' in branch
 assert 'ios_jit_anon_alias_lookup( fault_addr + 3 ) == rw_addr + 3' in branch
 assert 'ios_mach_emulate_ldaddal32(insn, rw_addr, state.__x)' in branch
 assert 'if (!ios_anon_ldaddal32_on()) return 0;' in helper
-assert 'run: python3 tests/host/check-anon-ldadd.py' in (root / '.github/workflows/build-ipa.yml').read_text()
+assert 'python3 tests/host/check-anon-ldadd.py' in (root / 'build/obj/build-definition.txt').read_text()
 print('PASS: default-off per-game gate and aligned, fully covered anonymous-alias path')

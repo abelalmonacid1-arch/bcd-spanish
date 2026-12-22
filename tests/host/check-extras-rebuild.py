@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory(prefix="extras-rebuild-") as t:
     (t / "build-arm64ec.extras-stamp").write_text("0" * 64 + "\n")
     got, err = run("1", names)
     check("switch 1 with a stamp of something else (a patch script changed): stale again", got["extra80"] == "no" and got["tracked"] == "yes", got or err)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("the workflow runs this check", "python3 tests/host/check-extras-rebuild.py" in wf)
 print("PASS: extras rebuild stamp" if ok else "FAILED: extras rebuild stamp")
 sys.exit(0 if ok else 1)

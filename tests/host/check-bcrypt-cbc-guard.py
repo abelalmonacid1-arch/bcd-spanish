@@ -149,7 +149,7 @@ fx = root / 'tests/fixtures/autotune/plague-tale-innocence-2026-10-22'
 check('the fixture is the tester\'s log (the assert line) and its expect says known',
       'Assertion failed: (!(length % block_size)), function nettle_cbc_decrypt' in fx.with_suffix('.log').read_text() and
       '"status": "known"' in fx.with_suffix('.expect').read_text())
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-bcrypt-cbc-guard.py' in wf)
 print('PASS: bcrypt CBC length guard' if ok else 'FAILED: bcrypt CBC length guard')
 sys.exit(0 if ok else 1)

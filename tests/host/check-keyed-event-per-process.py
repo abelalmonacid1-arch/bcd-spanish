@@ -283,7 +283,7 @@ check('the committed ARM64EC ntdll.dll still has `ldr x19, [x1]` at +0x68008 and
 # ---------------------------------------------------------------- 5. catalog and CI
 catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the settings catalog knows the key', 'key: "env.MADEIRA_KEYED_EVENT_PER_PROCESS"' in catalog)
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 check('the CI runs this check', 'python3 tests/host/check-keyed-event-per-process.py' in ci)
 
 print('PASS: keyed event per process' if ok else 'FAIL: keyed event per process')

@@ -117,7 +117,7 @@ check("its signals are the runtime's [mip0] line and Metal's two assertion lines
       and 's("newLevelRange.location", "mipmapLevelCount")' in rule)
 check("the recommended list of the game has the line",
       '"mip0-full = 1"' in (R / "recommended/recommendations.json").read_text().split('"id": "marvels-spider-man-miles-morales"')[1])
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "tests/host/check-mip0-view-diag.py" in wf)
 
 # --- the helper against the clamp, on the host -----------------------------

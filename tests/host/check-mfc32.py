@@ -334,7 +334,7 @@ check('the two games\' lists give it from build 625; a downloaded list may set i
       and 'case "MADEIRA_MFC32":' in pol and 'MADEIRA_MFC32 is 0 or 1' in pol)
 cat = (R / 'build/tools/gen-config-catalog.py').read_text()
 check('the settings catalog knows the switch (bool, default 0)', re.search(r'"env\.MADEIRA_MFC32": \{[^}]*?"kind": "bool", "default": "0"', cat, re.S) is not None)
-wf = (R / '.github/workflows/build-ipa.yml').read_text()
+wf = (R / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check after downloading Microsoft\'s 32-bit package for it (never shipped)',
       'python3 tests/host/check-mfc32.py' in wf and 'https://aka.ms/vs/17/release/vc_redist.x86.exe' in wf and '/tmp/vcr-x86.exe' in wf
       and wf.index('/tmp/vcr-x86.exe') < wf.index('python3 tests/host/check-mfc32.py'))

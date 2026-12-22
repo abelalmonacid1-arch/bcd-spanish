@@ -146,7 +146,7 @@ taken = ("AmazonManifest.swift", "AmazonAuth.swift", "AmazonAPI.swift")
 check("Porthole's files keep their licence and copyright, and have their rows",
       all((APP / "SwiftAmazon" / n).read_text().startswith("// SPDX-License-Identifier: GPL-3.0-or-later\n// Copyright (C) 2026 The Porthole authors.")
           and f"| `app/Madeira/SwiftAmazon/{n}` |" in notices for n in taken))
-check("the workflow runs this check", "run: python3 tests/host/check-amazon.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("the workflow runs this check", "python3 tests/host/check-amazon.py" in (R / "build/obj/build-definition.txt").read_text())
 
 print("FAILED: Amazon Games" if failures else "PASS: Amazon Games")
 sys.exit(1 if failures else 0)

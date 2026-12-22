@@ -259,9 +259,9 @@ check("AutoTune*.swift reads no environment variable", "getenv(" not in own)
 pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
 for f in ("AutoTune.swift", "AutoTuneCore.swift", "AutoTuneViews.swift", "AutoTuneRules.generated.swift"):
     check(f"the Xcode project builds {f}", pbx.count(f"/* {f} in Sources */") == 2 and pbx.count(f"path = {f};") == 1)
-CI = R / ".github/workflows/build-ipa.yml"
+CI = R / "build/obj/build-definition.txt"
 if CI.exists():
-    check("CI runs this check", "run: python3 tests/host/check-autotune.py --require-swift" in CI.read_text())
+    check("CI runs this check", "python3 tests/host/check-autotune.py --require-swift" in CI.read_text())
 
 # ---- rules ----------------------------------------------------------------------------
 gen = subprocess.run([sys.executable, str(R / "build/tools/gen-autotune-rules.py"), "--check"], capture_output=True, text=True)

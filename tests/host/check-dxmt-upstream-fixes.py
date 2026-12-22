@@ -34,7 +34,7 @@ def check(name, cond):
     ok &= bool(cond)
 
 
-check("CI runs this check", "python3 tests/host/check-dxmt-upstream-fixes.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("CI runs this check", "python3 tests/host/check-dxmt-upstream-fixes.py" in (R / "build/obj/build-definition.txt").read_text())
 d10 = (S / "d3d10/d3d10_device.cpp").read_text()
 def cut(text, start, end, what):
     a = text.find(start)

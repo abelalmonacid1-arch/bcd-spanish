@@ -93,7 +93,7 @@ policy = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 check("the list may set it, 0 or 1", '"MADEIRA_DOCK_DIRECTX_FIRST",' in policy and 'case "MADEIRA_DOCK_DIRECTX_FIRST":' in policy
       and "MADEIRA_DOCK_DIRECTX_FIRST is 0 or 1" in policy)
 check("the catalog names it, off", '"env.MADEIRA_DOCK_DIRECTX_FIRST": {"category": "Steam & Dock"' in (root / "build/tools/gen-config-catalog.py").read_text())
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-dock-install-skip.py" in wf)
 print("PASS: Dock install skip" if ok else "FAILED: Dock install skip")
 sys.exit(0 if ok else 1)

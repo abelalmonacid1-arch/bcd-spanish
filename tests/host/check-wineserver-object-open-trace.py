@@ -31,7 +31,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 wine_probe = next((c for c in (root / "wine", Path(os.environ.get("WINE_SRC", "/nonexistent")), Path.home() / "madeira-bcd/wine")
                    if (c / "server/object.c").is_file()), None)
 baked_obj = bool(wine_probe and "obj-open-trace-v1" in (wine_probe / "server/object.c").read_text())

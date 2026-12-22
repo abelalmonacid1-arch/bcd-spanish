@@ -334,7 +334,7 @@ for key in ("d3d9", "d3d10", "d3d11", "d3d12"):
 build_sh = (R / "tools/build-dx-tests.sh").read_text()
 check("tools/build-dx-tests.sh keeps the tracked program when a build fails (a warning, exit 0) and checks the PE it built",
       "keeping the tracked test" in build_sh and "check_pe" in build_sh and "0x8664" in build_sh and "cp \"$OUT/$name\" \"$SHIP/$name\"" in build_sh)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 step = re.search(r"      - name: Build the Direct3D 9, 10 and 11 test programs\n((?:        .*\n|\n)*)", wf)
 check("the workflow builds the test programs with tools/build-dx-tests.sh", step is not None and "bash tools/build-dx-tests.sh" in step.group(1))
 check("... after the D3D12 build (which makes d3d12-cube-x64.exe)",

@@ -44,7 +44,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 scripts = re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf)
 ctl, park = "tools/patch-winemetal-ctl-gpu-time-wow64.py", "tools/patch-dxmt-d3d9-query-park.py"
 check("the workflow runs the 32-bit GPU time patch after the GPU stall patch and before winemetal is built",

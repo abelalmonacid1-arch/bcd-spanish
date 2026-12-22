@@ -15,7 +15,7 @@ case = src[src.index("    case ProcessExecuteFlags:\n        /* dep-caller"):]
 case = case[:case.index("break;")]
 ok = ("if ((is_win64 && !NtCurrentTeb()->WowTebOffset) || size != sizeof(ULONG)) return STATUS_INVALID_PARAMETER;" in case
       and "is_wow64()" not in case.split("*/", 1)[1])
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-ok = ok and "run: python3 tests/host/check-dep-caller.py" in wf
+wf = (R / "build/obj/build-definition.txt").read_text()
+ok = ok and "python3 tests/host/check-dep-caller.py" in wf
 print("PASS: DEP options only for a WoW64 caller (the thread's TEB decides)" if ok else "FAILED: dep-caller")
 sys.exit(0 if ok else 1)

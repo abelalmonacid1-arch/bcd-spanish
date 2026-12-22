@@ -106,7 +106,7 @@ if cc:
                   sum('[root-store] madeira-bcd: thread' in l and 'enumerated 5 root certificate(s), 5 in the shared list' in l for l in out) == 2
                   and 'list 5' in out, out)
             check('a walk idle for more than 10 s starts again from the first root', 'idle-restart A' in out, out)
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-crypt32-root-enum.py' in wf)
 print('PASS: crypt32 root enumeration' if ok else 'FAIL: crypt32 root enumeration')
 raise SystemExit(0 if ok else 1)

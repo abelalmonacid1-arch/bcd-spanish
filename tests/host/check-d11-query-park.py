@@ -57,7 +57,7 @@ def check(what, cond, detail=""):
 
 me = "tools/patch-dxmt-d11-query-park.py"
 stuck = "tools/patch-dxmt-d11-query-stuck.py"
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 scripts = re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf)
 
 # ---------------------------------------------------------------- 1. wiring

@@ -50,7 +50,7 @@ build = (root / 'tools/build-xtajit64.sh').read_text()
 # build-xtajit64.sh names the launcher-smc overlay first in its branch for a pin that already carries the others; the order that matters is the
 # one of the older-pin sequence, which is the LAST place both appear.
 assert build.rindex('patch-fex-ios-branch-history.py') < build.rindex('patch-fex-ios-launcher-smc.py')
-assert "b'launcher-smc-v1 madeira-bcd' not in module" in (root / '.github/workflows/build-ipa.yml').read_text()
+assert "b'launcher-smc-v1 madeira-bcd' not in module" in (root / 'build/obj/build-definition.txt').read_text()
 config = (root / 'FEX/FEXCore/include/FEXCore/Config/Config.h').read_text()
 start = config.index('enum ConfigSMCChecks {')
 smc_enum = config[start:config.index('\n};', start)+3]

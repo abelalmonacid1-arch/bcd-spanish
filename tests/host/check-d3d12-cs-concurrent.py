@@ -167,7 +167,7 @@ check("the settings catalog lists it: Direct3D 12, a bool, off by default", '"ca
 notices = (R / "THIRD-PARTY-NOTICES.md").read_text()
 check("the credit: THIRD-PARTY-NOTICES names the upstream commits and their authors",
       "`984ed08`" in notices and "`826a967`" in notices and "| Shitiz Garg | " in notices and "intraducine" in notices)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-d3d12-cs-concurrent.py" in wf)
 
 mingw = R / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin/arm64ec-w64-mingw32-clang"

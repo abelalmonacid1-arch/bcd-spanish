@@ -453,7 +453,7 @@ check("the Xcode project compiles BCDHostStatus.c and lists the header", "BCDHos
 for f in (APP / "BCDHostStatus.c", APP / "BCDHostStatus.h", NT / "ios_host_status.h", Path(__file__)):
     head = f.read_text()[:500]
     check(f.name + " has the BCD licence header", "SPDX-License-Identifier: GPL-3.0-only" in head and "LICENSE-BCD.md" in head)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("the workflow runs this check", "tests/host/check-host-status.py" in wf)
 
 sys.exit(0 if ok else 1)

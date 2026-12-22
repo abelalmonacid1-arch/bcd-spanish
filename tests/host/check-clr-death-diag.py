@@ -142,7 +142,7 @@ if cc:
             check('the image below pc is found and bounded by its SizeOfImage; without a header, or past the image, nothing',
                   out.get('none') == '0' and out.get('inside') == '1 200000' and out.get('far') == '1' and out.get('beyond') == '0', out)
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-clr-death-diag.py' in wf)
 print('PASS: CLR death diagnostics' if ok else 'FAIL: CLR death diagnostics')
 raise SystemExit(0 if ok else 1)

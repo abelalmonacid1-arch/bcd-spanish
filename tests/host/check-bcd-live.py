@@ -278,9 +278,9 @@ check("kCGImageSourceThumbnailMaxPixelSize: long" in art and "let long = longSid
       and "kCGImageSourceShouldCache: false" in art,
       "pictures decode in one pass at that size, never at full size first")
 
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
-    check("run: python3 tests/host/check-bcd-live.py" in ci.read_text(), "CI runs this check")
+    check("python3 tests/host/check-bcd-live.py" in ci.read_text(), "CI runs this check")
 
 # ---- behaviour: BCDArtFiles.longSide ---------------------------------------------------------
 SWIFTC = os.environ.get("SWIFTC") or shutil.which("swiftc")

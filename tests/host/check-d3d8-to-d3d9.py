@@ -241,7 +241,7 @@ c = (root / "app/Madeira/BCDGraphicsRoutes.c").read_text()
 check("the new files carry the SPDX and BCD Material headers", all(t.startswith("// SPDX-License-Identifier: GPL-3.0-only") and "BCD Material" in t[:300] for t in (h, c)))
 
 # --- the workflow -------------------------------------------------------------------------------------------------------
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 steps = re.findall(r"\n      - name: (.+)", wf)
 idx = {n_: i for i, n_ in enumerate(steps)}
 b8 = next((n_ for n_ in steps if n_.startswith("Build d3d8to9.dll")), None)

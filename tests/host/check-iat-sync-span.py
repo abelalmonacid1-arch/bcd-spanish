@@ -33,7 +33,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 gen = (root / 'build/tools/gen-config-catalog.py').read_text()
 cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 ok = True

@@ -286,7 +286,7 @@ check('#include "../../build/madeira_redact.h"' in bridge
       "WineProcessBridge.m logs each argument redacted (after the Epic mask)")
 check("for (int i = 0; i < extra_argc; i++) argv[argc++] = extra_argv[i];" in bridge,
       "the program still receives the unredacted arguments")
-wf = read(".github/workflows/build-ipa.yml")
+wf = read("build/obj/build-definition.txt")
 check("python3 tests/host/check-log-redaction.py" in wf, "CI runs this check")
 
 print("PASS: credential-like values are redacted from every logged command line")

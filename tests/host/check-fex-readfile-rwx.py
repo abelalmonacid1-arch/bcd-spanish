@@ -20,7 +20,7 @@ build = (root / "tools/build-xtajit64.sh").read_text()
 assert build.count(f'python3 "$R/tools/{name}" "$R/FEX"\n') == 1
 assert build.index("patch-fex-ios-smc-host-granule.py") < build.index(name) < build.rindex("\nbuild\n")
 assert name not in (root / "tools/build-xtajit-wow64.sh").read_text()
-assert "run: python3 tests/host/check-fex-readfile-rwx.py" in (root / ".github/workflows/build-ipa.yml").read_text()
+assert "python3 tests/host/check-fex-readfile-rwx.py" in (root / "build/obj/build-definition.txt").read_text()
 files = ["Source/Windows/Common/InvalidationTracker.h", "Source/Windows/Common/InvalidationTracker.cpp",
          "Source/Windows/ARM64EC/Module.cpp"]
 cleanup = next(line for line in build.splitlines() if line.startswith("git -C FEX checkout -- "))

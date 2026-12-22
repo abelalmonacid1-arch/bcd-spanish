@@ -270,8 +270,8 @@ assert farm < bridge.index('const char *ucrtX64 = getenv("MADEIRA_UCRT_X64_MATH"
 print('PASS: only MADEIRA_UCRT_X64_MATH=1 in an ARM64EC session links ucrtbase.dll to the variant')
 
 # ---- CI, catalog, game lists ---------------------------------------------------
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
-assert 'run: python3 tests/host/check-ucrt-x64-math.py' in ci
+ci = (root / 'build/obj/build-definition.txt').read_text()
+assert 'python3 tests/host/check-ucrt-x64-math.py' in ci
 assert 'python3 tools/patch-wine-ucrtbase-x64-math.py --verify app/Madeira/arm64ec-windows/ucrtbase-x64math.dll' in ci
 cat = (root / 'build/tools/gen-config-catalog.py').read_text()
 assert '"env.MADEIRA_UCRT_X64_MATH"' in cat

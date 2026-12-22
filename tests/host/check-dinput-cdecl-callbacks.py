@@ -25,7 +25,7 @@ script = R / "tools/patch-wine-dinput-cdecl-callbacks.py"
 wine = next((c for c in (R / "wine", Path(os.environ.get("WINE_SRC", "/nonexistent")), Path.home() / "madeira-bcd/wine")
              if (c / "dlls/dinput/ansi.c").is_file() and (c / ".git").exists()), None)
 FILES = ["dlls/dinput/dinput_private.h", "dlls/dinput/dinput.c", "dlls/dinput/ansi.c", "dlls/dinput/device.c", "dlls/dinput/joystick_hid.c"]
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 baked_dinput = wine is not None and "madeira-bcd: dinput-cdecl-callbacks-v1" in (wine / "dlls/dinput/dinput_private.h").read_text()
 check("dinput cdecl callbacks are baked in Wine 12 or applied by CI, and CI runs this check",
       "python3 tests/host/check-dinput-cdecl-callbacks.py" in wf and (

@@ -158,7 +158,7 @@ check("HardwareInput draws Windows' cursor back in the picture's space, clipping
       "_ = winios_pointer_map_apply(&sx, &sy)" in rc and "_ = winios_pointer_map_invert(&px, &py)" in rc
       and "DirectCursorOverlay.shared.render(visible: visible, x: px, y: py, guestW: g.w, guestH: g.h)" in rc, rc)
 check("...and measures a warp in the picture's space too", "_ = winios_pointer_map_invert(&wx, &wy)" in hw)
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-ptr-map.py" in ci)
 
 print("PASS: pointer map" if ok else "FAILED: pointer map")

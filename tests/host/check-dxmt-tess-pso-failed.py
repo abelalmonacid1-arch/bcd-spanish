@@ -34,7 +34,7 @@ def check(name, cond, detail=''):
 
 script = R / 'tools/patch-dxmt-tess-pso-failed.py'
 check('the patch script exists', script.exists())
-wf = (R / '.github/workflows/build-ipa.yml').read_text()
+wf = (R / 'build/obj/build-definition.txt').read_text()
 check('CI applies it, and this check runs first', 'python3 tools/patch-dxmt-tess-pso-failed.py' in wf
       and 'python3 tests/host/check-dxmt-tess-pso-failed.py' in wf
       and wf.index('python3 tests/host/check-dxmt-tess-pso-failed.py') < wf.index('python3 tools/patch-dxmt-tess-pso-failed.py'))

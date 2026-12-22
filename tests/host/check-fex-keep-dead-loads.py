@@ -38,7 +38,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-keep-dead-loads.py" in wf)
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 entry = cat[cat.index('"env.MADEIRA_FEX_KEEP_DEAD_LOADS"'):] if '"env.MADEIRA_FEX_KEEP_DEAD_LOADS"' in cat else ""

@@ -165,7 +165,7 @@ check('auto-tune gives the line after the miss and stops once the bigger table i
       '"lines": ["env.MADEIRA_FEX_ALIAS_MAX = 1024"]' in r and 's("[iOS-alias] madeira-bcd alias table limit 1024")' in r and '"noFix"' not in r)
 exp = json.loads((root / 'tests/fixtures/autotune/borderlands-goty-cryptnet-pool-rip-2026-10-29.expect').read_text())
 check('V0FQAS\'s fixture: trying the line', exp['status'] == 'trying' and exp['next'] == ['env.MADEIRA_FEX_ALIAS_MAX = 1024'], exp)
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-fex-alias-capacity.py' in wf)
 print('PASS: FEX alias capacity' if ok else 'FAIL: FEX alias capacity')
 raise SystemExit(0 if ok else 1)

@@ -207,7 +207,7 @@ check('auto-tune: one rule, one line, only for a failed direct start that asked 
 fx = root / 'tests/fixtures/autotune/sword-and-fairy-3-2026-10-22'
 check('its fixture is the tester\'s log (id=936 requested) and proves the rule',
       '[nls-getptr] type=11 id=936 ' in fx.with_suffix('.log').read_text() and '"nls-extra-codepage"' in fx.with_suffix('.expect').read_text())
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-nls-extra.py' in wf)
 print('PASS: extra code page tables' if ok else 'FAILED: extra code page tables')
 sys.exit(0 if ok else 1)

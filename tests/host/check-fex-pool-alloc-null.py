@@ -48,7 +48,7 @@ for sh, label, restore_marker in (("tools/build-xtajit64.sh", "ARM64EC", 'git -C
     check("the " + label + " build applies it once without failing the build and restores every file it edits",
           t.count('python3 "$R/tools/' + NAME + '" "$R/FEX" || echo "::warning::') == 1 and all(f in restore for f in files),
           [f for f in files if f not in restore])
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-pool-alloc-null.py" in wf)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 check("auto-tune names the fixes in 652 (fex-irlist-fault-window-stays gets fixedIn, fex-pool-claim-failed is new)",

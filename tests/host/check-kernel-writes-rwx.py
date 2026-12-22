@@ -350,7 +350,7 @@ if wine:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-kernel-writes-rwx.py' in ci)
 
 print('PASS: kernel writes into RWX buffers' if ok else 'FAILED: kernel writes into RWX buffers')

@@ -130,7 +130,7 @@ r = r[:r.index("\n    },")] if r else ""
 check("auto-tune knows the crash of the builds before it (fixedIn 626)", '"fixedIn": 626' in r and "[term-stack] ml660" in r, r[:300])
 exp = root / "tests/fixtures/autotune/nier-automata-term-stack-unmapped-2026-10-31.expect"
 check("the fixture is there and expects the known verdict", exp.is_file() and "term-stack-unmapped-module-record" in json.loads(exp.read_text()).get("matched", []))
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-diag-module-name.py" in wf)
 print("PASS: fault-safe report names" if ok else "FAILED: fault-safe report names")
 sys.exit(0 if ok else 1)

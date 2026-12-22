@@ -17,7 +17,7 @@ def check(what, cond, detail=""):
 
 
 script = root / "tools/patch-wine-rpc-assoc-rebind.py"
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 fresh = (root / "tools/build-wine-fresh-dlls.sh").read_text()
 
 wine_probe = next((d for d in (root / "wine", Path.home() / "madeira-bcd/wine")

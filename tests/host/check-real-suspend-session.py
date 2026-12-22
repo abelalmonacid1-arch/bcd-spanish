@@ -119,7 +119,7 @@ int main( int argc, char **argv )
             check("a second session that starts with 1 after a session without it gets it, and the reverse", a == "110011" and len(la) == 3, (a, la))
 
 check("the session-switches check lists the variable", '"MADEIRA_REAL_SUSPEND"' in (root / "tests/host/check-session-switches.py").read_text())
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-real-suspend-session.py" in wf)
 print("PASS: REAL_SUSPEND per session" if ok else "FAILED: REAL_SUSPEND per session")
 sys.exit(0 if ok else 1)

@@ -95,7 +95,7 @@ check("Settings › Logs › After a crash has the switch, off by default, under
 check("the new file is BCD's own and in the project", ask.startswith("// SPDX-License-Identifier: GPL-3.0-only\n// Copyright 2026 thebcd69 (BCD)")
       and "AutoTuneAsk.swift in Sources" in (R / "app/Madeira.xcodeproj/project.pbxproj").read_text())
 check("no timer, observer or environment read in it", not re.search(r"Timer|NotificationCenter|getenv\(|DispatchSource", ask))
-check("the workflow runs this check", "run: python3 tests/host/check-autotune-ask.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("the workflow runs this check", "python3 tests/host/check-autotune-ask.py" in (R / "build/obj/build-definition.txt").read_text())
 
 print("FAILED: ask before trying a fix" if failures else "PASS: ask before trying a fix")
 sys.exit(1 if failures else 0)

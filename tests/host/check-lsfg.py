@@ -49,7 +49,7 @@ def check(what, cond):
 
 SCRIPT = "tools/patch-dxmt-lsfg.py"
 mod = kit.load(SCRIPT)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 sh = (R / "tools/build-d3d11-dll.sh").read_text()
 chain = kit.chain()
 SRC = kit.SRC
@@ -89,7 +89,7 @@ def compiles(d3d11, core):
 
 check("the workflow runs the script before the i386 farm key, and this check",
       SCRIPT in chain and wf.index("python3 tools/patch-dxmt-lsfg.py") < wf.index("name: i386 farm revision")
-      and "run: python3 tests/host/check-lsfg.py" in wf)
+      and "python3 tests/host/check-lsfg.py" in wf)
 check("d3d11-src.dll is built with it and an IPA without it is refused (BCD_PATCHES, the workflow's marker list)",
       '"patch-dxmt-lsfg.py" "[lsfg] madeira-bcd "' in sh and '"[view-ref] madeira-bcd #" "[lsfg] madeira-bcd "' in wf
       and "[lsfg] madeira-bcd {} {} get frame generation" in mod.HEADER)

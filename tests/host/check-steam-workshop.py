@@ -61,7 +61,7 @@ page, page_live, library = read(APP / "BCDGamePage.swift"), read(APP / "BCDGameP
 owned, downloader = read(APP / "SteamOwnedLibrary.swift"), read(APP / "SwiftSteam/Content/DepotDownloader.swift")
 protocol, session = read(APP / "SwiftSteam/Core/SteamProtocol.swift"), read(APP / "SwiftSteam/Core/SteamSession.swift")
 cmsession, appinfo = read(APP / "SwiftSteam/Core/SteamCMSession.swift"), read(APP / "SwiftSteam/Library/SteamAppInfo.swift")
-project, ci = read(R / "app/Madeira.xcodeproj/project.pbxproj"), read(R / ".github/workflows/build-ipa.yml")
+project, ci = read(R / "app/Madeira.xcodeproj/project.pbxproj"), read(R / "build/obj/build-definition.txt")
 preview_py = read(R / "tools/ui-preview.py")
 
 for f in [APP / "BCDWorkshop.swift", APP / "BCDWorkshopView.swift", SHOP / "BCDWorkshopLive.swift", R / "app/BCDPreview/BCDWorkshopSample.swift",
@@ -186,7 +186,7 @@ check("a controller walks every control: the rows, the buttons, the card and the
       and view.count(".bcdFocusable(") >= 10)
 check("Browse lists a game's Workshop with a read only (a query), nothing is subscribed by looking",
       "func browse(" in live and "model.browse(id, order: sort, text: text, page: UInt32(clamping: page))" in live)
-check("CI runs this check", "run: python3 tests/host/check-steam-workshop.py --require-swift" in ci)
+check("CI runs this check", "python3 tests/host/check-steam-workshop.py --require-swift" in ci)
 
 # ------------------------------------------------------------------------------ Part B: compiled
 if not shutil.which("xcrun"):

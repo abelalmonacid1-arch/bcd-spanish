@@ -120,7 +120,7 @@ with tempfile.TemporaryDirectory() as tmp:
             check(line[5:], line.startswith('ok'))
         check('every case passes and the run is clean', r.returncode == 0, r.stderr[-800:])
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('the workflow runs this check', 'python3 tests/host/check-guest-image-tail.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

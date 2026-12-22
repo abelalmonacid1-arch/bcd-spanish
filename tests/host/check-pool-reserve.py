@@ -51,7 +51,7 @@ app = root / "app/Madeira"
 alloc = (app / "JITAllocator.c").read_text()
 header = (app / "JITAllocator.h").read_text()
 stik = (app / "StikJITHelper.swift").read_text()
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 

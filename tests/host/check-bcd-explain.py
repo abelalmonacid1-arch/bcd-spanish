@@ -80,7 +80,7 @@ check("the library's alert offers the button only for a message with an entry, n
 check("the explanation is an alert of its own, with OK alone", ".modifier(BCDExplainAlert(explaining: $explaining))" in front
       and front[front.index("struct BCDExplainAlert"):].count("Button(") == 1)
 check("in the project", "BCDExplain.swift in Sources" in (R / "app/Madeira.xcodeproj/project.pbxproj").read_text())
-check("the workflow runs this check", "run: python3 tests/host/check-bcd-explain.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("the workflow runs this check", "python3 tests/host/check-bcd-explain.py" in (R / "build/obj/build-definition.txt").read_text())
 
 print("FAILED: in-app explanations" if failures else "PASS: in-app explanations")
 sys.exit(1 if failures else 0)

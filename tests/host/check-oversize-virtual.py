@@ -600,7 +600,7 @@ with tempfile.TemporaryDirectory() as tmp:
               'movabs r0, 0x1000000000 at rva 0x1123' in r.stderr and 'movabs r9, 0x1000000000 at rva 0x10ff6' in r.stderr and
               'the value 0x1000000000 at rva 0x20040 (data)' in r.stderr, r.stderr[-1500:])
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('the workflow runs this check', 'python3 tests/host/check-oversize-virtual.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

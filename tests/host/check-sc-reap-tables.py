@@ -38,7 +38,7 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 process = (root / 'build/ntdll-unix/process_ios.c').read_text()
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 
 
 def function(signature, text=native):
@@ -87,7 +87,7 @@ oom = oom[:oom.index('    }\n')]
 assert 'ios_term_oom_record( NtCurrentTeb() );' in oom and 'ios_sc_note_oom_exit();' in oom
 spawn = process[process.index('        if (kind == SC_BROWSER)\n'):]
 assert spawn.index('ios_sc_reap_before_spawn();') < spawn.index('o = sc_browser_cmdline(')
-assert 'run: python3 tests/host/check-sc-reap-tables.py' in workflow
+assert 'python3 tests/host/check-sc-reap-tables.py' in workflow
 
 # 2. The production code against a model.
 sigs = ('static int ios_sc_reap_key( void )',

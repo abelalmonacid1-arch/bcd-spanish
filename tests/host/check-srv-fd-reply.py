@@ -51,7 +51,7 @@ REQ = (ROOT / "build/wineserver/request_ios.c").read_text(encoding="utf-8")
 NTDLL = (ROOT / "build/ntdll-unix/server_ios.c").read_text(encoding="utf-8")
 BRIDGE = (ROOT / "app/Madeira/WineProcessBridge.m").read_text(encoding="utf-8")
 CAT = (ROOT / "app/Madeira/ConfigCatalog.generated.swift").read_text(encoding="utf-8")
-CI = (ROOT / ".github/workflows/build-ipa.yml").read_text(encoding="utf-8")
+CI = (ROOT / "build/obj/build-definition.txt").read_text(encoding="utf-8")
 
 failures = []
 

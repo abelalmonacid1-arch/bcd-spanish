@@ -508,7 +508,7 @@ check("the server still has no port for a pseudo-process and still refuses its w
        or "    return process->process_port;\n}" in cut(mach, "static mach_port_t get_process_port( struct process *process )"))
       and "    if (!process_port)\n    {\n        set_error( STATUS_ACCESS_DENIED );\n        return 0;\n    }"
       in cut(mach, "int write_process_memory( struct process *process, client_ptr_t ptr, data_size_t size, const char *src,"))
-check("CI runs this check", "run: python3 tests/host/check-self-write.py" in (root / ".github/workflows/build-ipa.yml").read_text())
+check("CI runs this check", "python3 tests/host/check-self-write.py" in (root / "build/obj/build-definition.txt").read_text())
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents env.MADEIRA_SELF_WRITE, off by default, in the generator and its output",

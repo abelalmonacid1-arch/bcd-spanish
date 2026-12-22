@@ -79,7 +79,7 @@ recs = json.loads((root / "recommended/recommendations.json").read_text())
 row = next((r for r in recs["rules"] if r["id"] == "lonely-mountains-snow-riders"), None)
 check("Lonely Mountains' row gives the real suspend from build 630",
       row is not None and {"line": "env.MADEIRA_REAL_SUSPEND = 1", "minBuild": 630} in row["config"])
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-il2cpp-gc-vtable.py" in wf)
 print("PASS: the IL2CPP collector-race repair has its third pass" if ok else "FAILED: IL2CPP collector-race repair")
 sys.exit(0 if ok else 1)

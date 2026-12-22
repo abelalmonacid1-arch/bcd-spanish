@@ -329,8 +329,8 @@ int main( void )
                   "query results, upload-guard and a full ring keep the old order; teardown drains the ring",
                   r.returncode == 0)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("CI runs this check", "run: python3 tests/host/check-fence-early.py" in wf)
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("CI runs this check", "python3 tests/host/check-fence-early.py" in wf)
 cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the settings catalog lists fence-early (default 0)", 'ConfigOption(key: "fence-early"' in cat)
 

@@ -53,7 +53,7 @@ loader = (root / 'build/ntdll-unix/loader_ios.c').read_text(encoding='utf-8')
 shim_path = root / 'build/ntdll-unix/shims/wine_ios_exit.h'
 shim = shim_path.read_text(encoding='utf-8')
 rules_py = (root / 'build/tools/autotune_rules.py').read_text(encoding='utf-8')
-workflow = (root / '.github/workflows/build-ipa.yml').read_text(encoding='utf-8')
+workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 
 main_fail = loader[loader.index('NTSTATUS wst = ios_wow_window_reserve();'):]
 main_fail = main_fail[:main_fail.index('else\n            dprintf( STDERR_FILENO, "[wow-window] main-process window reserved')]

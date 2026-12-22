@@ -174,7 +174,7 @@ else:
         else:
             print("skip: no arm64ec mingw compiler found (set MINGW_CXX)")
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check and the patch", "python3 tests/host/check-dxmt-wsi-tiny-fullscreen.py" in wf
       and "python3 tools/patch-dxmt-wsi-tiny-fullscreen.py" in wf)
 check("the patch comes after the DXMT checkout step and before the DXMT builds",

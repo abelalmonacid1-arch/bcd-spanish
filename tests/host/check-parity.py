@@ -291,9 +291,9 @@ check(any("[steam-env] BCD Dock session" in lit for lit in bridge)
       and not any(brand._WORD.search(lit) for lit in bridge),
       "the bridge's log lines (the live log shows them) say BCD, never Madeira")
 
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
-    check("run: python3 tests/host/check-parity.py" in ci.read_text(), "CI runs this check")
+    check("python3 tests/host/check-parity.py" in ci.read_text(), "CI runs this check")
 
 # ---- behaviour: a download's main button and the note on leaving BCD -----------------------
 SWIFTC = os.environ.get("SWIFTC") or shutil.which("swiftc")

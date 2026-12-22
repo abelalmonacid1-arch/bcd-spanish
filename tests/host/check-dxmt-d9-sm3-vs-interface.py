@@ -27,7 +27,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI applies it with this check first, before the i386 farm key",
       "python3 tests/host/check-dxmt-d9-sm3-vs-interface.py" in wf and "python3 tools/patch-dxmt-d9-sm3-vs-interface.py" in wf
       # after the D3D9/D3D11 query chain (index range, query park, texture formats, stuck queries: each step directly follows the one

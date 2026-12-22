@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as tmp:
               'set=untouched' in out and 'wow=untouched' in out and 'before-init=left' in out, out)
         check('the line names the process and the table', out.count('[gdi-shared] peb=') == 1 and 'published 0x' in out, out)
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-gdi-table-child.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

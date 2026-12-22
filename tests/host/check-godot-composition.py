@@ -209,7 +209,7 @@ check('auto-tune gives the three after the refused composition swap chain and st
 exp = json.loads((root / 'tests/fixtures/autotune/slay-the-spire-2-composition-swapchain-2026-10-29.expect').read_text())
 check('BMVD7C\'s fixture: trying the three', exp['status'] == 'trying' and exp['matched'] == ['godot-d3d12-composition-swapchain']
       and exp['next'] == [w['line'] for w in want], exp)
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-godot-composition.py' in wf)
 print('PASS: Godot composition' if ok else 'FAIL: Godot composition')
 raise SystemExit(0 if ok else 1)

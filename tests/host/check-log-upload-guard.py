@@ -65,7 +65,7 @@ if swiftc:
 else:
     print('skip the compiled part: no swiftc')
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-log-upload-guard.py' in wf)
 print('PASS: log upload guard' if ok else 'FAIL: log upload guard')
 raise SystemExit(0 if ok else 1)

@@ -464,9 +464,9 @@ check('[soft-pool] GRANTED soft 0x7800000000 (base returned 0x77ffff0000, size=0
       and re.search(r'\[nt-fail\] #\d+ NtAllocateVirtualMemory status=c000000d proc=x-plane\.exe .* type=0x1000 ', fx_log),
       "the fixture still has the two lines of the real log the rule reads")
 
-workflow = read('.github/workflows/build-ipa.yml')
-check('run: python3 tests/host/check-cef-pool-images.py' in workflow, 'CI runs this check')
-check(workflow.index('run: python3 tests/host/check-ea-cef.py') < workflow.index('run: python3 tests/host/check-cef-pool-images.py'),
+workflow = read('build/obj/build-definition.txt')
+check('python3 tests/host/check-cef-pool-images.py' in workflow, 'CI runs this check')
+check(workflow.index('python3 tests/host/check-ea-cef.py') < workflow.index('python3 tests/host/check-cef-pool-images.py'),
       'CI runs it after the EA app\'s check')
 
 print('PASS: check-cef-pool-images' if not failures else 'FAIL: %d check(s) failed' % failures)

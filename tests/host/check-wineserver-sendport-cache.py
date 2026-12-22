@@ -10,7 +10,7 @@ Asserts:
      `server/thread.h` and `server/thread.c` cleanly, is idempotent, refuses moved anchors,
      places `ios_send_port` last in the `WINE_IOS` block, zeroes it on init, and calls
      `release_thread_send_port(thread)` in `destroy_thread()`.
-  5. Workflow `.github/workflows/build-ipa.yml` runs the patch script before `Build wineserver`.
+  5. Workflow `build/obj/build-definition.txt` runs the patch script before `Build wineserver`.
   6. Mutation tests catch dropping the cache branch, init, or destroy release.
 """
 
@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FORK = ROOT / "build/wineserver/mach_ios.c"
 BUILDSH = ROOT / "build/wineserver/build.sh"
 PATCHER = ROOT / "tools/patch-wine-wineserver-sendport-cache.py"
-WORKFLOW = ROOT / ".github/workflows/build-ipa.yml"
+WORKFLOW = ROOT / "build/obj/build-definition.txt"
 
 failures = []
 

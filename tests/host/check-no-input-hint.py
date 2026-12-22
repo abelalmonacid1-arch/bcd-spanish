@@ -51,7 +51,7 @@ _cat = (root / 'build/tools/gen-config-catalog.py').read_text()
 check('round 625: the key is in the settings catalog (bool, default 1)',
       re.search(r'"env\.MADEIRA_NO_INPUT_HINT": \{[^}]*?"kind": "bool", "default": "1"', _cat, re.S) is not None)
 check('GameController is imported the way the controller hub imports it', '@preconcurrency import GameController' in src)
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-no-input-hint.py' in wf)
 print('PASS: no-input hint' if ok else 'FAIL: no-input hint')
 raise SystemExit(0 if ok else 1)

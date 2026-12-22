@@ -103,8 +103,8 @@ check("auto-tune's rule adds the line after the GetCachedBlob stub line and the 
       and '"none": [s("[madeira-d3d12] d3d12-pso-cached-blob = 1")]' in rules)
 check("the fixture is there and expects the line", (R / "tests/fixtures/autotune/resident-evil-requiem-demo-getcachedblob-2026-10-23.log").is_file()
       and json.loads((R / "tests/fixtures/autotune/resident-evil-requiem-demo-getcachedblob-2026-10-23.expect").read_text())["next"] == ["d3d12-pso-cached-blob = 1"])
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
-check("CI runs this check", "run: python3 tests/host/check-d3d12-pso-cached-blob.py" in workflow)
+workflow = (R / "build/obj/build-definition.txt").read_text()
+check("CI runs this check", "python3 tests/host/check-d3d12-pso-cached-blob.py" in workflow)
 
 # --- the function on the host ----------------------------------------------
 cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")

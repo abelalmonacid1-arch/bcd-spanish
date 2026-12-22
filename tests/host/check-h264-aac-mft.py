@@ -125,7 +125,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if r1.returncode:
             print("\n".join(r1.stderr.splitlines()[-40:]))
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-h264-aac-mft.py" in wf)
 print("PASS: H.264/AAC transforms" if ok else "FAILED: H.264/AAC transforms")
 sys.exit(0 if ok else 1)

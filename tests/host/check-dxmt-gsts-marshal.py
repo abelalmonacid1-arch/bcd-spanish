@@ -31,7 +31,7 @@ def check(name, cond, detail=''):
 
 
 script = R / 'tools/patch-dxmt-gsts-marshal.py'
-wf = (R / '.github/workflows/build-ipa.yml').read_text()
+wf = (R / 'build/obj/build-definition.txt').read_text()
 check('CI applies the patch and runs this check',
       'python3 tools/patch-dxmt-gsts-marshal.py' in wf and 'python3 tests/host/check-dxmt-gsts-marshal.py' in wf)
 src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src' / 'dxmt' / 'dxmt_command.metal'

@@ -40,7 +40,7 @@ check("the ARM64EC build applies it after the Mono patch, without failing the bu
       'python3 "$R/tools/patch-fex-ios-exit-runaway.py" "$R/FEX" || echo "::warning::' in build
       and build.index("patch-fex-ios-mono-bp-unlocked-miss.py") < build.index("patch-fex-ios-exit-runaway.py\" \"$R/FEX\"")
       < build.index('git -C FEX checkout -- "$CPUF"') and "FEXCore/Source/Interface/Core/Core.cpp" in restore)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-exit-runaway.py" in wf)
 
 if not core.is_file():

@@ -254,6 +254,6 @@ assert '"env.MADEIRA_X64_IMAGE_NOCOPY"' in gen, 'catalog overlay'
 assert '"env.MADEIRA_X64_IMAGE_NOCOPY_AUTO"' in gen, 'catalog overlay of the round 625 fallback switch'
 swift = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 assert 'env.MADEIRA_X64_IMAGE_NOCOPY' in swift, 'generated catalog carries the key'
-yml = (root / '.github/workflows/build-ipa.yml').read_text()
+yml = (root / 'build/obj/build-definition.txt').read_text()
 assert 'tests/host/check-x64-image-nocopy.py' in yml, 'CI gate'
 print('PASS: [x64-image] pure-x64 images run from their PE view without a pool copy, behind MADEIRA_X64_IMAGE_NOCOPY')

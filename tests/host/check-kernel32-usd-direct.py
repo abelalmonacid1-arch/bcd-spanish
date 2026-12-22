@@ -188,7 +188,7 @@ check('the session end removes MADEIRA_USD_DIRECT', 'unsetenv("MADEIRA_USD_DIREC
 cat = (root / 'build/tools/gen-config-catalog.py').read_text()
 check('the catalog lists env.MADEIRA_USD_DIRECT, on by default', re.search(r'"env\.MADEIRA_USD_DIRECT": \{[^}]*"default": "1"', cat, re.S) is not None)
 check('.gitignore keeps the built kernel32-usd.dll out of git', 'app/Madeira/arm64ec-windows/kernel32-usd.dll' in (root / '.gitignore').read_text())
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('the workflow runs this check', 'python3 tests/host/check-kernel32-usd-direct.py' in wf)
 
 print('PASS' if ok else 'FAILED: kernel32 usd-direct')

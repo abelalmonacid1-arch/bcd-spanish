@@ -49,7 +49,7 @@ check("both breakers still exist for every other fault", "[fault-stuck] BREAKING
       and 'ERR("SEGV LOOP FATAL: pc=%p addr=%p after %d repeats, forcing thread exit\\n",' in src)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 check("auto-tune names it fixed in 630", '"id": "syscall-fault-loop-guard"' in rules)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-syscall-fault-loop.py" in wf)
 print("PASS: a fault a system call's __TRY answers is never a livelock" if ok else "FAILED: syscall fault loop guards")
 sys.exit(0 if ok else 1)

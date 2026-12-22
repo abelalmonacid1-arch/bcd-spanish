@@ -52,7 +52,7 @@ info = (app / 'SwiftSteam/Library/SteamAppInfo.swift').read_text()
 content = (app / 'ContentView.swift').read_text()
 library = (app / 'Library.swift').read_text()
 page = (app / 'BCDGamePageLive.swift').read_text()
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 
 direct = games[games.index('enum SteamDirectStart {'):games.index('// MARK: - Model')]
 launch_option = info[info.index("/// One entry of an app's launch configuration"):info.index("// MARK: - Download language")]   # the game language (SteamLanguage) is not part of this slice

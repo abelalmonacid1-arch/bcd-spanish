@@ -29,7 +29,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / 'app/Madeira/StikJITHelper.swift').read_text()
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 ok = True
 

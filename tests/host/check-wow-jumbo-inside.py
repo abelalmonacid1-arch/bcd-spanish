@@ -22,7 +22,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 ok = True
 
 

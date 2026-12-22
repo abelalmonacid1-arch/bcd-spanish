@@ -599,7 +599,7 @@ assert build.count(apply) == 1
 assert build.index('patch-fex-ios-smc-store-fastpath.py') < build.index(apply) < build.index('\nbuild\n', build.index(apply))
 restore = [line for line in build.splitlines() if line.startswith('git -C FEX checkout --')]
 assert len(restore) == 1 and all(f' {rel}' in restore[0] for rel in overlay.EDITS), 'every patched file must be restored'
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 assert "b'callret-elide-v1 madeira-bcd' not in module" in workflow
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
 assert '"env.MADEIRA_FEX_CALLRET_ELIDE"' in catalog and '"tools/patch-fex-ios-callret-elide.py"' in catalog

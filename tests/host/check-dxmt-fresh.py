@@ -230,7 +230,7 @@ check("it builds src/winemetal/meson.build's and src/d3d10/meson.build's sources
       and "src/d3d10/meson.build lists other d3d10core sources" in sh)
 
 # --- the workflow ---
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 steps = re.findall(r"\n      - name: (.+)", wf)
 idx = {n: i for i, n in enumerate(steps)}
 bs = next((i for i, n in enumerate(steps) if n.startswith("Build d3d10core-src.dll and winemetal-src.dll")), None)

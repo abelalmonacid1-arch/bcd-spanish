@@ -72,7 +72,7 @@ if main_c.is_file():
 else:
     print('SKIP: no wine sources (check out the submodule)')
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 apply_step = 'python3 tools/patch-wine-msvcrt-initdiag.py wine'
 restore = 'dlls/kernelbase/debug.c dlls/msvcrt/main.c\n'
 baked_ms = main_c.is_file() and 'madeira-bcd: msvcrt init diag' in main_c.read_text()

@@ -292,7 +292,7 @@ for f in (SYS / "core.h", SYS / "core_test.c", SYS / "systest.c", Path(__file__)
 gi = (R / ".gitignore").read_text()
 check(".gitignore lets the one tracked 32-bit program through, after the farm's rule", gi.index("app/Madeira/i386-windows/*") < gi.index("!app/Madeira/i386-windows/bcd-systest-x86.exe")
       and "build/systests/" in gi)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("the workflow runs this check, builds the programs after the i386 farm, and checks the host status",
       "tests/host/check-systests.py" in wf and "tools/build-systests.sh" in wf and wf.index("Build i386 farm (WoW64)") < wf.index("tools/build-systests.sh")
       and "tests/host/check-host-status.py" in wf)

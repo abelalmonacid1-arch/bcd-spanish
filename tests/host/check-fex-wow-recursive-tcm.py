@@ -44,7 +44,7 @@ check("the WOW64 build applies it once, without failing the build, ahead of the 
 manual = (root / "build/fex-wow64/build.sh").read_text()
 check("the manual WOW64 build script applies it too and restores Module.cpp",
       NAME in manual and "Source/Windows/WOW64/Module.cpp" in manual[manual.index("trap "):])
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-wow-recursive-tcm.py" in wf)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 # The rule needs the verdict fact for the stuck SRW wait (AutoTuneCore.swift `srwHangs`, W-AT's file): without it the session is scored inconclusive and no rule is

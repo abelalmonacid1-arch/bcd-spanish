@@ -94,7 +94,7 @@ if b.returncode == 0:
                       ({"MADEIRA_WOW_JUMBO_INSIDE": "1"}, "00"), ({"MADEIRA_WOW_ALLOC_INSIDE": "2"}, "00")):
         check("keys %s: 4 MB / 1 GB -> %s" % (env or "none", want), run("k", **env) == want, run("k", **env))
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-wow-ex-noceiling.py" in wf)
 print("PASS: VirtualAlloc2 with no ceiling from a 32-bit program" if ok else "FAILED: VirtualAlloc2 no ceiling")
 sys.exit(0 if ok else 1)

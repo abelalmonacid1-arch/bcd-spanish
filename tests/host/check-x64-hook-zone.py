@@ -358,7 +358,7 @@ check("a process that ends (or is ended) gives its zone back", "ios_hook_zone_ow
 check("the switch is read at each ntdll mapping, so it is the session's own", src.count('getenv( "MADEIRA_X64_HOOK_ZONE" )') == 1)
 check("the calling process's zone is looked up with the session's own PEB, not the global peb (the last child booted)",
       src.count("ios_hook_zone_find( ios_hook_zones, cur, ios_session_peb )") == 1 and "ios_hook_zones, cur, peb )" not in src)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", wf.count("python3 tests/host/check-x64-hook-zone.py") == 1)
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()

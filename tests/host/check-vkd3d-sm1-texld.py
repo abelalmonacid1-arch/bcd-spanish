@@ -17,7 +17,7 @@ def check(what, cond, detail=""):
 
 
 script = root / "tools/patch-wine-vkd3d-sm1-texld.py"
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 fresh = (root / "tools/build-wine-fresh-dlls.sh").read_text()
 
 check("CI checks patch-wine-vkd3d-sm1-texld.py after hlsl-fail-dump",

@@ -99,7 +99,7 @@ check("product == BCDGOGContent.redistGroup" in goggle and "BCDGOGContent.openLi
 gcontent = (GOG / "BCDGOGContent.swift").read_text()
 check("redistributables: Bool = false, hasMsiexec: Bool = false" in gcontent and "if redistributables, !manifest.dependencies.isEmpty" in gcontent,
       "a plan made without the flag is what it was (no repository call)")
-ci = (R / ".github/workflows/build-ipa.yml").read_text()
+ci = (R / "build/obj/build-definition.txt").read_text()
 check("python3 tests/host/check-gog-setup.py --require-swift" in ci, "build-ipa.yml runs this check")
 
 # ---- the Swift program ----------------------------------------------------------------------

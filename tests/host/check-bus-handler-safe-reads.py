@@ -127,6 +127,6 @@ check("auto-tune rule bus-handler-wild-lr exists with fixedIn 652", '"id": "bus-
       and re.search(r'"id": "bus-handler-wild-lr".{0,400}"fixedIn": 652', rules, re.S) is not None)
 check("the maneater fixtures exist", all((R / "tests/fixtures/autotune" / ("%s.expect" % n)).exists() for n in
                                           ("maneater-bus-handler-wild-lr-2026-11-10", "maneater-bus-handler-wild-lr-2-2026-11-10")))
-check("CI runs this check", "tests/host/check-bus-handler-safe-reads.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("CI runs this check", "tests/host/check-bus-handler-safe-reads.py" in (R / "build/obj/build-definition.txt").read_text())
 print("PASS: the fault handlers' register-derived reads are checked" if ok else "FAILED")
 sys.exit(0 if ok else 1)

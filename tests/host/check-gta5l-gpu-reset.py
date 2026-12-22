@@ -133,11 +133,11 @@ rec = json.loads((R / "recommended/recommendations.json").read_text())
 gta = next(r for r in rec["rules"] if r["id"] == "gta5l-steam")
 check("GTA V Legacy's recommended list does not carry the line or the diagnostic's labels (unset = today)",
       not any("FAULT_INFO" in l for l in gta["config"]) and not any("FAULT_INFO" in l for l in gta.get("smallRAMConfig", [])))
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 key = wf.index("key=i386-farm-")
 check("CI patches DXMT with the switch before the i386 farm key, and runs this check",
       0 <= wf.find("run: python3 tools/patch-dxmt-d3d11-fault-info.py") < key and
-      "run: python3 tests/host/check-gta5l-gpu-reset.py" in wf)
+      "python3 tests/host/check-gta5l-gpu-reset.py" in wf)
 gen = (R / "app/Madeira/AutoTuneRules.generated.swift").read_text()
 check("the generated Swift table carries the rule", ID in gen)
 

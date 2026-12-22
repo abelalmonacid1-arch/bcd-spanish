@@ -187,7 +187,7 @@ rb = rules[r0:rules.index("\n    },\n", r0)] if r0 >= 0 else ""
 check("the auto-tune rule adds d3d12-fence-flags = 1 (no fixedIn, no noFix), only for a session that also shows wgpu's 'Parent device is lost', and its fixture is there",
       '"lines": ["d3d12-fence-flags = 1"]' in rb and '"fixedIn"' not in rb and '"noFix"' not in rb and 's("Parent device is lost")' in rb
       and (root / "tests/fixtures/autotune/skate2-fence-shared-flag-2026-11-06.expect").is_file())
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-d3d12-fence-flags.py" in ci)
 
 print("PASS: d3d12 fence flags" if ok else "FAILED: d3d12 fence flags")

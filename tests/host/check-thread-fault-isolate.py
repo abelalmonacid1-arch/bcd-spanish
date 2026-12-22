@@ -111,7 +111,7 @@ check("auto-tune's gfesdk-worker-thread-fault offers the line after exactly that
       and 'Error creating message bus interface' in rule and 'status=c0000008' in rule)
 fx = root / "tests/fixtures/autotune/tekken-7-gfesdk-worker-fault-2026-11-02.expect"
 check("its fixture (37CPHE) proposes the line", fx.is_file() and json.loads(fx.read_text())["next"] == ["env.MADEIRA_THREAD_FAULT_ISOLATE = GfeSDK.dll"])
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-thread-fault-isolate.py" in wf)
 print("PASS: thread fault isolation (MADEIRA_THREAD_FAULT_ISOLATE)" if ok else "FAILED: thread fault isolation")
 sys.exit(0 if ok else 1)

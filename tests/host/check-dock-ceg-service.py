@@ -64,7 +64,7 @@ require(not any(word in service_code for word in ('reg.exe', 'Process(', 'posix_
         'the app starts no program and calls no service manager: it only places a file and a registry key before the session')
 require('Copyright 2026 125hz' in installers.split('\n', 3)[1], 'DockInstallers.swift keeps its header (the addition is marked madeira-bcd)')
 
-workflow = (root / '.github/workflows/build-ipa.yml').read_text(encoding='utf-8')
+workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 require('python3 tests/host/check-dock-ceg-service.py' in workflow, 'the workflow runs this check')
 rules = (root / 'build/tools/autotune_rules.py').read_text(encoding='utf-8')
 rid = rules.find('"id": "ceg-service-not-installed"')

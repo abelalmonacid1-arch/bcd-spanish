@@ -73,7 +73,7 @@ check("MAD_SUB_WAIT calls mad_queue_note_wait right after mad_wait_committed",
       "mad_queue_note_wait(q, (struct mad_fence *)j->fence, j->value);" in sub_wait
       and sub_wait.index("mad_wait_committed(") < sub_wait.index("mad_queue_note_wait("))
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-d3d12-cross-queue-wait.py" in wf)
 
 note_fn = function("static void mad_queue_note_wait(struct mad_queue *q, struct mad_fence *f, UINT64 value) {")

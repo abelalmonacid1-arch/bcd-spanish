@@ -29,7 +29,7 @@ content = (app / "ContentView.swift").read_text()
 dock = (app / "MadeiraDock.swift").read_text()
 pbx = (root / "app/Madeira.xcodeproj/project.pbxproj").read_text()
 catalog = (app / "ConfigCatalog.generated.swift").read_text()
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -98,7 +98,7 @@ check("the Xcode project builds DeviceCapability.swift",
       pbx.count("/* DeviceCapability.swift in Sources */") == 2 and pbx.count("path = DeviceCapability.swift;") == 1)
 check("the settings catalog lists env.MADEIRA_DEVICE_GATE, on by default",
       re.search(r'ConfigOption\(key: "env\.MADEIRA_DEVICE_GATE", [^\n]*kind: \.bool, defaultValue: "1"', catalog) is not None)
-check("CI runs this check", "run: python3 tests/host/check-device-gate.py" in workflow)
+check("CI runs this check", "python3 tests/host/check-device-gate.py" in workflow)
 
 # ---- the decision, compiled -----------------------------------------------------------------
 pure = gate[gate.index("enum DeviceCapability {"):gate.index("    // MARK: - This device")]

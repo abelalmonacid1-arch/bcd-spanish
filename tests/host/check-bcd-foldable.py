@@ -261,6 +261,6 @@ check("Issue #97: Duo outer portrait docks the Arcade rail inside the wide verti
       and "duoVerticalStatusBottom" in fe
       and "Color.clear.allowsHitTesting(false)" in fe)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("the workflow runs this check", "tests/host/check-bcd-foldable.py" in wf)
 sys.exit(0 if ok else 1)

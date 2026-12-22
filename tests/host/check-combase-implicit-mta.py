@@ -191,7 +191,7 @@ check("it patches, makes, strips, pads, verifies against the shipped file, ships
       < cmb.index("+ 0x10000") < cmb.index("--verify \"$cb_tmp\" \"$SHIP/combase.dll\"") < cmb.index('mv "$cb_tmp" "$SHIP/combase-optin.dll"')
       and 'git -C "$R/wine" checkout -- dlls/combase/apartment.c' in cmb and dco_at < cmb_at)
 check("it never replaces the shipped combase.dll", 'mv "$cb_tmp" "$SHIP/combase.dll"' not in build and 'cp "$cb" "$SHIP/combase.dll' not in build)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI verifies the shipped combase-optin.dll against combase.dll and runs this check",
       "python3 tools/patch-wine-combase-implicit-mta.py --verify app/Madeira/arm64ec-windows/combase-optin.dll" in wf
       and "python3 tests/host/check-combase-implicit-mta.py" in wf)

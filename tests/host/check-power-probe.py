@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "build/ntdll-unix/server_ios.c"
 CAT = ROOT / "app/Madeira/ConfigCatalog.generated.swift"
 GEN = ROOT / "build/tools/gen-config-catalog.py"
-CI = ROOT / ".github/workflows/build-ipa.yml"
+CI = ROOT / "build/obj/build-definition.txt"
 
 failures = []
 

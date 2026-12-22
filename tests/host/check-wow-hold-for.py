@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check('no slot, unused slot, out-of-range slot: NULL; a slot: its path; the matcher: folder, slashes, case, prefixes, siblings, unknown',
               r.returncode == 0 and r.stdout.strip() == 'ok', r.stdout + r.stderr[-1200:])
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('the workflow runs this check', 'python3 tests/host/check-wow-hold-for.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

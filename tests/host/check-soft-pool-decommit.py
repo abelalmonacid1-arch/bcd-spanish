@@ -191,7 +191,7 @@ with tempfile.TemporaryDirectory() as tmp:
         r = subprocess.run([str(exe)], capture_output=True, text=True)
         check('untracked OpenCode bias is refused, aligned and 64 KiB guard placements stay identical', r.returncode == 0, r.stderr)
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-soft-pool-decommit.py" in wf)
 print("PASS: soft-pool decommit" if ok else "FAIL: soft-pool decommit")
 raise SystemExit(0 if ok else 1)

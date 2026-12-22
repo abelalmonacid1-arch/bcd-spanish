@@ -31,7 +31,7 @@ root = Path(__file__).resolve().parents[2]
 src = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 hdr_path = root / 'build/ntdll-unix/ios_reloc_walk.h'
 hdr = hdr_path.read_text()
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 ok = True
 
 

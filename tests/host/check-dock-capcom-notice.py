@@ -46,7 +46,7 @@ check("its log line says what it is, before the DirectX branch",
 check("provider() calls it BCD's", 'isCapcomCodecNotice(process.executable) ? "BCD (Capcom\'s codec notice)"' in s)
 # No auto-tune rule: the engine does not evaluate an installs-only session (AutoTune.swift), and the first Capcom start is exactly
 # one; the fix is visible in the [dock-installers] line ("is Capcom's codec notice") instead.
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-dock-capcom-notice.py" in ci)
 print("PASS: Capcom codec notice provided" if ok else "FAILED: Capcom codec notice")
 sys.exit(0 if ok else 1)

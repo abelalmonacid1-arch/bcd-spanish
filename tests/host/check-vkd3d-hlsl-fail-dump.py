@@ -41,7 +41,7 @@ sm1_spec = importlib.util.spec_from_file_location(
 SM1 = importlib.util.module_from_spec(sm1_spec)
 sm1_spec.loader.exec_module(SM1)
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check before the i386 farm is built",
       "python3 tests/host/check-vkd3d-hlsl-fail-dump.py" in wf
       and wf.index("python3 tests/host/check-vkd3d-hlsl-fail-dump.py") < wf.index("      - name: Build i386 farm (WoW64)\n"))

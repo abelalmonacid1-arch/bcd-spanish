@@ -251,7 +251,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check("a game's own file wins over bcd.cfg (on in the game file)", answer("env.MADEIRA_ILONLY_WOW64 = 0\n", gamecfg="env.MADEIRA_ILONLY_WOW64 = 1\n") == "1")
 
 # ---- Part C: workflow, auto-tune, fixture
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("the workflow runs this check", "python3 tests/host/check-ilonly-machine.py" in wf)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 rid = rules.find('"id": "ilonly-native-no-mscoree"')

@@ -46,7 +46,7 @@ src = (R / "build/wineserver/luajit_compat.c").read_text()
 mapping = (R / "build/wineserver/mapping_ios.c").read_text()
 wsb = (R / "build/wineserver/build.sh").read_text()
 ljb = (R / "build/luajit-x64/build.sh").read_text()
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 
 # 1. wiring
 img = mapping[mapping.index("if (data->flags & SEC_IMAGE)"):]

@@ -31,7 +31,7 @@ bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 check("the bridge keeps 0x80000100 for a library start", "if ((uint32_t)status >= 0xC0000000u || (uint32_t)status == 0x80000100u)" in bridge)
 dock = (root / "app/Madeira/DockGameEnd.swift").read_text()
 check("the Dock watch reads it as a crash", "static let wineStubStatus: UInt32 = 0x8000_0100" in dock and "|| status == wineStubStatus" in dock)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-exit-status-whole.py" in wf)
 harness = "#include <stdio.h>\n#include <stdlib.h>\ntypedef int NTSTATUS;\n" + fn + r'''
 int main( void )

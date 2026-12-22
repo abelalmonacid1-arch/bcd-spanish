@@ -145,7 +145,7 @@ check("ml1137 state-aware census: a UAV barrier needs pending blits too (ClearUn
 patch = root / "tools/patch-winemetal-rp-store.py"
 wm_src = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
 check("the winemetal patch is applied by CI", "- name: Patch winemetal late render-pass store actions\n        run: python3 tools/patch-winemetal-rp-store.py" in
-      (root / ".github/workflows/build-ipa.yml").read_text())
+      (root / "build/obj/build-definition.txt").read_text())
 patched = None
 if wm_src.exists():
     with tempfile.TemporaryDirectory(prefix="madeira-rp-store-") as d:
@@ -210,7 +210,7 @@ cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 for key, dflt in (("clear-defer", "1"), ("rp-carry", "0"), ("rp-discard", "0"), ("f6-rar", "0")):
     check(f"catalog lists {key}, default {dflt}",
           re.search(r'key: "%s".*kind: \.bool, defaultValue: "%s"' % (re.escape(key), dflt), cat) is not None)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "- name: Check render-pass traffic\n        run: python3 tests/host/check-render-pass-traffic.py" in wf)
 
 # ---- the code, run ------------------------------------------------------------

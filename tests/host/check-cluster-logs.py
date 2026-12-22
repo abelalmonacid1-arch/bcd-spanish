@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as t:
         i_play = next((i for i, l in enumerate(lines) if 'played+av:read@host~BD1:9B2' in l), None)
         check('the failure is listed before the played session', i_fail is not None and i_play is not None and i_fail < i_play, r2.stdout[-1500:])
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check('CI runs this check', 'python3 tests/host/check-cluster-logs.py' in wf)
 print('PASS: cluster-logs' if ok else 'FAIL: cluster-logs')
 raise SystemExit(0 if ok else 1)

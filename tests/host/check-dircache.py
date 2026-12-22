@@ -114,7 +114,7 @@ for rid in ("counter-strike-source", "no-more-room-in-hell"):
     lines = [l for l in rows[rid]["config"] if isinstance(l, dict)]
     check("the %s row turns the cache on from build 632" % rid, {"line": "env.MADEIRA_DIRCACHE = 1", "minBuild": 632} in lines)
 check("no other row sets it", sorted(r["id"] for r in rec["rules"] if "MADEIRA_DIRCACHE" in json.dumps(r["config"])) == ["counter-strike-source", "no-more-room-in-hell"])
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("the workflow runs this check", "python3 tests/host/check-dircache.py" in wf)
 
 harness = r'''

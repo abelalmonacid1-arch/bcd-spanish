@@ -87,7 +87,7 @@ else:
     print("note: %s not checked out (set DXMT_SRC); the source lists are not compared" % dxmt)
 
 # --- the workflow -------------------------------------------------------------------------------------------------
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 steps = re.findall(r"\n      - name: (.+)", wf)
 idx = {n: i for i, n in enumerate(steps)}
 build_name = next((n for n in steps if n.startswith("Build d3d9-dxmt.dll")), None)

@@ -156,10 +156,10 @@ else:
         repeat = subprocess.run([sys.executable, str(PATCH)], cwd=t, capture_output=True, text=True)
         check("the upgrade is idempotent", repeat.returncode == 0 and target.read_text() == after)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 step = wf.find("run: python3 tools/patch-dxmt-layer-format.py")
 check("CI runs this check before the patch",
-      0 < wf.find("run: python3 tests/host/check-dxmt-layer-format.py") < step)
+      0 < wf.find("python3 tests/host/check-dxmt-layer-format.py") < step)
 check("CI patches before the i386 farm key and the native DXMT build",
       0 < step < wf.find("- name: i386 farm revision") and step < wf.find("bash build/dxmt-ios/build.sh"))
 

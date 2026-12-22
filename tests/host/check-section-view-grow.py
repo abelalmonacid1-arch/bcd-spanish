@@ -340,7 +340,7 @@ notices = [root / "THIRD-PARTY-NOTICES.md", root / "app/Madeira/legal/THIRD-PART
 check("Dragooon and pull request #632 are named in all three notices files",
       all("Dragooon" in n.read_text() and "#632" in n.read_text() for n in notices), [n.name for n in notices])
 check("the bundled long notice is the repository's, word for word", notices[0].read_text() == notices[1].read_text())
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("the check is a workflow step", "python3 tests/host/check-section-view-grow.py" in wf)
 
 # ---- 5. the real files, when a wine checkout and the iOS SDK are there --------------------------------------------------

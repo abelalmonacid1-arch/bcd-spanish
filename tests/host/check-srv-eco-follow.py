@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FD = (ROOT / "build/wineserver/fd_ios.c").read_text(encoding="utf-8")
 BRIDGE = (ROOT / "app/Madeira/WineProcessBridge.m").read_text(encoding="utf-8")
 CAT = (ROOT / "app/Madeira/ConfigCatalog.generated.swift").read_text(encoding="utf-8")
-CI = (ROOT / ".github/workflows/build-ipa.yml").read_text(encoding="utf-8")
+CI = (ROOT / "build/obj/build-definition.txt").read_text(encoding="utf-8")
 
 failures = []
 

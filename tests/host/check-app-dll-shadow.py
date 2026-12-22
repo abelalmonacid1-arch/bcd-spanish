@@ -168,8 +168,8 @@ check("the system32 case is part of the same listed-name condition, not a second
       "            || ios_path_in_system32( nt_name.Buffer, name_off ))" in blk)
 check("name_off is the offset of the file name in the NT path (taken before len is shortened)",
       "name_off = name ? (USHORT)(name - nt_name.Buffer) : 0;\n    if (name) len -= name - nt_name.Buffer;" in fn)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("CI runs this check", "run: python3 tests/host/check-app-dll-shadow.py" in wf)
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("CI runs this check", "python3 tests/host/check-app-dll-shadow.py" in wf)
 cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents env.MADEIRA_APP_DLL_SHADOW (default empty)",
       'ConfigOption(key: "env.MADEIRA_APP_DLL_SHADOW", title: "Ignore these DLLs in the game\'s folder", '

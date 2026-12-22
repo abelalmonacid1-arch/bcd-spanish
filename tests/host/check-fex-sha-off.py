@@ -256,7 +256,7 @@ for name in ('gal-gun-2-sha-extension-2026-10-29', 'gal-gun-2-sha-extension-b2b7
 cat = (root / 'build/tools/gen-config-catalog.py').read_text()
 check('the settings catalog knows the key (bool, default 1)',
       re.search(r'"env\.MADEIRA_FEX_SHA": \{[^}]*?"kind": "bool", "default": "1"', cat, re.S) is not None)
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 check('the CI runs this check', 'python3 tests/host/check-fex-sha-off.py' in ci)
 
 print('PASS: SHA extension hidden per game' if ok else 'FAIL: SHA extension hidden per game')

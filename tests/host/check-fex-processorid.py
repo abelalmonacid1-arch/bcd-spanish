@@ -35,7 +35,7 @@ check("the ARM64EC build applies it without failing the build and restores MiscO
 check("the WOW64 build applies it without failing the build and restores MiscOps.cpp",
       'python3 "$R/tools/patch-fex-ios-processorid.py" "$R/FEX/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp" || echo "::warning::' in w64
       and "FEXCore/Source/Interface/Core/JIT/MiscOps.cpp" in w64[w64.index("restore() {"):w64.index("trap restore EXIT")])
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-processorid.py" in wf)
 
 fex = Path(os.environ.get("FEX_SRC", Path.home() / "madeira-bcd/FEX"))

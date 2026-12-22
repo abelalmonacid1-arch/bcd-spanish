@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PATCH = ROOT / "tools/patch-wine-file-info-fstat.py"
 WINE = Path(os.environ.get("WINE_SRC", ROOT / "wine"))
 REAL = WINE / "dlls/ntdll/unix/file.c"
-CI = (ROOT / ".github/workflows/build-ipa.yml").read_text(encoding="utf-8")
+CI = (ROOT / "build/obj/build-definition.txt").read_text(encoding="utf-8")
 CAT = (ROOT / "app/Madeira/ConfigCatalog.generated.swift").read_text(encoding="utf-8")
 
 failures = []

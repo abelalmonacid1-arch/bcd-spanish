@@ -290,9 +290,9 @@ check("the app: one frame generator a session (Apple interpolation stays off whe
       and "getenv(kosmickrisp ? BCDVTInterp.losslessKosmicKrispVariable : BCDVTInterp.losslessVariable) != nil" in vtlive)
 doc = (R / "docs/VULKAN.md").read_text()
 check("docs/VULKAN.md has the section", "Lossless Scaling for Vulkan games" in doc and "wsi_common_metal_lsfg.m" in doc)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check before KosmicKrisp is built", "python3 tests/host/check-kk-lsfg.py" in wf
-      and wf.index("python3 tests/host/check-kk-lsfg.py") < wf.index("run: bash build/mesa-ios/build-kosmickrisp-bcd.sh"))
+      and wf.index("python3 tests/host/check-kk-lsfg.py") < wf.index("bash build/mesa-ios/build-kosmickrisp-bcd.sh"))
 
 print("PASS: Lossless Scaling in KosmicKrisp" if ok else "FAIL: Lossless Scaling in KosmicKrisp")
 sys.exit(0 if ok else 1)

@@ -31,7 +31,7 @@ import os, re, shutil, subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[2]
 patch = root / "tools/patch-winemetal-null-fragment.py"
 wm = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 ok = True
 

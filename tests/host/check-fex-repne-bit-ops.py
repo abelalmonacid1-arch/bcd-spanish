@@ -41,7 +41,7 @@ for sh, label in (("tools/build-xtajit64.sh", "ARM64EC"), ("tools/build-xtajit-w
     restore = t[i:t.index("\n", i)]
     check("the " + label + " build applies it once, without failing the build, and restores SecondaryTables.cpp",
           t.count('python3 "$R/tools/' + NAME + '" "$R/FEX" || echo "::warning::') == 1 and FILE in restore)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-repne-bit-ops.py" in wf)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 check("auto-tune names the fix (x86-repne-bsf-invalid, fixedIn 652)", re.search(r'"id": "x86-repne-bsf-invalid",\s*"lines": \[\],\s*"fixedIn": 652', rules) is not None)

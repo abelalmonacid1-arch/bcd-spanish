@@ -42,7 +42,7 @@ def check(name, cond, detail=''):
 
 script = R / 'tools/patch-winemetal-gpu-error-info.py'
 check('the patch script exists', script.exists())
-wf = (R / '.github/workflows/build-ipa.yml').read_text()
+wf = (R / 'build/obj/build-definition.txt').read_text()
 check('CI applies it with the other winemetal patches (not a tools/patch-dxmt-*.py: the i386 farm key is not touched), before the farm key',
       'python3 tools/patch-winemetal-gpu-error-info.py' in wf
       and wf.index('python3 tools/patch-winemetal-null-fragment.py') < wf.index('python3 tools/patch-winemetal-gpu-error-info.py') < wf.index('name: i386 farm revision'))

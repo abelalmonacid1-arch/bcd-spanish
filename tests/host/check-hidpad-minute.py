@@ -33,7 +33,7 @@ def check(what, cond, detail=""):
 
 
 hp = (root / "build/wineserver/hidpad_ios.c").read_text()
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-hidpad-minute.py" in wf)
 rd = hp[hp.index("static void hidpad_file_read( struct fd *fd, struct async *async, file_pos_t pos )\n{"):]
 rd = rd[:rd.index("\n}\n")]

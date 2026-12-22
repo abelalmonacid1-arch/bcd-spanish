@@ -144,7 +144,7 @@ with tempfile.TemporaryDirectory() as t:
         r = subprocess.run([str(t / "snd")], capture_output=True, text=True, timeout=60)
         bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL") or l.startswith("     ")]
         check("the Sound rows hold (defaults write nothing, choices are the driver's, hand-typed values stay)", r.returncode == 0, "\n".join(bad[:8]))
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("CI runs this check", "run: python3 tests/host/check-audio-gain.py" in wf)
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("CI runs this check", "python3 tests/host/check-audio-gain.py" in wf)
 print("PASS: audio gain" if ok else "FAILED: audio gain")
 sys.exit(0 if ok else 1)

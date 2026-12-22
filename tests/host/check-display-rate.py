@@ -58,7 +58,7 @@ check("LibraryModel.begin logs the session's display rate after applying the pac
       'LogStore.shared.log("[display-rate] session start: limit=' in beg and "reported-to-Windows=\\(ProMotionIntent.reportedHz(for: entry.effectiveFPSMode)) Hz" in beg)
 check('win32u says the rate Windows programs are told ("[vmode] synthesized CURRENT = WxH @NHz")',
       'dprintf(2, "[vmode] synthesized %s = %dx%d @%uHz\\n",' in sp and "(unsigned int)devmode->dmDisplayFrequency" in sp)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-display-rate.py" in wf)
 
 b = pm.index("// display-rate-meter:begin")

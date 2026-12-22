@@ -24,7 +24,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 wine = next((w for w in (Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, root / "wine", Path.home() / "madeira-bcd/wine")
              if w and (w / "dlls/opengl32/unix_private.h").is_file()), None)
 baked_gl = bool(wine and "madeira-bcd (round 707, M3 S2)" in (wine / "dlls/opengl32/unix_private.h").read_text())

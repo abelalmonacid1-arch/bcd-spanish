@@ -260,8 +260,8 @@ static int present(FakeCb *cb, FakeDrawable &d) { return madeira_fg_present(cb, 
                 check(f"harness phase {phase} ({what})", r.returncode == 0)
 
 # ---- 3. workflow
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
-check("the patch chain check still runs before the dxmt patches", "run: python3 tests/host/check-dxmt-patch-chain.py" in wf)
+wf = (root / "build/obj/build-definition.txt").read_text()
+check("the patch chain check still runs before the dxmt patches", "python3 tests/host/check-dxmt-patch-chain.py" in wf)
 check("this check runs in the workflow", "tests/host/check-dxmt-framegen-one-layer.py" in wf)
 
 print("FAILED: frame generation one layer" if failures else "PASS: frame generation one layer")

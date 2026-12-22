@@ -81,7 +81,7 @@ comp = code((APP / "BCDComponents.swift").read_text())
 worker = (R / "bcd-logs/worker/worker.js").read_text()
 sessionlive = code((APP / "BCDSessionLive.swift").read_text())
 plist = (APP / "Info.plist").read_text()
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
+workflow = (R / "build/obj/build-definition.txt").read_text()
 project = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
 
 # ---- 1. the picture -----------------------------------------------------------------------------------------------

@@ -53,7 +53,7 @@ def cut(text, a, b):
     return text[i:text.index(b, i) + len(b)]
 
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-dxmt-d9-luminance-rt.py" in wf)
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 ent = gen[gen.index('"env.MADEIRA_D3D9_LUMINANCE_RT"'):] if '"env.MADEIRA_D3D9_LUMINANCE_RT"' in gen else ""

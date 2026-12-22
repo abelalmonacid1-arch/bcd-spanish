@@ -64,7 +64,7 @@ check("the two older enqueue sites (buffer storage, heaps) clear the new field",
       and "struct mad_mhret { obj_handle_t heap; UINT64 serial; void *mem; obj_handle_t obj; }" in src)
 check("the catalog documents tex-defer (default 1)",
       re.search(r'"tex-defer": \{[^}]*"default": "1"', (root / "build/tools/gen-config-catalog.py").read_text()) is not None)
-check("CI runs this check", "python3 tests/host/check-d3d12-tex-defer.py" in (root / ".github/workflows/build-ipa.yml").read_text())
+check("CI runs this check", "python3 tests/host/check-d3d12-tex-defer.py" in (root / "build/obj/build-definition.txt").read_text())
 
 harness_head = r"""
 #include <stdio.h>

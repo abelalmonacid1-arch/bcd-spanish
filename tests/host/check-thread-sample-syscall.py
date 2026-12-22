@@ -99,7 +99,7 @@ else:
             check("a frame's pc, lr, sp and call number come back", out[0] == "1 7ffe12345678 7ffe12340000 71fff00000 1e", out)
             check("no TEB, a NULL frame and an unreadable frame give 0", out[1] == "0 0 0", out)
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-thread-sample-syscall.py" in wf)
 print("PASS: [thread-sample] last-syscall" if ok else "FAILED: [thread-sample] last-syscall")
 sys.exit(0 if ok else 1)

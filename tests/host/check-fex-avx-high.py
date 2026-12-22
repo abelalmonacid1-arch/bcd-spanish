@@ -23,7 +23,7 @@ module = "Source/Windows/ARM64EC/Module.cpp"
 build = (root / "tools/build-xtajit64.sh").read_text()
 assert build.count(f'python3 "$R/tools/{name}" "$R/FEX"\n') == 1
 assert name not in (root / "tools/build-xtajit-wow64.sh").read_text()
-assert "run: python3 tests/host/check-fex-avx-high.py" in (root / ".github/workflows/build-ipa.yml").read_text()
+assert "python3 tests/host/check-fex-avx-high.py" in (root / "build/obj/build-definition.txt").read_text()
 cleanup = next(line for line in build.splitlines() if line.startswith("git -C FEX checkout -- "))
 assert all(path in cleanup.split() for path in (header, core, module))
 assert build.index(name) < build.rindex("\nbuild\n") < build.index(cleanup)

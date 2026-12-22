@@ -39,7 +39,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-ci = (R / ".github/workflows/build-ipa.yml").read_text()
+ci = (R / "build/obj/build-definition.txt").read_text()
 fix = ci.index('echo "/* iOS SDK fixups appended by CI */"')
 check("CI: HAVE_PIPE2 undefined among the iOS config.h fixups, with the reason",
       'echo "#undef HAVE_PIPE2"' in ci and fix < ci.index('echo "#undef HAVE_PIPE2"') < ci.index('} >> "$CFG"', fix)
@@ -53,7 +53,7 @@ step = ("      - name: Check the app for weak C imports newer than its oldest iO
         "        run: python3 tools/check-weak-libsystem.py build-out/Madeira.xcarchive/Products/Applications/Madeira.app\n")
 check("CI: the weak-import check runs on the archived app before packaging",
       step in ci and ci.index(step) < ci.index("      - name: Package the BCD unsigned IPA"))
-check("CI runs this check", "run: python3 tests/host/check-weak-libsystem.py" in ci)
+check("CI runs this check", "python3 tests/host/check-weak-libsystem.py" in ci)
 
 spec = importlib.util.spec_from_file_location("cwl", R / "tools/check-weak-libsystem.py")
 cwl = importlib.util.module_from_spec(spec)

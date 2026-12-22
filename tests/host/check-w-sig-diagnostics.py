@@ -52,7 +52,7 @@ srv = (NT / "server_ios.c").read_text()
 hdr = (NT / "ios_x86_fault_diag.h").read_text()
 wsd = (R / "build/wineserver/fd_ios.c").read_text()
 rules = (R / "build/tools/autotune_rules.py").read_text()
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 fixdir = R / "tests/fixtures/autotune"
 
 # ------------------------------------------------------------------------------------------------------------------ source shape

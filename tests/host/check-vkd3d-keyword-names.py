@@ -41,7 +41,7 @@ def load(name, rel):
 P = load("keywordnames", "tools/patch-wine-vkd3d-keyword-names.py")
 PT = load("pointident", "tools/patch-wine-vkd3d-point-ident.py")
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check after the point check and before the i386 farm is built",
       "python3 tests/host/check-vkd3d-keyword-names.py" in wf
       and wf.index("check-vkd3d-point-ident.py") < wf.index("check-vkd3d-keyword-names.py") < wf.index("      - name: Build i386 farm (WoW64)\n"))

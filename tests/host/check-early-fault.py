@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory() as t:
         check('installed after BCD\'s handlers exist: nothing installed, only the old handler runs',
               '[early-fault]' not in r.stderr and 'wineserver crashed' in r.stderr and r.returncode == 77, (r.returncode, r.stderr[-800:]))
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-early-fault.py' in wf)
 print('PASS: [early-fault]' if ok else 'FAIL: [early-fault]')
 raise SystemExit(0 if ok else 1)

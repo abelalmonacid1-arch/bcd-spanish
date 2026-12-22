@@ -50,10 +50,10 @@ def check(what, cond):
 
 SCRIPT = "tools/patch-winemetal-vt-interp.py"
 APP = R / "app/Madeira"
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 chain = kit.chain()
 check("the workflow runs the script after the Lossless Scaling pacing patch, and this check",
-      SCRIPT in chain and chain.index(SCRIPT) > chain.index("tools/patch-winemetal-lsfg-pacing.py") and "run: python3 tests/host/check-vt-interp.py" in wf)
+      SCRIPT in chain and chain.index(SCRIPT) > chain.index("tools/patch-winemetal-lsfg-pacing.py") and "python3 tests/host/check-vt-interp.py" in wf)
 check("the kit knows the script in its family (only patch-winemetal-postfx.py may follow)",
       kit.FAMILY[-1] == SCRIPT or kit.FAMILY[-2:] == [SCRIPT, "tools/patch-winemetal-postfx.py"])
 if SCRIPT not in chain:

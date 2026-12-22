@@ -77,7 +77,7 @@ for name, needle in (("copy recorded", "mad_rbt_copy(d, dst_off, s, src_off, len
                      ("UAV clear", "if (mad_rbt_res(r)) {   /* madeira-bcd trace-buffer-size */"),
                      ("dispatch", "if (__atomic_load_n(&g_tdisp_state, __ATOMIC_ACQUIRE) != 0) mad_tdisp(e, c);")):
     check("hook: %s" % name, needle in src)
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-rb-trace.py" in ci)
 print("PASS: readback and dispatch traces" if ok else "FAILED: readback and dispatch traces")
 sys.exit(0 if ok else 1)

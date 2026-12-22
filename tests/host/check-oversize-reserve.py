@@ -429,7 +429,7 @@ with tempfile.TemporaryDirectory() as tmp:
         r = run(['patch', 'poolcopygone'], both)
         check('a pool copy whose view is gone does not block the patch', 'imm=400000000' in r.stdout and 'changed=1' in r.stdout, r.stdout + r.stderr[-300:])
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('the workflow runs this check', 'python3 tests/host/check-oversize-reserve.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

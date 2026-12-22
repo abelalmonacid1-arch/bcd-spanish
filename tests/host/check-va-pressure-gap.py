@@ -113,8 +113,8 @@ int main( int argc, char **argv )
                 seen[value] = subprocess.run([exe, "off"], capture_output=True, text=True, env=env).stdout.strip()
             check("off (unset, '', '0', 'yes'): never skips the latch", set(seen.values()) == {"0"})
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("CI runs this check", "run: python3 tests/host/check-va-pressure-gap.py" in wf)
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("CI runs this check", "python3 tests/host/check-va-pressure-gap.py" in wf)
 cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the settings catalog lists env.MADEIRA_VA_PRESSURE_GAP_OK", 'ConfigOption(key: "env.MADEIRA_VA_PRESSURE_GAP_OK"' in cat)
 

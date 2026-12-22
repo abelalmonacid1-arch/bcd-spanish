@@ -155,8 +155,8 @@ check(fx.with_suffix(".log").exists() and (exp.get("matched") or [None])[0] == "
 readme = (R / "build/mesa-ios/playport-patches/README.md").read_text()
 check("0033-kk-snorm-color-attachments-report-blending.patch" in readme and "MADEIRA_KK_SNORM_BLEND=1" in readme,
       "the patch notes describe 0033")
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("run: python3 tests/host/check-kk-snorm-blend.py" in wf and "'build/mesa-ios/playport-patches/*.patch'" in wf,
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("python3 tests/host/check-kk-snorm-blend.py" in wf and "'build/mesa-ios/playport-patches/*.patch'" in wf,
       "CI runs this check, and the KosmicKrisp cache key covers the patch folder")
 
 print(("PASS" if not failures else "FAILED") + ": KosmicKrisp SNORM blending (env.MADEIRA_KK_SNORM_BLEND)")

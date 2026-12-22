@@ -166,7 +166,7 @@ rb = rules[r0:rules.index("\n    },\n", r0)] if r0 >= 0 else ""
 check("the auto-tune rule adds the CAPS_BY_FAMILY line (no fixedIn: the line is still the remedy for what comes after) and its fixture is there",
       '"lines": ["env.MADEIRA_D3D12_CAPS_BY_FAMILY = 1"]' in rb and '"fixedIn"' not in rb and '"noFix"' not in rb
       and (root / "tests/fixtures/autotune/reanimal-ulong-texture-atomics-2026-11-09.expect").is_file())
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-d3d12-texinfo-atomics.py" in ci)
 
 print("PASS: d3d12 texture-info atomics" if ok else "FAILED: d3d12 texture-info atomics")

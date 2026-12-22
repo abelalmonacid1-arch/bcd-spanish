@@ -147,7 +147,7 @@ check('each start resets the 5 s clock',
 cat = (root / 'build/tools/gen-config-catalog.py').read_text()
 check('the key is in the settings catalog (bool, default 1)',
       re.search(r'"env\.MADEIRA_WINDOWED_HINT": \{[^}]*?"kind": "bool", "default": "1"', cat, re.S) is not None)
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-windowed-hint.py' in wf)
 print('PASS: windowed hint' if ok else 'FAIL: windowed hint')
 raise SystemExit(0 if ok else 1)

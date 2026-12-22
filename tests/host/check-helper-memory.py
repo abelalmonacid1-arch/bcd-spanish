@@ -827,7 +827,7 @@ check('Works without the swap file.' in row and 'Experimental.' in row and 'enab
 cat = (root / 'build/tools/gen-config-catalog.py').read_text()
 check(re.search(r'"env\.MADEIRA_POOL_MORE": \{[^}]*?"kind": "bool", "default": "1"', cat, re.S) is not None,
       'the settings catalog knows the key (bool, default 1 from round 630)')
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('python3 tests/host/check-helper-memory.py' in wf, 'CI runs this check')
 
 if failures:

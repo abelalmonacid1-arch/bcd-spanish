@@ -187,7 +187,7 @@ vk_ios = (R / "build/win32u-unix/vulkan_ios.c").read_text()
 check("vulkan_ios.c: the helper comes before Wine's vulkan.c and the dlopen / dlsym redefinitions",
       vk_ios.index("static __attribute__((unused)) void madeira_vk_fps_cap_pace(void)") < vk_ios.index("#define dlopen( name, flags )")
       < vk_ios.index('#include "../../wine/dlls/win32u/vulkan.c"'))
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI: this check and its marker before win32u-unix is built",
       "python3 tests/host/check-vk-fps-cap.py --require-wine" in wf
       and wf.index("python3 tests/host/check-vk-fps-cap.py --require-wine")

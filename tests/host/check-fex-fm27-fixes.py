@@ -35,7 +35,7 @@ def main():
         assert name in build_sh, f"{name} not wired in tools/build-xtajit64.sh"
         assert (R / "tools" / name).is_file(), f"missing tools/{name}"
 
-    wf = (R / ".github/workflows/build-ipa.yml").read_text()
+    wf = (R / "build/obj/build-definition.txt").read_text()
     assert "tests/host/check-fex-fm27-fixes.py" in wf, "check-fex-fm27-fixes.py not in build-ipa.yml"
 
     if FEX_SRC is None:

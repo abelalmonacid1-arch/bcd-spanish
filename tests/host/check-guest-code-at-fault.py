@@ -37,7 +37,7 @@ check("segv_handler prints the code right after the cpu_area lines, from cpu_are
 check("the helpers are iOS-only and sit before segv_handler",
       src.rindex("#ifdef WINE_IOS", 0, start) > src.rindex("#endif", 0, start)
       and src.index("static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )") > end)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-guest-code-at-fault.py" in wf)
 
 harness = r'''

@@ -79,7 +79,7 @@ check("a list may set the key, 0 or 1", '"MADEIRA_REPORT_HZ",' in pol and 'case 
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents it, off by default",
       re.search(r'key: "env\.MADEIRA_REPORT_HZ"[^\n]*kind: \.bool, defaultValue: "0"', cat) is not None)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-display-hz.py" in wf)
 
 HARNESS = r'''

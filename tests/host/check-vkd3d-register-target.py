@@ -34,7 +34,7 @@ spec = importlib.util.spec_from_file_location("regtarget", root / "tools/patch-w
 P = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(P)
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check before the i386 farm is built",
       "python3 tests/host/check-vkd3d-register-target.py" in wf
       and wf.index("python3 tests/host/check-vkd3d-register-target.py") < wf.index("      - name: Build i386 farm (WoW64)\n"))

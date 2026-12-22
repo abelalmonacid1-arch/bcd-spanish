@@ -59,7 +59,7 @@ madeira_app = (app / 'MadeiraApp.swift').read_text()
 catalog = (app / 'ConfigCatalog.generated.swift').read_text()
 gen = (root / 'build/tools/gen-config-catalog.py').read_text()
 project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 sections = (app / 'BCDSettingsSections.swift').read_text()
 live = (app / 'BCDSettingsLive.swift').read_text()
 preview = (root / 'app/BCDPreview/BCDSettingsPreviewData.swift').read_text()
@@ -141,7 +141,7 @@ for key, kind, default in [('background-run', '.int', '0'), ('background-downloa
 check(sum('BackgroundRun.swift' in line for line in project.splitlines()) == 4, 'BackgroundRun.swift is in the app target')
 check(sum('Winios/BackgroundCPUCap.c' in line for line in project.splitlines()) == 4, 'BackgroundCPUCap.c is in the app target')
 check(sum('Winios/MetalBackgroundGate.m' in line for line in project.splitlines()) == 4, 'MetalBackgroundGate.m is in the app target')
-check('run: python3 tests/host/check-background-run.py' in workflow, 'CI runs this check')
+check('python3 tests/host/check-background-run.py' in workflow, 'CI runs this check')
 
 # ---- the CPU governor, the Metal gate (invariants; the host runs below prove the behaviour) -----------------------------
 loop = body(cap, 'static void *cap_main(void *arg)')

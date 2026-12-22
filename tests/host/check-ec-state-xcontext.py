@@ -22,7 +22,7 @@ root = Path(__file__).resolve().parents[2]
 wine = Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else (
     root / "wine" if (root / "wine/dlls/ntdll/signal_arm64ec.c").is_file() else Path.home() / "madeira-bcd/wine"
 )
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 assert "python3 tests/host/check-ec-state-xcontext.py" in workflow
 
 rules = (root / "build/tools/autotune_rules.py").read_text()

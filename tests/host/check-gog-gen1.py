@@ -147,7 +147,7 @@ check(re.search(r"\b(Shared|Darwin|UIKit|SwiftUI)\b", "\n".join(re.findall(r"^im
 notices = (R / "THIRD-PARTY-NOTICES.md").read_text()
 check("heroic-gogdl" in notices and "app/Madeira/BCDGOG/BCDGOGContentV1.swift" in notices and "Paweł Lidwin" in notices,
       "THIRD-PARTY-NOTICES.md credits gogdl's language table in BCDGOGContentV1.swift")
-ci = (R / ".github/workflows/build-ipa.yml").read_text()
+ci = (R / "build/obj/build-definition.txt").read_text()
 check("python3 tests/host/check-gog-gen1.py --require-swift" in ci, "build-ipa.yml runs this check")
 
 SWIFTC = os.environ.get("SWIFTC") or shutil.which("swiftc")

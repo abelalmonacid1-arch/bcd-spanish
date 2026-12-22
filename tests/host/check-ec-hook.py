@@ -192,7 +192,7 @@ with tempfile.TemporaryDirectory() as tmp:
             check('jump -> 0 ' in out[1], 'jmp [rip+x] through an unreadable slot: no target')
             check(f'jump -> {far + 0xc0:#x} ' in out[2], 'jmp [rip+0] to an unreadable target: the target is named')
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('python3 tests/host/check-ec-hook.py' in wf, 'the CI workflow runs this check')
 
 print('%d failure(s)' % len(failures))

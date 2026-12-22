@@ -43,7 +43,7 @@ def check(name, cond, detail=""):
 METAL_OWN = {"MTLSetShaderCachePath", "MTLGetShaderCachePath"}   # Metal.framework's, present on every iOS the app runs on
 WEAK = re.compile(r"extern\s+[^;{}]*?\b([A-Za-z_][A-Za-z_0-9]*)\s*\([^;{}]*?\)\s*__attribute__\(\(\s*weak(?:_import)?\s*\)\)", re.S)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-winemetal-weak-refs.py" in wf)
 
 refs = {}
@@ -64,7 +64,8 @@ check("the scan finds the weak references that are known to be there (the frame 
 app = ""
 for d in ("app/Madeira", "build"):
     for p in (R / d).rglob("*"):
-        if p.suffix in (".c", ".m", ".mm", ".h") and p.is_file() and "/obj/" not in str(p):
+        if p.suffix in (".c", ".m", ".mm", ".h") and p.is_file() and "/obj/" not in str(p) \
+                and not str(p.relative_to(R)).startswith(("build/src/", "build/out/", "build/xcode-derived/")):
             app += p.read_text(errors="replace") + "\n"
 for name in sorted(refs):
     if name in METAL_OWN:

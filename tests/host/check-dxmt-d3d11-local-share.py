@@ -59,7 +59,7 @@ def in_order(text, *needles):
     return True
 
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-dxmt-d3d11-local-share.py" in wf)
 check("the switch is read once and is on only for MADEIRA_D3D11_LOCAL_SHARE == \"1\"",
       s.count('static const bool enabled = env::getEnvVar("MADEIRA_D3D11_LOCAL_SHARE") == "1";') == 1

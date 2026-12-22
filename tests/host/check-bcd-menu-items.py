@@ -99,7 +99,7 @@ project = read(R / "app/Madeira.xcodeproj/project.pbxproj")
 tool = read(R / "tools/ui-preview.py")
 harness = read(R / "tests/host/bcd_menu_items_checks.swift")
 gate_test = read(R / "tests/host/bcd_pause_gate_test.c")
-workflow = read(R / ".github/workflows/build-ipa.yml")
+workflow = read(R / "build/obj/build-definition.txt")
 
 # ---- 1. licence -----------------------------------------------------------------------------------------------------------------------
 for name in PLAIN + LIVE:

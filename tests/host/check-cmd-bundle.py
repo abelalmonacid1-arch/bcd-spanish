@@ -172,7 +172,7 @@ check("the library starts a .bat/.cmd as C:\\windows\\system32\\cmd.exe (the spe
       spelling in lib and '"C:\\\\windows\\\\system32\\\\cmd.exe"' in pred)
 check("a batch file inside the Wine desktop goes through explorer.exe, which already has the aarch64 core",
       'return ("explorer.exe", "/desktop=shell,' in lib and "cmd /c" in lib)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("the workflow runs this check", "python3 tests/host/check-cmd-bundle.py" in wf)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 rid = rules.find('"id": "cmd-exe-arm64ec-core"')

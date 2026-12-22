@@ -573,7 +573,7 @@ check(not any("CLEANUP WAVE" in t or "BCDSettingsID.classic" in t for t in [*vie
 check("BCDSettingsToggleRow(id: BCDSettingsID.control(.about, \"developer\"), title: \"Developer options\"" in views["BCDSettingsAbout.swift"]
       and "$0 != .developer || developerShown" in root, "Developer shows in the list behind About's Developer options")
 
-workflow = read(R / ".github" / "workflows" / "build-ipa.yml")
+workflow = read(R / "build/obj/build-definition.txt")
 check("python3 tests/host/check-bcd-settings.py" in workflow, "CI runs this check")
 
 print("check-bcd-settings:", "FAIL" if failures else "PASS")

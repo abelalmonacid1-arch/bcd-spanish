@@ -572,7 +572,7 @@ check('auto-tune: the build-652 rule for the old crash (fixedIn 652, no line; th
 gen_cat = (root / 'build/tools/gen-config-catalog.py').read_text()
 check('the settings catalog\'s generator knows the switch (the generated Swift catalog is regenerated in the full tree)',
       '"env.MADEIRA_IOSB_DEAD_TARGET"' in gen_cat and '"sources": ["build/ntdll-unix/ios_iosb_dead.h", "build/ntdll-unix/server_ios.c"]' in gen_cat)
-check('CI runs this check', 'tests/host/check-iosb-dead-target.py' in (root / '.github/workflows/build-ipa.yml').read_text())
+check('CI runs this check', 'tests/host/check-iosb-dead-target.py' in (root / 'build/obj/build-definition.txt').read_text())
 
 # ---------------------------------------------------------------- 6. the changed files compile for iOS (when the wine headers exist)
 wine_dir = Path(os.environ.get('WINE_SRC', root / 'wine'))

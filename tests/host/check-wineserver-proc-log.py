@@ -28,7 +28,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 wine_probe = next((c for c in (root / "wine", Path(os.environ.get("WINE_SRC", "/nonexistent")), Path.home() / "madeira-bcd/wine")
                    if (c / "server/process.c").is_file()), None)
 baked_proc = bool(wine_probe and "srv-proc-log-v1" in (wine_probe / "server/process.c").read_text())

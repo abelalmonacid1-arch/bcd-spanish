@@ -70,7 +70,7 @@ check("build script failures are warnings that leave the bundle alone",
       "::warning::d3d11-src.dll NOT built" in sh and sh.index("fail()") < sh.index('mv -f "$DEST.tmp" "$DEST"'))
 
 # --- the workflow ---
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 steps = re.findall(r"\n      - name: (.+)", wf)
 idx = {n: i for i, n in enumerate(steps)}
 b = next((i for i, n in enumerate(steps) if n.startswith("Build d3d11-src.dll")), None)

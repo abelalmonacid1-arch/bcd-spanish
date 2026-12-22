@@ -100,7 +100,7 @@ content = (APP / "ContentView.swift").read_text()
 library = (APP / "Library.swift").read_text()
 project = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
 tool = (R / "tools/ui-preview.py").read_text()
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
+workflow = (R / "build/obj/build-definition.txt").read_text()
 live = code(src[LIVE])
 
 # ---- 1. licence ---------------------------------------------------------------------------------

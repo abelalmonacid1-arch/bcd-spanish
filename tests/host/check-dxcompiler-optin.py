@@ -115,7 +115,7 @@ check('the source, the build trees and the DLL are not committed',
       and 'app/Madeira/arm64ec-windows/dxcompiler-optin.dll\n' in gitignore)
 
 # ---------------------------------------------------------------- the workflow
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 key = "dxc-win-x64-v1-${{ hashFiles('build/dxc-win/0001-mingw-w64-build.patch', 'build/dxc-win/mingw-x86_64.cmake', 'tools/build-dxcompiler.sh') }}"
 i_restore = wf.find('- name: Restore dxcompiler.dll (DirectX Shader Compiler, x86-64)')
 i_build = wf.find('- name: Build dxcompiler.dll and ship it as dxcompiler-optin.dll')
@@ -124,12 +124,12 @@ i_verify = wf.find('- name: Verify the opt-in DLLs the lists and rules name')
 i_mingw = wf.find('- name: Install ninja/meson and fetch llvm-mingw')
 check('CI restores, builds (continue-on-error) and saves build/dxc-win/out after llvm-mingw and before the opt-in DLL check',
       -1 < i_mingw < i_restore < i_build < i_save < i_verify and wf.count(key) == 2
-      and 'run: bash tools/build-dxcompiler.sh' in wf[i_build:i_save] and 'continue-on-error: true' in wf[i_build:i_save]
+      and 'bash tools/build-dxcompiler.sh' in wf[i_build:i_save] and 'continue-on-error: true' in wf[i_build:i_save]
       and "if: env.MINGW_OK == '1'" in wf[i_build:i_save] and 'path: build/dxc-win/out' in wf[i_restore:i_build])
 key_lines = '\n'.join(l for l in wf.splitlines() if 'key:' in l)
 check('the cache key hashes the inputs only, never build/dxc-win/out or the work tree',
       "hashFiles('build/dxc-win/**" not in key_lines and 'build/dxc-win/work' not in key_lines)
-check('CI runs this check', 'run: python3 tests/host/check-dxcompiler-optin.py' in wf)
+check('CI runs this check', 'python3 tests/host/check-dxcompiler-optin.py' in wf)
 
 # ---------------------------------------------------------------- the app: policy, bridge, catalog
 policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()

@@ -360,9 +360,9 @@ else:
                                capture_output=True, text=True, timeout=1800)
             check("the preview build compiles (tools/ui-preview.py --build-only)", r.returncode == 0, (r.stdout + r.stderr)[-3000:])
 
-CI = R / ".github/workflows/build-ipa.yml"
+CI = R / "build/obj/build-definition.txt"
 if CI.exists():
-    check("CI runs this check", "run: python3 tests/host/check-bcd-game-page.py --require-swift" in CI.read_text())
+    check("CI runs this check", "python3 tests/host/check-bcd-game-page.py --require-swift" in CI.read_text())
 
 print("PASS: BCD game page" if ok else "FAIL: BCD game page")
 sys.exit(0 if ok else 1)

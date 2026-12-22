@@ -143,7 +143,7 @@ check("Self.line(BCDGPUCards.memoryKey, \"Video memory\", profile, BCDGPUCards.m
       "... and the video memory row, with Settings' sizes")
 check("GamepadInput.padModeKey, BCDGPUCards.key, BCDGPUCards.memoryKey:\n            setLine(game, setting, value)" in page,
       "both are written to the game's own file")
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
     check("python3 tests/host/check-gpu-cards.py" in ci.read_text(), "CI runs this check")
 

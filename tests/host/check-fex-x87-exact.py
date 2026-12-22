@@ -73,7 +73,7 @@ check("no recommended list sets it yet (every game runs with it off until a devi
 auto = (R / "build/tools/autotune_rules.py").read_text()
 check("auto-tune's rule for the failure still turns the fast x87 mode off (the fix that is proven), not this switch",
       '"id": "x87-int64-roundtrip"' in auto and '"lines": ["env.FEX_X87REDUCEDPRECISION = 0"]' in auto and KEY not in auto)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-x87-exact.py" in wf)
 
 # --- the FEX tree --------------------------------------------------------------------

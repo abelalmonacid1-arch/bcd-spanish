@@ -31,7 +31,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 real_early = root / "wine/dlls/ntdll/unix/file.c"
 baked = real_early.exists() and "static int ios_guest_log_redact(" in real_early.read_text()
 check("the fix is baked in Wine 12 or applied by the workflow, and CI runs this check",

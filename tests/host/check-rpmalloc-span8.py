@@ -54,7 +54,7 @@ rebuild = build.index("\nbuild\n", apply)
 restore = build.index("git -C FEX/External/rpmalloc checkout -- rpmalloc/rpmalloc.c", rebuild)
 assert build.index("=== unpatched rebuild") < apply < rebuild < restore < build.index('cp "$B/Bin/libarm64ecfex.dll"')
 assert '--span-mb 4' in build[apply:rebuild]
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 assert "if b'rpmalloc-span4 madeira-bcd' not in module:" in workflow
 assert 'python3 tests/host/check-rpmalloc-span8.py' in workflow
 

@@ -77,7 +77,7 @@ upload_core = (APP / "LogUploadCore.swift").read_text()
 comp = (APP / "BCDComponents.swift").read_text()
 sections = (APP / "BCDSettingsSections.swift").read_text()
 settings_live = (APP / "BCDSettingsLive.swift").read_text()
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
+workflow = (R / "build/obj/build-definition.txt").read_text()
 pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
 preview = (R / "tools/ui-preview.py").read_text()
 

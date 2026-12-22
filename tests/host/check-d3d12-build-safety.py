@@ -29,7 +29,7 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 ci = root / "tools/build-madeira-d3d12-dll.sh"
 dev = root / "build/madeira-d3d12/build-pe.sh"
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 failures = []
 
 
@@ -155,7 +155,7 @@ else:
     print("note: the pinned llvm-mingw is not next to the sources; the stubs equality is checked where it is (CI does it in the build)")
 
 check("CI runs this check before the DLL build", "tests/host/check-d3d12-build-safety.py" in wf
-      and wf.index("run: python3 tests/host/check-d3d12-build-safety.py") < wf.index("run: bash tools/build-madeira-d3d12-dll.sh"))
+      and wf.index("python3 tests/host/check-d3d12-build-safety.py") < wf.index("bash tools/build-madeira-d3d12-dll.sh"))
 check("the workflow does not set MADEIRA_REQUIRE_KERNELS (opt-in: the lead may add it to the build step's env)",
       "MADEIRA_REQUIRE_KERNELS:" not in wf and "MADEIRA_REQUIRE_KERNELS=1 " not in wf.replace("MADEIRA_REQUIRE_KERNELS=1 fails", ""))
 

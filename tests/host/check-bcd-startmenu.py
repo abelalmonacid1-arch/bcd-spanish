@@ -813,7 +813,7 @@ check("explorer.exe is in the app's aarch64-windows folder", (APP / "aarch64-win
 check("winecfg.exe is in the app's aarch64-windows folder", (APP / "aarch64-windows/winecfg.exe").is_file())
 check("7zFM.exe, 7z.exe and bcd-runtimes-x64.exe are tracked in arm64ec-windows",
       all((APP / "arm64ec-windows" / n).is_file() for n in ("7zFM.exe", "7z.exe", "bcd-runtimes-x64.exe")))
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("the workflow runs this check", "tests/host/check-bcd-startmenu.py" in wf)
 
 sys.exit(0 if ok else 1)

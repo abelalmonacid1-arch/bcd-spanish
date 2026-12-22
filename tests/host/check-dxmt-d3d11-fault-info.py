@@ -91,11 +91,11 @@ with tempfile.TemporaryDirectory() as tmp:
           '"rp#%llu %ux%u cmds=%u gs=%d ts=%d gs_tasks=%u ts_tasks=%u"' in c and
           '"cs#%llu cmds=%u"' in c and '"blit#%llu cmds=%u"' in c)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 key = wf.index("key=i386-farm-")
 check("CI runs the patch before the i386 farm key, and this check",
       0 <= wf.find("run: python3 tools/patch-dxmt-d3d11-fault-info.py") < key and
-      "run: python3 tests/host/check-dxmt-d3d11-fault-info.py" in wf)
+      "python3 tests/host/check-dxmt-d3d11-fault-info.py" in wf)
 cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents env.MADEIRA_DXMT_FAULT_INFO (default 0)",
       'ConfigOption(key: "env.MADEIRA_DXMT_FAULT_INFO", title: "Name the DXMT encoder of a GPU fault or hang", '

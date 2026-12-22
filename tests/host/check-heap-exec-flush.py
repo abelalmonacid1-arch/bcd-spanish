@@ -204,7 +204,7 @@ int main(void)
             print('note: no llvm-mingw or generated headers in this tree; the compile runs in the full tree')
 
 # (e) the workflow
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 apply_step = 'python3 tools/patch-wine-heap-exec-flush.py wine/dlls/ntdll/heap.c'
 restore = re.search(r'git -C wine checkout -- dlls/ntdll/heap\.c\n', wf)
 baked_wf = heap_c.is_file() and 'static BOOL madeira_heap_exec_flush = TRUE;' in heap_c.read_text()

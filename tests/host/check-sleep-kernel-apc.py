@@ -164,7 +164,7 @@ else:
               {k: r[1] for k, r in offs.items() if r[0] != base})
         check("stock: a timed non-alertable sleep uses select() and not the server", base["timed"].startswith("wait=0") and "select=1" in base["timed"], out_base)
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 baked_ska = ska.MARKER in text
 check("CI runs this check and sync.c has sleep-kernel-apc (baked in Wine 12 or patched in CI)",
       "python3 tests/host/check-sleep-kernel-apc.py" in wf

@@ -56,9 +56,9 @@ def ipa(path, extra=None, plist=None):
 src = TOOL.read_text()
 check("the tool is marked FORK-ONLY", "FORK-ONLY" in src[:400])
 check("its needles live outside the repository", 'os.path.expanduser("~/madeira-local/state/alpha-needles.txt")' in src)
-CI = R / ".github/workflows/build-ipa.yml"
+CI = R / "build/obj/build-definition.txt"
 if CI.exists():
-    check("CI runs this check", "run: python3 tests/host/check-alpha-ipa.py" in CI.read_text())
+    check("CI runs this check", "python3 tests/host/check-alpha-ipa.py" in CI.read_text())
 
 with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)

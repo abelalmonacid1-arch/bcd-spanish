@@ -391,7 +391,7 @@ else:
 import fnmatch
 check("the script's name stays outside the glob tools/patch-wine-*.py, which keys the i386 farm's cache (a server "
       "patch must not make the farm rebuild)", not fnmatch.fnmatch("patch-wineserver-async-cancel.py", "patch-wine-*.py"))
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 step = "python3 tools/patch-wineserver-async-cancel.py wine"
 baked = wine is not None and patch.MARKER in (wine / "server/async.c").read_text()
 check("the fix is either baked into Wine 12 server/async.c or patched by the workflow, and CI runs this check",

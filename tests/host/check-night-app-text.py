@@ -46,7 +46,7 @@ preview = (root / 'app/BCDPreview/BCDPreviewSession.swift').read_text(encoding='
 page = (app / 'BCDGamePage.swift').read_text(encoding='utf-8')
 page_live = (app / 'BCDGamePageLive.swift').read_text(encoding='utf-8')
 content = (app / 'ContentView.swift').read_text(encoding='utf-8')
-workflow = (root / '.github/workflows/build-ipa.yml').read_text(encoding='utf-8')
+workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 
 # ------------------------------------------------------------------ A5 S1: compiled
 notes = block(library, 'enum GameConfigNotes {')

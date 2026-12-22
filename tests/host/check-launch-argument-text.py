@@ -34,7 +34,7 @@ library = (root / "app/Madeira/Library.swift").read_text()
 live = (root / "app/Madeira/BCDGamePageLive.swift").read_text()
 components = (root / "app/Madeira/BCDComponents.swift").read_text()
 page = (root / "app/Madeira/BCDGamePage.swift").read_text()
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 
 start = library.index("enum LaunchArgumentText {")
 depth, i = 0, library.index("{", start)

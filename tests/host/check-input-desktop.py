@@ -52,7 +52,7 @@ if winstation.exists():
     w = winstation.read_text()
     check("explorer's virtual desktop still takes the input in winstation.c (set_input_desktop, forced)",
           bool(re.search(r'set_input_desktop\( winstation, desktop \);\s+fprintf\( stderr, "\[srv-desktop\] virtual desktop created', w)))
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-input-desktop.py' in wf)
 
 code = r'''

@@ -213,7 +213,7 @@ rb = rules[r0:rules.index("\n    },\n", r0)] if r0 >= 0 else ""
 check("the auto-tune rule is fixed in 652 (no line, no noFix) and its fixture is there",
       '"fixedIn": 652' in rb and '"lines": []' in rb and '"noFix"' not in rb
       and (root / "tests/fixtures/autotune/age-of-wonders-4-view-sample-count-2026-11-09.expect").is_file())
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-d3d12-view-sample-count.py" in ci)
 
 print("PASS: d3d12 view sample count" if ok else "FAILED: d3d12 view sample count")

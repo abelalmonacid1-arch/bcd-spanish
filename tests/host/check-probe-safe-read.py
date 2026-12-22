@@ -18,7 +18,7 @@ import subprocess, sys, tempfile, shutil, re
 root = Path(__file__).resolve().parents[2]
 wm_pin = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
 patch = root / "tools/patch-winemetal-probe-safe-read.py"
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 

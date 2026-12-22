@@ -59,7 +59,7 @@ w32b = (R / "build/win32u-unix/build.sh").read_text()
 vi = (R / "build/ntdll-unix/virtual_ios.c").read_text()
 ntb = (R / "build/ntdll-unix/build.sh").read_text()
 bridge = (R / "app/Madeira/WineProcessBridge.m").read_text()
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 
 # ---- 1. win32u ------------------------------------------------------------------------------------------------------------------------
 check("driver_ios.c: pOpenGLInit is set once, only under getenv(\"MADEIRA_GL_BACKEND\")",

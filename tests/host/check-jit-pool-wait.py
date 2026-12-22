@@ -52,7 +52,7 @@ live = (app / 'BCDSessionLive.swift').read_text(encoding='utf-8')
 content = (app / 'ContentView.swift').read_text(encoding='utf-8')
 rights = (app / 'MemoryRights.swift').read_text(encoding='utf-8')
 preview = (root / 'app/BCDPreview/BCDPreviewSession.swift').read_text(encoding='utf-8')
-workflow = (root / '.github/workflows/build-ipa.yml').read_text(encoding='utf-8')
+workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 rules = block(helper, 'enum JITRequestRules {')
 trail = rec[rec.index('enum BCDBrkTrail {'):]
 trail = trail[:trail.index('\n}\n') + 3]

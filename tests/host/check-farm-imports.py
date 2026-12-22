@@ -160,7 +160,7 @@ check("its accepted static gaps are the opt-in modules', the dual-architecture M
       and baseline["farms"]["arm64ec-windows"]["staticGaps"]["icuin-optin.dll"] == ["icuuc.dll"]
       and baseline["farms"]["arm64ec-windows"]["staticGaps"]["msiexec-dual.exe"] == ["msi.dll"]
       and baseline["farms"]["aarch64-windows"]["staticGaps"] == {} and baseline["farms"]["i386-windows"]["staticGaps"] == {})
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 step_at = wf.index("      - name: Verify the Windows farms are complete")
 step = wf[step_at:wf.index("\n\n", step_at)]
 # lead (build 632): the workflow runs it with --warn-only until a build of the new Wine pin has shown no finding

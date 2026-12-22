@@ -95,7 +95,7 @@ check("BCDRadialHost.shared.configure(profile.radial, running: entry != nil && !
 check('BCDGameSettingGroup(id: "radial", title: "Radial menu"' in page and '"radial-place"' in page and '"radial-\\(n)"' in page, "the game page has the Radial menu with its place and eight slots")
 check('id: "in.radial", title: "Radial menu"' in menu and "in.radial-place" in menu, "the in-game menu has it")
 check("BCDRadialSettings.lineNames.contains(line) { return radial }" in profile, "its lines are routed to the radial feature")
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
     check("python3 tests/host/check-bcd-radial.py" in ci.read_text(), "CI runs this check")
 

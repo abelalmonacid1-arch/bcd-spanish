@@ -33,7 +33,7 @@ tebs = [0x7900300000, 0x7200300000, 0x7100300000]
 check("the old hash put the 32-bit main threads of three windows in one slot", len({(t >> 16) % 512 for t in tebs}) == 1)
 tids = [0x00b8, 0x00bc, 0x0124, 0x0128]
 check("the new one gives consecutive thread ids their own slots", len({(t >> 2) % 512 for t in tids}) == len(tids))
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-wait-registry-slot.py" in wf)
 print("PASS: every thread's wait has its own slot in the stuck-wait registry" if ok else "FAILED: stuck-wait registry slot")
 sys.exit(0 if ok else 1)

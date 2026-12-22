@@ -212,7 +212,7 @@ int main( int argc, char **argv )
             check("with both switches on a damaged pool DIAG prints first (the libobjc dump may itself fault on the garbage entry, as the log's destructor does)",
                   "[exit-pool] tid=00ec exiting" in both.stderr, "rc=%d %s" % (both.returncode, both.stderr[-800:]))
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "tests/host/check-exit-pool.py" in wf)
 print("PASS: the exit-time autorelease pool switches" if ok else "FAILED")
 sys.exit(0 if ok else 1)

@@ -46,7 +46,7 @@ check("the WOW64 build applies it without failing the build, after the invalidat
       line in w64 and w64.index("patch-fex-ios-inval-null-thread.py") < w64.index(line) < w64.index("restore() {")
       and "FEXCore/Source/Interface/Core/Core.cpp" in w64[w64.index("restore() {"):w64.index("trap restore EXIT")])
 check("the ARM64EC build does not apply it", "patch-fex-ios-moffs-rip" not in ec)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-moffs-rip.py" in wf)
 
 fex = Path(os.environ.get("FEX_SRC", Path.home() / "madeira-bcd/FEX"))

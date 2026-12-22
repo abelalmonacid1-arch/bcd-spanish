@@ -348,9 +348,9 @@ disappear = [m.group(0) for name, text in live_files.items() for m in re.findite
 check(not [d for d in disappear if re.search(r"Steam|download|install|pause|cancel", d, re.I)],
       "no screen stops a download when it closes", str(disappear))
 
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
-    check("run: python3 tests/host/check-bcd-launch.py --require-swift" in ci.read_text(), "CI runs this check")
+    check("python3 tests/host/check-bcd-launch.py --require-swift" in ci.read_text(), "CI runs this check")
 
 # ---- behaviour: Game details' check, compiled ----------------------------------------------------
 SWIFTC = os.environ.get("SWIFTC") or shutil.which("swiftc")

@@ -26,7 +26,7 @@ lib = (app / "Library.swift").read_text()
 content = (app / "ContentView.swift").read_text()
 pbx = (root / "app/Madeira.xcodeproj/project.pbxproj").read_text()
 catalog = (app / "ConfigCatalog.generated.swift").read_text()
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -81,7 +81,7 @@ check("the game view carries it: the library session",
       and content.count(".modifier(DeferSystemEdges(active: landscape))") == 0)
 check("the Xcode project builds SystemGestures.swift",
       pbx.count("/* SystemGestures.swift in Sources */") == 2 and pbx.count("path = SystemGestures.swift;") == 1)
-check("CI runs this check", "run: python3 tests/host/check-device-system-gestures.py" in workflow)
+check("CI runs this check", "python3 tests/host/check-device-system-gestures.py" in workflow)
 
 print("PASS: system gestures during play" if ok else "FAILED: system gestures during play")
 sys.exit(0 if ok else 1)

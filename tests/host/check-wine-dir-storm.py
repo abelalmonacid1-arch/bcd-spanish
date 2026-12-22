@@ -36,7 +36,7 @@ spec = importlib.util.spec_from_file_location("dirstorm", root / "tools/patch-wi
 P = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(P)
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 real_early = root / "wine" / P.FILE
 baked = real_early.is_file() and P.MARKER in real_early.read_text()
 if baked:

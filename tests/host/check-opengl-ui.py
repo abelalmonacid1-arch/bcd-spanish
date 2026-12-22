@@ -202,7 +202,7 @@ check("the Mesa license text is in LICENSES/ and the bundled copy", (R / "LICENS
 check("the notices keep the credit: Madeira's code is named in the file headers (opengl_ios.c, WiniosGL.m, luajit_compat.c)",
       "Connor Gow" in (R / "build/wineserver/luajit_compat.c").read_text() and (R / "build/win32u-unix/opengl_ios.c").read_text().startswith("/* LGPL-2.1-or-later")
       and (R / "app/Madeira/Winios/WiniosGL.m").read_text().startswith("/* GPL-3.0-or-later WITH the Madeira Converter Exception"))
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-opengl-ui.py --require-swift" in wf)
 
 print("PASS: OpenGL interface and data" if ok else "FAIL: OpenGL interface and data")

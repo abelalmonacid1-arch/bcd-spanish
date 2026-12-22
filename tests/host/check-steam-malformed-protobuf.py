@@ -317,7 +317,7 @@ for swift in sorted(app.rglob('*.swift')):
     trapping += [f'{swift.relative_to(root)}: {m.group(0)}' for m in re.finditer(r'\bU?Int(?:8|16|32|64)?\(\s*(?:try\s+)?[A-Za-z_.]+\.readVarint\(\)\s*\)', text)]
     trapping += [f'{swift.relative_to(root)}: {m.group(0)}' for m in re.finditer(r'\bUInt32\(\s*[A-Za-z_.]+\.eresult\s*\)', text)]
 require(not trapping, 'BCD: no varint or eresult converted with a trapping initializer' + (f' ({trapping[:4]})' if trapping else ''))
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 require('python3 tests/host/check-steam-malformed-protobuf.py' in wf, 'CI runs this check')
 
 if failures:

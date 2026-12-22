@@ -40,7 +40,7 @@ check("the CI build applies it after the thread-map guard, without failing the b
 check("the local WOW64 build applies it the same way, before its restore trap",
       'python3 "$R/tools/patch-fex-ios-thread-init-nomem.py" "$R/FEX" || echo' in local
       and local.index("patch-fex-ios-thread-init-nomem.py") < local.index("trap 'git -C \"$R/FEX\" checkout -- Source/Windows/WOW64/Module.cpp"))
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-thread-init-nomem.py" in wf)
 
 if not module.is_file():

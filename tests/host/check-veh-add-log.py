@@ -132,7 +132,7 @@ if exc.is_file() and dbg.is_file():
 else:
     print('SKIP: no wine sources (check out the submodule)')
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 apply_step = 'python3 tools/patch-wine-veh-add-log.py wine'
 restore = 'git -C wine checkout -- dlls/ntdll/env.c dlls/kernelbase/process.c dlls/ntdll/exception.c dlls/kernelbase/debug.c'
 baked_veh_wf = exc.is_file() and '[veh] add' in exc.read_text()

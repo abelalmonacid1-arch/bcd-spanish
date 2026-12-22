@@ -38,7 +38,7 @@ spec = importlib.util.spec_from_file_location("dnsrefuse", root / "tools/patch-w
 P = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(P)
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 wine_probe = next((c for c in (root / "wine", Path(os.environ.get("WINE_SRC", "/nonexistent")), Path.home() / "madeira-bcd/wine")
                    if (c / P.FILE).is_file()), None)
 baked_dns = bool(wine_probe and P.MARKER in (wine_probe / P.FILE).read_text())
@@ -50,7 +50,7 @@ else:
     step = wf.index("      - name: Patch wine so the DNS wrapper refuses Valve's crash upload host (on by default)\n")
     check("CI runs this check and the patch after the DNS trace patch and before ntdll-unix is built",
           "python3 tests/host/check-wine-dns-refuse-crash.py\n          python3 tools/patch-wine-dns-refuse-crash.py wine/dlls/ws2_32/unixlib.c\n" in wf[step:step + 500]
-          and wf.index("python3 tools/patch-wine-dns-trace.py wine/dlls/ws2_32/unixlib.c") < step < wf.index("run: bash build/ntdll-unix/build.sh"))
+          and wf.index("python3 tools/patch-wine-dns-trace.py wine/dlls/ws2_32/unixlib.c") < step < wf.index("bash build/ntdll-unix/build.sh"))
 check("the policy default is on (1, from build 674: the owner's test on 673, 2026-11-19)", P.DEFAULT_REFUSE == 1)
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 i = cat.find('"env.MADEIRA_DNS_REFUSE_CRASH"')

@@ -30,7 +30,7 @@ def check(what, cond, detail=""):
 
 
 gl = (root / "app/Madeira/Winios/WiniosGL.m").read_text()
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-gl-probe.py" in wf)
 present = gl[gl.index("static BOOL present_slot("):]
 present = present[:present.index("\n}\n")]

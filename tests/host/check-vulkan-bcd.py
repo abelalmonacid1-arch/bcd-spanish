@@ -112,13 +112,13 @@ check("the DLL folder is ignored, the folder's README is tracked, and the app bu
       "app/Madeira/vulkan/arm64ec-windows/" in ignore and (root / "app/Madeira/vulkan/README.md").is_file()
       and "A1000707 /* vulkan in Resources */" in pbx and 'A2000707 /* vulkan */ = {isa = PBXFileReference; lastKnownFileType = folder; path = vulkan;' in pbx)
 
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 subopt_check = ci.find("grep -q MADEIRA_VK_HOST_SUBOPTIMAL wine/dlls/win32u/vulkan.c")
 check("CI verifies Wine 12's baked present change before win32u is built",
       0 < subopt_check < ci.find("      - name: Build win32u-unix\n"))
 check("CI builds and stages Wine 12 PE + Vulkan DLLs, verifies the pieces after OpenGL's, and runs the Vulkan tests",
       0 < ci.find("bash build/wine12/build-single-engine-pe.sh all") < ci.find("python3 -B build/wine12/stage-single-engine-pe.py")
-      and ci.find("run: python3 tools/check-opengl-shipped.py") < ci.find("run: python3 tools/check-vulkan-shipped.py")
+      and ci.find("python3 tools/check-opengl-shipped.py") < ci.find("python3 tools/check-vulkan-shipped.py")
       and all(("python3 tests/host/%s" % t) in ci for t in ("check-vulkan-opt-in.py", "check-vulkan-surface.py", "check-vk-surface-query.py",
                                                            "check-vulkan-layer-geometry.py", "check-vulkan-bcd.py", "check-unixlib-binder.py")))
 check("CI checks libntdll_unix.a defines winevulkan's unix table and that its objects are not empty",

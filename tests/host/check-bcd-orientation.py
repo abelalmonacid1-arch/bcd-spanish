@@ -160,6 +160,6 @@ check("the preview app adopts the delegate and can turn the lock on (-BCDOrienta
 gen = (R / "build/tools/gen-config-catalog.py").read_text()
 check("the catalog generator describes orientation-lock (the lead regenerates the catalog)", '"orientation-lock": {' in gen and "landscape-camera-left" in gen)
 check("no Madeira in what a person reads", "Madeira" not in re.sub(r"//[^\n]*", "", src))
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("the workflow runs this check", "tests/host/check-bcd-orientation.py" in wf)
 sys.exit(0 if ok else 1)

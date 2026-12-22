@@ -73,7 +73,7 @@ check('the dead name keeps its pinned refs (no deallocate in the reclaim)', 'mac
 check('the lookup is unchanged: first match wins, slot-0 fallback',
       'static int ios_lookup_thread(thread_t mach_thread, uintptr_t *teb_out, void **tramp_out)' in source
       and source.index('static int ios_thread_registry_reclaim') < source.index('static int ios_lookup_thread('))
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-thread-registry-reclaim.py' in wf)
 
 code = r'''

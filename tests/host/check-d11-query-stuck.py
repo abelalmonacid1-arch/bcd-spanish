@@ -45,7 +45,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 scripts = re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf)
 me = "tools/patch-dxmt-d11-query-stuck.py"
 check("the workflow runs it right after the Direct3D 9 stuck-query patch, before the i386 farm key (which hashes tools/patch-dxmt-*.py)",

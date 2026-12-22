@@ -196,9 +196,9 @@ with tempfile.TemporaryDirectory(prefix="madeira-ota-contracts-") as directory:
     print("PASS: legacy pairs count as one build, and retrying a BCD upload still budgets any legacy IPA alongside it")
 
 subprocess.run(["bash", "-n", str(ROOT / "tools/sign-and-publish-ota.sh")], check=True)
-workflow = (ROOT / ".github/workflows/build-ipa.yml").read_text()
+workflow = (ROOT / "build/obj/build-definition.txt").read_text()
 assert workflow.count("xcodebuild -project app/Madeira.xcodeproj") == 1
-assert workflow.count("run: bash tools/sign-and-publish-ota.sh") == 1
+assert workflow.count("bash tools/sign-and-publish-ota.sh") == 1
 assert "Madeira2" not in workflow
 assert "build-out/BCD-0.1.${{ steps.bn.outputs.n }}-unsigned.ipa ${{ steps.bn.outputs.n }}\n" in workflow
 # madeira-bcd FORK-ONLY: the version is the fork's one build-number sequence

@@ -116,7 +116,7 @@ int main(void) {
                 print(r.stdout, end="")
                 check("the helpers' cases", r.returncode == 0, r.stdout)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-d3d12-src1-later-targets.py" in wf)
 print("PASS: SRC1 blend factors neutralised where Metal cannot honour them" if ok else "FAILED: SRC1 later targets")
 sys.exit(0 if ok else 1)

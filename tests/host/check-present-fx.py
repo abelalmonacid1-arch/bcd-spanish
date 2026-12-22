@@ -46,7 +46,7 @@ def check(what, cond):
 
 
 SCRIPT = "tools/patch-winemetal-present-fx.py"
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 chain = kit.chain()
 check("the workflow runs the script after the frame generation live-control patch and after the pause-while-inactive patch",
       SCRIPT in chain and chain.index(SCRIPT) > chain.index("tools/patch-winemetal-framegen-live.py")

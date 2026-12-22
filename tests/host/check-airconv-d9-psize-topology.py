@@ -39,7 +39,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 step = wf.find("      - name: Patch airconv D3D9 point size in triangle pipelines\n")
 check("CI runs this check and the patch, after the DEC3N patch, with the other native converter patches",
       "python3 tests/host/check-airconv-d9-psize-topology.py" in wf and step > 0

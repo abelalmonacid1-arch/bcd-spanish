@@ -34,7 +34,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / 'build/wineserver/queue_ios.c').read_text()
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 cc = os.environ.get('CC') or shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')
 failures = []
 

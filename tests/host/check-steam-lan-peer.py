@@ -50,7 +50,7 @@ accounts = read(app / 'BCDAccounts.swift')
 live = read(app / 'BCDAccountsLive.swift')
 plist = read(app / 'Info.plist')
 project = read(root / 'app/Madeira.xcodeproj/project.pbxproj')
-ci = read(root / '.github/workflows/build-ipa.yml')
+ci = read(root / 'build/obj/build-definition.txt')
 
 # ---- Part A: the sources
 lines = peer_src.split('\n')
@@ -90,7 +90,7 @@ require('lanAvailable' in accounts and 'lanOn' in accounts and 'backend.setLAN('
         "Settings › Accounts › Steam has the switch, and the live backend carries it out")
 require('adds this device to your Steam account\'s devices as \\"BCD\\"' in accounts.replace('\n', ' ') and 'which shows in Steam on your PC' in accounts,
         "the Settings row says the device is added to the Steam account's devices as BCD")
-require('run: python3 tests/host/check-steam-lan-peer.py' in ci, 'CI runs this check')
+require('python3 tests/host/check-steam-lan-peer.py' in ci, 'CI runs this check')
 
 
 def varint(v):

@@ -49,7 +49,7 @@ VB = 'tools/patch-dxmt-d9-vb-range.py'
 script = R / VB
 ib_script = R / IB
 check('the patch script exists', script.exists())
-wf = (R / '.github/workflows/build-ipa.yml').read_text()
+wf = (R / 'build/obj/build-definition.txt').read_text()
 scripts = re.findall(r'python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)', wf)
 check('CI applies it directly after the index-buffer range patch (it extends that patch: header, census line, BuildDrawCapture)',
       VB in scripts and IB in scripts and scripts.index(VB) == scripts.index(IB) + 1)

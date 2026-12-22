@@ -29,7 +29,7 @@ def check(name, cond):
     ok &= bool(cond)
 
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-dxgi-vk-swapchain.py" in wf)
 f = (G / "dxgi_factory.cpp").read_text()
 vk = (G / "dxgi_swapchain_vk.cpp").read_text() if (G / "dxgi_swapchain_vk.cpp").exists() else ""

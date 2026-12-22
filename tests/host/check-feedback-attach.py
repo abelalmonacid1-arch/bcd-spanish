@@ -57,7 +57,7 @@ upload = (APP / "FeedbackUpload.swift").read_text()
 upload_core = (APP / "FeedbackUploadCore.swift").read_text()
 worker = (R / "bcd-logs/worker/worker.js").read_text()
 project = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
+workflow = (R / "build/obj/build-definition.txt").read_text()
 
 check(core.startswith(HEADER) and (R / "tests/host/bcd_feedback_attach_checks.swift").read_text().startswith(HEADER), "licence headers")
 check(re.findall(r"^import (\w+)", core, re.M) == ["Foundation"], "the rules import Foundation only")
@@ -97,7 +97,7 @@ preview = (R / "app/BCDPreview/BCDSettingsPreviewData.swift").read_text()
 check("attachLog" in preview and "draft.attachLog = true" in preview, "the preview's sample still sets the draft through attachLog")
 check(project.count("/* BCDFeedbackAttach.swift in Sources */") == 2 and project.count("path = BCDFeedbackAttach.swift;") == 1, "BCDFeedbackAttach.swift is in the Xcode project")
 if "python3 tests/host/check-feedback-attach.py" not in workflow:
-    print("NOTE: .github/workflows/build-ipa.yml does not run this check yet (the step is in the hand-back)")
+    print("NOTE: build/obj/build-definition.txt does not run this check yet (the step is in the hand-back)")
 
 swiftc = shutil.which("swiftc")
 if not swiftc:

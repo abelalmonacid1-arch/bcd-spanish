@@ -41,7 +41,7 @@ def check(name, cond, detail=''):
 
 script = R / 'tools/patch-dxmt-update-subresource-staging.py'
 check('the patch script exists', script.exists())
-wf = (R / '.github/workflows/build-ipa.yml').read_text()
+wf = (R / 'build/obj/build-definition.txt').read_text()
 check('CI applies it, after the CopyStructureCount patch and before the i386 farm key',
       'python3 tools/patch-dxmt-update-subresource-staging.py' in wf
       and wf.index('python3 tools/patch-dxmt-copy-structure-count.py') < wf.index('python3 tools/patch-dxmt-update-subresource-staging.py')

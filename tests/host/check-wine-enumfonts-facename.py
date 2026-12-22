@@ -38,7 +38,7 @@ spec = importlib.util.spec_from_file_location("enumfonts", root / "tools/patch-w
 P = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(P)
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]
 wine = next((c for c in cands if c and (c / P.FILE).is_file()), None)
 baked_enum = bool(wine and P.MARKER in (wine / P.FILE).read_text())

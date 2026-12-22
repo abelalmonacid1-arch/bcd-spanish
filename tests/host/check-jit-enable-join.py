@@ -176,7 +176,7 @@ with tempfile.TemporaryDirectory(prefix='bcd-jit-enable-join-') as tmp:
         print(run.stdout, end='')
         require(run.returncode == 0, 'every runtime check passed' + ('' if run.returncode == 0 else '\n' + run.stderr[-2000:]))
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 require('python3 tests/host/check-jit-enable-join.py' in wf, 'CI runs this check')
 print('PASS' if not failures else f'FAILED ({failures})')
 sys.exit(1 if failures else 0)

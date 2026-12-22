@@ -95,7 +95,7 @@ check('the list policy accepts MADEIRA_WOW_UNITY_PLAIN = 0 or 1', '"MADEIRA_WOW_
       and 'case "MADEIRA_WOW_UNITY_PLAIN":' in pol and 'MADEIRA_WOW_UNITY_PLAIN is 0 or 1' in pol)
 check('the catalog generator describes it (default off, read in virtual_ios.c)',
       '"env.MADEIRA_WOW_UNITY_PLAIN": {"category": "Memory & JIT pool"' in (root / 'build/tools/gen-config-catalog.py').read_text())
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-wow-unity-plain.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

@@ -368,6 +368,6 @@ check("the fixture of Y7XADV exists (matched wow32-guard-page-fixed, known), and
                                                                  "synthetic-wow32-stack-overflow-report.log", "synthetic-wow32-stack-overflow-report.expect"))
       and '"wow32-guard-page-fixed"' in (R / "tests/fixtures/autotune/ac4-wow32-guard-page-2026-11-06.expect").read_text()
       and '"wow32-stack-overflow-known"' in (R / "tests/fixtures/autotune/synthetic-wow32-stack-overflow-report.expect").read_text())
-check("CI runs this check", "tests/host/check-wow-stack-guard.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("CI runs this check", "tests/host/check-wow-stack-guard.py" in (R / "build/obj/build-definition.txt").read_text())
 print("PASS: a 32-bit thread's stack guard is a stack guard" if ok else "FAILED")
 sys.exit(0 if ok else 1)

@@ -46,7 +46,7 @@ cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or
 src = (d9 / "d3d9_buffer.cpp").read_text()
 hdr = (d9 / "d3d9_buffer.hpp").read_text()
 mapp = (d9 / "d3d9_buffer_map.hpp").read_text()
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 failures = []
 
 

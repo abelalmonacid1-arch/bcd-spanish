@@ -286,7 +286,7 @@ check('the switch is exactly "0"', "cached = (v && v[0] == '0' && !v[1]) ? 0 : 1
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
 m = re.search(r'"env\.MADEIRA_WOW_CPU_POOL_ONLY": \{(.*?)"sources"', catalog, re.S)
 check('the catalog overlay documents env.MADEIRA_WOW_CPU_POOL_ONLY as a bool, default 1', bool(m) and '"kind": "bool", "default": "1"' in m.group(1))
-check('the CI workflow runs this check', 'python3 tests/host/check-wow-cpu-pool.py' in (root / '.github/workflows/build-ipa.yml').read_text())
+check('the CI workflow runs this check', 'python3 tests/host/check-wow-cpu-pool.py' in (root / 'build/obj/build-definition.txt').read_text())
 
 # --- the rule and its fixture ----------------------------------------------------
 spec = importlib.util.spec_from_file_location('autotune_rules', root / 'build/tools/autotune_rules.py')

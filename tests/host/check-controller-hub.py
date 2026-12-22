@@ -191,9 +191,9 @@ for control in ("controllers.mapping", "controllers.watch"):
     check(f'"{control}"' in screen, f"the screen's {control} switch is reachable by the controller")
 check("hub.watchTester(true)" in screen and "hub.watchTester(false)" in screen,
       "the screen feeds the tester only while it is on screen")
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
-    check("run: python3 tests/host/check-controller-hub.py --require-swift" in ci.read_text(), "CI runs this check")
+    check("python3 tests/host/check-controller-hub.py --require-swift" in ci.read_text(), "CI runs this check")
 
 # ---- behaviour ------------------------------------------------------------------------------
 SWIFTC = os.environ.get("SWIFTC") or shutil.which("swiftc")

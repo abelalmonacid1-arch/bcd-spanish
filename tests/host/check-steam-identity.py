@@ -108,7 +108,7 @@ check("its fixture is the tester's log and proposes the line",
 check('the fixture carries no container id or Windows user name',
       not re.search(r'[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}', log)
       and not re.search(r'users\\(?!<user>|Public|mobile)[A-Za-z]', log))
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-steam-identity.py' in wf)
 
 if failed:

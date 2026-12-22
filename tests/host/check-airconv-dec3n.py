@@ -35,7 +35,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 step = wf.find("      - name: Patch airconv DEC3N and UDEC3 vertex formats\n")
 check("CI runs this check and the patch, after the geometry shader input patch",
       "python3 tests/host/check-airconv-dec3n.py" in wf and step > 0

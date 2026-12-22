@@ -82,7 +82,7 @@ check('the bridge links any <name>-optin.dll the game lists as <name>.dll (sysx6
       'if ([name isEqualToString:@"wer"] || [name isEqualToString:@"wintypes"]) continue;' in loop and 'kernelbase' not in loop
       and '[fm createSymbolicLinkAtPath:dst withDestinationPath:src error:nil];' in loop)
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('in CI the Wine 12 PE profiles (including kernelbase-optin.dll) are built and staged before verification',
       wf.index('- name: Build Wine 12 PE modules and profiles (arm64ec, aarch64, i386)') < wf.index('- name: Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS'))
 
@@ -141,7 +141,7 @@ check('dbgcore is provided by the shipped dbghelp.dll (the bridge\'s link), not 
       and 'kernelbase-optin.dll is not in' not in r_dbg.stdout, (r_dbg.stdout)[-600:])
 check('CI runs it after the Wine 12 PE farms and profiles are staged (not continue-on-error)',
       wf.index('- name: Stage Wine 12 PE farms, profiles, Vulkan, Gecko, spatial audio and NLS') < wf.index('- name: Verify the opt-in DLLs the lists and rules name')
-      and 'run: python3 tools/check-optin-dlls-shipped.py app/Madeira/arm64ec-windows' in wf
+      and 'python3 tools/check-optin-dlls-shipped.py app/Madeira/arm64ec-windows' in wf
       and 'continue-on-error' not in wf[wf.index('- name: Verify the opt-in DLLs the lists and rules name'):][:200])
 check('CI runs this check', 'python3 tests/host/check-kernelbase-optin.py' in wf)
 print('PASS: kernelbase-optin' if ok else 'FAIL: kernelbase-optin')

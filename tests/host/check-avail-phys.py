@@ -242,7 +242,7 @@ int main(void)
                 print(out)
 
 # --- wiring ---
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 steps = re.findall(r"\n      - name: (.+)", wf)
 p = next((i for i, n in enumerate(steps) if n.startswith("Patch wine with the opt-in available memory")), None)
 b = steps.index("Build ntdll-unix") if "Build ntdll-unix" in steps else None

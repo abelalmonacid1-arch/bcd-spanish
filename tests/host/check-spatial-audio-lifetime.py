@@ -332,7 +332,7 @@ print("PASS: actual iOS timer drains without event, accepts a late event and joi
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 assert 'unsetenv("MADEIRA_AUDIO_SPATIAL_LIFETIME")' in bridge
 assert 'unsetenv("MADEIRA_AUDIO_TIMER_TRACE")' in bridge
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 assert "check-spatial-audio-lifetime.py" in workflow and "build-spatial-audio.py --ipa" in workflow
 if platform.system() == "Darwin":
     block = section(bridge, "/* BCD 2026-12-16. The spatial lifetime experiment", "/* End of spatial lifetime selection.")

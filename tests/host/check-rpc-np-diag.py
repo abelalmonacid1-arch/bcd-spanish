@@ -43,7 +43,7 @@ if src.is_file():
               (baked_np or len(after.splitlines()) - len(before.splitlines()) == 7))
 else:
     print("SKIP: no wine sources (check out the submodule)")
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 baked_in_tree = src.is_file() and "[rpc-np]" in src.read_text()
 check("the workflow checks it (baked in Wine 12 or patched in CI)",
       "python3 tests/host/check-rpc-np-diag.py" in wf

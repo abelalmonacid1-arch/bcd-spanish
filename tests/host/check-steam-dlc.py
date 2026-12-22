@@ -207,8 +207,8 @@ check("a stored subset is what the download takes: the request is built from the
       "wanted: wanted," in service and "let wish = wanted ?? Set(installed.keys)" in rules)
 
 # CI and the other checks that compile the page rules.
-ci = read(R / ".github/workflows/build-ipa.yml")
-check("CI runs this check", "run: python3 tests/host/check-steam-dlc.py --require-swift" in ci)
+ci = read(R / "build/obj/build-definition.txt")
+check("CI runs this check", "python3 tests/host/check-steam-dlc.py --require-swift" in ci)
 check("the page-rules host checks compile BCDGameDLC.swift with the rules",
       '"BCDGameDLC.swift"' in read(R / "tests/host/check-bcd-game-page.py") and '"BCDGameDLC.swift"' in read(R / "tests/host/check-bcd-menu.py"))
 

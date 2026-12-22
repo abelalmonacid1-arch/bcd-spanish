@@ -20,12 +20,12 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 assert 'python3 tests/host/check-dns-trace.py' in workflow
 unixlib_src = (root / 'wine/dlls/ws2_32/unixlib.c').read_text()
 if '/* madeira-bcd: see tools/patch-wine-dns-trace.py. */' not in unixlib_src:
     assert workflow.index('python3 tools/patch-wine-dns-trace.py wine/dlls/ws2_32/unixlib.c') \
-        < workflow.index('run: bash build/ntdll-unix/build.sh'), 'the DNS patch runs before ntdll-unix is built'
+        < workflow.index('bash build/ntdll-unix/build.sh'), 'the DNS patch runs before ntdll-unix is built'
 
 with tempfile.TemporaryDirectory(prefix='madeira-dns-') as d:
     folder = Path(d)

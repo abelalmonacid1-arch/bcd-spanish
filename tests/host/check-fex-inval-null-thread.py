@@ -41,7 +41,7 @@ check("the ARM64EC build applies it after the exit-runaway stop, without failing
       and "FEXCore/Source/Interface/Core/Core.cpp" in restore)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 check("auto-tune names it fixed in 630", '"id": "fex-inval-null-thread"' in rules)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-inval-null-thread.py" in wf)
 
 fex = Path(os.environ.get("FEX_SRC", Path.home() / "madeira-bcd/FEX"))

@@ -45,7 +45,7 @@ def check(what, cond, detail=''):
 
 
 font_c = root / 'wine/dlls/win32u/font.c'
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('the workflow runs this check', 'python3 tests/host/check-font-keys-repair.py' in wf)
 
 if not font_c.is_file():

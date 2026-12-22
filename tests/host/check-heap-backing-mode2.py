@@ -60,7 +60,7 @@ check("model: mode 2 backs buffer and RT/DS heaps, not texture heaps, not UPLOAD
 check("model: mode 1 backs every DEFAULT heap, mode 0 none",
       all(backed(1, 1, f) for f in (0x44, 0x84, 0xc0, 0)) and not any(backed(0, 1, f) for f in (0x44, 0x84, 0xc0, 0)))
 
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-heap-backing-mode2.py" in ci)
 
 print("PASS: heap-backing-mode2" if ok else "FAILED: heap-backing-mode2")

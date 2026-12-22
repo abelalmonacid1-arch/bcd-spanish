@@ -227,7 +227,7 @@ check("the catalog documents env.MADEIRA_UBI_CEF, default 1; the session end cle
       re.search(r'"env\.MADEIRA_UBI_CEF": \{[^}]*"default": "1"', gen) is not None
       and re.search(r'key: "env\.MADEIRA_UBI_CEF",[^\n]*defaultValue: "1"', cat) is not None
       and 'unsetenv("MADEIRA_UBI_CEF");' in (root / "app/Madeira/WineProcessBridge.m").read_text()
-      and "run: python3 tests/host/check-ubi-cef.py" in (root / ".github/workflows/build-ipa.yml").read_text())
+      and "python3 tests/host/check-ubi-cef.py" in (root / "build/obj/build-definition.txt").read_text())
 stale = [p.name for p in sorted((root / "build/ntdll-unix").iterdir()) if p.is_file()
          and "MADEIRA_UBI_CEF_FLAGS" in p.read_text(errors="replace")]
 check("no MADEIRA_UBI_CEF_FLAGS in build/ntdll-unix", not stale, stale)

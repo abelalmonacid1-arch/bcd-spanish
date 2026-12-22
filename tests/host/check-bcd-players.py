@@ -128,7 +128,7 @@ check("playersCard" in screen and screen.count("playersCard") >= 5, "the control
 check("playersPage" in menu and "case playersPage: return playersPageContent(profile, players)" in menu, "the in-game menu has the players' page")
 check("if BCDInputMenu.handles(row), BCDInputMenuLive.act(row) { menu?.changed(); return }" in session, "... and its choosing rows act")
 check("BCDPlayersLive.shared.reload()" in input_live, "a change reloads the players")
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
     check("python3 tests/host/check-bcd-players.py" in ci.read_text(), "CI runs this check")
 

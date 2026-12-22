@@ -205,7 +205,7 @@ check(re.search(r'"Madeira', "\n".join(re.findall(r'"(?:[^"\\]|\\.)*"', "\n".joi
 check(re.search("licence", "\n".join(re.findall(r'"(?:[^"\\]|\\.)*"', "\n".join(code(t) for t in files.values()))), re.I) is None, "the strings say \"license\", not \"licence\"")
 anim = [m for t in files.values() for m in re.findall(r"repeatForever|\.animation\(", code(t))]
 check(not anim, "no animation of its own in the launcher or Gecko screens", anim)
-ci = read(R / ".github/workflows/build-ipa.yml")
+ci = read(R / "build/obj/build-definition.txt")
 check("python3 tests/host/check-bcd-launchers.py --require-swift" in ci, "CI runs this check")
 
 # ---- the compiled checks ------------------------------------------------------------------------

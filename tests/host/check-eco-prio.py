@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 THREAD = ROOT / "build/ntdll-unix/thread_ios.c"
 D3D12 = ROOT / "madeira-d3d12/src/pe/madeira_d3d12.c"
 CAT = ROOT / "app/Madeira/ConfigCatalog.generated.swift"
-CI = ROOT / ".github/workflows/build-ipa.yml"
+CI = ROOT / "build/obj/build-definition.txt"
 
 failures = []
 

@@ -69,7 +69,7 @@ def finish():
     sys.exit(1 if failures else 0)
 
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 step = wf.find("      - name: Check the fx_2_0 effect writer\n")
 check("CI runs this check, before the i386 farm is built",
       0 <= step < wf.index("      - name: Build i386 farm (WoW64)\n") and "python3 tests/host/check-vkd3d-fx2-effects.py" in wf[step:step + 200])

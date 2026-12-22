@@ -26,7 +26,7 @@ root = Path(__file__).resolve().parents[2]
 wm_pin = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -82,7 +82,7 @@ check("the catalog lists env.MADEIRA_PAUSE_IN_BACKGROUND, off by default",
 p = workflow.index("run: python3 tools/patch-winemetal-pause-inactive.py")
 check("CI runs the patch after the other winemetal patches, before the i386 farm key, and this check first",
       workflow.index("run: python3 tools/patch-winemetal-heap-untracked.py") < p < workflow.index("- name: i386 farm revision")
-      and workflow.index("run: python3 tests/host/check-gpu-pause-inactive.py") < p)
+      and workflow.index("python3 tests/host/check-gpu-pause-inactive.py") < p)
 
 code = bridge[bridge.index("static pthread_mutex_t g_madeira_active_lock"):bridge.index("/* Activate the session and ask the driver")]
 harness = r"""

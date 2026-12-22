@@ -272,7 +272,7 @@ if mingw.exists() and winemetal.exists():
 else:
     print("note: llvm-mingw / dxmt not in this tree; the syntax compile runs in the full tree")
 
-ci = (R / ".github/workflows/build-ipa.yml").read_text()
+ci = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-d3d12-typed-view-unlocked.py" in ci)
 
 print("PASS: d3d12-typed-view-unlocked" if ok else "FAILED: d3d12-typed-view-unlocked")

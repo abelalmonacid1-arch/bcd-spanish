@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory() as t:
         check('a half-float 1.0 is tone-mapped to one mid-light grey; a NaN half is reported (magenta, return 1)',
               one[0] == 0 and one[1] == one[2] == one[3] and 150 < one[1] < 220 and out['rgba16f-nan'] == '1 255 0 255', out)
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-present-lum.py' in wf)
 print('PASS: present-lum' if ok else 'FAIL: present-lum')
 raise SystemExit(0 if ok else 1)

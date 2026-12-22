@@ -44,7 +44,7 @@ def load(script):
 
 
 def chain():
-    wf = (R / ".github/workflows/build-ipa.yml").read_text()
+    wf = (R / "build/obj/build-definition.txt").read_text()
     return re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf)
 
 

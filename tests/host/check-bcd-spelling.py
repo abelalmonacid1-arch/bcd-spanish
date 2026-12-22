@@ -50,9 +50,9 @@ check("Settings › About words: License texts, licenses, Microsoft's license te
       and "Version, credits and licenses" in (R / "app/Madeira/BCDSettingsCore.swift").read_text()
       and "Microsoft's license terms" in (R / "app/Madeira/BCDSettingsSections.swift").read_text())
 
-CI = R / ".github/workflows/build-ipa.yml"
+CI = R / "build/obj/build-definition.txt"
 if CI.exists():
-    check("CI runs this check", "run: python3 tests/host/check-bcd-spelling.py" in CI.read_text())
+    check("CI runs this check", "python3 tests/host/check-bcd-spelling.py" in CI.read_text())
 
 print("PASS: BCD spelling" if ok else "FAIL: BCD spelling")
 sys.exit(0 if ok else 1)

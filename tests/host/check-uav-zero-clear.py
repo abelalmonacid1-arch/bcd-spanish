@@ -40,7 +40,7 @@ check("...the packed value is computed before (mad_pack_clear zeroes the 16 byte
       and "row = w * c->u.filltex.bpp;" in src)
 check("a clear still skipped names the texture's own format and size",
       "texture format %u, \"\n                      \"%ux%u) is not supported; skipped" in fn and "(unsigned)u.res->desc.Format, u.res->width, u.res->height);" in fn, fn[-1200:])
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-uav-zero-clear.py" in ci)
 print("PASS: UAV texture clear to zero" if ok else "FAILED: UAV texture clear to zero")
 sys.exit(0 if ok else 1)

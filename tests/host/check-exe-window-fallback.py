@@ -80,7 +80,7 @@ print("floorneed", StikJITHelper.exeWindowFallbackFloorMB(wantMB: 512, haveMB: 1
             check("a need at or above the old floor changes nothing (PES 2021: need 448, room 144: nil)", out["pes"] == "nil", out)
             check("the floor with a measured need below it is the need", out["floorneed"] == "192", out)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("CI runs this check", "run: python3 tests/host/check-exe-window-fallback.py" in wf)
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("CI runs this check", "python3 tests/host/check-exe-window-fallback.py" in wf)
 print("PASS: exe-window fallback" if ok else "FAILED: exe-window fallback")
 sys.exit(0 if ok else 1)

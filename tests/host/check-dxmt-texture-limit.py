@@ -47,7 +47,7 @@ def check(name, cond, detail=''):
 p1 = R / 'tools/patch-dxmt-texture-limit.py'
 p2 = R / 'tools/patch-winemetal-mtl-tex-fail.py'
 check('both patch scripts exist', p1.exists() and p2.exists())
-wf = (R / '.github/workflows/build-ipa.yml').read_text()
+wf = (R / 'build/obj/build-definition.txt').read_text()
 fk = wf.index('name: i386 farm revision')
 check('CI applies the d3d11 guard before the i386 farm key (it is a tools/patch-dxmt-*.py: the farm key hashes it)',
       'python3 tools/patch-dxmt-texture-limit.py' in wf and wf.index('python3 tools/patch-dxmt-texture-limit.py') < fk)

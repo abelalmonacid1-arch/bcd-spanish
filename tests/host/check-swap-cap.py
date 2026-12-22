@@ -340,7 +340,7 @@ check('ios_swap_disk_used()' in full and '20000000ULL' in full, 'the disk is rea
 hud = body_of(virt, 'unsigned long long madeira_hud_swap_bytes( void )\n{')
 check('ios_swap_disk_used()' in hud.split('*/')[-1] and 'ios_swap_live' not in hud.split('*/')[-1],
       'the HUD and the Task Manager show the disk, the figure swap-mb caps')
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('python3 tests/host/check-swap-cap.py' in wf, 'CI runs this check')
 
 if failures:

@@ -45,7 +45,7 @@ live = (APP / "BCDSettingsLive.swift").read_text()
 catalog = (APP / "ConfigCatalog.generated.swift").read_text()
 preview = (R / "app/BCDPreview/BCDSettingsPreviewData.swift").read_text()
 project = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
+workflow = (R / "build/obj/build-definition.txt").read_text()
 
 check(core.startswith(HEADER) and (R / "tests/host/bcd_background_cpu_checks.swift").read_text().startswith(HEADER), "licence headers")
 check(re.findall(r"^import (\w+)", core, re.M) == ["Foundation"], "the rules import Foundation only")
@@ -83,7 +83,7 @@ check('@Published private(set) var backgroundCPU = ""' in sample
       "the preview's choices are observable and isolated from the user's settings")
 check(project.count("/* BCDBackgroundCPU.swift in Sources */") == 2 and project.count("path = BCDBackgroundCPU.swift;") == 1, "BCDBackgroundCPU.swift is in the Xcode project")
 if "python3 tests/host/check-background-cpu.py" not in workflow:
-    print("NOTE: .github/workflows/build-ipa.yml does not run this check yet (the step is in the hand-back)")
+    print("NOTE: build/obj/build-definition.txt does not run this check yet (the step is in the hand-back)")
 
 swiftc = shutil.which("swiftc")
 if not swiftc:

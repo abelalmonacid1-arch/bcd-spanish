@@ -241,7 +241,7 @@ with tempfile.TemporaryDirectory() as tmp:
             check('MADEIRA_JUMBO_ALIGNED=%r: the walk %s' % (value, 'runs' if expect_runs else 'is skipped (status c0000017 = still failing)'),
                   (out[0] == '0') == expect_runs, str(out))
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('the workflow runs this check', 'python3 tests/host/check-jumbo-aligned.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

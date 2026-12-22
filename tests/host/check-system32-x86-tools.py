@@ -201,7 +201,7 @@ check("the engine lets a fixedIn rule marked evaluateWhenRan speak for a session
       and "$0.evaluateWhenRan == true && ($0.noFix == true || $0.fixedIn != nil)" in core)
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents the switch", 'key: "env.MADEIRA_SYSTEM32_X86_TOOLS"' in cat)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-system32-x86-tools.py" in wf)
 print("PASS: x86 tools in the 64-bit system32" if ok else "FAILED: x86 tools in the 64-bit system32")
 sys.exit(0 if ok else 1)

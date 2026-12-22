@@ -193,7 +193,7 @@ pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 check("the list policy allows the key with the values 0 and 1",
       '"MADEIRA_USD_OSVERSION",' in pol and 'case "MADEIRA_USD_OSVERSION":' in pol
       and 'MADEIRA_USD_OSVERSION is 0 or 1' in pol)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-usd-osversion.py" in wf)
 print("PASS: the shared page's Windows version block (MADEIRA_USD_OSVERSION)" if ok else "FAILED: MADEIRA_USD_OSVERSION")
 sys.exit(0 if ok else 1)

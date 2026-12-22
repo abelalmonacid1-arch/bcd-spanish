@@ -274,7 +274,7 @@ check('a game\'s own line ends with its session (the bridge\'s unsetenv list)', 
 policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
 check('a downloaded list may set it (allowedEnvNames), 0 or 1',
       '"MADEIRA_APC_DEFER_ISSUER"' in policy.split('static let allowedEnvNames')[1].split(']\n')[0] and 'MADEIRA_APC_DEFER_ISSUER is 0 or 1' in policy)
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-apc-defer-issuer.py' in ci)
 
 print('PASS: MADEIRA_APC_DEFER_ISSUER' if ok else 'FAILED: MADEIRA_APC_DEFER_ISSUER')

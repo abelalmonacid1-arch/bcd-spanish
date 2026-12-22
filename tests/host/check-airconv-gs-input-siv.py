@@ -88,10 +88,10 @@ if gsconv.is_file():
     check("premise: the GS copies registers 0..max_output_register of each vertex (load_vertex)",
           "for (unsigned reg = 0; reg < pVertexStage->max_output_register; reg++) {" in lv[:400])
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs the patch and this check",
       "run: python3 tools/patch-airconv-gs-input-siv.py" in wf and
-      "run: python3 tests/host/check-airconv-gs-input-siv.py" in wf)
+      "python3 tests/host/check-airconv-gs-input-siv.py" in wf)
 
 print("PASS: airconv gs input siv" if ok else "FAILED: airconv gs input siv")
 sys.exit(0 if ok else 1)

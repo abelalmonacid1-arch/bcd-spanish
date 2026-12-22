@@ -226,7 +226,7 @@ int main( int argc, char **argv )
             rr = run(0, {"MADEIRA_SRW_HANG_DIAG_S": "40"})
             check("a threshold of 40 seconds keeps a 31 second wait quiet", rr.returncode == 0 and "[srw-hang]" not in rr.stderr, rr.stderr)
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-srw-census.py" in wf)
 print("PASS: SRW hang census" if ok else "FAILED: SRW hang census")
 sys.exit(0 if ok else 1)

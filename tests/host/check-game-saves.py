@@ -119,7 +119,7 @@ check("the log carries counts and the title, not the Windows user (paths go thro
       "logPath" in rules and "[saves]" in backups and "[saves]" in work and "root.path" not in "".join(re.findall(r'log\([^\n]*', backups + work + auto)))
 check("no date is made with an ICU formatter in the new files", not re.search(r"DateFormatter|ISO8601|\.formatted\(", code(rules + backups + work + auto + live + ui)))
 
-workflow = read(R / ".github/workflows/build-ipa.yml")
+workflow = read(R / "build/obj/build-definition.txt")
 check("CI runs this check", "python3 tests/host/check-game-saves.py" in workflow)
 ui_preview = read(R / "tools/ui-preview.py")
 check("the preview build still reads BCDGameSaves.swift (it names no engine type) and not the engine folder",

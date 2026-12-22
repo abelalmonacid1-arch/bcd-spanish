@@ -71,7 +71,7 @@ rest = w64[w64.index("restore() {"):w64.index("trap restore EXIT")]
 check("the WOW64 build applies it after the invalidation-walk guard, without failing the build, and restores InvalidationTracker.cpp",
       call in w64 and w64.index("patch-fex-ios-inval-null-thread.py") < w64.index("patch-fex-ios-section-skip.py") < w64.index("trap restore EXIT")
       and "Source/Windows/Common/InvalidationTracker.cpp" in rest)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-section-skip.py" in wf)
 spec_cat = importlib.util.spec_from_file_location("catalog", root / "build/tools/gen-config-catalog.py")
 cat = importlib.util.module_from_spec(spec_cat)

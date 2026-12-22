@@ -13,10 +13,10 @@ import tempfile
 
 
 root = Path(__file__).resolve().parents[2]
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 sync_text = (root / 'wine/dlls/ntdll/unix/sync.c').read_text()
 assert ('static int ios_alert_waiter_read(' in sync_text) or (
-    workflow.index('python3 tools/patch-wine-waiter-read.py') < workflow.index('run: bash build/ntdll-unix/build.sh')
+    workflow.index('python3 tools/patch-wine-waiter-read.py') < workflow.index('bash build/ntdll-unix/build.sh')
 ), 'waiter-read must be baked into wine/ or patched before ntdll compilation'
 
 with tempfile.TemporaryDirectory(prefix='madeira-waiter-read-') as name:

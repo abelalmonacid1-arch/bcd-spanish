@@ -160,7 +160,7 @@ with tempfile.TemporaryDirectory() as tmp:
         last = r.stderr.split('--D\n')[1].split('--E\n')[0].splitlines()
         check('a placeholder is censused as a window', len(last) == 2 and ' 1 views, ' in last[0] and last[0].startswith('[wow-census] ml2021 window 0x7600000000'), str(last))
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('the workflow runs this check', 'python3 tests/host/check-wow-census.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

@@ -222,7 +222,7 @@ if wine:
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
 check('the app clears MADEIRA_APC_BUSY_QUEUE and MADEIRA_APC_DEFER_ISSUER at the end of a session',
       'unsetenv("MADEIRA_APC_BUSY_QUEUE");' in bridge and 'unsetenv("MADEIRA_APC_DEFER_ISSUER");' in bridge)
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-apc-switches-per-session.py' in ci)
 
 print('PASS: the server\'s completion switches follow the session' if ok else 'FAILED: the server\'s completion switches follow the session')

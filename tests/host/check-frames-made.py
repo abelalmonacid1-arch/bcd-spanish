@@ -174,11 +174,11 @@ check("KosmicKrisp: every picture shown (VideoToolbox's or Lossless Scaling's) g
       < patch.index("+         kk_vti_made((unsigned)shown);"))
 
 # 6. the workflow
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 i = lambda s: wf.index(s)
 check("CI: DXMT's mark after the Lossless Scaling patch and before the i386 farm's key; winemetal's after VideoToolbox's, this check first",
       i("run: python3 tools/patch-dxmt-lsfg.py") < i("run: python3 tools/patch-dxmt-frames-made.py") < i("key=i386-farm-")
-      and i("run: python3 tools/patch-winemetal-vt-interp.py") < i("run: python3 tests/host/check-frames-made.py")
+      and i("run: python3 tools/patch-winemetal-vt-interp.py") < i("python3 tests/host/check-frames-made.py")
       < i("run: python3 tools/patch-winemetal-frames-made.py"))
 
 print("PASS: frames made" if ok else "FAIL: frames made")

@@ -29,7 +29,7 @@ def check(what, cond):
     ok &= bool(cond)
 
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 steps = re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf)
 check("CI applies the patch with the winemetal patches, after rp-store",
       "tools/patch-winemetal-heap-untracked.py" in steps and

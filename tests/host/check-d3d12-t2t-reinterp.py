@@ -55,7 +55,7 @@ check("the copy step: after the depth/stencil branch, only for two different Met
       case.count(call) == 1 and case.index("exec_copy_aspect(e, c);") < case.index(call) < case.index("k.type = WMTBlitCommandCopyFromTextureToTexture;"))
 check("the catalog documents t2t-reinterp (default 1)",
       re.search(r'"t2t-reinterp": \{[^}]*"default": "1"', (root / "build/tools/gen-config-catalog.py").read_text()) is not None)
-check("CI runs this check", "python3 tests/host/check-d3d12-t2t-reinterp.py" in (root / ".github/workflows/build-ipa.yml").read_text())
+check("CI runs this check", "python3 tests/host/check-d3d12-t2t-reinterp.py" in (root / "build/obj/build-definition.txt").read_text())
 
 head = r"""
 #include <stdio.h>

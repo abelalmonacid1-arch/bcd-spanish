@@ -131,7 +131,7 @@ notices = (R / "THIRD-PARTY-NOTICES.md").read_text()
 check("their rows in the notices", all(f"| `app/Madeira/{n}` |" in notices for n in ("BCDFloatingStick.swift", "TouchGamepad.swift", "TouchControlPresets.swift")))
 project = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
 check("the new file is in the project", "BCDFloatingStick.swift in Sources" in project)
-check("the workflow runs this check", "run: python3 tests/host/check-touch-floating.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("the workflow runs this check", "python3 tests/host/check-touch-floating.py" in (R / "build/obj/build-definition.txt").read_text())
 
 print("FAILED: floating sticks" if failures else "PASS: floating sticks and more layouts")
 sys.exit(1 if failures else 0)

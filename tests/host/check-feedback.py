@@ -233,7 +233,7 @@ for name, a, b in (("FeedbackUpload.swift", "A1000FE0", "A2000FE0"), ("FeedbackU
                    ("BCDSettingsFeedback.swift", "A1000B87", "A2000B87")):
     check(f"the Xcode project builds {name}",
           pbx.count(f"{a} /* {name} in Sources */") == 2 and pbx.count(f"{b} /* {name} */") == 3 and pbx.count(f"path = {name};") == 1)
-CI = R / ".github/workflows/build-ipa.yml"
+CI = R / "build/obj/build-definition.txt"
 if CI.exists():
     check("CI runs this check", "python3 tests/host/check-feedback.py --require-swift" in CI.read_text())
 

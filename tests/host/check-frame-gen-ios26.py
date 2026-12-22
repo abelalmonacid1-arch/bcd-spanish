@@ -38,7 +38,7 @@ def guarded(text, needle, lines_before=2):
 
 
 live = (app / "BCDGamePageLive.swift").read_text()
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 
 # Wave 3 (2026-10-19): the other places that offered frame generation (the earlier home screen's game settings,
 # the classic Game details' BCD section and the library's Display section) are deleted; BCD's game page is the one
@@ -79,7 +79,7 @@ check("the native switch answers off below iOS 26 (the patch is in the workflow,
       "if (@available(iOS 26.0, macOS 26.0, *)) {" in patch and "g_fg_on = 0;" in patch
       and "run: python3 tools/patch-winemetal-framegen-ios26.py" in workflow
       and workflow.index("run: python3 tools/patch-dxmt-framegen.py") < workflow.index("run: python3 tools/patch-winemetal-framegen-ios26.py"))
-check("CI runs this check", "run: python3 tests/host/check-frame-gen-ios26.py" in workflow)
+check("CI runs this check", "python3 tests/host/check-frame-gen-ios26.py" in workflow)
 
 print("PASS: iOS 26-only features below iOS 26" if ok else "FAILED: iOS 26-only features below iOS 26")
 sys.exit(0 if ok else 1)

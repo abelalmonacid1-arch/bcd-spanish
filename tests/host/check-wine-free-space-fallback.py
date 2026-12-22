@@ -135,7 +135,7 @@ if wine:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-wine-free-space-fallback.py' in ci)
 
 print('PASS: free space fallback' if ok else 'FAILED: free space fallback')

@@ -46,7 +46,7 @@ check('the guard sits between child_extra_args and the append',
       site.index('child_extra_args( getenv( "MADEIRA_CHILD_ARGS" )') < site.index('"--type=crashpad-handler" ) >= 0)')
       < site.index('memcpy( nbuf, params->CommandLine.Buffer'))
 check('sc_switch_end is defined before the call site', source.index('static int sc_switch_end(') < site_start)
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-child-args-crashpad.py' in wf)
 
 code = r'''

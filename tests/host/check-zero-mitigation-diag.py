@@ -47,7 +47,7 @@ check("the build block applies the patch after the pin test and before the make,
       < blk.index('make -C "$B"') < blk.index("git -C \"$R/wine\" checkout -- dlls/kernelbase/process.c dlls/kernelbase/kernelbase.spec")
       and "|| echo \"::warning::kernelbase zero-mitigation diagnostic patch did not apply" in blk and "ZMPDIAG=0" in blk and 'if [ "$ZMPDIAG" = 1 ]; then git -C' in blk)
 check("nothing else patches process.c or kernelbase.spec outside that block (the i386 farm and every other build see the pinned files)",
-      sh.count("patch-wine-zero-mitigation-diag.py") == 2 and "python3 tools/patch-wine-zero-mitigation-diag.py" not in (root / ".github/workflows/build-ipa.yml").read_text())
+      sh.count("patch-wine-zero-mitigation-diag.py") == 2 and "python3 tools/patch-wine-zero-mitigation-diag.py" not in (root / "build/obj/build-definition.txt").read_text())
 
 vspec = importlib.util.spec_from_file_location("verifykb", root / "tools/verify-kernelbase-optin.py")
 V = importlib.util.module_from_spec(vspec)

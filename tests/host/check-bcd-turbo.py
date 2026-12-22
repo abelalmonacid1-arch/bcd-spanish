@@ -152,7 +152,7 @@ check("if !desktop { d.groups += inputGroups(entry) }" in page and "if inputSet(
       "the game page has the sections (not for the Wine desktop) and takes their changes")
 check("let name = String(setting.dropFirst(turboToggle.count))" in src["BCDInputProfile.swift"] and "static func handles(" in src["BCDInputProfile.swift"],
       "a setting is looked at before any game entry is looked up")
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
     check("python3 tests/host/check-bcd-turbo.py" in ci.read_text(), "CI runs this check")
 

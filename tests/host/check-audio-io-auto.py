@@ -33,7 +33,7 @@ R = Path(__file__).resolve().parents[2]
 drv = (R / "build/ntdll-unix/audio_null_ios.c").read_text()
 bridge = (R / "app/Madeira/WineProcessBridge.m").read_text()
 catalog_py = (R / "build/tools/gen-config-catalog.py").read_text()
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
+workflow = (R / "build/obj/build-definition.txt").read_text()
 rules_py = (R / "build/tools/autotune_rules.py").read_text()
 ok = True
 
@@ -240,7 +240,7 @@ check("the settings catalog's note for env.MADEIRA_AUDIO_IO_MS tells the automat
       "automatic request" in note and "Any value of this key in the game's own file, 0 included, switches the automatic request off" in note)
 check("the auto-tune rule audio-short-passes: fixedIn 652, no lines, spoken for a session that played, silent once the request was made",
       '"id": "audio-short-passes"' in rules_py and '"none": [s("[ios_audio] ml2300"), s("[audio] io buffer asked"), s("[ios_audio] ml2304")]' in rules_py)   # round 668: not the spatial bed
-check("CI runs this check", "run: python3 tests/host/check-audio-io-auto.py" in workflow)
+check("CI runs this check", "python3 tests/host/check-audio-io-auto.py" in workflow)
 
 print("PASS: audio IO buffer request" if ok else "FAIL: audio IO buffer request")
 sys.exit(0 if ok else 1)

@@ -291,7 +291,7 @@ int main( void )
         check("after 300 more threads the oldest record is gone (one more 'no record' would be over the cap), the newest is there",
               "tid=00d4 created" not in outs[0] and re.search(r"tid=112b created by tid 00b8", outs[0]) is not None, outs[0])
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-noexec-who.py" in wf)
 print("PASS: noexec-who and thread-origin" if ok else "FAIL: noexec-who and thread-origin")
 raise SystemExit(0 if ok else 1)

@@ -91,7 +91,7 @@ rule = next((r for r in autotune_rules.RULES if r["id"] == "wow-window-held-by-e
 check("auto-tune: the known rule (fixed in 593, no lines)", rule is not None and rule.get("fixedIn") == 593 and rule["lines"] == [])
 fx = R / "tests/fixtures/autotune/battlenet-agent-window-slots-2026-10-23"
 check("auto-tune: its fixture", fx.with_suffix(".log").exists() and fx.with_suffix(".expect").exists())
-check("CI runs this check", "tests/host/check-wow-reap.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("CI runs this check", "tests/host/check-wow-reap.py" in (R / "build/obj/build-definition.txt").read_text())
 
 if fails:
     print(f"FAILED: wow-reap ({len(fails)})")

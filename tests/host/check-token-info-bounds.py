@@ -116,7 +116,7 @@ TABLE
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-token-info-bounds.py' in ci)
 
 print('PASS: token information bounds' if ok else 'FAILED: token information bounds')

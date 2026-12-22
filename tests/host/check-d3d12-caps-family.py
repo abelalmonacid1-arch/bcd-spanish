@@ -24,7 +24,7 @@ import os, re, shutil, subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
 catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -52,7 +52,7 @@ check("OPTIONS11: TRUE as before, FALSE only under the switch below Apple9",
       < o11.index("if (mad_caps_by_family() && !mad_family_atomics64((struct mad_device *)This))"))
 check("the catalog lists env.MADEIRA_D3D12_CAPS_BY_FAMILY, off by default",
       re.search(r'ConfigOption\(key: "env\.MADEIRA_D3D12_CAPS_BY_FAMILY", [^\n]*kind: \.bool, defaultValue: "0"', catalog) is not None)
-check("CI runs this check", "run: python3 tests/host/check-d3d12-caps-family.py" in workflow)
+check("CI runs this check", "python3 tests/host/check-d3d12-caps-family.py" in workflow)
 
 switch = src[src.index("static int mad_caps_by_family(void) {"):]
 switch = switch[:switch.index("\n}\n") + 3]

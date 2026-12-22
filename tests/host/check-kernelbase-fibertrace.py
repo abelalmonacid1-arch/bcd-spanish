@@ -388,9 +388,9 @@ check('and says so either way',
       'MADEIRA_FIBER_TRACE=1: kernelbase.dll -> kernelbase-fibertrace.dll' in blk and
       'MADEIRA_FIBER_TRACE=1 but this build has no kernelbase-fibertrace.dll' in blk)
 check('the switch ends with the session', 'unsetenv("MADEIRA_FIBER_TRACE");' in bridge)
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check and verifies the shipped DLL',
-      'run: python3 tests/host/check-kernelbase-fibertrace.py' in wf and
+      'python3 tests/host/check-kernelbase-fibertrace.py' in wf and
       'python3 tools/patch-wine-kernelbase-fibertrace.py --verify app/Madeira/arm64ec-windows/kernelbase-fibertrace.dll' in wf)
 cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the catalog documents env.MADEIRA_FIBER_TRACE (default 0)',

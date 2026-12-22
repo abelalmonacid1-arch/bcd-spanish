@@ -217,8 +217,8 @@ check(fx.with_suffix(".log").exists() and exp.get("matched") == ["xplane-kk-ms-s
 readme = (R / "build/mesa-ios/playport-patches/README.md").read_text()
 check("0035-kk-drop-stores-to-multisampled-storage-images.patch" in readme and "MADEIRA_KK_MS_STORE_DROP=1" in readme,
       "the patch notes describe 0035")
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("run: python3 tests/host/check-kk-ms-store-drop.py" in wf and "'build/mesa-ios/playport-patches/*.patch'" in wf,
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("python3 tests/host/check-kk-ms-store-drop.py" in wf and "'build/mesa-ios/playport-patches/*.patch'" in wf,
       "CI runs this check, and the KosmicKrisp cache key covers the patch folder")
 
 print(("PASS" if not failures else "FAILED") + ": KosmicKrisp multisampled storage stores (env.MADEIRA_KK_MS_STORE_DROP)")

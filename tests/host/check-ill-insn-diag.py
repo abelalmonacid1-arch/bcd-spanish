@@ -115,7 +115,7 @@ check('fault-safe reads only (vm_read_overwrite), no raw dereference of pc; Wine
       blk.count('vm_read_overwrite(') == 2 and not re.search(r'\*\s*\(\s*(?:const\s+)?(?:volatile\s+)?uint32_t\s*\*\s*\)\s*pc', blk)
       and blk.count('if (ill_dbg_ok)') == 2 and blk.count('dprintf( 2,') == 2)
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-ill-insn-diag.py' in wf)
 print('PASS: ILL insn diag' if ok else 'FAIL: ILL insn diag')
 raise SystemExit(0 if ok else 1)

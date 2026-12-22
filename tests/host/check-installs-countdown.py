@@ -64,7 +64,7 @@ if swiftc:
 else:
     print('skip the compiled part: no swiftc')
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-installs-countdown.py' in wf)
 print('PASS: installs countdown' if ok else 'FAIL: installs countdown')
 raise SystemExit(0 if ok else 1)

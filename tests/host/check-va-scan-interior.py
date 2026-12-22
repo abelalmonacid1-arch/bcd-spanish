@@ -27,7 +27,7 @@ assert v.count("map_free_area_inner( base, end, size, top_down, unix_prot, align
 assert v.count("start, size, unix_prot, scan )") == 3
 assert "align_mask, NULL );" in function("static void *map_free_area( void *base, void *end,")
 assert 'compile_one "$BUILD_DIR/virtual_ios.c" "virtual"' in (root / "build/ntdll-unix/build.sh").read_text()
-assert "run: python3 tests/host/check-va-scan-interior.py" in (root / ".github/workflows/build-ipa.yml").read_text()
+assert "python3 tests/host/check-va-scan-interior.py" in (root / "build/obj/build-definition.txt").read_text()
 assert 'key: "env.MADEIRA_VA_SCAN_INTERIOR"' in (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 
 production = "".join(function(prefix) for prefix in (

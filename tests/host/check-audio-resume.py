@@ -34,7 +34,7 @@ src = (root / "build/ntdll-unix/audio_null_ios.c").read_text()
 clock_guard = (root / "build/ntdll-unix/audio_clock_guard.h").read_text()
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -106,7 +106,7 @@ check("the switch's own reads: the bridge's matches the driver's",
       'const char *v = getenv("MADEIRA_AUDIO_RESUME");' in bridge and "return v && v[0] == '1' && !v[1];" in bridge)
 m = re.search(r'ConfigOption\(key: "env\.MADEIRA_AUDIO_RESUME", [^\n]*kind: \.bool, defaultValue: "0", category: "Audio"', catalog)
 check("the settings catalog lists env.MADEIRA_AUDIO_RESUME, off by default", m is not None)
-check("CI runs this check", "run: python3 tests/host/check-audio-resume.py" in workflow)
+check("CI runs this check", "python3 tests/host/check-audio-resume.py" in workflow)
 
 # ---- the driver's code against stubs --------------------------------------------------------
 harness = r"""

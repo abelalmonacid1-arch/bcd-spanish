@@ -37,7 +37,7 @@ def check(name, cond, detail=""):
             print("     " + str(detail)[:1500])
 
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-dxmt-srv-mips-resolved.py" in wf)
 start = "      if constexpr (std::is_same_v<VIEW_DESC, D3D11_SHADER_RESOURCE_VIEW_DESC1>) {"
 check("the resolving block is in ExtractEntireResourceViewDescription, once, after the format is settled",

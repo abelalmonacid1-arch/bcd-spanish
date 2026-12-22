@@ -118,7 +118,7 @@ check("BCDTouchAcceleration.multiplier" in pan and "t.type == .direct" in pan
       "the Duo pad has its own toggle in both modes, and indirect input receives no gain")
 check('BCDTabletopTouchpad.owns(' in content and 'let pad = padGesture' in content,
       "Duo lower touchpad shares trackpad gesture handling")
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
     check("python3 tests/host/check-bcd-touch-extras.py" in ci.read_text(), "CI runs this check")
 

@@ -263,7 +263,7 @@ with tempfile.TemporaryDirectory() as tmp:
         run('main32', '256')
         run('allinuse', '256')
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('the workflow runs this check', 'python3 tests/host/check-wow-pressure-release.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

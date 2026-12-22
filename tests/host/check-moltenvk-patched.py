@@ -103,10 +103,10 @@ check("the SPIRV-Cross patch is a mailbox patch of spirv_msl.cpp / spirv_msl.hpp
       and re.findall(r"^diff --git a/(\S+) b/", ps, re.M) == ["spirv_msl.cpp", "spirv_msl.hpp"] and "bool instance_relative_patch_id = false;" in ps)
 
 # ===================================================================================================================== 2. CI
-ci = (R / ".github/workflows/build-ipa.yml").read_text()
+ci = (R / "build/obj/build-definition.txt").read_text()
 key_plain = "key: opengl-libs-v1-${{ hashFiles('build/mesa-ios/build.sh', 'build/mesa-ios/ios-arm64.cross', 'build/mesa-ios/patches/*.patch', 'build/moltenvk-ios/build.sh') }}\n"
 check("CI: the plain OpenGL library set keeps its cache key (restore and save), so that the patched build never rebuilds Mesa or MoltenVK",
-      ci.count(key_plain) == 2 and "run: bash build/moltenvk-ios/build.sh\n" in ci)
+      ci.count(key_plain) == 2 and "bash build/moltenvk-ios/build.sh\n" in ci)
 key_p = "key: moltenvk-patched-v1-${{ hashFiles('build/moltenvk-ios/build-patched.sh', 'build/moltenvk-ios/patches/*.patch') }}\n"
 paths = "          path: |\n            app/Madeira/gl/libMoltenVK_patched.dylib\n            app/Madeira/gl/libMoltenVK_patched.version\n"
 steps = {
@@ -127,7 +127,7 @@ check("CI: after the KosmicKrisp and kk-retry steps, so that no cached set of th
 check("CI: runs this check next to the kk-retry check, and the packaging check is still run",
       "      - name: Check the patched MoltenVK\n        run: python3 tests/host/check-moltenvk-patched.py\n" in ci
       and ci.index("python3 tests/host/check-kk-retry.py") < ci.index("python3 tests/host/check-moltenvk-patched.py")
-      and "run: python3 tools/check-vulkan-shipped.py" in ci)
+      and "python3 tools/check-vulkan-shipped.py" in ci)
 try:
     import yaml
     wf = yaml.safe_load(ci)

@@ -17,7 +17,7 @@ def check(what, cond, detail=""):
 
 
 script = root / "tools/patch-dxmt-airconv-unhandled-op.py"
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI checks and applies patch-dxmt-airconv-unhandled-op.py",
       "python3 tests/host/check-dxmt-airconv-unhandled-op.py" in wf
       and "python3 tools/patch-dxmt-airconv-unhandled-op.py" in wf)

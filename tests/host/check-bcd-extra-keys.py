@@ -150,7 +150,7 @@ for word in ("Timer", "CADisplayLink", "withAnimation", ".animation(", ".blur(",
     check(word not in bar and word not in live and word not in keys, f"nothing runs on its own: no {word}")
 
 # ---- 5. CI -----------------------------------------------------------------------------------------
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
     check("python3 tests/host/check-bcd-extra-keys.py" in ci.read_text(), "CI runs this check")
 

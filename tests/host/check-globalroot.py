@@ -34,7 +34,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 WINE = Path(os.environ.get('WINE_SRC', ROOT / 'wine'))
-CI = (ROOT / '.github/workflows/build-ipa.yml').read_text()
+CI = (ROOT / 'build/obj/build-definition.txt').read_text()
 spec = importlib.util.spec_from_file_location('globalroot_patch', ROOT / 'tools/patch-wine-globalroot.py')
 patcher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(patcher)
@@ -100,11 +100,11 @@ ok('the patch applies %s the %d other file.c patches of build-ipa.yml' % ('befor
 
 ci_check = CI.index('python3 tests/host/check-globalroot.py')
 if baked:
-    assert ci_check < CI.index('run: bash build/ntdll-unix/build.sh')
+    assert ci_check < CI.index('bash build/ntdll-unix/build.sh')
     ok('Wine 12 carries GLOBALROOT directly and build-ipa.yml checks it before ntdll-unix is compiled')
 else:
     ci_patch = CI.index('python3 tools/patch-wine-globalroot.py wine/dlls/ntdll/unix/file.c')
-    assert ci_check < ci_patch < CI.index('run: bash build/ntdll-unix/build.sh')
+    assert ci_check < ci_patch < CI.index('bash build/ntdll-unix/build.sh')
     ok('build-ipa.yml checks and patches before ntdll-unix is compiled')
 
 # ---------------------------------------------------------------- the compiled functions

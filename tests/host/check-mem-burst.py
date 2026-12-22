@@ -143,7 +143,7 @@ with tempfile.TemporaryDirectory() as tmp2:
         check("no Metal (dlsym finds nothing): -1", subprocess.run([str(t2 / "r")], capture_output=True, text=True).stdout.strip() == "-1")
         check("Metal there: currentAllocatedSize (3 GB) in MB", subprocess.run([str(t2 / "r"), "x"], capture_output=True, text=True).stdout.strip() == "3072")
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-mem-burst.py" in wf)
 print("PASS: mem-burst" if ok else "FAIL: mem-burst")
 raise SystemExit(0 if ok else 1)

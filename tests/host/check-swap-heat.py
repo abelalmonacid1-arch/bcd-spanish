@@ -31,7 +31,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 VIRT = ROOT / "build/ntdll-unix/virtual_ios.c"
 CAT = ROOT / "app/Madeira/ConfigCatalog.generated.swift"
-CI = ROOT / ".github/workflows/build-ipa.yml"
+CI = ROOT / "build/obj/build-definition.txt"
 failures = []
 
 

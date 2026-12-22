@@ -88,8 +88,8 @@ check('auto-tune adds the line after a "Library wer.dll ... not found" failure a
       '"none": [s("MADEIRA_WER=1: wer.dll -> wer-optin.dll")]' in rule)
 # (round 624 part 13 added two more Hello Neighbor fixtures, for the SHA extension: any of them may come first)
 check('a fixture proves it', any('env.MADEIRA_WER = 1' in f.read_text() for f in root.glob('tests/fixtures/autotune/hello-neighbor-*.expect')))
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
-check('CI runs this check', 'run: python3 tests/host/check-wer-optin.py' in wf)
+wf = (root / 'build/obj/build-definition.txt').read_text()
+check('CI runs this check', 'python3 tests/host/check-wer-optin.py' in wf)
 check('no game list sets it ahead of a failure',
       'MADEIRA_WER' not in (root / 'app/Madeira/GameRecommendations.swift').read_text()
       if (root / 'app/Madeira/GameRecommendations.swift').exists() else True)

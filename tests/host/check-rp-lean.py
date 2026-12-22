@@ -43,7 +43,7 @@ def check(what, cond):
     ok &= bool(cond)
 
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 scripts = re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf)
 me = "tools/patch-winemetal-rp-lean.py"
 check("the workflow runs the patch", me in scripts)

@@ -79,7 +79,7 @@ check("BCDPadModel.choices().map" in choices and '$0 == .xbox ? "xinput" : $0.li
       "the in-game menu's offer is the model's, with a value typed into the file by hand still listed")
 check('case "dualsense", "generic", "xbox360": return session == mode' in func(session, "static func isLive(_ mode: String)"),
       "what is live in the session is the identity the session made")
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
     check("python3 tests/host/check-bcd-padmodel.py" in ci.read_text(), "CI runs this check")
 

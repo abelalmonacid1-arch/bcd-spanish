@@ -148,7 +148,7 @@ check("and so is the custom bank", 'ConfigOption(key: "env.MADEIRA_MIDI_SOUNDFON
 check("the catalog is current (it is regenerated in a tree that has Wine, DXMT and FEX; this host check compares the two MIDI keys only)",
       "env.MADEIRA_MIDI\"" in catalog and "env.MADEIRA_MIDI_SOUNDFONT\"" in catalog)
 
-workflow = read(R / ".github/workflows/build-ipa.yml")
+workflow = read(R / "build/obj/build-definition.txt")
 check("CI runs the driver check, fetches the bank, runs the synthesizer check, in that order",
       0 <= workflow.find("python3 tests/host/check-midi-driver.py") < workflow.find("bash tools/fetch-soundfont.sh") < workflow.find("python3 tests/host/check-midi-synth.py"))
 

@@ -223,7 +223,7 @@ check("...the recipe reads the six from their own folder, so the OSMesa build's 
 cross = (mesa / "kosmickrisp-ios-arm64.cross").read_text()
 check("the library is compiled for iOS 26.0 and later (Metal 4)", cross.count("-miphoneos-version-min=26.0") == 6 and "version-min=1" not in cross)
 
-ci = (R / ".github/workflows/build-ipa.yml").read_text()
+ci = (R / "build/obj/build-definition.txt").read_text()
 step = ci[ci.index("      - name: Restore KosmicKrisp (Mesa's Vulkan on Metal 4)"):ci.index("      # A game's own *.log lines (errors, GPU / driver / display lines) in the")]
 key = "kosmickrisp-v1-${{ hashFiles('build/mesa-ios/build-kosmickrisp-bcd.sh', 'build/mesa-ios/build-kosmickrisp.sh', 'build/mesa-ios/build-playport-kosmickrisp.sh', 'build/mesa-ios/fetch-playport.py', 'build/mesa-ios/kk-stale-source.sh', 'build/mesa-ios/kosmickrisp-ios-arm64.cross', 'build/mesa-ios/kosmickrisp-patches/*.patch', 'build/mesa-ios/playport-patches/*.patch') }}"
 check("CI: restore, build, save on one key of the scripts and the patches; three named files, no globs (the local runner tests each path)",
@@ -234,7 +234,7 @@ check("...a failed build only warns, saves nothing and leaves no older library i
       and "if: steps.kkcache.outputs.cache-hit != 'true' && steps.kkbuild.outcome != 'success'\n        run: |\n          rm -f app/Madeira/gl/libvulkan_kosmickrisp.dylib" in step)
 check("...the OpenGL libraries' cache key is what it was, and the build routes and this file run in CI",
       "key: opengl-libs-v1-${{ hashFiles('build/mesa-ios/build.sh', 'build/mesa-ios/ios-arm64.cross', 'build/mesa-ios/patches/*.patch', 'build/moltenvk-ios/build.sh') }}" in ci
-      and "run: python3 tests/host/check-playport-mesa-profile.py" in ci and "run: python3 tests/host/check-kosmickrisp.py" in ci)
+      and "python3 tests/host/check-playport-mesa-profile.py" in ci and "python3 tests/host/check-kosmickrisp.py" in ci)
 shipped = (R / "tools/check-vulkan-shipped.py").read_text()
 check("the packaging check takes a bundle without the library, and refuses one whose library is not whole",
       'kk_note = "KosmicKrisp is not in this package (vulkan = kosmickrisp stays off)"' in shipped and 'if minos != "26.0":' in shipped

@@ -59,7 +59,7 @@ if mb.is_file() and sc.is_file():
               and "BOOLEAN ret = pBTCpuIsProcessorFeaturePresent && pBTCpuIsProcessorFeaturePresent( feature );" in s)
 else:
     print("SKIP: no wine sources (check out the submodule)")
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 baked_in_tree = mb.is_file() and "[msgbox-origin]" in mb.read_text()
 check("the workflow checks it (baked in Wine 12 or patched in CI)",
       "python3 tests/host/check-cpu-error-diag.py" in wf

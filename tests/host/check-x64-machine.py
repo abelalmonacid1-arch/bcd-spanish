@@ -288,7 +288,7 @@ else:
               env_use.index("madeira_x64_machine") < env_use.index("RtlSetEnvironmentVariable"))
 
 # 4. the workflow and the app side
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 apply_step = "python3 tools/patch-wine-x64-machine.py wine"
 restore = "git -C wine checkout -- dlls/ntdll/env.c dlls/kernelbase/process.c"
 baked_x64 = (root / "wine/dlls/ntdll/env.c").is_file() and "madeira_x64_machine" in (root / "wine/dlls/ntdll/env.c").read_text()

@@ -87,7 +87,7 @@ rb = rb[:rb.index("\n    },\n")]
 check("the auto-tune rule is fixed in 652 and its fixture is there",
       '"fixedIn": 652' in rb and '"noFix"' not in rb
       and (root / "tests/fixtures/autotune/kingdom-hearts-bundle-allocator-2026-11-07.expect").is_file())
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-d3d12-bundles.py" in ci)
 
 print("PASS: d3d12 bundles" if ok else "FAILED: d3d12 bundles")

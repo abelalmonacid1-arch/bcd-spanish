@@ -15,7 +15,7 @@ root = Path(__file__).resolve().parents[2]
 wine = Path(os.environ.get("WINE_SRC") or (root / "wine" if (root / "wine/dlls/ntdll/loader.c").is_file() else Path.home() / "madeira-bcd/wine"))
 patch = root / "tools/patch-wine-apiset-memory-1-1-7.py"
 fresh_sh = (root / "tools/build-wine-fresh-dlls.sh").read_text()
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 

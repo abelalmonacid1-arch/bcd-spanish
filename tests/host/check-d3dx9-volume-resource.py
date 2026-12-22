@@ -51,7 +51,7 @@ if (wine / "dlls/d3dx9_36/texture.c").is_file():
             print("SKIP: no llvm-mingw or configured Wine build to compile with")
 else:
     print("SKIP: no wine sources (check out the submodule)")
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 baked_vol = (wine / "dlls/d3dx9_36/texture.c").is_file() and "D3DXCreateVolumeTextureFromResourceExW" in (wine / "dlls/d3dx9_36/texture.c").read_text()
 check("the workflow checks it (baked in Wine 12 or patched in CI)",
       "python3 tests/host/check-d3dx9-volume-resource.py" in wf

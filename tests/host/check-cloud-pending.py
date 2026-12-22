@@ -89,7 +89,7 @@ check("Check again runs Steam's comparison (which only reads) for a Steam game, 
       and "if !storeCloudOwns(game), let id = appID(game) { Task { await SteamOwnedLibrary.shared.checkCloud(id) } }" in setter
       and "func storeCloudOwns(_ game: BCDGame) -> Bool { storeCloudApp(game) != nil }" in (APP / "BCDEpic/BCDGamePageLiveCloud.swift").read_text()
       and "/// about the differences. Reads only (it records files found identical)." in steam)
-check("the workflow runs this check", "run: python3 tests/host/check-cloud-pending.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("the workflow runs this check", "python3 tests/host/check-cloud-pending.py" in (R / "build/obj/build-definition.txt").read_text())
 
 print("FAILED: cloud pending list" if failures else "PASS: cloud pending list")
 sys.exit(1 if failures else 0)

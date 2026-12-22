@@ -85,7 +85,7 @@ settings_core = (APP / "BCDSettingsCore.swift").read_text()
 settings_live = (APP / "BCDSettingsLive.swift").read_text()
 project = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
 tool = (R / "tools/ui-preview.py").read_text()
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
+workflow = (R / "build/obj/build-definition.txt").read_text()
 checks_dir = R / "tests/host"
 
 # ---- 1. licence, layering --------------------------------------------------------------------------------------
@@ -158,7 +158,7 @@ for name in (CORE, ADAPTER, VIEW, LIVE):
 if "python3 tests/host/check-recommended-catalog.py" in workflow:
     check(True, "CI runs this check")
 else:
-    notes.append(".github/workflows/build-ipa.yml does not run this check yet (the step is in the hand-back)")
+    notes.append("build/obj/build-definition.txt does not run this check yet (the step is in the hand-back)")
 
 # ---- behaviour -------------------------------------------------------------------------------------------------------------
 data = json.loads((R / "recommended/recommendations.json").read_text())

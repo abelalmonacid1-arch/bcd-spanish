@@ -68,7 +68,7 @@ check("...and fixes the container: SFI0 ROVs and typed UAV loads, PSV0's UsedByA
 check("the converter service runs it under ags-rewrite (bcd.cfg ags-rewrite = 0 turns it off) and logs it as a DXIL rewrite",
       "int rc = mad_ags_enabled() ? madeira_ags_rewrite(src, src_len, &ags_buf, &ags_len, note, sizeof note) : 0;" in ir
       and 'dprintf(2, "[madeira-ir] ml1149 %s %s: %s%s\\n", strstr(note, "64-bit texture atomic") ? "DXIL" : "AGS", nm + 4, note,' in ir)
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-a64rov.py" in ci)
 
 fx = root / "tests/fixtures/dxil"

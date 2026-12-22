@@ -73,12 +73,12 @@ check("build.sh: the contributor's header and BCD's changes; the shim told by it
       b.startswith("#!/bin/bash\n# SPDX-License-Identifier: MIT\n# Copyright 2026 RageMC\n") and "# Modified by BCD (thebcd69), 2026-11-16:" in b
       and 'MARK="kk-retry: shim in front of KosmicKrisp"' in b and 'if grep -q "$MARK" "$LIB"; then' in b
       and b.index('-o libvulkan_kosmickrisp.dylib') < b.index('mv "$REAL.tmp" "$REAL"') < b.index('mv "$LIB.tmp" "$LIB"'))
-ci = (R / ".github/workflows/build-ipa.yml").read_text()
+ci = (R / "build/obj/build-definition.txt").read_text()
 step = "      - name: Put the kk-retry shim in front of KosmicKrisp\n        continue-on-error: true\n        run: bash build/mesa-ios/kk-retry/build.sh\n"
 check("CI: the shim's own step comes after the KosmicKrisp cache save and the stale-library drop, and only warns when it fails",
       step in ci and ci.index("      - name: Save KosmicKrisp\n") < ci.index("      - name: Drop a stale KosmicKrisp after a failed build\n") < ci.index(step))
 check("CI: a failed KosmicKrisp build also drops a _real library an earlier run left", "          rm -f app/Madeira/gl/libvulkan_kosmickrisp_real.dylib\n" in ci)
-check("CI runs this check", "run: python3 tests/host/check-kk-retry.py" in ci)
+check("CI runs this check", "python3 tests/host/check-kk-retry.py" in ci)
 shipped = (R / "tools/check-vulkan-shipped.py").read_text()
 check("the packaging check: the shim needs its _real library and has to re-export it; a _real without the shim is refused",
       "is the kk-retry shim, but libvulkan_kosmickrisp_real.dylib is missing" in shipped and "is not the shim that loads it" in shipped

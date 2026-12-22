@@ -299,7 +299,7 @@ with tempfile.TemporaryDirectory() as tmp:
           r is not None and r.returncode == 0, out)
 
 # ---------------------------------------------------------------- 4. CI and the catalog
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 patch_step = "python3 tools/patch-wine-woa-recheck.py wine/dlls/ntdll/sync.c wine/dlls/ntdll/unix/sync.c"
 baked = woa.MARKER in pe_text and woa.MARKER in ux_text
 check("CI has the patch (baked in Wine 12 or applied before ntdll-unix/i386 farm) and runs this check",

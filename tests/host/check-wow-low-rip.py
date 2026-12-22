@@ -44,7 +44,7 @@ rules = (R / 'build/tools/autotune_rules.py').read_text()
 check('"id": "wow64-low-rip-native-dispatch",' in rules and '"fixedIn": 623,' in rules.split('"id": "wow64-low-rip-native-dispatch",')[1][:200]
       and 's("[wow-low-rip]")' in rules, 'auto-tune knows the old crash as fixed in build 623, and not once [wow-low-rip] shows')
 check((R / 'tests/fixtures/autotune/mdk2-hd-low-rip-2026-10-26.expect').is_file(), 'the MDK 2 HD fixture proves the rule')
-wf = (R / '.github/workflows/build-ipa.yml').read_text()
+wf = (R / 'build/obj/build-definition.txt').read_text()
 check('python3 tests/host/check-wow-low-rip.py' in wf, 'CI runs this check')
 if failures:
     print('FAILED: wow-low-rip')

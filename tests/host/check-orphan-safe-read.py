@@ -36,7 +36,7 @@ def load(name):
     return m
 
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 sync_early = (root / "wine/dlls/ntdll/unix/sync.c").read_text() if (root / "wine/dlls/ntdll/unix/sync.c").is_file() else ""
 baked_safe = "madeira-bcd orphan-safe-read" in sync_early
 check("the orphan-safe-read fix is baked in Wine 12 or applied by CI, and CI runs this check",

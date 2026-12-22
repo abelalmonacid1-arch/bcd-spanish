@@ -26,7 +26,7 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
 signal = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
 ok = True

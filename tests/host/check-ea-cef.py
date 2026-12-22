@@ -168,8 +168,8 @@ gen = (root / 'build/tools/gen-config-catalog.py').read_text()
 check(all('"env.%s"' % k in gen for k in ('MADEIRA_EA_CEF', 'MADEIRA_EA_CEF_FLAGS', 'MADEIRA_EA_CEF_CMDLINE')),
       'the settings catalog documents env.MADEIRA_EA_CEF, _FLAGS and _CMDLINE')
 
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
-check('run: python3 tests/host/check-ea-cef.py' in workflow, 'CI runs this check')
+workflow = (root / 'build/obj/build-definition.txt').read_text()
+check('python3 tests/host/check-ea-cef.py' in workflow, 'CI runs this check')
 
 # ---- the compiled checks -----------------------------------------------------------------------------------
 slots = native[native.index('static struct { uint64_t base, size; const char *what; } ios_sc2_slots[] ='):]

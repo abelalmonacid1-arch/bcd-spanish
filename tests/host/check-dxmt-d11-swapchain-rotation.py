@@ -42,7 +42,7 @@ def check(name, cond, detail=''):
 
 script = R / 'tools/patch-dxmt-d11-swapchain-rotation.py'
 check('the patch script exists', script.exists())
-wf = (R / '.github/workflows/build-ipa.yml').read_text()
+wf = (R / 'build/obj/build-definition.txt').read_text()
 check('CI applies it before the i386 farm key', 'python3 tools/patch-dxmt-d11-swapchain-rotation.py' in wf
       and wf.index('python3 tools/patch-dxmt-d11-swapchain-rotation.py') < wf.index('name: i386 farm revision'))
 check('CI runs this check', 'python3 tests/host/check-dxmt-d11-swapchain-rotation.py' in wf)

@@ -15,7 +15,7 @@ root = Path(__file__).resolve().parents[2]
 wine = Path(os.environ.get("WINE_SRC") or root / "wine")
 path = "dlls/ntdll/unix/system.c"
 tool = root / "tools/patch-wine-iokit-string.py"
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 assert "python3 tests/host/check-iokit-string.py" in workflow
 baked_src = (wine / path).read_text() if (wine / path).is_file() else ""
 assert (f"python3 tools/{tool.name} wine/{path}" in workflow

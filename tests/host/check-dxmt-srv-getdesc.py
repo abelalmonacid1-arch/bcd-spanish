@@ -31,7 +31,7 @@ def check(name, cond, detail=''):
 
 script = R / 'tools/patch-dxmt-srv-getdesc-mips.py'
 check('the patch script exists', script.exists())
-wf = (R / '.github/workflows/build-ipa.yml').read_text()
+wf = (R / 'build/obj/build-definition.txt').read_text()
 check('CI applies it', 'python3 tools/patch-dxmt-srv-getdesc-mips.py' in wf)
 check('CI runs this check', 'python3 tests/host/check-dxmt-srv-getdesc.py' in wf)
 d11 = (R / 'tools/build-d3d11-dll.sh').read_text()

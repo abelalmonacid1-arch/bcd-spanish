@@ -87,7 +87,7 @@ def run_cxx(code, runs):
     return True, ""
 
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-dxmt-upstream-optins.py" in wf)
 
 # --- 96a6711f + BCD: the shader object is kept unless d3d11.keepShaderIR=0

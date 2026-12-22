@@ -102,7 +102,7 @@ else:
     else:
         print("note: llvm-mingw is not here; the byte-for-byte rebuild is left to the build machine")
 
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
+workflow = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-bcd-helper.py" in workflow)
 print("PASS: BCD start helper" if ok else "FAIL: BCD start helper")
 sys.exit(0 if ok else 1)

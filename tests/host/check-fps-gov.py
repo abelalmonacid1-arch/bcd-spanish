@@ -56,7 +56,7 @@ PATCH = ROOT / "tools/patch-winemetal-fps-cap.py"
 WM = ROOT / "dxmt/src/winemetal/unix/winemetal_unix.c"
 CAT = ROOT / "app/Madeira/ConfigCatalog.generated.swift"
 GEN = ROOT / "build/tools/gen-config-catalog.py"
-CI = ROOT / ".github/workflows/build-ipa.yml"
+CI = ROOT / "build/obj/build-definition.txt"
 
 failures = []
 

@@ -396,8 +396,8 @@ check("it logs [alias-release] at most 32 times per kind, then every 1024th",
       'if (++n_calls <= 32 || (n_calls % 1024) == 0)' in split and
       'if (n_logged < 32 || (n_dropped % 1024) == 0)' in release)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("CI runs this check", "run: python3 tests/host/check-alias-release.py" in wf)
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("CI runs this check", "python3 tests/host/check-alias-release.py" in wf)
 cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents env.MADEIRA_ALIAS_RELEASE (unset: released views; 1: also decommits; 0: off)",
       'ConfigOption(key: "env.MADEIRA_ALIAS_RELEASE", title: "Drop a released arena\'s code copies", '

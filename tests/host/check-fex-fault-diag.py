@@ -74,7 +74,7 @@ if shutil.which('xcrun') and config.exists():
 else:
     print('skip the iOS syntax check: no wine/build-macos/include/config.h (set WINE_SRC to a configured wine tree)')
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-fex-fault-diag.py' in wf)
 print('PASS: [fex-fault]' if ok else 'FAIL: [fex-fault]')
 raise SystemExit(0 if ok else 1)

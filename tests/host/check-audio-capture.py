@@ -35,7 +35,7 @@ import tempfile
 R = Path(__file__).resolve().parents[2]
 src = (R / "build/ntdll-unix/audio_null_ios.c").read_text()
 catalog = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
+workflow = (R / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -309,7 +309,7 @@ check("the 32-bit table forwards the capture buffer's result (BioShock is a 32-b
       "NTSTATUS status = ios_get_capture_buffer(&params);" in w and "params32->result = params.result;" in w)
 check("the capture branch is the only place the key is read, once",
       src.count('getenv("MADEIRA_AUDIO_CAPTURE")') == 1 and "static int cached = -1;" in capture_on)
-check("CI runs this check", "run: python3 tests/host/check-audio-capture.py" in workflow)
+check("CI runs this check", "python3 tests/host/check-audio-capture.py" in workflow)
 
 print("PASS: audio capture endpoint and first audible buffer" if ok else "FAIL: audio capture endpoint and first audible buffer")
 sys.exit(0 if ok else 1)

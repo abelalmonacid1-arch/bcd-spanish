@@ -145,7 +145,7 @@ check("        default:\n            if BCDGyroMenu.handles(row) { BCDGyroMenu.c
       "... and takes its choices (in the default case, so no other choice is looked at first)")
 default_page = re.search(r'id: "gyro-aim".*?defaultValue: ""', page, re.S)
 check(default_page is not None, "gyro aim defaults to Off on the page")
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
     check("python3 tests/host/check-bcd-gyro.py" in ci.read_text(), "CI runs this check")
 

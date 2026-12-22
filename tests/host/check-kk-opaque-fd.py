@@ -269,9 +269,9 @@ rules = (R / "build/tools/autotune_rules.py").read_text()
 check("the auto-tune rule gives both lines after X-Plane's profile refusal on KosmicKrisp",
       '"id": "xplane-vulkan-gl-bridge-sharing",\n        "lines": ["env.MADEIRA_KK_OPAQUE_FD = 1", "env.MADEIRA_ZINK_VULKAN = kosmickrisp"],' in rules
       and 's("[guest-log]", "cannot run Vulkan X-Plane")' in rules)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check, and the KosmicKrisp cache key covers the patch folder",
-      "run: python3 tests/host/check-kk-opaque-fd.py" in wf and "'build/mesa-ios/playport-patches/*.patch'" in wf)
+      "python3 tests/host/check-kk-opaque-fd.py" in wf and "'build/mesa-ios/playport-patches/*.patch'" in wf)
 
 print("PASS: KosmicKrisp opaque fds" if ok else "FAILED: KosmicKrisp opaque fds")
 sys.exit(0 if ok else 1)

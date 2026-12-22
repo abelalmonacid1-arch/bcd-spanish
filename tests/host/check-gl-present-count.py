@@ -110,7 +110,7 @@ check("the Swift side still reads madeira_get_present_count (one counter, no ren
       "madeira_get_present_count" in (R / "app/Madeira/Madeira-Bridging-Header.h").read_text()
       and "madeira_frame_count" not in (R / "app/Madeira/Madeira-Bridging-Header.h").read_text())
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI: the check, then the patch, after the frame-ring patch",
       wf.index("run: python3 tools/patch-winemetal-frame-ring.py") < wf.index("- name: Check winemetal GL presents")
       < wf.index("run: python3 tools/patch-winemetal-gl-present.py") and "python3 tests/host/check-gl-present-count.py" in wf)

@@ -124,7 +124,7 @@ if file_c.is_file():
 else:
     print('SKIP: no wine sources (check out the submodule)')
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 step = 'python3 tools/patch-wine-file-census.py wine/dlls/ntdll/unix/file.c'
 baked_real = file_c.is_file() and p.MARKER in file_c.read_text()
 check('the fix is baked in Wine 12 or applied by the workflow, and CI runs this check',

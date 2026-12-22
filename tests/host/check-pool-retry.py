@@ -136,7 +136,7 @@ require('censusLargest = largest' in alloc and alloc.count('var censusLargest: v
         and alloc.index('var censusLargest') < alloc.index('censusLargest = largest') < alloc.index('PoolRetryRules.stepDown('),
         "the census's largest hole is kept for the loop")
 require('[pool-retry] ml1036:' in loop, 'a step-down is logged')
-workflow = (root / '.github/workflows/build-ipa.yml').read_text(encoding='utf-8')
+workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 require('python3 tests/host/check-pool-retry.py' in workflow, 'CI runs this check')
 
 print(f'\n{"PASS" if failures == 0 else "FAIL"}: pool retry ({failures} failure(s))')

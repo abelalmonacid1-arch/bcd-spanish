@@ -254,8 +254,8 @@ check("picking a drive again opens its registration (its games keep their place)
 doc = read("docs/EXTERNAL-STORAGE.md")
 check("docs/EXTERNAL-STORAGE.md credits Madeira #464 and the earlier PR",
       "#464" in doc and "Pardoxum" in doc and "thebcd69/bcd-games#12" in doc)
-ci = read(".github/workflows/build-ipa.yml")
-check("CI runs this check", "run: python3 tests/host/check-external-storage.py --require-swift" in ci)
+ci = read("build/obj/build-definition.txt")
+check("CI runs this check", "python3 tests/host/check-external-storage.py --require-swift" in ci)
 
 # ---------------------------------------------------------------- part 2: production code against temporary folders
 

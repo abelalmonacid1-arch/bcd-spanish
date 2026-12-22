@@ -33,7 +33,7 @@ import os, shutil, subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
 catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 

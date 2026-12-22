@@ -133,7 +133,7 @@ else:
 rules = (root / 'build/tools/autotune_rules.py').read_text()
 check('auto-tune knows the refusal as fixed in build 620', '"id": "wow-map-explicit-base-refused"' in rules and '"fixedIn": 620' in
       rules[rules.index('"id": "wow-map-explicit-base-refused"'):][:600] if '"id": "wow-map-explicit-base-refused"' in rules else False)
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-wow-map-zero-bits.py' in wf)
 print('PASS: WoW64 explicit section base' if ok else 'FAILED: WoW64 explicit section base')
 sys.exit(0 if ok else 1)

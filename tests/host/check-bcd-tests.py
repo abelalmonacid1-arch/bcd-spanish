@@ -760,7 +760,7 @@ try:
     check(".gitignore lets the 32-bit test programs through", "!app/Madeira/i386-windows/*-test-x86.exe" in gi)
     tracked = sh(["git", "-C", str(R), "ls-files", "app/Madeira/i386-windows"]).stdout.split()
     check("the 32-bit test programs are tracked", all(("app/Madeira/i386-windows/" + e) in tracked for e, v in PROGRAMS.items() if v[1] == "i686"), tracked)
-    wf = (R / ".github/workflows/build-ipa.yml").read_text()
+    wf = (R / "build/obj/build-definition.txt").read_text()
     check("the workflow builds the test programs with tools/build-dx-tests.sh and runs this check", "bash tools/build-dx-tests.sh" in wf and "tests/host/check-bcd-tests.py" in wf)
     pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
     check("the Xcode project copies both the arm64ec-windows and the i386-windows folders into the app", "arm64ec-windows in Resources" in pbx and "i386-windows in Resources" in pbx)

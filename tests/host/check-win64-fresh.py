@@ -119,7 +119,7 @@ check("the ntdll variants put the tree back with a plain cp (a restored Makefile
       and 'touch "$F/dlls/ntdll/Makefile.in"' in script)
 check("a patch script that does not apply stops the build before anything is built or shipped",
       script.index("did not apply to the pinned source") < script.index("rsync -rlpgoD") < script.index("build_arch arm64ec"))
-wf = read(".github/workflows/build-ipa.yml")
+wf = read("build/obj/build-definition.txt")
 check("the workflow builds Wine 12 PE farms/profiles (or fresh set) and verifies before the package",
       (("bash build/wine12/build-single-engine-pe.sh all" in wf and "build/wine12/stage-single-engine-pe.py" in wf)
        or ("bash tools/build-wine-fresh-dlls.sh" in wf and wf.index("bash tools/build-wine-extra-dlls.sh") < wf.index("bash tools/build-wine-fresh-dlls.sh")))
@@ -646,7 +646,7 @@ if wine and patches:
 else:
     print("SKIP: no pinned wine checkout (wine/, WINE_SRC or ~/madeira-bcd/wine); the patch list is not applied")
 
-wfn = read(".github/workflows/build-ipa.yml")
+wfn = read("build/obj/build-definition.txt")
 check("the workflow runs this check", "python3 tests/host/check-win64-fresh.py" in wfn)
 print("PASS: win64 fresh" if ok else "FAILED: win64 fresh")
 sys.exit(0 if ok else 1)

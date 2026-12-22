@@ -387,8 +387,8 @@ steam_files = [APP / "SteamOwnedLibrary.swift", APP / "SteamDownloadBackground.s
 gog_files = sorted((APP / "BCDGOG").glob("*.swift")) + [p for p in sorted(CONTENT.glob("*.swift")) if p.name != "BCDWebSignIn.swift"]
 touched = [p.name for p in steam_files + gog_files if re.search(r"BCDEpic", p.read_text())]
 check(not touched, "Steam's, GOG's and the content engine's files name nothing of Epic", touched)
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
-check("run: python3 tests/host/check-epic.py --require-swift --require-preview" in workflow, "CI runs this check")
+workflow = (R / "build/obj/build-definition.txt").read_text()
+check("python3 tests/host/check-epic.py --require-swift --require-preview" in workflow, "CI runs this check")
 scrub = (APP / "LogUploadCore.swift").read_text()
 check('(#"\\beg1~[A-Za-z0-9._~+/=-]+"#, "eg1~<token>")' in scrub and '(#"\\begoc1~[A-Za-z0-9._~+/=-]+"#, "egoc1~<token>")' in scrub
       and '"authorizationCode"' in scrub, "Send Log's scrub knows Epic's two token families and the sign-in page's code")
@@ -459,8 +459,8 @@ check(all(x in scrub2 for x in ['(-AUTH_PASSWORD=)(?![*<])', '(-epicuserid=)(?![
 catalog2 = (APP / "ConfigCatalog.generated.swift").read_text()
 check(all(f'ConfigOption(key: "{k}", title: "", kind: .bool, defaultValue: "1"' in catalog2 for k in ("env.BCD_EPIC_SIGNIN", "env.BCD_EPIC_HOST", "env.BCD_EPIC_TREE")),
       "Settings › All settings lists env.BCD_EPIC_SIGNIN, env.BCD_EPIC_HOST and env.BCD_EPIC_TREE (all on)")
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("run: python3 tests/host/check-epic-mask.py" in wf and "run: python3 tests/host/check-bcd-host.py" in wf
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("python3 tests/host/check-epic-mask.py" in wf and "python3 tests/host/check-bcd-host.py" in wf
       and re.search(r"\n\s+(run: |)bash build/bcd-host/build.sh", wf) is not None,
       "CI runs the host's and the masks' checks and builds bcdhost.exe")
 

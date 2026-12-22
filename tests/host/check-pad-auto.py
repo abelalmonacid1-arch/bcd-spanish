@@ -133,7 +133,7 @@ notices = (R / "THIRD-PARTY-NOTICES.md").read_text()
 check("the rules and the counter are credited: Porthole's files in the headers, their rows in the notices",
       "app/Sources/Core/PadAuto.swift and LayoutSuggestion.swift" in plain.split("import Foundation")[0] and "BCD Material" not in plain
       and "patches/0019-pad-read-counters.patch" in pad_c[:600] and "| `app/Madeira/BCDPadAuto.swift` |" in notices and "| `app/Madeira/Winios/WiniosGamepad.c` |" in notices)
-check("the workflow runs this check", "run: python3 tests/host/check-pad-auto.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("the workflow runs this check", "python3 tests/host/check-pad-auto.py" in (R / "build/obj/build-definition.txt").read_text())
 
 print("FAILED: pad auto" if failures else "PASS: pad auto")
 sys.exit(1 if failures else 0)

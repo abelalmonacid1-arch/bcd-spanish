@@ -94,9 +94,9 @@ for f in ("app/Madeira/LogUpload.swift", "app/Madeira/LogUploadCore.swift", "bcd
     check(f"{f} is marked FORK-ONLY", "FORK-ONLY" in (R / f).read_text()[:800])
 check("the Worker's R2 binding is its own bucket, with an hourly trim",
       'bucket_name = "bcd-logs"' in toml and 'crons = ["17 * * * *"]' in toml and "macosvm" not in toml)
-CI = R / ".github/workflows/build-ipa.yml"
+CI = R / "build/obj/build-definition.txt"
 if CI.exists():
-    check("CI runs this check", "run: python3 tests/host/check-log-upload.py --require-swift" in CI.read_text())
+    check("CI runs this check", "python3 tests/host/check-log-upload.py --require-swift" in CI.read_text())
 
 # ---- the Worker under node ---------------------------------------------------------------
 node = shutil.which("node") or str(Path.home() / "madeira-local/tools/node/bin/node")

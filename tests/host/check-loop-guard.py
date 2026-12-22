@@ -75,7 +75,7 @@ check("the PE shader cache keys a listed shader apart (same hash, case-insensiti
       and "for (i = 0; i < n; i++) { hh ^= b[i]; hh *= 0x100000001b3ull; }" in pe)
 check("...and [dxil-dump] prints the same FNV-1a 64 of the bytecode",
       "for (q = 0; q < len; q++) { hh ^= b[q]; hh *= 0x100000001b3ull; }" in pe)
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-loop-guard.py" in ci)
 fx = root / "tests/fixtures/dxil"
 check("the fixture is there with the .hlsl it was compiled from", (fx / "loop_guard_cs.dxil").is_file() and (fx / "loop_guard_cs.hlsl").is_file())

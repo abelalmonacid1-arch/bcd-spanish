@@ -307,7 +307,7 @@ if wine:
     else:
         print('note: no llvm-mingw or generated headers in this tree; the compile runs in the full tree')
 
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-setupapi-media-loop.py' in ci)
 
 print('PASS: setupapi media loop' if ok else 'FAILED: setupapi media loop')

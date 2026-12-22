@@ -47,7 +47,7 @@ def check(what, cond):
 
 SCRIPT = "tools/patch-d3d11-src-lsfg-bridge.py"
 mod = kit.load(SCRIPT)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 sh = (R / "tools/build-d3d11-dll.sh").read_text()
 SRC = kit.SRC
 
@@ -58,7 +58,7 @@ def run(script, cwd, *args):
 
 # ---- 1. the script
 check("the bridge script is not a workflow DXMT patch step (the submodule and the 32-bit d3d11.dll never get it), and this check runs",
-      SCRIPT not in kit.chain() and "patch-d3d11-src-lsfg-bridge.py" not in wf and "run: python3 tests/host/check-lsfg-d3d12.py" in wf)
+      SCRIPT not in kit.chain() and "patch-d3d11-src-lsfg-bridge.py" not in wf and "python3 tests/host/check-lsfg-d3d12.py" in wf)
 with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)
     root = t / "copy"

@@ -412,7 +412,7 @@ notices = (R / "THIRD-PARTY-NOTICES.md").read_text()
 check("the credit: THIRD-PARTY-NOTICES names the upstream commits and their author", "`5a3db65`" in notices and "`3557bae`" in notices and "| Shitiz Garg | " in notices)
 head = SRC[:3000]
 check("...and the file's header carries the Portions line for the code taken", "Shitiz Garg" in head and "codex/d3d12-consolidation" in head)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-d3d12-sampler-cache.py" in wf)
 
 # --- the whole runtime, for syntax, with the repo's toolchain --------------------------

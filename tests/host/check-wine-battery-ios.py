@@ -16,7 +16,7 @@ wine = Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else (
     root / "wine" if (root / "wine/dlls/ntdll/unix/system.c").is_file() else Path.home() / "madeira-bcd/wine"
 )
 tool = root / "tools/patch-wine-battery-ios.py"
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 assert "python3 tests/host/check-wine-battery-ios.py" in workflow
 baked_src = (wine / "dlls/ntdll/unix/system.c").read_text() if (wine / "dlls/ntdll/unix/system.c").is_file() else ""
 assert (f"python3 tools/{tool.name} wine/dlls/ntdll/unix/system.c" in workflow

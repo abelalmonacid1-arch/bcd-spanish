@@ -72,7 +72,7 @@ lb = (root / 'app/Madeira/LibraryBCD.swift').read_text()
 check('the library launch line ends with lc=0/1 (LiveContainer), after the fields that were there',
       '+ " lc=\\(getenv("LC_HOME_PATH") != nil ? 1 : 0)")' in lb and lb.index('metalfx=') < lb.index(' lc='))
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-wineserver-bind-fallback.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

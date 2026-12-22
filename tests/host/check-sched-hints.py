@@ -39,7 +39,7 @@ live = (APP / "BCDSchedHintsLive.swift").read_text()
 helper = (APP / "BCDSchedHints.m").read_text()
 content = (APP / "ContentView.swift").read_text()
 menu = (APP / "BCDMenuMore.swift").read_text()
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 
 # ---- 1. off path
 begin = live[live.index("    static func begin() {"):live.index("    private static func tick() {")]
@@ -169,7 +169,7 @@ preview = (R / "tools/ui-preview.py").read_text()
 check("the three files are in the project (the kernel helpers as a source of the app); the preview build leaves the engine-bound one out",
       all(project.count(f"{n} in Sources") >= 1 for n in ("BCDSchedHints.swift", "BCDSchedHintsLive.swift", "BCDSchedHints.m"))
       and '"BCDSchedHintsLive.swift"' in preview)
-check("the workflow runs this check", "run: python3 tests/host/check-sched-hints.py" in wf)
+check("the workflow runs this check", "python3 tests/host/check-sched-hints.py" in wf)
 
 print("FAILED: scheduler hints" if failures else "PASS: scheduler hints")
 sys.exit(1 if failures else 0)

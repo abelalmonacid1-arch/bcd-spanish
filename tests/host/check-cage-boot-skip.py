@@ -83,7 +83,7 @@ int main(int argc, char **argv) { (void)argc; (void)argv; printf("%d\\n", ios_ca
             want = {None: "0", "": "0", "0": "0", "1": "0", "2": "1", "21": "0", " 2": "0", "2 ": "0"}
             check("...only exactly \"2\" skips the holdback", got == want, got)
 
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-cage-boot-skip.py" in ci)
 
 print("PASS: cage-boot-skip" if ok else "FAILED: cage-boot-skip")

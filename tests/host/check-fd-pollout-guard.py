@@ -114,7 +114,7 @@ check("auto-tune adds the line after a fabricated connect completion", '"lines":
       and "peer=NO path=SYNTHESIZED-or-still-connecting" in r and "errno=57" in r, r[:400])
 exp = root / "tests/fixtures/autotune/rockstar-fabricated-connect-2026-10-23.expect"
 check("the fixture is there and expects the line", exp.is_file() and json.loads(exp.read_text()).get("next") == ["env.MADEIRA_SRV_POLLOUT_GUARD = 1"])
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fd-pollout-guard.py" in wf)
 print("PASS: POLLOUT guard" if ok else "FAILED: POLLOUT guard")
 sys.exit(0 if ok else 1)

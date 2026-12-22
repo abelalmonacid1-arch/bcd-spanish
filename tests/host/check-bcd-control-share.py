@@ -63,7 +63,7 @@ presets = code((APP / "TouchControlPresets.swift").read_text())
 sections = (APP / "BCDSettingsSections.swift").read_text()
 settings_live = (APP / "BCDSettingsLive.swift").read_text()
 pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
+workflow = (R / "build/obj/build-definition.txt").read_text()
 preview = (R / "tools/ui-preview.py").read_text()
 
 check(core_text.startswith(HEADER) and live_text.startswith(HEADER), "BCD's licence header on both files")

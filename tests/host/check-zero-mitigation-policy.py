@@ -333,7 +333,7 @@ allowed = {'app/Madeira/GameRecommendationsList.swift', 'app/Madeira/ConfigCatal
 check('only the policy, the catalog and auto-tune name it in the app and build sources', set(users) <= allowed, str(sorted(set(users) - allowed)))
 cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the settings catalog knows the key, off by default', re.search(r'key: "env\.%s".*kind: \.bool, defaultValue: "0"' % NAME, cat) is not None)
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('the CI runs this check', 'tests/host/check-zero-mitigation-policy.py' in wf)
 
 print('PASS' if ok else 'FAIL')

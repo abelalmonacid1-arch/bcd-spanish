@@ -35,7 +35,7 @@ patch = root / 'tools/patch-winemetal-pso-warm.py'
 fault_patch = root / 'tools/patch-dxmt-gpu-fault-info.py'   # runs earlier in build-ipa.yml
 wm_src = root / 'dxmt/src/winemetal/unix/winemetal_unix.c'
 d3d12 = (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 
 # --- the patch on a copy of winemetal_unix.c --------------------------------
 with tempfile.TemporaryDirectory(prefix='madeira-pso-warm-') as directory:

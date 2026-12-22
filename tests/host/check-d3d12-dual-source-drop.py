@@ -96,7 +96,7 @@ int main(void) {
                 print(r.stdout, end="")
                 check("the helper's mapping", r.returncode == 0, r.stdout)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-d3d12-dual-source-drop.py" in wf)
 print("PASS: dual-source blend dropped after Metal's refusal" if ok else "FAILED: dual-source blend drop")
 sys.exit(0 if ok else 1)

@@ -16,7 +16,7 @@ script = repo / 'tools/patch-dxmt-internal-texture-limit.py'
 spec = importlib.util.spec_from_file_location('internal_texture_limit', script)
 patch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(patch)
-for integration in ('.github/workflows/build-ipa.yml', 'tools/build-d3d11-dll.sh'):
+for integration in ('build/obj/build-definition.txt', 'tools/build-d3d11-dll.sh'):
     assert script.name in (repo / integration).read_text()
 candidates = (Path(os.environ.get('DXMT_SRC', repo / 'dxmt')) / 'src', Path.home() / 'madeira-bcd/dxmt/src')
 dxmt = next((p for p in candidates if (p / patch.RESOURCE).is_file()), None)

@@ -205,7 +205,7 @@ check("Madeira-Bridging-Header.h imports BCDPostFXEngine.h", '#import "BCDPostFX
 gl = (APP / "Winios/WiniosGL.m").read_text()
 check("WiniosGL.m routes active Post-FX and keeps original fallback",
       "bcd_postfx_is_active()" in gl and "bcd_postfx_encode(" in gl and "[enc setRenderPipelineState:p->pipeline];" in gl)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI workflow checks and patches winemetal postfx after frames-made",
       wf.index("tools/patch-winemetal-frames-made.py") < wf.index("tests/host/check-postfx.py") < wf.index("tools/patch-winemetal-postfx.py"))
 

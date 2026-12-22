@@ -90,7 +90,7 @@ def chain_patch(src, work):
     (t / "build").mkdir()
     shutil.copy(R / "build/madeira_cfg.h", t / "build/madeira_cfg.h")
     shutil.copytree(R / "research/remote-metal", t / "research/remote-metal")
-    wf = (R / ".github/workflows/build-ipa.yml").read_text()
+    wf = (R / "build/obj/build-definition.txt").read_text()
     bad = []
     for s, flags in re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)((?: --[\w-]+)*)", wf):
         args = flags.split()
@@ -156,7 +156,7 @@ check("DXMT's internal shaders are compiled with the native build's flags (-std=
 check("the [dxmt-shaders] switch is applied to the copy's dxmt_command.cpp only, and checked in the result",
       'tools/patch-d3d11-src-metallib.py" "$OUT/tree/src/dxmt/dxmt_command.cpp"' in sh
       and 'grep -aqF "[dxmt-shaders] madeira-bcd" "$OUT/d3d11.dll" || fail' in sh)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("the copy-only scripts are never run on the submodule by the workflow",
       not re.search(r"python3 tools/patch-d3d11-src-(all-arch|metallib)\.py", wf))
 check("their names stay outside the i386 farm's cache key (tools/patch-dxmt-*.py)",

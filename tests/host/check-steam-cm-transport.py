@@ -76,7 +76,7 @@ check("returning to the front calls refreshAfterForeground next to reconcileSess
 check("the startup refresh goes through the same guard, and a refresh counts as an attempt",
       "refreshAfterForeground()" in function(owned, "private func refreshIfStale()")
       and "lastLibraryRefreshAttempt = Date()" in function(owned, "func refreshLibrary(interactive: Bool = true) async"))
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-steam-cm-transport.py" in wf)
 
 swiftc = os.environ.get("SWIFTC") or shutil.which("swiftc")

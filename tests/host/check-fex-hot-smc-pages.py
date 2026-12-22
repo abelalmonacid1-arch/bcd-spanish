@@ -42,7 +42,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-hot-smc-pages.py" in wf)
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 for key, kind in (("MADEIRA_SMC_HOT_PAGE", "int"), ("MADEIRA_CALLRET_RESET_RATE", "int")):

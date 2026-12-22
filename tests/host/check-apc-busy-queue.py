@@ -356,7 +356,7 @@ catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the settings catalog knows the key (a bool, off by default, read in wine/server/thread.c)',
       'ConfigOption(key: "env.MADEIRA_APC_BUSY_QUEUE", title: "An answer waiting for a busy thread is kept", kind: .bool, defaultValue: "0"' in catalog
       and 'sources: ["wine/server/thread.c"]' in catalog.split('env.MADEIRA_APC_BUSY_QUEUE')[1].split('\n')[0])
-ci = (root / '.github/workflows/build-ipa.yml').read_text()
+ci = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-apc-busy-queue.py' in ci)
 
 print('PASS: MADEIRA_APC_BUSY_QUEUE' if ok else 'FAILED: MADEIRA_APC_BUSY_QUEUE')

@@ -183,7 +183,7 @@ else:
         check("patch is idempotent on a second run", b.returncode == 0 and (work / "dxmt/src/d3d9/d3d9_interface.cpp").read_text() == patched)
         check("only isPresentableFullscreenExtent changes", patched.replace(new_fn, old_fn) == orig)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs check-dxmt-d3d9-fullscreen-extent.py and patch-dxmt-fullscreen-extent.py before the i386 farm key",
       "check-dxmt-d3d9-fullscreen-extent.py" in wf and "patch-dxmt-fullscreen-extent.py" in wf
       and wf.index("patch-dxmt-fullscreen-extent.py") < wf.index("id: i386rev"))

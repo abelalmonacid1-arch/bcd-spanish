@@ -76,7 +76,7 @@ gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("the catalog documents the key, off by default; a list may set it, 0 or 1; the session end clears it; CI runs this check",
       re.search(r'"env\.MADEIRA_KILL_REAP": \{[^}]*"default": "0"', gen, re.S) is not None and 'key: "env.MADEIRA_KILL_REAP"' in cat
       and '"MADEIRA_KILL_REAP",' in pol and 'case "MADEIRA_KILL_REAP":' in pol and 'unsetenv("MADEIRA_KILL_REAP");' in bridge

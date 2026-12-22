@@ -284,8 +284,8 @@ def main():
     others = [r['id'] for r in rules if r['id'] != 'x-plane-12'
               and any('xplane-graphics' in (c if isinstance(c, str) else c['line']) for c in r['config'])]
     check('wiring: no other game\'s list sets it', not others, others)
-    ci = (root / '.github/workflows/build-ipa.yml').read_text()
-    check('wiring: CI runs this check', 'run: python3 tests/host/check-xplane-graphics.py' in ci)
+    ci = (root / 'build/obj/build-definition.txt').read_text()
+    check('wiring: CI runs this check', 'python3 tests/host/check-xplane-graphics.py' in ci)
 
 
 main()

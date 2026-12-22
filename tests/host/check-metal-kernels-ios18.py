@@ -27,7 +27,7 @@ import shutil, struct, subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
 metal = root / "madeira-d3d12/src/pe/mad_kernels.metal"
-workflow = (root / ".github/workflows/build-ipa.yml").read_text()
+workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -62,7 +62,7 @@ check("the copy is tried only when the first library was refused, before the ker
 check("both outcomes are logged",
       'd3d12_log("[madeira-d3d12] helper kernels: the iOS 18 copy %s\\n", d->k_lib ? "loaded" : "was refused too");' in ready)
 check("CI runs this check before the DLL build",
-      workflow.index("run: python3 tests/host/check-metal-kernels-ios18.py") < workflow.index("run: bash tools/build-madeira-d3d12-dll.sh"))
+      workflow.index("python3 tests/host/check-metal-kernels-ios18.py") < workflow.index("bash tools/build-madeira-d3d12-dll.sh"))
 
 
 def functions(data):

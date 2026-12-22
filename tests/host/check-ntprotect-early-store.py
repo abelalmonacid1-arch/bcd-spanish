@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory() as tmp:
     out = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20).stdout
 check('old fault' in out, 'model: without the early store the late store faults on the now read-only page')
 check('early ok 4 4' in out, 'model: with it, both the inside and the outside variable get the old protection')
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
-check('run: python3 tests/host/check-ntprotect-early-store.py' in wf, 'CI runs this check')
+wf = (root / 'build/obj/build-definition.txt').read_text()
+check('python3 tests/host/check-ntprotect-early-store.py' in wf, 'CI runs this check')
 print('PASS: NtProtect early store' if not failures else f'FAILED: {failures}')
 sys.exit(1 if failures else 0)

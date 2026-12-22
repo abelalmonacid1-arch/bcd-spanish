@@ -41,7 +41,7 @@ w64 = (root / "tools/build-xtajit-wow64.sh").read_text()
 restore = w64[w64.index("restore() {"):w64.index("trap restore EXIT")]
 check("the WOW64 build applies it once, without failing the build, and restores InvalidationTracker.cpp",
       w64.count('python3 "$R/tools/' + NAME + '" "$R/FEX" || echo "::warning::') == 1 and w64.index(NAME) < w64.index("trap restore EXIT") and FILE in restore)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-dep-promote-stale.py" in wf)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 check("auto-tune names the fix (fex-dep-off-stale-promotion, fixedIn 652)",

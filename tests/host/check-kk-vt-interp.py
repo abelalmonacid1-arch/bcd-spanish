@@ -327,9 +327,9 @@ check("the app: status, switch and the session's end also reach KosmicKrisp's co
       'kosmickrisp("madeira_kk_vti_status", KKStatus.self)' in live and 'kosmickrisp("madeira_kk_vti_set", KKSet.self)' in live
       and 'kosmickrisp("madeira_kk_vti_why", KKWhy.self)' in live and 'kosmickrisp("madeira_kk_vti_session_ended", KKEnded.self)?()' in live
       and "dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)" in live)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check before KosmicKrisp is built", "python3 tests/host/check-kk-vt-interp.py" in wf
-      and wf.index("python3 tests/host/check-kk-vt-interp.py") < wf.index("run: bash build/mesa-ios/build-kosmickrisp-bcd.sh"))
+      and wf.index("python3 tests/host/check-kk-vt-interp.py") < wf.index("bash build/mesa-ios/build-kosmickrisp-bcd.sh"))
 doc = (R / "docs/VULKAN.md").read_text()
 check("docs/VULKAN.md has the section", "Apple frame interpolation" in doc and "0036" in doc)
 

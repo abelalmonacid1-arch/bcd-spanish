@@ -136,7 +136,7 @@ check('the build puts x86-64 into arm64ec-windows, aarch64 into aarch64-windows 
       'build x86_64 8664 "$EC/winebrowser.exe"' in sh and 'build aarch64 AA64 "$AA/winebrowser.exe"' in sh
       and 'build i686 14C "$TRACKED_X86"' in sh and 'cp "$TRACKED_X86" "$X86/winebrowser.exe"' in sh
       and sh.index('cp "$TRACKED_X86" "$X86/winebrowser.exe"') > sh.index('build i686 14C'))
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI builds them after the i386 farm and says whether each farm has BCD\'s',
       'run: |\n          bash tools/build-bcd-openurl.sh' in wf
       and wf.index("- name: Build BCD's winebrowser.exe (three farms)") > wf.index('- name: Save i386 farm')

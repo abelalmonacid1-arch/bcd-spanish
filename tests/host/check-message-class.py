@@ -71,7 +71,7 @@ check('auto-tune offers the line on the devices-thread churn only (50 failed exi
       '"lines": ["env.MADEIRA_MESSAGE_CLASS = 1"]' in rules
       and 's("status=00000001 caller=", "[thr-exit] ml806 RtlExitUserThread", count=50)' in rules
       and 's("+ Message (MADEIRA_MESSAGE_CLASS)")' in rules)
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-message-class.py' in wf)
 
 code = r'''

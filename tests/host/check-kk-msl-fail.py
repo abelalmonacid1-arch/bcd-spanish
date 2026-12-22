@@ -99,8 +99,8 @@ int main(int argc, char **argv)
             check(len([l for l in lg if re.match(r"\[kk-msl-fail\] +\d+: ", l)]) == 800 and lg[-1].endswith(", cut at 800)"),
                   "a source longer than 800 lines is cut at 800 and the end line says so", lg[-3:])
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("run: python3 tests/host/check-kk-msl-fail.py" in wf, "CI runs this check")
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("python3 tests/host/check-kk-msl-fail.py" in wf, "CI runs this check")
 readme = (R / "build/mesa-ios/playport-patches/README.md").read_text()
 check("0034-kk-log-the-msl-source-metal-refused.patch" in readme and "[kk-msl-fail]" in readme, "the patch notes describe 0034")
 

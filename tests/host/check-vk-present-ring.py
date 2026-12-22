@@ -173,7 +173,7 @@ check("the present note under surfaces_lock stays a plain count (no ring push, n
       and "atomic_fetch_add_explicit(&vulkan_present_count, 1, memory_order_relaxed);" in gl)
 hud = (R / "app/Madeira/BCDHUDLive.swift").read_text()
 check("the HUD's FPS comes from the ring", "bcd_frame_ring_drain(" in hud and "d.fps = BCDFrameMath.fps(frames, now: now)" in hud)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI: this check and its marker before win32u-unix is built",
       "python3 tests/host/check-vk-present-ring.py --require-wine" in wf
       and wf.index("python3 tests/host/check-vk-present-ring.py --require-wine")

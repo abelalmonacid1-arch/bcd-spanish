@@ -104,6 +104,6 @@ else:
                 check("%s -> %s" % (c[0], "nostore (short line)" if c[4] else "genuine (ADD THIS ENCODING)"), out[i] == str(c[4]))
 
 # 3. CI -------------------------------------------------------------------------------------------------------------------------------------
-check("CI runs this check", "tests/host/check-store-undecoded-report.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("CI runs this check", "tests/host/check-store-undecoded-report.py" in (R / "build/obj/build-definition.txt").read_text())
 print("PASS: the [store-undecoded] report names only real store gaps" if ok else "FAILED")
 sys.exit(0 if ok else 1)

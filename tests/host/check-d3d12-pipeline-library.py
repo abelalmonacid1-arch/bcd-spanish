@@ -92,8 +92,8 @@ check("the settings catalog lists d3d12-pipeline-library, off by default",
 swift = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the generated catalog carries the key (regenerate it in the full tree; the line is the generator's)",
       re.search(r'ConfigOption\(key: "d3d12-pipeline-library", [^\n]*kind: \.bool, defaultValue: "0"', swift) is not None)
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
-check("CI runs this check", "run: python3 tests/host/check-d3d12-pipeline-library.py" in workflow)
+workflow = (R / "build/obj/build-definition.txt").read_text()
+check("CI runs this check", "python3 tests/host/check-d3d12-pipeline-library.py" in workflow)
 
 # --- the blob helpers on the host ------------------------------------------
 cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")

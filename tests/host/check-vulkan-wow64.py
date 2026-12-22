@@ -123,7 +123,7 @@ check("the package check wants the i386 pair (machine 0x14c) whenever the packag
       '"vulkan" / "i386-windows"' in shipped and "0x14c" in shipped and '"_winevulkan_unix_call_wow64_funcs"' in shipped
       and '"i386-windows" / "ntdll.dll"' in shipped)
 
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 p_step = ci.find("python3 tools/patch-wine-vulkan-wow64.py")
 g_step = ci.find("grep -q wine_vk_client_ptr wine/dlls/winevulkan/vulkan_thunks.c")
 check("CI checks/writes the Wine change before the unix sides are compiled (ntdll-unix holds winevulkan's, win32u-unix the layer's)",

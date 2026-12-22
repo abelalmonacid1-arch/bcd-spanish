@@ -253,8 +253,8 @@ check("a text setting shows its own words while empty only when asked (the defau
       'case .text: return value.isEmpty ? (blank ?? "None") : value' in page and "var blank: String? = nil" in page)
 
 # CI and the other checks that compile the page rules.
-ci = read(R / ".github/workflows/build-ipa.yml")
-check("CI runs this check", "run: python3 tests/host/check-steam-branches.py --require-swift" in ci)
+ci = read(R / "build/obj/build-definition.txt")
+check("CI runs this check", "python3 tests/host/check-steam-branches.py --require-swift" in ci)
 
 # ------------------------------------------------------------------------------ Part B: the section, compiled
 if not shutil.which("xcrun"):

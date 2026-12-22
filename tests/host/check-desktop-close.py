@@ -47,7 +47,7 @@ header = (app / 'WineProcessBridge.h').read_text(encoding='utf-8')
 live = (app / 'BCDSessionLive.swift').read_text(encoding='utf-8')
 preview = (root / 'app/BCDPreview/BCDPreviewSession.swift').read_text(encoding='utf-8')
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text(encoding='utf-8')
-workflow = (root / '.github/workflows/build-ipa.yml').read_text(encoding='utf-8')
+workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 rules = block(library, 'enum DesktopExitRules {')
 
 # ------------------------------------------------------------------ 1. Swift: the rules

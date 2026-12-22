@@ -86,8 +86,8 @@ else:
           and '|| echo "::warning::the thread-map guard was not applied' in ci)
     check('...and restores Module.cpp with the other two files',
           'checkout -- "$CPUIDF" Source/Windows/Common/Priv.h Source/Windows/WOW64/Module.cpp' in ci)
-    check('the CI workflow builds xtajit.dll with that script', 'run: bash tools/build-xtajit-wow64.sh'
-          in (root / '.github/workflows/build-ipa.yml').read_text())
+    check('the CI workflow builds xtajit.dll with that script', 'bash tools/build-xtajit-wow64.sh'
+          in (root / 'build/obj/build-definition.txt').read_text())
 
 # --- the failure and the guard on the host ----------------------------------------
 cxx = shutil.which('c++') or shutil.which('clang++') or shutil.which('g++')

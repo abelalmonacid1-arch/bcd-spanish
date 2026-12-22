@@ -148,7 +148,7 @@ check("the start script starts cmd.exe by its full system path (the one program 
 check("the helper's name holds 'helper' (the session-end check ignores it) and it is copied beside the scripts, not into the farm", "bcd-helper-x64.exe" in start_page and "helper" in "bcd-helper-x64.exe" and "copyHelper" in start_launch)
 check("the helper never reaches into another program: no memory, hook, thread or debug API", not re.search(r"WriteProcessMemory|ReadProcessMemory|CreateRemoteThread|VirtualAllocEx|SetWindowsHookEx|DebugActiveProcess|NtSuspend|SuspendThread|LoadLibrary|CreateProcess|ShellExecute", helper_c))
 check("the helper opens a process only to read its path or to close the second program", set(re.findall(r"OpenProcess\((\w+)", helper_c)) == {"PROCESS_QUERY_LIMITED_INFORMATION", "PROCESS_TERMINATE"} and helper_c.count("TerminateProcess(") == 1)
-check("the helper's CI steps: its host check and its build", "python3 tests/host/check-bcd-helper.py" in read(R / ".github/workflows/build-ipa.yml") and "bash tools/build-bcd-helper.sh" in read(R / ".github/workflows/build-ipa.yml"))
+check("the helper's CI steps: its host check and its build", "python3 tests/host/check-bcd-helper.py" in read(R / "build/obj/build-definition.txt") and "bash tools/build-bcd-helper.sh" in read(R / "build/obj/build-definition.txt"))
 
 # Nothing runs for a game that never set any of it.
 check("prepare returns before touching the registry or a file when the file has no setup line and the prefix holds no state or moved saves",
@@ -182,7 +182,7 @@ policy = read(APP / "GameRecommendationsList.swift")
 check("a downloaded list cannot carry the setup keys (they are not catalog keys): nothing here edits the policy or the catalog",
       "win.version" not in policy and "fix." not in policy and "desktop.dpi" not in policy)
 
-workflow = read(R / ".github/workflows/build-ipa.yml")
+workflow = read(R / "build/obj/build-definition.txt")
 check("CI runs this check", "python3 tests/host/check-game-setup.py" in workflow)
 
 # ------------------------------------------------------------------------------ Parts B, C, D: compiled and run

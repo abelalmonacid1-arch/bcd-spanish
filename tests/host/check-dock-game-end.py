@@ -58,7 +58,7 @@ server = (root / 'build/ntdll-unix/server_ios.c').read_text(encoding='utf-8')
 project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text(encoding='utf-8')
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text(encoding='utf-8')
 rules_py = (root / 'build/tools/autotune_rules.py').read_text(encoding='utf-8')
-workflow = (root / '.github/workflows/build-ipa.yml').read_text(encoding='utf-8')
+workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 screen_rules = screen[screen.index('// MARK: - Rules'):screen.index('// MARK: - Model')]
 table = process[process.index('#define IOS_CHILD_SLOTS 32'):process.index("/* the machine of the child's main image, published to")]
 

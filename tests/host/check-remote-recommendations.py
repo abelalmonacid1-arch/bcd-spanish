@@ -121,9 +121,9 @@ check('LibraryModel.init starts the check after the library took its lists; a ne
       '        applyRecommendations()\n        RecommendationsSource.start(idle: { [weak self] in self?.current == nil && '
       'wine_process_is_running() == 0 }, onChange: { [weak self] in self?.applyRecommendations() })   // BCD: ' in init)
 check('the hook is the library\'s one use of the model', len(re.findall(r'\bRecommendationsSource\b', library)) == 1)
-workflow = (ROOT / '.github/workflows/build-ipa.yml').read_text()
+workflow = (ROOT / 'build/obj/build-definition.txt').read_text()
 check('build-ipa.yml runs this check next to the recommended-settings one',
-      'run: python3 tests/host/check-remote-recommendations.py --require-swift' in workflow
+      'python3 tests/host/check-remote-recommendations.py --require-swift' in workflow
       and workflow.index('check-game-recommendations.py') < workflow.index('check-remote-recommendations.py') < workflow.index('check-autotune.py'))
 check('the two addresses: the public repository, raw, main',
       'URL(string: "https://raw.githubusercontent.com/thebcd69/bcd-games/main/recommended/recommendations.json")!' in source

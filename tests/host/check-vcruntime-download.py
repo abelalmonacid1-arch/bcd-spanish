@@ -66,7 +66,7 @@ def note(text):
     print("note " + text)
 
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 fetch = wf[wf.index("- name: Fetch the VC++ runtime DLLs from Microsoft"):]
 fetch = fetch[:fetch.index("\n      - name:", 10)]
 WANT = re.search(r'WANT="([^"]+)"', fetch).group(1).split()

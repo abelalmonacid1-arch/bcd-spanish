@@ -610,7 +610,7 @@ if tracked.is_file():
 script = (ROOT / "tools" / "build-bcd-runtimes.sh").read_text()
 check("the build script builds x86-64, checks the PE (imports of Windows' own DLLs, present in the farm), keeps the tracked program on failure and exits 0",
       "x86_64-w64-mingw32-clang" in script and "keeping the tracked program" in script and "exit 0" in script and "assert not bad" in script)
-wf = (ROOT / ".github/workflows/build-ipa.yml").read_text()
+wf = (ROOT / "build/obj/build-definition.txt").read_text()
 check("the workflow checks this and builds the program after the farm", "python3 tests/host/check-bcd-runtimes.py" in wf and "bash tools/build-bcd-runtimes.sh" in wf)
 gi = (ROOT / ".gitignore").read_text()
 check("the build directory is ignored, the program is not", "build/bcd-runtimes/" in gi and "bcd-runtimes-x64.exe" not in gi)

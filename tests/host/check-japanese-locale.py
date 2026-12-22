@@ -104,7 +104,7 @@ check("a list may set it, only to 0 or 1", '"MADEIRA_JAPANESE",' in pol.split("s
       and 'throw RecommendationsError.policy("\\(path): MADEIRA_JAPANESE is 0 or 1")' in pol)
 gi = read(R / ".gitignore")
 check(".gitignore keeps the font out of the repository", "app/Madeira/fonts-ja/*.otf" in gi.splitlines())
-wf = read(R / ".github/workflows/build-ipa.yml")
+wf = read(R / "build/obj/build-definition.txt")
 check("CI fetches the font and runs this check", "bash tools/fetch-japanese-font.sh" in wf and "python3 tests/host/check-japanese-locale.py" in wf)
 fetch = read(R / "tools/fetch-japanese-font.sh")
 notice = read(APP / "fonts-ja/NOTICE-NotoSansJP.txt") if (APP / "fonts-ja/NOTICE-NotoSansJP.txt").is_file() else ""

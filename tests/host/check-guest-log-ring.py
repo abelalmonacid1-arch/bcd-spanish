@@ -37,7 +37,7 @@ rp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rp)
 ring = root / 'tools/patch-wine-guest-log-ring.py'
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 step = 'python3 tools/patch-wine-guest-log-ring.py wine/dlls/ntdll/unix/file.c'
 real_early = root / 'wine/dlls/ntdll/unix/file.c'
 baked_ring = real_early.is_file() and rp.MARKER in real_early.read_text()

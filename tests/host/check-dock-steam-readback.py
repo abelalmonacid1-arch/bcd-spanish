@@ -186,7 +186,7 @@ int main(int argc, char **argv)
             print('skip the Dock compile: no llvm-mingw at hand')
 
 # ---------------------------------------------------------------- 5. wiring
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 step = wf[wf.index('- name: Build Madeira Dock host'):]
 step = step[:step.index('bash build/madeira-dock/build.sh')]
 check('the Dock build step applies it after the keep-alive patch, warning only on failure',

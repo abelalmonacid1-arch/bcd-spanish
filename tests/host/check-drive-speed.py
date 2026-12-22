@@ -87,7 +87,7 @@ notices = (R / "THIRD-PARTY-NOTICES.md").read_text()
 check("the measurement is credited: Porthole's file in the header, and its row in the notices",
       "Copyright (C) 2026 The Porthole authors." in plain.split("import Foundation")[0] and "app/Sources/Core/DriveSpeedTest.swift" in plain.split("import Foundation")[0]
       and "BCD Material" not in plain and "| `app/Madeira/BCDDriveSpeed.swift` |" in notices)
-check("the workflow runs this check", "run: python3 tests/host/check-drive-speed.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("the workflow runs this check", "python3 tests/host/check-drive-speed.py" in (R / "build/obj/build-definition.txt").read_text())
 
 print("FAILED: drive speed" if failures else "PASS: drive speed")
 sys.exit(1 if failures else 0)

@@ -150,7 +150,7 @@ check('static let epic = BCDCloudNames(store: "Epic Games", cloud: "Epic Cloud",
 gen = (R / "build/tools/gen-config-catalog.py").read_text()
 check(re.search(r'"env\.BCD_EPIC_CLOUD": \{[^}]*"kind": "choice"', gen, re.S) is not None and re.search(r'"env\.BCD_EPIC_CLOUD_AUTO_UPLOAD": \{[^}]*"kind": "choice"', gen, re.S) is not None,
       "the catalog overlay lists both keys")
-ci = (R / ".github/workflows/build-ipa.yml").read_text()
+ci = (R / "build/obj/build-definition.txt").read_text()
 check("python3 tests/host/check-epic-cloud.py --require-swift" in ci, "build-ipa.yml runs this check")
 
 # ---- the Swift programs ---------------------------------------------------------------------

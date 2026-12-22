@@ -34,7 +34,7 @@ def check(what, cond, detail=""):
 
 sysp = (root / "build/win32u-unix/sysparams_ios.c").read_text()
 drv = (root / "build/win32u-unix/driver_ios.c").read_text()
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-display-follow-borderless.py" in wf)
 start = sysp.index("static HWND ios_follow_hwnd;")
 code = sysp[start:sysp.index("/* MADEIRA_VIRTUAL_MODE_SET=0: accept a listed mode without programming it", start)]

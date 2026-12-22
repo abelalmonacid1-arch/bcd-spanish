@@ -36,7 +36,7 @@ check("enter comes right before the loop and leave right after it, before the ex
       fn.index("winios_input_wake_enter( &wake_saved );") < fn.index("    for (;;)\n") < fn.index("winios_input_wake_leave( wake_saved );")
       < fn.index('"[winios-move] exit moved=%d'))
 check("the loop has no return or goto (every exit passes the leave)", re.search(r"\breturn\b|\bgoto\b", loop) is None)
-check("CI runs this check", "python3 tests/host/check-move-loop-input-wake.py" in (root / ".github/workflows/build-ipa.yml").read_text())
+check("CI runs this check", "python3 tests/host/check-move-loop-input-wake.py" in (root / "build/obj/build-definition.txt").read_text())
 enter = driver[driver.index("void winios_input_wake_enter( int *saved )"):]
 enter = enter[:enter.index("void winios_input_wake_leave( int saved )")]
 leave = driver[driver.index("void winios_input_wake_leave( int saved )"):]

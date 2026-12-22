@@ -17,7 +17,7 @@ def check(what, cond, detail=""):
 
 
 script = root / "tools/patch-dxmt-d9-batch-safety.py"
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 

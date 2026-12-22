@@ -183,7 +183,7 @@ int main( int argc, char **argv )
         check("MADEIRA_GUEST_LOG=0 turns it off; =all mirrors every line as before",
               run_exe({"MADEIRA_GUEST_LOG": "0"}) == [] and "a plain line ends the trace" in run_exe({"MADEIRA_GUEST_LOG": "all"}))
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 step = "python3 tools/patch-wine-guest-log-trace.py wine/dlls/ntdll/unix/file.c"
 baked_real = real.exists() and "static int ios_guest_log_trace(" in real.read_text()
 check("the workflow checks it and either Wine 12 carries it or the workflow applies it after Ren'Py",

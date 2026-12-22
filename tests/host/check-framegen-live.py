@@ -46,7 +46,7 @@ def check(what, cond):
 
 
 SCRIPT = "tools/patch-winemetal-framegen-live.py"
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 chain = kit.chain()
 check("the workflow runs the script, after the iOS 26 frame generation patch",
       SCRIPT in chain and "tools/patch-winemetal-framegen-ios26.py" in chain

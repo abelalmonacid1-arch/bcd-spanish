@@ -120,8 +120,8 @@ check("the external-picker-fix key is in the catalog, default auto",
       and '("off", "Off (no fix)")' in catalog)
 
 # CI runs this check.
-ci = read(".github/workflows/build-ipa.yml")
-check("CI runs this check", "run: python3 tests/host/check-external-picker.py --require-swift" in ci)
+ci = read("build/obj/build-definition.txt")
+check("CI runs this check", "python3 tests/host/check-external-picker.py --require-swift" in ci)
 
 # ---------------------------------------------------------------- part 2: the decision (macOS + swift)
 

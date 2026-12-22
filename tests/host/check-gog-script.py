@@ -115,7 +115,7 @@ check("supportKept(listed)" in gcontent and "addSupportFiles(kept, to: &builder,
       and "let kept = total.kept.filter { !listed.contains(BCDContentPaths.fold($0.path)) }" in gcontent
       and gcontent.index("addSupportFiles(kept, to: &builder") > gcontent.index("for depot in chosen"),
       "the plan keeps the install script and the support folder's app/ files, added after every depot's own files and never over one")
-ci = (R / ".github/workflows/build-ipa.yml").read_text()
+ci = (R / "build/obj/build-definition.txt").read_text()
 check("python3 tests/host/check-gog-script.py --require-swift" in ci, "build-ipa.yml runs this check")
 
 # ---- the Swift programs ---------------------------------------------------------------------

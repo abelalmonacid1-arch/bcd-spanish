@@ -55,7 +55,7 @@ else:
 script = (root / 'tools/build-xtajit64.sh').read_text()
 assert script.index('patch-fex-ios-rpmalloc-span8.py') < script.index('patch-fex-ios-branch-history.py')
 assert all(name in script for name in overlay.EDITS)
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 assert "b'branch-history-v1 madeira-bcd' not in module" in workflow
 assert "b'IosGuestBranchTraceLayout' not in module" in workflow
 

@@ -351,9 +351,9 @@ check("BCDTouchLayoutRow(layouts: BCDTouchLive.shared.layouts, actions: BCDTouch
       and "focusPrefix" not in block(live, "struct BCDTouchLayoutRowLive: View {"),
       "the classic menu's row (no BCDFocus there) has nothing focusable")
 
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
-    check("run: python3 tests/host/check-bcd-touch.py" in ci.read_text(), "CI runs this check")
+    check("python3 tests/host/check-bcd-touch.py" in ci.read_text(), "CI runs this check")
 
 # ---- behaviour -----------------------------------------------------------------------------
 SWIFTC = os.environ.get("SWIFTC") or shutil.which("swiftc")

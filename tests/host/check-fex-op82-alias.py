@@ -162,7 +162,7 @@ data = json.loads(exp.read_text()) if exp.is_file() else {}
 check('its fixture (Assassin\'s Creed III Liberation HD XSSVTQ) matches it', (data.get('matched') or [None])[0] == 'x86-op82-protection-exit', data)
 p4 = json.loads((root / 'tests/fixtures/autotune/ubisoft-connect-op82-2026-10-29.expect').read_text())
 check('Ubisoft Connect P4KC3V is the protection self-check\'s (round 630)', (p4.get('matched') or [None])[0] == 'ubisoft-launcher-protection-exit', p4)
-check('the CI runs this check', 'python3 tests/host/check-fex-op82-alias.py' in (root / '.github/workflows/build-ipa.yml').read_text())
+check('the CI runs this check', 'python3 tests/host/check-fex-op82-alias.py' in (root / 'build/obj/build-definition.txt').read_text())
 
 print('PASS: FEX 0x82 alias' if ok else 'FAIL: FEX 0x82 alias')
 sys.exit(0 if ok else 1)

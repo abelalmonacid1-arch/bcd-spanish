@@ -411,7 +411,7 @@ int main(int argc, char **argv)
               ("get_arm64ec_cpu_area() ? get_arm64ec_cpu_area()->InSimulation : 0 );" in m
                or "Native threads can have no EC CPU area." in m))
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 all_baked_pe = "patch-wine-loader-import-diag.py" in patched and "[import-stub]" in (pinned("dlls/ntdll/loader.c") or "")
 check("the PE fixes are baked in Wine 12 or applied by the workflow, and CI runs this check",
       "python3 tests/host/check-wine-pe-patches.py" in wf and (

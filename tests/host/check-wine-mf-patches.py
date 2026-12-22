@@ -252,7 +252,7 @@ with tempfile.TemporaryDirectory(prefix="wine-mf-patches-") as tmp:
                   r0.returncode == 0 and r1.returncode == 0 and warn(r1) == warn(r0), (r1.stderr or "")[-1500:])
 
 # ---------------------------------------------------------------- the wiring
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 fresh = (root / "tools/build-wine-fresh-dlls.sh").read_text()
 steps = [s for s in SCRIPTS]
 all_baked_mf = all(marker in (pinned(rel) or "") for rel, marker, _, _ in SCRIPTS.values())

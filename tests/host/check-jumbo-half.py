@@ -244,8 +244,8 @@ check("step 2 (round 624) runs after the aligned scan, once: its own request is 
       and "static __thread int jumbo_half_nested;" in block and "!jumbo_half_nested &&" in block
       and step2.index("jumbo_half_nested = 1;") < step2.index("allocate_virtual_memory( &hp2, &hs2, type, protect, 0, 0, 0, 0 );")
       < step2.index("jumbo_half_nested = 0;"))
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("CI runs this check", "run: python3 tests/host/check-jumbo-half.py" in wf)
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("CI runs this check", "python3 tests/host/check-jumbo-half.py" in wf)
 cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents env.MADEIRA_JUMBO_HALF (default 0; values 0, 1, 2)",
       'ConfigOption(key: "env.MADEIRA_JUMBO_HALF", title: "Give a too-large probe reservation half its size", '

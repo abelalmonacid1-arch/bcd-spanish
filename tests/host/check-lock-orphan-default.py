@@ -36,7 +36,7 @@ def load(name):
     return module
 
 
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 step = 'python3 tools/patch-wine-lock-orphan-default.py wine/dlls/ntdll/unix/sync.c'
 sync_text_early = (root / 'wine/dlls/ntdll/unix/sync.c').read_text() if (root / 'wine/dlls/ntdll/unix/sync.c').is_file() else ''
 baked = 'madeira-bcd lock-orphan default stamped' in sync_text_early

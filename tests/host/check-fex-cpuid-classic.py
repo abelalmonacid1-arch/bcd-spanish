@@ -184,7 +184,7 @@ check('auto-tune adds the line after the game\'s CPU Error box', '"lines": ["env
       and 'This machine does not support the SSE2 Command Set' in r and '[fex-cpuid] MADEIRA_FEX_CPUID_CLASSIC=1' in r, r[:400])
 exp = root / 'tests/fixtures/autotune/burnout-paradise-cpu-error-2026-10-30.expect'
 check('the fixture is there and expects the line', exp.is_file() and json.loads(exp.read_text()).get('next') == ['env.MADEIRA_FEX_CPUID_CLASSIC = 1'])
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-fex-cpuid-classic.py' in wf)
 print('PASS: FEX CPUID classic bits' if ok else 'FAILED: FEX CPUID classic bits')
 sys.exit(0 if ok else 1)

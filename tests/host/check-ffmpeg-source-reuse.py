@@ -39,7 +39,7 @@ for notices in ('THIRD-PARTY-NOTICES.md', 'app/Madeira/legal/THIRD-PARTY-NOTICES
     text = (repo / notices).read_text()
     assert f'**FFmpeg** {ffmpeg_version} ' in text and f'`build/ffmpeg/src/ffmpeg-{ffmpeg_version}.tar.xz`' in text \
         and f'(`{sums[0]}`)' in text, (notices, 'names the FFmpeg version, its tarball and the checksum SHA256SUMS pins')
-assert 'python3 tests/host/check-ffmpeg-source-reuse.py' in (repo / '.github/workflows/build-ipa.yml').read_text(), 'CI runs this check'
+assert 'python3 tests/host/check-ffmpeg-source-reuse.py' in (repo / 'build/obj/build-definition.txt').read_text(), 'CI runs this check'
 with tempfile.TemporaryDirectory(prefix='madeira-ffmpeg-reuse-') as tmp:
     root = Path(tmp)
     build = root / 'build/ffmpeg'

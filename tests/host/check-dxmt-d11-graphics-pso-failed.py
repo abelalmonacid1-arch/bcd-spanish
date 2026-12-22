@@ -34,7 +34,7 @@ def run_patch(directory):
 
 
 def main():
-    workflow = (ROOT / ".github/workflows/build-ipa.yml").read_text()
+    workflow = (ROOT / "build/obj/build-definition.txt").read_text()
     builder = (ROOT / "tools/build-d3d11-dll.sh").read_text()
     assert workflow.index(NAME) < workflow.index("key=i386-farm-")
     assert f'"{NAME}" "{MARKER}"' in builder

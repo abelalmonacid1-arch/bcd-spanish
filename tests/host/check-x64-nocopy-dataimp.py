@@ -184,7 +184,7 @@ check("auto-tune adds the line after the launcher's read of std::cout's PE copy"
       '"lines": ["env.MADEIRA_X64_NOCOPY_DATAIMP = 1"]' in r and "mapped without a pool copy" in r and "msvcp140.dll+0xe" in r, r[:400])   # round 630: any stream object
 exp = root / "tests/fixtures/autotune/poppy-playtime-nocopy-cout-2026-10-31.expect"
 check("the fixture is there and expects the line", exp.is_file() and json.loads(exp.read_text()).get("next") == ["env.MADEIRA_X64_NOCOPY_DATAIMP = 1"])
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-x64-nocopy-dataimp.py" in wf)
 print("PASS: no-copy data imports" if ok else "FAILED: no-copy data imports")
 sys.exit(0 if ok else 1)

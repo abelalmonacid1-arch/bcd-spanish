@@ -117,7 +117,7 @@ bad = [hex(0xdead0000 + j) for j in range(40) if written(*record(0xdead0000 + j)
 check("model: 40 job values 0xdead0000.. each written exactly (the 33rd on take a one-off pattern)", not bad, bad)
 check("model: a byte-equal value (0x01010101) and zero still fill by their byte", record(0x01010101) == ("byte", 1) and record(0) == ("byte", 0))
 
-ci = (root / ".github/workflows/build-ipa.yml").read_text()
+ci = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-uav-clear-oneoff.py" in ci)
 
 print("PASS: uav-clear-oneoff" if ok else "FAILED: uav-clear-oneoff")

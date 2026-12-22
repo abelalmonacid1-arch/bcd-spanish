@@ -42,7 +42,7 @@ check("the ARM64EC build applies it once, after the pin's branches, without fail
       build.count('python3 "$R/tools/' + NAME + '" "$R/FEX" || echo "::warning::') == 1
       and build.index(NAME) > build.index("patch-fex-ios-callret-small.py") and "\nbuild\n" in build[build.index(NAME):]
       and "Source/Windows/ARM64EC/Module.cpp" in build[build.index('git -C FEX checkout -- "$CPUF"'):])
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-fex-notify-nocpuarea.py" in wf)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 check("auto-tune names the two defects fixed in 652 (fex-notify-no-cpu-area)", '"id": "fex-notify-no-cpu-area"' in rules

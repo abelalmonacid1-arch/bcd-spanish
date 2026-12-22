@@ -216,7 +216,7 @@ gi = (R / ".gitignore").read_text()
 check(".gitignore lets the 32-bit programs through (*-test-x86.exe)", "!app/Madeira/i386-windows/*-test-x86.exe" in gi)
 for exe, folder in (("gl-test-x64.exe", "arm64ec-windows"), ("vulkan-test-x64.exe", "arm64ec-windows"), ("gl-test-x86.exe", "i386-windows"), ("vulkan-test-x86.exe", "i386-windows")):
     check("%s is in app/Madeira/%s" % (exe, folder), (APP / folder / exe).is_file())
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("the workflow runs this check, after the graphics, sound, video and input tests' check",
       "tests/host/check-vk-gl-tests.py" in wf and wf.index("tests/host/check-bcd-tests.py") < wf.index("tests/host/check-vk-gl-tests.py"))
 bt = (R / "tests/host/check-bcd-tests.py").read_text()

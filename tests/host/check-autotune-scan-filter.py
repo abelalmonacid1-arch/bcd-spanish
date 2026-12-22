@@ -89,7 +89,7 @@ if swiftc:
 else:
     print("note: no swiftc on this host; the comparison was not run")
 
-ci = (R / ".github/workflows/build-ipa.yml").read_text()
+ci = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-autotune-scan-filter.py" in ci)
 
 print("PASS: autotune-scan-filter" if ok else "FAILED: autotune-scan-filter")

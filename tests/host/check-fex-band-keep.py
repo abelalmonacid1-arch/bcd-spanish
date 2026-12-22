@@ -183,8 +183,8 @@ int main( int argc, char **argv )
             if not good:
                 print(out)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-check("CI runs this check", "run: python3 tests/host/check-fex-band-keep.py" in wf)
+wf = (R / "build/obj/build-definition.txt").read_text()
+check("CI runs this check", "python3 tests/host/check-fex-band-keep.py" in wf)
 gen = (R / "build/tools/gen-config-catalog.py").read_text()
 check("the settings catalog source lists env.MADEIRA_FEX_BAND_KEEP_MB", '"env.MADEIRA_FEX_BAND_KEEP_MB": {' in gen)
 

@@ -109,8 +109,8 @@ check("auto-tune's rule adds the line after the render thread's read of address 
       and '"api": "d3d12"' in rule, rule[:400])
 exp = R / "tests/fixtures/autotune/expedition-33-transient-heap-va-2026-10-31.expect"
 check("the fixture is there and expects the line", exp.is_file() and json.loads(exp.read_text()).get("next") == ["d3d12-heap-va-align = 1"])
-workflow = (R / ".github/workflows/build-ipa.yml").read_text()
-check("CI runs this check", "run: python3 tests/host/check-d3d12-heap-va-align.py" in workflow)
+workflow = (R / "build/obj/build-definition.txt").read_text()
+check("CI runs this check", "python3 tests/host/check-d3d12-heap-va-align.py" in workflow)
 
 # --- the padding on the host -------------------------------------------------
 cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")

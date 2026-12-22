@@ -42,7 +42,7 @@ D3D = ROOT / "madeira-d3d12/src/pe/madeira_d3d12.c"
 FD = ROOT / "build/wineserver/fd_ios.c"
 REC = ROOT / "recommended/recommendations.json"   # the game lists (2026-10-18)
 CAT = ROOT / "app/Madeira/ConfigCatalog.generated.swift"
-CI = ROOT / ".github/workflows/build-ipa.yml"
+CI = ROOT / "build/obj/build-definition.txt"
 BRIDGE = ROOT / "app/Madeira/WineProcessBridge.m"
 
 failures = []

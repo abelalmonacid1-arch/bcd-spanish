@@ -120,7 +120,7 @@ check("@ObservedObject private var looks = BCDTouchLookModel.shared" in touch_li
 check('BCDGameSettingGroup(id: "touchlook", title: "Touch control look"' in page and '"look-body"' in page and '"look-icons"' in page, "the game page has the section")
 check("lookPage" in menu and "case lookPage: return lookPageContent(profile)" in menu and "kind: .custom(lookCustom)" in menu, "the in-game menu has the page, with a sample")
 check("menu.custom[BCDInputMenu.lookCustom] = { AnyView(BCDTouchLookSampleLive()) }" in session, "... which the session draws")
-ci = R / ".github/workflows/build-ipa.yml"
+ci = R / "build/obj/build-definition.txt"
 if ci.exists():
     check("python3 tests/host/check-bcd-touch-look.py" in ci.read_text(), "CI runs this check")
 

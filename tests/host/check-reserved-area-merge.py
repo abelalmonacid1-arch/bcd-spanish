@@ -120,7 +120,7 @@ with tempfile.TemporaryDirectory() as tmp:
     print(("PASS: " if good else "FAIL: ") + "a bridging range keeps a following FEX or thin area whole; generic merges unchanged"
           + ("" if good else "\n" + p.stdout + p.stderr))
     ok = good
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 ci = "python3 tests/host/check-reserved-area-merge.py" in wf
 print(("PASS: " if ci else "FAIL: ") + "CI runs this check")
 sys.exit(0 if ok and ci else 1)

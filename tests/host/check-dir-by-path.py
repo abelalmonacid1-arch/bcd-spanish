@@ -48,7 +48,7 @@ def check(what, cond, detail=''):
 
 file_c = root / 'wine/dlls/ntdll/unix/file.c'
 server_c = root / 'build/ntdll-unix/server_ios.c'
-wf = (root / '.github/workflows/build-ipa.yml').read_text()
+wf = (root / 'build/obj/build-definition.txt').read_text()
 srv = server_c.read_text()
 
 # ---- (c) the server hook

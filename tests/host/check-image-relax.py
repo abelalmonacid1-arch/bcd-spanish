@@ -107,7 +107,7 @@ int main(void) {
 check("a request that succeeded before is not touched (the retry is the last thing before the return)",
       body.rstrip().endswith("return map_view( view_ret, NULL, size, top_down ? MEM_TOP_DOWN : 0, vprot, limit_low, limit_high, 0 );\n#endif")
       or "status = relaxed;\n    }\n    return status;\n#else" in body)
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-image-relax.py" in wf)
 print("PASS: image placement retry without the furniture ceiling" if ok else "FAILED: image placement retry")
 sys.exit(0 if ok else 1)

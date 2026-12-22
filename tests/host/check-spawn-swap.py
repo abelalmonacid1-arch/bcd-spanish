@@ -356,7 +356,7 @@ rules = (root / 'build/tools/autotune_rules.py').read_text()
 check('an auto-tune rule adds the line for Fallout 4\'s launcher failure', '"id": "fallout-4-launcher-swap"' in rules and 'env.MADEIRA_SPAWN_SWAP = Fallout4Launcher.exe=Fallout4.exe' in rules)
 check('its fixture and expectation exist', (root / 'tests/fixtures/autotune/fallout-4-launcher-2026-10-22.log').exists() and
       'env.MADEIRA_SPAWN_SWAP = Fallout4Launcher.exe=Fallout4.exe' in (root / 'tests/fixtures/autotune/fallout-4-launcher-2026-10-22.expect').read_text())
-workflow = (root / '.github/workflows/build-ipa.yml').read_text()
+workflow = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-spawn-swap.py' in workflow)
 
 print('check-spawn-swap: ' + ('PASS' if ok else 'FAILED'))

@@ -120,8 +120,8 @@ check('auto-tune: the rule epic-host-start-lost adds the line after an Epic game
 exp = R / 'tests/fixtures/autotune/bioshock-infinite-epic-host-lost-2026-10-24.expect'
 check('the fixture is there and expects the line', exp.is_file() and json.loads(exp.read_text())['next'] == ['env.BCD_EPIC_HOST_START = 1']
       and json.loads(exp.read_text())['matched'] == ['epic-host-start-lost'])
-workflow = (R / '.github/workflows/build-ipa.yml').read_text()
-check('CI runs this check', 'run: python3 tests/host/check-epic-host-hold.py' in workflow)
+workflow = (R / 'build/obj/build-definition.txt').read_text()
+check('CI runs this check', 'python3 tests/host/check-epic-host-hold.py' in workflow)
 
 # ------------------------------------------------------------------ the hold's code, compiled
 swiftc = shutil.which('swiftc')

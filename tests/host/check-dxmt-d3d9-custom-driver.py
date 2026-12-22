@@ -45,7 +45,7 @@ def read(rel):
 
 
 # --- CI -------------------------------------------------------------------------------------------------------------------------
-wf = read('.github/workflows/build-ipa.yml')
+wf = read('build/obj/build-definition.txt')
 patch_at = wf.find('python3 tools/patch-dxmt-d3d9-custom-driver.py')
 check('CI applies the patch and runs this check',
       patch_at >= 0 and 'python3 tests/host/check-dxmt-d3d9-custom-driver.py' in wf)

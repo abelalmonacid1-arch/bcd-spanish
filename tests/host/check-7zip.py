@@ -159,7 +159,7 @@ check("the shipped short notice names 7-Zip, the RAR exclusion and where the sou
 check("the bundled copy of the notices is the repository's", notices == (ROOT / "app" / "Madeira" / "legal" / "THIRD-PARTY-NOTICES.md").read_text())
 check("the MinGW-w64 runtime notice (statically linked) is bundled", (ROOT / "app/Madeira/legal/LICENSES/MinGW-w64-runtime.txt").is_file()
       and (ROOT / "LICENSES/MinGW-w64-runtime.txt").read_bytes() == (ROOT / "app/Madeira/legal/LICENSES/MinGW-w64-runtime.txt").read_bytes())
-wf = (ROOT / ".github" / "workflows" / "build-ipa.yml").read_text()
+wf = (ROOT / "build/obj/build-definition.txt").read_text()
 check("the workflow checks this and builds 7-Zip after the farm (a failure keeps the tracked programs)",
       "python3 tests/host/check-7zip.py" in wf and "bash tools/build-7zip.sh" in wf)
 

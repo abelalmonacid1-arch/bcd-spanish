@@ -94,7 +94,7 @@ check("auto-tune adds the line after the refusal storm", '"lines": ["env.MADEIRA
       and '[hint-storm] ' in r, r[:400])
 exp = root / "tests/fixtures/autotune/spelunky-2-hinted-reserve-storm-2026-10-30.expect"
 check("the fixture is there and expects the line", exp.is_file() and json.loads(exp.read_text()).get("next") == ["env.MADEIRA_HINT_STORM_N = 4096"])
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-hint-storm.py" in wf)
 print("PASS: hinted reservation storm" if ok else "FAILED: hinted reservation storm")
 sys.exit(0 if ok else 1)

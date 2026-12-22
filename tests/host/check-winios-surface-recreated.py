@@ -33,7 +33,7 @@ def check(what, cond, detail=""):
 
 
 drv = (root / "build/win32u-unix/driver_ios.c").read_text()
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-winios-surface-recreated.py" in wf)
 check("the recreate note follows the release of the old surface and only runs for a recreate; the flush note is the first statement of the flush",
       "    if (previous) window_surface_release( previous );\n    if (previous) winios_note_recreated( hwnd );" in drv

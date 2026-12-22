@@ -104,7 +104,7 @@ check("the build patches the tree before make, restores it after, and checks the
 blk = build[patch_at:make_at]
 check("a patch that does not apply drops dxdiagn from the build", 'OPT="${OPT/ dxdiagn/}"' in blk
       and 'targets="${targets/ dlls\\/dxdiagn\\/arm64ec-windows\\/dxdiagn.dll/}"' in blk)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI verifies the shipped dxdiagn-optin.dll and runs this check",
       "python3 tools/patch-wine-dxdiagn-directshow.py --verify app/Madeira/arm64ec-windows/dxdiagn-optin.dll" in wf
       and "python3 tests/host/check-dxdiagn-optin.py" in wf)

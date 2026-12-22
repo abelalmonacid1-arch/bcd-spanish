@@ -97,7 +97,7 @@ check("job.progress.phase == .finishing" in g and "BCD is finishing this game's 
 check("kind != .install, let record, let folder = record.hostFolder" in plan and "queue.planning(key, done: done, of: total)" in plan, "a repair reports how far it has read")
 q = (CONTENT / "BCDContentQueue.swift").read_text()
 check("func planning(_ key: BCDContentKey, done: Int64, of total: Int64) {\n        update(key, BCDContentProgress(phase: .verifying" in q, "the queue shows a driver's planning progress, nothing else changed")
-gen = (R / ".github/workflows/build-ipa.yml").read_text()
+gen = (R / "build/obj/build-definition.txt").read_text()
 check("python3 tests/host/check-gog-update.py --require-swift" in gen, "build-ipa.yml runs this check")
 cfg = (R / "build/tools/gen-config-catalog.py").read_text()
 check('MadeiraConfig.flag("BCD_GOG_DLC", fallback: true)' in g, "env.BCD_GOG_DLC is read where the catalog scan finds it, on by default")

@@ -21,7 +21,7 @@ import tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
 D = R / "dxmt"
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 if "python3 tests/host/check-dxmt-d9-rename-harness.py" not in wf:
     print("FAIL CI does not run this check")
     sys.exit(1)

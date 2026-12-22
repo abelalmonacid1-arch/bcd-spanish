@@ -28,7 +28,7 @@ if not (src / "airconv").is_dir() or not (src / "winemetal" / "unix").is_dir():
     print(f"SKIP: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)")
     sys.exit(0)
 
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
+wf = (R / "build/obj/build-definition.txt").read_text()
 scripts = re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf)
 ok = True
 with tempfile.TemporaryDirectory() as tmp:

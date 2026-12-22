@@ -40,7 +40,7 @@ der = (root / "tests/fixtures/certs/verisign-class3-g5.der").read_bytes()
 check("the kept certificate hashes to the pin (SHA-256 9acfab7e...e41ab7df)", hashlib.sha256(der).digest() == pin.PIN and
       pin.PIN.hex() == "9acfab7e43c8d880d06b262a94deeee4b4659989c3d0caf19baf6405e41ab7df")
 check("and it is the G5 root (its subject in the DER)", b"VeriSign Class 3 Public Primary Certification Authority - G5" in der)
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 wine_probe = next((w for w in (Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, root / "wine", Path.home() / "madeira-bcd/wine")
                    if w and (w / "dlls/wintrust/softpub.c").is_file()), None)
 baked_pin = bool(wine_probe and "madeira_codesign_root_pin" in (wine_probe / "dlls/wintrust/softpub.c").read_text())

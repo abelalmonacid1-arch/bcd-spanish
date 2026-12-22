@@ -144,7 +144,7 @@ with tempfile.TemporaryDirectory() as tmp:
               "folder; an NT path; a bare name",
               all(out.get(k, "").startswith("r=0 ") for k in same), {k: out.get(k) for k in same})
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-desktop-shell.py" in wf)
 print("PASS: desktop shell" if ok else "FAIL: desktop shell")
 raise SystemExit(0 if ok else 1)

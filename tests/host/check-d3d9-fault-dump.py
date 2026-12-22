@@ -45,11 +45,11 @@ def check(what, cond, detail=""):
 hpp = (root / "tools/d3d9-x64-fault-dump.hpp").read_text()
 cpp = (root / "tools/d3d9-x64-fault-dump.cpp").read_text()
 sh = (root / "tools/build-d3d9-x64-dll.sh").read_text()
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 
 # ---------------------------------------------------------------- where it is compiled
 users = []
-for p in list((root / "tools").glob("*")) + list((root / "build").rglob("*.sh")) + [root / ".github/workflows/build-ipa.yml"]:
+for p in list((root / "tools").glob("*")) + list((root / "build").rglob("*.sh")) + [root / "build/obj/build-definition.txt"]:
     if p.is_file() and p.suffix in (".sh", ".py", ".yml", ".cpp", ".hpp", ".c", ".h", ""):
         try:
             t = p.read_text()
@@ -58,7 +58,7 @@ for p in list((root / "tools").glob("*")) + list((root / "build").rglob("*.sh"))
         if "d3d9-x64-fault-dump" in t:
             users.append(str(p.relative_to(root)))
 check("only the ARM64EC d3d9 build script (and its own files, this check, the workflow's check step) name the report: " + ", ".join(sorted(users)),
-      set(users) <= {"tools/build-d3d9-x64-dll.sh", "tools/d3d9-x64-fault-dump.cpp", "tools/d3d9-x64-fault-dump.hpp", ".github/workflows/build-ipa.yml"})
+      set(users) <= {"tools/build-d3d9-x64-dll.sh", "tools/d3d9-x64-fault-dump.cpp", "tools/d3d9-x64-fault-dump.hpp", "build/obj/build-definition.txt"})
 check("the i386 farm's build script, the DXMT patch scripts and the Wine patch scripts do not name it",
       not any(("wine-i386" in u or "patch-dxmt" in u or "patch-wine" in u) for u in users))
 check("the build script compiles it for the d3d9 flag set and links it after the DXMT objects (the DXMT source list and the meson.build comparison are untouched)",

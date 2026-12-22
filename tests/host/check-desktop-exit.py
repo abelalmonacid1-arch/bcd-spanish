@@ -62,7 +62,7 @@ library = (app / 'Library.swift').read_text(encoding='utf-8')
 header = (app / 'WineProcessBridge.h').read_text(encoding='utf-8')
 dock_rules = (app / 'DockGameEnd.swift').read_text(encoding='utf-8')
 screen = (app / 'DockStartScreen.swift').read_text(encoding='utf-8')
-workflow = (root / '.github/workflows/build-ipa.yml').read_text(encoding='utf-8')
+workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 screen_rules = screen[screen.index('// MARK: - Rules'):screen.index('// MARK: - Model')]
 table = process[process.index('#define IOS_CHILD_SLOTS 32'):process.index("/* the machine of the child's main image, published to")]
 stubs = virtual[virtual.index('static NTSTATUS ios_stub_unix_call(void *args) {'):virtual.index("/* DXMT's unix call table, statically linked")]

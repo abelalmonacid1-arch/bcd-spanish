@@ -243,7 +243,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if r1.returncode:
             print("\n".join(r1.stderr.splitlines()[-20:]))
 
-wf = (root / ".github/workflows/build-ipa.yml").read_text()
+wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-vproc.py" in wf)
 print("PASS: raw video converter" if ok else "FAILED: raw video converter")
 sys.exit(0 if ok else 1)

@@ -330,7 +330,7 @@ head = SCRIPT.read_text()[:700]
 check("the credit: Porthole's patch 0143 in the script's header and in the notices",
       "patches/0143-fex-lean-callret.patch" in head and "Portions copyright 2026 The Porthole authors" in head and "BCD Material" not in head
       and "| `tools/patch-fex-ios-callret-lean.py` |" in notices)
-check("CI runs this check", "run: python3 tests/host/check-fex-callret-lean.py" in (R / ".github/workflows/build-ipa.yml").read_text())
+check("CI runs this check", "python3 tests/host/check-fex-callret-lean.py" in (R / "build/obj/build-definition.txt").read_text())
 
 print("FAILED: fex callret lean" if failures else "PASS: fex callret lean")
 sys.exit(1 if failures else 0)
