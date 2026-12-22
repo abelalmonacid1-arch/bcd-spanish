@@ -109,9 +109,6 @@ python3 tests/host/check-background-cpu.py --require-swift
 ## Check End the game now
 python3 tests/host/check-session-force-end.py --require-swift
 
-## Check the update notice
-python3 tests/host/check-update-check.py --require-swift
-
 ## Check the memory limit notice
 python3 tests/host/check-memory-rights-notice.py
 

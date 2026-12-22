@@ -2327,13 +2327,6 @@ OVERLAY = {
                         "through the new one. The old object can keep reporting buttons with its sticks stuck at rest. "
                         "Nothing changes for a controller whose profile is the same. 0: a controller keeps the profile it "
                         "had when it joined. [xinput] lines in the log."},
-    "env.MADEIRA_UPDATE_CHECK": {"category": "App & front end", "title": "Say when a newer BCD is out",
-                "kind": "bool", "default": "1",
-                "note": "On (default): at most once a day, a few seconds after the library first appears, BCD reads its "
-                        "AltStore/SideStore source (thebcd69.github.io/bcd-games/source.json, about 7 KB) and, when the "
-                        "newest release is a later build than this one, shows a small alert with OK over the library. "
-                        "Nothing is blocked, downloaded or installed, and no game session is interrupted. 0: never ask.",
-                "sources": ["app/Madeira/BCDUpdateCheck.swift", "app/Madeira/BCDUpdateNotice.swift"]},
     "env.MADEIRA_DESKTOP_CLOSE": {"category": "App & front end", "title": "Close and Shut Down end the Windows desktop session",
                 "kind": "bool", "default": "1",
                 "note": "On (default, build 652): in the Windows desktop session, the in-game menu's Close row and Start > Shut Down "

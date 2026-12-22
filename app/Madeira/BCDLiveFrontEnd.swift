@@ -29,7 +29,6 @@ struct BCDLiveFrontEnd: View {
     @ObservedObject private var steam = SteamOwnedLibrary.shared
     @ObservedObject private var onboarding = OnboardingModel.shared
     @ObservedObject private var jit = JITCoordinator.shared
-    @ObservedObject private var update = BCDUpdateNotice.shared
     @ObservedObject private var memory = MemoryRightsNotice.shared
     @StateObject private var focus = BCDFocus(watchControllers: false)
     @StateObject private var systemMenu = BCDMenuModel()
@@ -88,8 +87,6 @@ struct BCDLiveFrontEnd: View {
                 EndedSessionSurface.hide(reason: "library-appeared")
                 onboarding.presentIfNeeded()
                 live.libraryAppeared()
-                // A newer BCD, at most once a day (BCDUpdateCheck.swift); never blocks anything.
-                update.start()
                 // An install without the increased memory limit, once per build (MemoryRights.swift).
                 memory.start()
             }
@@ -97,7 +94,6 @@ struct BCDLiveFrontEnd: View {
                 guard phase == .active else { return }
                 library.refreshFlag()
                 live.becameActive()
-                update.recheckIfDue()
             }
             .onReceive(LibraryController.shared.commands) { command($0) }
             // An open page closes when the session starts or a message needs the screen.
@@ -148,17 +144,6 @@ struct BCDLiveFrontEnd: View {
                     set: { if !$0 { memory.message = nil } })) {
                     Button("OK", role: .cancel) { memory.message = nil }
                 } message: { Text(memory.message ?? "") }
-                // A newer BCD (BCDUpdateCheck.swift): only over the library, never during a game, first-run
-                // setup or another alert; OK is the only button.
-                .alert("Update available", isPresented: Binding<Bool>(
-                    get: {
-                        guard !BCDDuoFeatures.active, update.message != nil, library.current == nil, !onboarding.presented else { return false }
-                        guard library.error == nil, steam.error == nil, memory.message == nil else { return false }
-                        return live.sheet == nil && live.graphicsTip == nil
-                    },
-                    set: { if !$0 { update.message = nil } })) {
-                    Button("OK", role: .cancel) { update.message = nil }
-                } message: { Text(update.message ?? "") }
                 // madeira-bcd (build 622): a heavy game's one-time graphics tip before its first start (BCDGraphicsTip,
                 // BCDLiveStore.begin); OK is the only button and starts the game.
                 .alert(BCDGraphicsTip.title, isPresented: Binding<Bool>(
@@ -281,7 +266,6 @@ struct BCDLiveFrontEnd: View {
         if let value = library.cloudNotice { return "cloud:\(value.appID):\(value.kind):" + value.title + value.message }
         if live.graphicsTip != nil { return "graphics" }
         if library.current == nil, let value = memory.message { return "memory:" + value }
-        if library.current == nil, live.sheet == nil, let value = update.message { return "update:" + value }
         return ""
     }
 
@@ -344,9 +328,6 @@ struct BCDLiveFrontEnd: View {
         } else if library.current == nil, let message = memory.message {
             let dismiss = { if memory.message == message { memory.message = nil } }
             show(memory.title, message, [item("ok", "OK", checked: true, run: dismiss)], cancel: dismiss)
-        } else if library.current == nil, let message = update.message {
-            let dismiss = { if update.message == message { update.message = nil } }
-            show("Update available", message, [item("ok", "OK", checked: true, run: dismiss)], cancel: dismiss)
         }
     }
 

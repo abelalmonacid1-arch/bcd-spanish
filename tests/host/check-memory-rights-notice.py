@@ -42,7 +42,7 @@ check("static let lacking: Bool = !EntitlementStatus.check().increasedMemory" in
 check("lacking && build != nil && shownBuild != build" in rights and "UserDefaults.standard.set(build, forKey: MemoryRights.shownBuildKey)" in rights,
       "the box is due once per build, only when the limit is lacking")
 check("[memory-rights]" in rights, "the log says it was told")
-box = front[front.index('.alert(memory.title, isPresented:'):front.index('.alert("Update available"')]
+box = front[front.index('.alert(memory.title, isPresented:'):front.index('.alert(BCDGraphicsTip.title, isPresented:')]
 check("library.current == nil" in box and "!onboarding.presented" in box and box.count("Button(") == 1
       and 'Button("OK", role: .cancel)' in box, "the box waits for the library and has OK alone")
 check("memory.start()" in front[front.index(".onAppear {"):front.index(".onChange(of: scenePhase)")], "it starts when the library appears")
