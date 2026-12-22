@@ -267,8 +267,9 @@ for name in ('control-runonce-keyed-event-2026-10-23', 'slay-the-spire-2-runonce
 
 # ---------------------------------------------------------------- 4b. the rule's offsets are still the two loops of the committed ntdll
 # runonce-stale-waiter-keyed-event names ntdll.dll+0x68008 / +0x680a8 (the ARM64EC ntdll.dll of builds 579 to 1022, whose logs are the
-# fixtures); runonce-stale-waiter-keyed-event-ntdll-1023 names +0x6ab14 / +0x6abb0, the ntdll.dll this build ships. A rebuilt ntdll can move
-# them silently: both must be `ldr x19, [x1]` (0xf9400033), the load of the waiter list, in the shipped file.
+# fixtures); runonce-stale-waiter-keyed-event-ntdll-1023 takes +0x6ab..., where the loops are in BCD 0.1.1023's ntdll.dll (+0x6ab14 / +0x6abb0)
+# and in the one this build ships (+0x6ab1c / +0x6abb8). A rebuilt ntdll can move them silently: both must be `ldr x19, [x1]` (0xf9400033),
+# the load of the waiter list, in the shipped file.
 def pe_word_at_rva(path, rva):
     import struct
     d = path.read_bytes()
@@ -282,8 +283,8 @@ def pe_word_at_rva(path, rva):
             return struct.unpack_from('<I', d, raw_off + rva - va)[0]
     return None
 ntdll = root / 'app/Madeira/arm64ec-windows/ntdll.dll'
-words = [pe_word_at_rva(ntdll, rva) if ntdll.is_file() else None for rva in (0x6ab14, 0x6abb0)]
-check('the shipped ARM64EC ntdll.dll has `ldr x19, [x1]` at +0x6ab14 and +0x6abb0 (the -ntdll-1023 rule\'s two loops)',
+words = [pe_word_at_rva(ntdll, rva) if ntdll.is_file() else None for rva in (0x6ab1c, 0x6abb8)]
+check('the shipped ARM64EC ntdll.dll has `ldr x19, [x1]` at +0x6ab1c and +0x6abb8 (the -ntdll-1023 rule\'s two loops)',
       words == [0xf9400033, 0xf9400033], str([hex(w) if w is not None else None for w in words]))
 
 # ---------------------------------------------------------------- 5. catalog and CI

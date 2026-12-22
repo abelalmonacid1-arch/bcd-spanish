@@ -16,8 +16,8 @@ wine-pe-explorer-desktop-drag  wine                                   7a43e23b76
 wine-pe-kernel32-usd-direct    wine                                   f2a34b3fac155a0a30cad78c053b0a158520151a
 wine-pe-kernelbase-fibertrace  wine                                   1e9807ae5db083994a8391fbf561ea16507bc723
 wine-pe-mfasfsrcsnk-winedmo    wine                                   a541a9dbc071497a6be834bbfd0fa8beb5a62a48
-wine-pe-ntdll-sync             wine                                   cfa73b03d70ae1b73e4ca2036fafb0e2487f05d6
-wine-pe-ntdll-xsec             wine                                   f0541f21a408605429fdf7d14fbd900bc962281a
+wine-pe-ntdll-sync             wine                                   f2d644f2f2638461e20ffee7d28800433916abfa
+wine-pe-ntdll-xsec             wine                                   5718a208b8ed52a9ce5f4355a3450636ac1a4808
 wine-pe-shell32-navpane-null   wine                                   85fb101ea68aeee070eafa543478b309cf595b6b
 wine-pe-ucrtbase-x64-math      wine                                   123eac517d69ba0b4492166d7c732631a59a81a1
 wine-pe-win64-crt              wine                                   82ec571be2050241c345677bb8056a440286e1b4

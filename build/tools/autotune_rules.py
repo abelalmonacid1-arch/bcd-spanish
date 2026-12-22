@@ -6595,9 +6595,9 @@ RULES = [
     },
     {
         "id": "runonce-stale-waiter-keyed-event-ntdll-1023",
-        # The same crash as runonce-stale-waiter-keyed-event, in the ARM64EC ntdll.dll of BCD 0.1.1023 and this fork's build, where the two
-        # waiter-release loops of RtlRunOnceComplete (`ldr x19,[x1]`) are at +0x6ab14 and +0x6abb0 (tests/host/check-keyed-event-per-process.py
-        # checks the two instructions in the file).
+        # The same crash as runonce-stale-waiter-keyed-event, in the ARM64EC ntdll.dll of BCD 0.1.1023 and of this fork's build, where the two
+        # waiter-release loops of RtlRunOnceComplete (`ldr x19,[x1]`) are at +0x6ab14 / +0x6abb0 (BCD 0.1.1023) and +0x6ab1c / +0x6abb8 (this
+        # fork's build; tests/host/check-keyed-event-per-process.py checks the two instructions in the file).
         "lines": ["env.MADEIRA_KEYED_EVENT_PER_PROCESS = 1"],
         "priority": 5,
         "noRetry": True,
@@ -9644,7 +9644,8 @@ RULES = [
         # Round 626 (agent A1 S2; Tony Hawk's Pro Skater 1+2, HSDNPN and NK0SRY build 623, NZECAK build 578): the game called
         # GetThreadContext(handle, NULL) in its Demonware lookup; Windows answers STATUS_ACCESS_VIOLATION, the shipped ARM64EC ntdll's
         # NtGetContextThread wrapper read CONTEXT.ContextFlags at address 0x30 itself (`ldr w8, [x20, #0x30]`, host pc ...3ba4) and the
-        # process ended with exit code 3. From build 626 the Mach handler answers like Windows ([ctx-null], tests/host/check-ctx-null.py).
+        # process ended with exit code 3. The ARM64EC NtGetContextThread / NtSetContextThread wrappers answer like Windows (the wine fork's
+        # dlls/ntdll/signal_arm64ec.c, tests/host/check-ctx-null.py).
         # The three logs above are the archive's only ones with this signal.
         "all": [s("[av-detail]", "p0=READ p1=0x30 hostpc=", "ba4 hinsn=0xb9403288")],
         "reason": "The game asked for a thread's state without giving a place to put it; Windows answers that the pointer is invalid, but "

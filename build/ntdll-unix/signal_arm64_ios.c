@@ -2023,44 +2023,6 @@ static int ios_fault_read_insn( uint64_t fault_pc, uint32_t *out )
     return 1;
 }
 
-/* ctx-null-test:begin (tests/host/check-ctx-null.py compiles this region) */
-/* madeira-bcd (round 626, agent A1 S2; Tony Hawk's Pro Skater 1+2 HSDNPN, NK0SRY build 623, NZECAK build 578): GetThreadContext(handle,
- * NULL) and SetThreadContext(handle, NULL). Windows answers STATUS_ACCESS_VIOLATION (the call returns FALSE, ERROR_NOACCESS); the shipped
- * ARM64EC ntdll.dll's NtGetContextThread / NtSetContextThread wrappers read the CONTEXT themselves and fault ("[av-detail] ... p1=0x30
- * ... hinsn=0xb9403288"), which ends the process. The file is a tracked binary, so the answer is given here: only for a read of a
- * NULL-class address at exactly those two loads, recognised by their own words, the prologue before them and the common return after
- * them (the frame is intact there: sp has not moved since the prologue), the wrapper returns STATUS_ACCESS_VIOLATION from its
- * epilogue. Any other pc, address or ntdll build: 0, the old path. `rd` reads one instruction word (ios_fault_read_insn). */
-static uint64_t ios_ctx_null_resume( uint64_t pc, uint64_t fault_addr, uint64_t ctx_reg_get, uint64_t ctx_reg_set,
-                                     int (*rd)( uint64_t, uint32_t * ), int *which )
-{
-    static const uint32_t get_pro[10] = { 0xa9bc53f3, 0xa9015bf5, 0xa9026bf9, 0xa9037bfb, 0xd10f43ff,
-                                          0xaa0103f4, 0xaa0003f3, 0x910103e0, 0x2a1f03e1, 0x52807202 };   /* then bl memset */
-    static const uint32_t get_epi[6] = { 0x910f43ff, 0xa9437bfb, 0xa9426bf9, 0xa9415bf5, 0xa8c453f3, 0xd65f03c0 };
-    static const uint32_t set_pro[3] = { 0xf81f0ffb, 0xf90007fe, 0xd10e43ff };
-    static const uint32_t set_epi[4] = { 0x910e43ff, 0xf94007fe, 0xf84107fb, 0xd65f03c0 };
-    uint32_t w = 0;
-    unsigned k;
-
-    if (fault_addr >= 0x10000 || pc < 0x10000 || !rd( pc, &w )) return 0;
-    if (w == 0xb9403288 && ctx_reg_get + 0x30 == fault_addr)            /* ldr w8, [x20, #0x30]: CONTEXT.ContextFlags */
-    {
-        for (k = 0; k < 10; k++) if (!rd( pc - 0x2c + 4 * k, &w ) || w != get_pro[k]) return 0;
-        for (k = 0; k < 6; k++) if (!rd( pc + 0x2d8 + 4 * k, &w ) || w != get_epi[k]) return 0;
-        *which = 0;
-        return pc + 0x2d8;
-    }
-    if (w == 0xb940442a && ctx_reg_set + 0x44 == fault_addr)            /* ldr w10, [x1, #0x44] */
-    {
-        for (k = 0; k < 3; k++) if (!rd( pc - 0xc + 4 * k, &w ) || w != set_pro[k]) return 0;
-        for (k = 0; k < 4; k++) if (!rd( pc + 0x534 + 4 * k, &w ) || w != set_epi[k]) return 0;
-        *which = 1;
-        return pc + 0x534;
-    }
-    return 0;
-}
-/* ctx-null-test:end */
-
 /* madeira-bcd: the instructions an exclusive pair holds between its LDXR/LDAXR and its
  * STXR/STLXR, as operations on the loaded value (ml1284's emulation below).
  *
@@ -4628,28 +4590,6 @@ static void *ios_mach_exception_thread( void *arg )
                                 (unsigned long long)fault_addr);
                         }
                     }
-                }
-            }
-
-            /* 3.5 (madeira-bcd, round 626, agent A1 S2): GetThreadContext / SetThreadContext with a NULL CONTEXT answer
-             * STATUS_ACCESS_VIOLATION from the ARM64EC ntdll wrapper's own epilogue, as Windows does (ios_ctx_null_resume). */
-            if (!handled && req->exception == EXC_BAD_ACCESS && (uint64_t)fault_addr < 0x10000)
-            {
-                uint64_t ctx_pc = (uint64_t)__darwin_arm_thread_state64_get_pc( state );
-                int which = -1;
-                uint64_t resume = ios_ctx_null_resume( ctx_pc, (uint64_t)fault_addr, state.__x[20], state.__x[1],
-                                                       ios_fault_read_insn, &which );
-                if (resume)
-                {
-                    static volatile int ctx_null_said;
-                    state.__x[0] = 0xC0000005;   /* STATUS_ACCESS_VIOLATION: the wrapper's return value */
-                    __darwin_arm_thread_state64_set_pc_fptr( state, (void *)(uintptr_t)resume );
-                    handled = 1;
-                    if (__sync_fetch_and_add( &ctx_null_said, 1 ) < 4)
-                        dprintf( STDERR_FILENO, "[ctx-null] r626 Nt%sContextThread(handle, %p): STATUS_ACCESS_VIOLATION, as Windows answers "
-                                 "(pc %p resumes at the wrapper's return %p)\n", which ? "Set" : "Get",
-                                 (void *)(uintptr_t)((uint64_t)fault_addr - (which ? 0x44 : 0x30)), (void *)(uintptr_t)ctx_pc,
-                                 (void *)(uintptr_t)resume );
                 }
             }
 
