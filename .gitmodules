@@ -6,6 +6,7 @@
 	path = wine
 	url = https://github.com/ssig33/bcd-wine.git
 	branch = bcd/main
+	ignore = untracked
 [submodule "dxmt"]
 	path = dxmt
 	url = https://github.com/ssig33/bcd-dxmt.git

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the OTA tools (tools/ota-variants.py, tools/sign-and-publish-ota.sh): BCD staging, ad-hoc signing,
 the unsigned IPA packager, manifests, email links, legacy retention, and the signing script's flow with local tool doubles.
-The make build itself publishes nothing: this also checks that it archives once (mk/archive.sh) and that one build step
-stamps the version from docs/local-build/BUILD-NUMBER.
+The make build itself publishes nothing: this also checks that it archives once (mk/archive.sh), with the version from
+docs/local-build/BUILD-NUMBER as build settings that the app's Info.plist reads.
 
 No Apple signing material, network requests or outgoing mail are used here.
 """
@@ -199,19 +199,21 @@ with tempfile.TemporaryDirectory(prefix="madeira-ota-contracts-") as directory:
 
 subprocess.run(["bash", "-n", str(ROOT / "tools/sign-and-publish-ota.sh")], check=True)
 definition = (ROOT / "build/obj/build-definition.txt").read_text()
-# The make build archives once (mk/archive.sh) and stamps the version from docs/local-build/BUILD-NUMBER in a build step.
+# The make build archives once (mk/archive.sh) and passes the version from docs/local-build/BUILD-NUMBER as build settings.
 assert definition.count("xcodebuild -project app/Madeira.xcodeproj") == 1
 assert "xcodebuild -project app/Madeira.xcodeproj" in (ROOT / "mk/archive.sh").read_text()
 assert "Madeira2" not in definition
-version_steps = [f for f in sorted((ROOT / "mk/steps").glob("*.sh"))
-                 if "grep -v '^#' docs/local-build/BUILD-NUMBER" in f.read_text() and "CFBundleShortVersionString 0.1.$n" in f.read_text()]
-assert len(version_steps) == 1, version_steps
+archive_sh = (ROOT / "mk/archive.sh").read_text()
+assert "grep -v '^#' docs/local-build/BUILD-NUMBER" in archive_sh and 'MARKETING_VERSION="0.1.$N" CURRENT_PROJECT_VERSION="$N"' in archive_sh
+app_info = plistlib.loads((ROOT / "app/Madeira/Info.plist").read_bytes())
+assert app_info["CFBundleShortVersionString"] == "$(MARKETING_VERSION)" and app_info["CFBundleVersion"] == "$(CURRENT_PROJECT_VERSION)", app_info
+assert "PlistBuddy" not in definition
 assert "run_number" not in definition
 bn_file = ROOT / "docs/local-build/BUILD-NUMBER"
 if bn_file.is_file():
     numbers = [l.strip() for l in bn_file.read_text().splitlines() if l.strip() and not l.startswith("#")]
     assert len(numbers) == 1 and numbers[0].isdigit(), numbers
-    print("PASS: the version is docs/local-build/BUILD-NUMBER (%s), stamped by one build step; one archive in mk/archive.sh" % numbers[0])
+    print("PASS: the version is docs/local-build/BUILD-NUMBER (%s), passed to the one archive in mk/archive.sh" % numbers[0])
 else:
     print("SKIP: docs/local-build/BUILD-NUMBER is absent (the public export has no docs/)")
 assert "python3 tests/host/check-ota-variants.py" in definition

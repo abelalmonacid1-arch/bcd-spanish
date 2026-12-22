@@ -13,10 +13,14 @@ ARCHIVE="$OUT/Madeira.xcarchive"
 LOG=build/logs/archive.log
 mkdir -p "$OUT" build/logs
 rm -rf "$ARCHIVE"
+# The version (docs/local-build/BUILD-NUMBER) and the commit go into the Info.plists as build settings.
+N=$(grep -v '^#' docs/local-build/BUILD-NUMBER | tr -d '[:space:]')
 echo "== archive (log: $LOG)"
 if ! xcodebuild -project app/Madeira.xcodeproj -scheme Madeira -sdk iphoneos -configuration Debug \
     -destination 'generic/platform=iOS' -derivedDataPath build/xcode-derived -allowProvisioningUpdates \
     DEVELOPMENT_TEAM="$TEAM_ID" MADEIRA_BUNDLE_IDENTIFIER="$BUNDLE_ID" CODE_SIGN_STYLE=Automatic \
+    MARKETING_VERSION="0.1.$N" CURRENT_PROJECT_VERSION="$N" MADEIRA_COMMIT="$(git rev-parse HEAD)" \
+    MADEIRA_BUILT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     archive -archivePath "$ARCHIVE" > "$LOG" 2>&1; then
     grep -E "error:|Undefined symbol|^ld: " "$LOG" | head -40
     echo "archive failed: $LOG"
