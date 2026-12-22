@@ -26,28 +26,19 @@
 #                                   (pcall/error are routine in LOVE); internal
 #                                   unwinding never leaves the VM.
 #
-# Source: toolchains/LuaJIT (https://github.com/LuaJIT/LuaJIT, branch v2.1, at the pinned commit below;
-# the script clones it when missing and refuses any other commit).
+# Source: LuaJIT v2.1 at ea9eb7edb5eac4a9d175d74523db34fac0fa5180 with one commit on top per variant
+# (build/pins.txt: luajit-stock, the diagnostic for C-style comments; luajit-comments, C-style comments
+# accepted), from ssig33/bcd-luajit (tools/src.sh). The version LuaJIT puts in the DLL is the committer
+# time of ea9eb7e, as a build from that commit gets it.
 #
 # madeira-bcd: the same script as Madeira's apart from the place and the pin of the source, and the
-# check at the end that the DLL it built really is the GC64 build.
+# check at the end that the DLL it built really is the GC64 build. Modified by BCD 2026-12-22.
 set -eu
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SRC="${LUAJIT_SRC:-$R/toolchains/LuaJIT}"
 OUT="$R/app/Madeira/compat/love"
-LUAJIT_COMMIT=ea9eb7edb5eac4a9d175d74523db34fac0fa5180
+LUAJIT_RELVER=1793383622   # git show -s --format=%ct ea9eb7edb5eac4a9d175d74523db34fac0fa5180
 export PATH="${LLVM_MINGW_BIN:-$R/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin}:$PATH"
 export MACOSX_DEPLOYMENT_TARGET=14.0   # LuaJIT's Makefile demands it for the macOS-hosted build tools
-
-if [ ! -f "$SRC/src/luajit.h" ] && [ ! -f "$SRC/src/luajit_rolling.h" ]; then
-    echo "LuaJIT source not found at $SRC; cloning branch v2.1"
-    mkdir -p "$(dirname "$SRC")"
-    git clone -q -b v2.1 https://github.com/LuaJIT/LuaJIT "$SRC"
-fi
-if [ "$(git -C "$SRC" rev-parse HEAD)" != "$LUAJIT_COMMIT" ]; then
-    git -C "$SRC" fetch -q origin v2.1 2>/dev/null || true
-    git -C "$SRC" checkout -q "$LUAJIT_COMMIT" || { echo "LuaJIT $LUAJIT_COMMIT is not in $SRC" >&2; exit 1; }
-fi
 
 build_dll() {
     local source="$1" destination="$2"
@@ -58,6 +49,7 @@ build_dll() {
         TARGET_SYS=Windows \
         BUILDMODE=dynamic \
         XCFLAGS="-DLUAJIT_DISABLE_JIT -DLUAJIT_NO_UNWIND" \
+        GIT_RELVER="echo $LUAJIT_RELVER > luajit_relver.txt" \
         lua51.dll
 
     mkdir -p "$destination"
@@ -69,23 +61,9 @@ build_dll() {
     fi
 }
 
-# Build each variant from a clean copy of the pin.
-staging="$(mktemp -d "${TMPDIR:-/tmp}/bcd-luajit.XXXXXXXX")"
-trap 'rm -rf "$staging"' EXIT
 set -o pipefail
-
-build_variant() {
-    local name="$1" patch_name="$2" destination="$3"
-    local source="$staging/$name"
-    mkdir -p "$source"
-    git -C "$SRC" archive "$LUAJIT_COMMIT" | tar -xf - -C "$source"
-    # LuaJIT's rolling release build derives the timestamp from git.
-    git -C "$SRC" show -s --format=%ct "$LUAJIT_COMMIT" > "$source/.relver"
-    (cd "$source" && patch -s -p1 < "$R/build/luajit-x64/$patch_name")
-    build_dll "$source" "$destination"
-}
-
-build_variant stock c-style-comments-diagnostic.patch "$OUT"
-git -C "$SRC" rev-parse --short HEAD > "$OUT/lua51.dll.version"
-cp "$SRC/COPYRIGHT" "$R/app/Madeira/licenses/LuaJIT-MIT.txt"
-build_variant comments c-style-comments.patch "$R/app/Madeira/compat/lua-c-comments"
+STOCK="$("$R/tools/src.sh" luajit-stock)"
+build_dll "$STOCK" "$OUT"
+echo ea9eb7ed > "$OUT/lua51.dll.version"
+cp "$STOCK/COPYRIGHT" "$R/app/Madeira/licenses/LuaJIT-MIT.txt"
+build_dll "$("$R/tools/src.sh" luajit-comments)" "$R/app/Madeira/compat/lua-c-comments"
