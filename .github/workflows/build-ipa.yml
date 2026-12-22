@@ -49,6 +49,11 @@ jobs:
             echo "::notice::selected $NEWEST"
           fi
 
+      # app/Madeira/{arm64ec,aarch64,i386}-windows and app/Madeira/nls are not tracked: the build starts
+      # from the prebuilt seed pinned in build/prebuilt-seed.txt and writes its output there.
+      - name: Fetch the prebuilt seed
+        run: bash tools/fetch-prebuilt-seed.sh
+
       # madeira-bcd FORK-ONLY: one build-number sequence across GitHub Actions
       # and the owner's Mac (owner's decision 2026-10-13). This build's number is
       # in docs/local-build/BUILD-NUMBER: the Mac's run.sh, or a cloud session

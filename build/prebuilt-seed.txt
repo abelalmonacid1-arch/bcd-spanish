@@ -1,0 +1,5 @@
+# The prebuilt files the build starts from: app/Madeira/{arm64ec,aarch64,i386}-windows and
+# app/Madeira/nls, fetched and checked by tools/fetch-prebuilt-seed.sh. These directories are not
+# tracked; the build writes its output into them.
+url=https://github.com/ssig33/bcd-prebuilt/releases/download/seed-1/madeira-windows-seed-1.tar.xz
+sha256=8975116f0b22165817d227f6432451d7145856276d832d58e47c9c851823099e

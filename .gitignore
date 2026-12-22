@@ -307,3 +307,16 @@ app/Madeira/*-windows/mmdevapi-spatial.dll
 /tools/local-build/cmake-venv/
 /tools/local-build/shim/
 /tools/local-build/sign-install.sh
+
+# Build output, not tracked: the build starts from the prebuilt seed (build/prebuilt-seed.txt,
+# tools/fetch-prebuilt-seed.sh) and writes into these directories.
+/app/Madeira/arm64ec-windows/
+/app/Madeira/aarch64-windows/
+/app/Madeira/i386-windows/
+/app/Madeira/nls/
+/build/dxc-win/out-ec/
+# Logs and symbol lists the build leaves at the top level.
+/*.log
+/defined-syms.txt
+# Apple's Metal Shader Converter iOS library, placed before building (build/madeira-d3d12/deps.sh).
+/app/Madeira/d3d12/libmetalirconverter.dylib

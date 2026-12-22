@@ -79,6 +79,14 @@ The build is `.github/workflows/build-ipa.yml`. `tools/local-build/run-workflow.
 - Emulated: `GITHUB_ENV` / `GITHUB_PATH` / `GITHUB_OUTPUT`, `if:`, `continue-on-error`, `${{ … }}`. Caches never hit.
 - State is `tools/local-build/state.json`, one log per step in `tools/local-build/logs/`. State is keyed by step number: when the workflow gains or loses steps, delete `state.json` and run from the start.
 
+### Prebuilt seed
+
+`app/Madeira/{arm64ec,aarch64,i386}-windows` and `app/Madeira/nls` are not tracked. The workflow's first step, "Fetch the prebuilt seed" (`tools/fetch-prebuilt-seed.sh`), empties them and unpacks the archive pinned in `build/prebuilt-seed.txt` (URL and SHA-256; cached in `~/.cache/bcd-prebuilt`). The build then writes its output there. Part of the seed is rebuilt; the rest is used as is (for example the 64-bit `ntdll.dll` and `shell32.dll`, the committed DXMT set used unless `MADEIRA_DXMT_FRESH = 1`, and the test programs).
+
+To change a file the build does not produce (for example after rebuilding the test programs with `tools/build-dx-tests.sh`), make a new seed instead of committing binaries: pack the four directories in their pre-build state into `madeira-windows-seed-N.tar.xz`, publish it as a release asset of https://github.com/ssig33/bcd-prebuilt, and update `build/prebuilt-seed.txt`.
+
+Build logs at the top level (`*.log`, `defined-syms.txt`) are ignored too.
+
 ### Prerequisites
 
 - Xcode (checked with 27.3), an Apple Development certificate, and the device registered in the team.
@@ -122,7 +130,7 @@ After changing sources, `--redo` the steps that build the changed part, then mak
 ### Known differences from CI
 
 - "Build LLVM 15.0.7 for iOS", "Build d3d8to9.dll" and "Build cnc-ddraw.dll" fail under `continue-on-error`. d3d8to9 and cnc-ddraw fail their `SHA256SUMS` check (`third-party/d3d8to9`, `third-party/cnc-ddraw` lack `README.md` and `LICENSE.md`), so only `env.MADEIRA_D3D8 = d3d9` and `env.MADEIRA_DDRAW = cnc` stop working. Whether the LLVM step succeeds from a completely fresh clone has not been checked.
-- The workflow rewrites tracked files (`app/Madeira/Info.plist`, `app/Madeira/*-windows/*.dll`, …) and the submodules, and leaves build logs at the top level. This is what CI does; keep them while building.
+- The workflow rewrites `app/Madeira/Info.plist` (the build number) and the submodules (patches). This is what CI does; keep them while building.
 
 ### Rebuilding in the same tree
 
