@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build a Linux (x86_64) host copy of DXMT's shader converter, airconv, from
-# this repository's dxmt submodule with the CI patch chain applied, plus a
+# this repository's dxmt submodule (the source the device build uses), plus a
 # DXBC disassembler / HLSL compiler. For reading and converting game shaders
 # on a PC: what the device converts, with any MADEIRA_* converter switch set
 # in the environment (docs/gow-darkening.md, "Analysing the dumps").
@@ -19,12 +19,12 @@
 # airconv is built against on iOS), misyltoad/mingw-directx-headers (the
 # dxmt include/native/directx submodule), and Ubuntu's vkd3d-compiler 2.0 with
 # the glibc 2.43 it needs (run through that glibc's loader). DXMT_SRC_DIR
-# points at another unpatched dxmt checkout (a directory holding src/,
+# points at another dxmt checkout (a directory holding src/,
 # include/, libs/) when the submodule is not checked out.
 #
 # Host-only differences: the converter's embedded Metal helper libraries
-# (air_msad, air_samplepos, air_tessellation; built with Apple's metal tool in
-# CI) are empty stubs, so shaders using msad / samplepos / tessellation print
+# (air_msad, air_samplepos, air_tessellation; built with Apple's metal tool by
+# the build) are empty stubs, so shaders using msad / samplepos / tessellation print
 # "Failed to parse air bitcode"; and `CreateExtractElement(v, 0ull)` calls are
 # rewritten to `(uint64_t)0` because uint64_t is unsigned long on Linux.
 set -eu
@@ -53,7 +53,7 @@ if [ ! -f "$CACHE/dxheaders/d3d11.h" ]; then
   git clone -q --depth 1 https://github.com/misyltoad/mingw-directx-headers "$CACHE/dxheaders"
 fi
 
-# --- patched source tree ----------------------------------------------------
+# --- source tree --------------------------------------------------------------
 T="$OUT/tree"
 rm -rf "$T" && mkdir -p "$T/dxmt" "$T/build" "$T/research"
 cp -r "$D/src" "$D/include" "$D/libs" "$T/dxmt/"
@@ -61,14 +61,9 @@ mkdir -p "$T/dxmt/include/native/directx"
 cp -r "$CACHE"/dxheaders/* "$T/dxmt/include/native/directx/"
 cp "$R/build/madeira_cfg.h" "$T/build/"
 cp -r "$R/research/remote-metal" "$T/research/"
-python3 - "$R" "$T" <<'EOF'
-import pathlib, re, subprocess, sys
-R, T = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-wf = (R / ".github/workflows/build-ipa.yml").read_text()
-for s in re.findall(r"python3 (tools/patch-(?:dxmt|airconv|winemetal)-[\w.-]+\.py)", wf):
-    p = subprocess.run([sys.executable, str(R / s)], cwd=T, capture_output=True, text=True)
-    if p.returncode:
-        sys.exit(f"{s} failed:\n{p.stdout}{p.stderr}")
+python3 - "$T" <<'EOF'
+import pathlib, re, sys
+T = pathlib.Path(sys.argv[1])
 # host only: Linux uint64_t is unsigned long, so CreateExtractElement(v, 0ull) is ambiguous
 root = T / "dxmt/src/airconv"
 for f in list(root.glob("*.cpp")) + list(root.glob("nt/*.cpp")) + list(root.glob("transforms/*.cpp")):
@@ -76,7 +71,7 @@ for f in list(root.glob("*.cpp")) + list(root.glob("nt/*.cpp")) + list(root.glob
     t = re.sub(r"([,(]\s*)(\d+)ull\)", lambda m: f"{m.group(1)}(uint64_t){m.group(2)})", s)
     if t != s:
         f.write_text(t)
-print("patch chain applied")
+print("host fixes applied")
 EOF
 
 mkdir -p "$OUT/shader-headers" "$OUT/obj"
