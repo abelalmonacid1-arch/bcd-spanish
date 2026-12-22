@@ -68,6 +68,8 @@ def main():
     definition()
     todo = [(n, c) for n, c in enumerate(checks(), 1)
             if not a.names or any(s.lower() in c[0].lower() for s in a.names)]
+    if not todo:
+        sys.exit("no check matches " + " ".join(a.names))
     failed = []
     with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
         for n, name, rc, dt in ex.map(run, todo):
