@@ -4,8 +4,8 @@
 # usage: tools/src.sh <name>...       (prints each worktree's path)
 #        tools/src.sh --all
 # A worktree of a submodule's variant shares that submodule's objects; any other repository is kept bare in
-# $BCD_CACHE/git (default ~/.cache/bcd/git) and only the pinned commit is fetched. A worktree with local changes
-# is refused: commit them to the fork and update the pin. Submodules of a worktree are checked out too.
+# $BCD_CACHE/git (default ~/.cache/bcd/git), and only the pinned commit and its parent (the upstream commit a fork's
+# change sits on) are fetched. A worktree with local changes is refused: commit them to the fork and update the pin. Submodules of a worktree are checked out too.
 set -euo pipefail
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PINS="$R/build/pins.txt"
@@ -23,7 +23,7 @@ checkout() {
     else
         gitdir="$CACHE/git/$(basename "$repo").git"
         [ -d "$gitdir" ] || git init -q --bare "$gitdir"
-        git -C "$gitdir" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$gitdir" fetch -q --depth=1 "$repo" "$commit"
+        git -C "$gitdir" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$gitdir" fetch -q --depth=2 "$repo" "$commit"
     fi
     if [ ! -e "$wt/.git" ]; then
         mkdir -p "$(dirname "$wt")"
