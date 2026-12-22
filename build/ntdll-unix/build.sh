@@ -256,10 +256,7 @@ for src in $WINE_SRC/dlls/ntdll/unix/*.c; do
             compile_one "$BUILD_DIR/thread_ios.c" "thread"
             ;;
         socket)
-            # BCD 2026-12-16. Both engines use the same pinned iOS socket
-            # source. Apply only to build output and reject version drift.
-            /usr/bin/patch -s -f -F 0 -o "$OBJ_DIR/socket-ios.c" "$src" < "$BUILD_DIR/socket-ios.patch"
-            compile_one "$OBJ_DIR/socket-ios.c" "socket"
+            compile_one "$BUILD_DIR/socket_ios.c" "socket"
             ;;
         sync)
             # MADEIRA_THREAD_QOS (thread_ios.c): ios_eco_apply_self sets a guest
