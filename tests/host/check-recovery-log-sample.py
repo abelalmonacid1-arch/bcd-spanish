@@ -64,7 +64,7 @@ check('the ILL report is wrapped after the signal is tracked and before the exce
       ill_handler.index('ios_track_signal(') < ill_handler.index('const int ill_report = ios_ill_diag_admit(')
       < ill_handler.index('if (ill_report)') < ill_handler.index('setup_exception( sigcontext, &rec );')
       and 'ios_make_wine_logging_safe()' in ill_handler[:ill_handler.index('ios_track_signal(')])
-check('build-ipa.yml runs this check', 'python3 tests/host/check-recovery-log-sample.py' in ci)
+check('mk/checks.txt runs this check', 'python3 tests/host/check-recovery-log-sample.py' in ci)
 check('the switch is in the settings catalog, the generator and the list policy (0 or 1)',
       'env.MADEIRA_RECOVERY_LOG_SAMPLE' in catalog and 'env.MADEIRA_RECOVERY_LOG_SAMPLE' in (root / 'build/tools/gen-config-catalog.py').read_text()
       and '"MADEIRA_RECOVERY_LOG_SAMPLE"' in policy and 'case "MADEIRA_RECOVERY_LOG_SAMPLE"' in policy)

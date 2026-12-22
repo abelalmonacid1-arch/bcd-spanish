@@ -320,7 +320,7 @@ check('only the D2R list carries the line, from build 598', lst.count('"env.MADE
       and '{"line": "env.MADEIRA_SHARED_SECTION_EXEC = 1", "minBuild": 598}' in lst)
 check('the list policy allows the name and checks 0 or 1', '"MADEIRA_SHARED_SECTION_EXEC"' in policy and 'case "MADEIRA_NTDLL_XSEC", "MADEIRA_SHARED_SECTION_EXEC"' in policy)
 check('the settings catalog has it (generator and generated file)', 'env.MADEIRA_SHARED_SECTION_EXEC' in catalog and 'env.MADEIRA_SHARED_SECTION_EXEC' in gen)
-check('build-ipa.yml runs this check', 'python3 tests/host/check-shared-section-exec.py' in ci)
+check('mk/checks.txt runs this check', 'python3 tests/host/check-shared-section-exec.py' in ci)
 
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

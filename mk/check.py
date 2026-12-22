@@ -34,7 +34,8 @@ def definition():
     """build/obj/build-definition.txt: the whole build definition (Makefile, mk/*.sh, the steps, the scripts only
     the steps run, the checks) in one file, the text
     the checks read when they ask whether the build runs something."""
-    parts = ["Makefile", "mk/env.sh", "mk/archive.sh", "mk/install.sh"]
+    parts = ["Makefile", "mk/env.sh"]
+    parts += sorted("mk/" + f for f in os.listdir(os.path.join(ROOT, "mk")) if f.endswith(".sh") and f != "env.sh")
     parts += sorted("mk/steps/" + f for f in os.listdir(os.path.join(ROOT, "mk", "steps")) if f.endswith(".sh"))
     parts += ["build/verify-pe.sh", "build/vcruntime/fetch.sh", "build/wine-macos/config-ios.h"]
     parts.append("mk/checks.txt")
@@ -68,6 +69,8 @@ def main():
     definition()
     todo = [(n, c) for n, c in enumerate(checks(), 1)
             if not a.names or any(s.lower() in c[0].lower() for s in a.names)]
+    if not todo:
+        sys.exit("no check matches " + " ".join(a.names))
     failed = []
     with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
         for n, name, rc, dt in ex.map(run, todo):

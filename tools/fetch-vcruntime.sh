@@ -6,8 +6,8 @@
 # byte for byte as Microsoft ships them, then check them with
 # tests/host/check-vcruntime.py.
 #
-# The extraction is the one the build workflow uses ("Fetch the VC++ runtime DLLs from
-# Microsoft" in .github/workflows/build-ipa.yml): the download is a WiX Burn bundle, a
+# The extraction is the one the build uses (build/vcruntime/fetch.sh, step
+# 8240-vcruntime): the download is a WiX Burn bundle, a
 # small PE stub with the real payload appended after the image, so 7-Zip only ever sees
 # the stub. cabextract scans the file for the embedded cabinets instead, and the layers
 # inside them (cabinets, MSI packages) are peeled until every name turns up. Each

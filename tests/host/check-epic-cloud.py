@@ -18,7 +18,7 @@ Source checks (every host):
   - off by default: the switch is read from the game's own lines, then bcd.cfg, and is false unless one says 1; check() does nothing before the switch (no state,
     no network); startup, the page's opening and the page's rows all go through it;
   - the page: Epic's cloud row is Off until turned on, turning on asks first and writes the game's own line; Play waits for a sync; uninstall and sign-out forget;
-  - the catalog overlay lists both keys; build-ipa.yml runs this check.
+  - the catalog overlay lists both keys; mk/checks.txt runs this check.
 Behaviour (swiftc; --require-swift makes its absence a failure): upstream's own driver (tests/host/epic-cloud/main.swift: the decision table, filters, save
 folder variables, chunk basics, a pack and a fetch through a directory standing in for the service) and BCD's (tests/host/epic-cloud/bcd_main.swift: the
 transport over BCD's session, the save rule, the record store, the page's differences, the build version's date from numbers, a whole sync in memory).
@@ -151,7 +151,7 @@ gen = (R / "build/tools/gen-config-catalog.py").read_text()
 check(re.search(r'"env\.BCD_EPIC_CLOUD": \{[^}]*"kind": "choice"', gen, re.S) is not None and re.search(r'"env\.BCD_EPIC_CLOUD_AUTO_UPLOAD": \{[^}]*"kind": "choice"', gen, re.S) is not None,
       "the catalog overlay lists both keys")
 ci = (R / "build/obj/build-definition.txt").read_text()
-check("python3 tests/host/check-epic-cloud.py --require-swift" in ci, "build-ipa.yml runs this check")
+check("python3 tests/host/check-epic-cloud.py --require-swift" in ci, "mk/checks.txt runs this check")
 
 # ---- the Swift programs ---------------------------------------------------------------------
 swiftc = os.environ.get("SWIFTC") or shutil.which("swiftc")

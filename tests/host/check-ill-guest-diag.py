@@ -217,7 +217,7 @@ else:
 
 # ---------------------------------------------------------------- 3. iOS compile, CI
 ci = (root / 'build/obj/build-definition.txt').read_text()
-check('build-ipa.yml runs this check', 'python3 tests/host/check-ill-guest-diag.py' in ci and ci.count('check-ill-guest-diag.py') == 1)
+check('mk/checks.txt runs this check', 'python3 tests/host/check-ill-guest-diag.py' in ci and ci.count('check-ill-guest-diag.py') == 1)
 
 wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
 config = wine / 'build-macos/include/config.h'

@@ -31,7 +31,7 @@ def run(cmd):
 
 def main():
     wf = (R / "build/obj/build-definition.txt").read_text()
-    assert "tests/host/check-fex-fm27-fixes.py" in wf, "check-fex-fm27-fixes.py not in build-ipa.yml"
+    assert "tests/host/check-fex-fm27-fixes.py" in wf, "check-fex-fm27-fixes.py not in mk/checks.txt"
 
     if FEX_SRC is None:
         print("PASS (build definition only; build/src/fex-xtajit64 not checked out here)")

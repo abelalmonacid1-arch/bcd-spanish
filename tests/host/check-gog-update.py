@@ -98,7 +98,7 @@ check("kind != .install, let record, let folder = record.hostFolder" in plan and
 q = (CONTENT / "BCDContentQueue.swift").read_text()
 check("func planning(_ key: BCDContentKey, done: Int64, of total: Int64) {\n        update(key, BCDContentProgress(phase: .verifying" in q, "the queue shows a driver's planning progress, nothing else changed")
 gen = (R / "build/obj/build-definition.txt").read_text()
-check("python3 tests/host/check-gog-update.py --require-swift" in gen, "build-ipa.yml runs this check")
+check("python3 tests/host/check-gog-update.py --require-swift" in gen, "mk/checks.txt runs this check")
 cfg = (R / "build/tools/gen-config-catalog.py").read_text()
 check('MadeiraConfig.flag("BCD_GOG_DLC", fallback: true)' in g, "env.BCD_GOG_DLC is read where the catalog scan finds it, on by default")
 

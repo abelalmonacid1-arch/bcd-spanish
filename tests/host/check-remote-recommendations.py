@@ -122,7 +122,7 @@ check('LibraryModel.init starts the check after the library took its lists; a ne
       'wine_process_is_running() == 0 }, onChange: { [weak self] in self?.applyRecommendations() })   // BCD: ' in init)
 check('the hook is the library\'s one use of the model', len(re.findall(r'\bRecommendationsSource\b', library)) == 1)
 workflow = (ROOT / 'build/obj/build-definition.txt').read_text()
-check('build-ipa.yml runs this check next to the recommended-settings one',
+check('mk/checks.txt runs this check next to the recommended-settings one',
       'python3 tests/host/check-remote-recommendations.py --require-swift' in workflow
       and workflow.index('check-game-recommendations.py') < workflow.index('check-remote-recommendations.py') < workflow.index('check-autotune.py'))
 check('the two addresses: the public repository, raw, main',

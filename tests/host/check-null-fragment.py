@@ -105,7 +105,7 @@ check("no mesh pipeline reaches Metal unchecked",
       src.count("newRenderPipelineStateWithMeshDescriptor:") == 3
       and src.count("madeira_null_fs_fix((id<MTLDevice>)params->device,") == 3)
 
-check("build-ipa.yml runs this test", "python3 tests/host/check-null-fragment.py" in workflow)
+check("mk/checks.txt runs this test", "python3 tests/host/check-null-fragment.py" in workflow)
 check("the catalog lists gs-null-fragment, on by default",
       re.search(r'key: "gs-null-fragment".*defaultValue: "1"', catalog) is not None)
 

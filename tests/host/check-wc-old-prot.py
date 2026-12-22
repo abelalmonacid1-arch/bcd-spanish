@@ -220,8 +220,6 @@ allowed = {
     'build/ntdll-unix/ios_wc_old_prot.h', 'build/ntdll-unix/virtual_ios.c', 'app/Madeira/BCDLaunchers.swift', 'build/tools/gen-config-catalog.py',
     'app/Madeira/ConfigCatalog.generated.swift', 'tests/host/check-wc-old-prot.py', 'tests/host/check-int3-x86-diag.py',
     'build/obj/build-definition.txt', 'build/tools/autotune_rules.py', 'app/Madeira/AutoTuneRules.generated.swift', 'tools/int3x86-match.py',
-    # the GitHub workflow the make build replaced, kept for reference: its comments name the switch
-    '.github/workflows/build-ipa.yml',
     # round 630 (agent A2 S5): the launcher check pins Battle.net's session lines, this switch among them
     'tests/host/check-bcd-launchers.py',
 }
@@ -264,7 +262,7 @@ check('the config catalog (generator and generated Swift) has the entry, default
       '"env.MADEIRA_PROTECT_WRITECOPY_AS_RW"' in gen_cat and '"sources": ["build/ntdll-unix/ios_wc_old_prot.h", "build/ntdll-unix/virtual_ios.c"]' in gen_cat
       and 'ConfigOption(key: "env.MADEIRA_PROTECT_WRITECOPY_AS_RW", title: "A written data page reports PAGE_READWRITE when write-protected", kind: .bool, defaultValue: "0"' in catalog)
 ci = (root / 'build/obj/build-definition.txt').read_text()
-check('build-ipa.yml runs this check', 'python3 tests/host/check-wc-old-prot.py' in ci and ci.count('check-wc-old-prot.py') == 1)
+check('mk/checks.txt runs this check', 'python3 tests/host/check-wc-old-prot.py' in ci and ci.count('check-wc-old-prot.py') == 1)
 
 # the real file still compiles for iOS (when the wine headers exist)
 wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
