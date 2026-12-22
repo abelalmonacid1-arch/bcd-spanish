@@ -3,8 +3,8 @@
 # under GPL-3.0-or-later with the Madeira Converter Exception and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
 # Build FEX's aarch64 WOW64 module (libwow64fex.dll, shipped as
 # app/Madeira/aarch64-windows/xtajit.dll -- the CPU backend wow64.dll loads for
-# 32-bit x86 programs) from the FEX submodule with madeira-bcd's patches that
-# apply to it, and ship it over the committed copy. Options are
+# 32-bit x86 programs) from build/src/fex-xtajit-wow64 (the bcd/xtajit-wow64 branch
+# of the FEX fork and of rpmalloc; build/pins.txt), and ship it over the committed copy. Options are
 # build/fex-wow64/build.sh's (FEX_IOS_HOST_BUILD turns on the 32-bit guest
 # window). Run from the repo root; on a failed build the committed module stays.
 #
@@ -35,51 +35,16 @@ set -eu
 R="$(pwd)"
 MINGW="${MINGW:-$R/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin}"
 export PATH="$MINGW:$PATH"
-B="${FEX_WOW64_BUILD:-$R/FEX/build-wow64}"
+SRC="$(tools/src.sh fex-xtajit-wow64)"
+B="${FEX_WOW64_BUILD:-$R/build/obj/fex-xtajit-wow64}"
 SHIP="$R/app/Madeira/aarch64-windows/xtajit.dll"
-CPUIDF="FEXCore/Source/Interface/Core/CPUID.cpp"
-OPDISPF="FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp"
 # Modified by BCD 2026-12-16. Honour the selected number of compile workers.
 JOBS="${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || nproc)}"
 
-git -C FEX diff --name-only | while read -r f; do git -C FEX checkout -- "$f"; done
-python3 "$R/tools/patch-fex-ios-cpuid-index.py" "$R/FEX/$CPUIDF"
-python3 "$R/tools/patch-fex-ios-teb-tsd.py" "$R/FEX/Source/Windows/Common/Priv.h"
-# the safety net must never cost the two required fixes above: a drifted anchor only skips it
-python3 "$R/tools/patch-fex-ios-wow-threads-ctor.py" "$R/FEX" || echo "::warning::the thread-map guard was not applied (FEX anchor changed); xtajit.dll is built without it"
-python3 "$R/tools/patch-fex-ios-op82-alias.py" "$R/FEX/$OPDISPF" || echo "::warning::the 0x82 alias patch was not applied (FEX anchor changed); xtajit.dll is built without it"
-python3 "$R/tools/patch-fex-ios-thread-init-nomem.py" "$R/FEX" || echo "::warning::the thread-init guard was not applied (FEX anchor changed); xtajit.dll is built without it"
-python3 "$R/tools/patch-fex-ios-wow-smc-log.py" "$R/FEX"
-# round 630 (O2 S7, Outlast Y09766): the code-invalidation walk skips a thread state without its caches ([inval-null])
-python3 "$R/tools/patch-fex-ios-inval-null-thread.py" "$R/FEX" || echo "::warning::the invalidation-walk guard was not applied (FEX anchor changed); xtajit.dll is built without it"
-# opt-in (owner's decision 2026-11-25; willfaust/FEX pull request #40 by Dragooon, commit 71d78809): MADEIRA_FEX_SECTION_SKIP=1 leaves out the code invalidation of an unmapped section that was never executable; unchanged without it
-python3 "$R/tools/patch-fex-ios-section-skip.py" "$R/FEX" || echo "::warning::the section-unmap skip was not applied (FEX anchor changed); xtajit.dll is built without it"
-# round 630 (G3 S11): RDTSCP/RDPID report processor 0 instead of the translation ending the process
-python3 "$R/tools/patch-fex-ios-processorid.py" "$R/FEX/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp" || echo "::warning::the ProcessorID fix was not applied (FEX anchor changed); xtajit.dll is built without it"
-# opt-in (round 630, O3 S9, Unreal Gold Y1G0A7): MADEIRA_FEX_MOFFS_RIP=1 gives MOV moffs a guest-RIP entry; unchanged without it
-python3 "$R/tools/patch-fex-ios-moffs-rip.py" "$R/FEX/FEXCore/Source/Interface/Core/Core.cpp" || echo "::warning::the MOV moffs RIP opt-in was not applied (FEX anchor changed); xtajit.dll is built without it"
-# opt-in (round 626, Burnout Paradise 7MSNGW): MADEIRA_FEX_CPUID_CLASSIC=1 reports CPUID.1:EDX DE and PSE; EDX unchanged without it
-python3 "$R/tools/patch-fex-ios-cpuid-classic.py" "$R/FEX/$CPUIDF" || echo "::warning::the CPUID DE/PSE opt-in was not applied (FEX anchor changed); xtajit.dll is built without it"
-# a guest atomic whose operand crosses a 16-byte boundary is done inline under a lock instead of trapping (Ubisoft Connect's
-# upc.exe: about 200,000 per start); only with MADEIRA_FEX_SPLIT_LOCK=1 (default off)
-python3 "$R/tools/patch-fex-ios-split-lock.py" "$R/FEX" || echo "::warning::the split-lock fast path was not applied (FEX anchor changed); xtajit.dll is built without it"
-# night round 2026-11-11 (G5 S3 / G7 S13; FTL PHE15B, Peggle Deluxe SF5ZDS, METSK8): the thread-creation lock the thunk holds across NtProtectVirtualMemory can be taken again by
-# its owner, so the fault handler a BASS.dll OldProtect store into an armed page raises no longer waits for itself
-python3 "$R/tools/patch-fex-ios-wow-recursive-tcm.py" "$R/FEX" || echo "::warning::the re-enterable thread-creation lock was not applied (FEX anchor changed); xtajit.dll is built without it"
-# night round 2026-11-11 (X1 S2; the 32-bit modules share FEXCore's pooled buffers): a pooled IR / decoder / JIT-temp buffer that cannot be allocated is reclaimed from idle buffers and
-# retried, then refused, instead of being handed out as NULL
-python3 "$R/tools/patch-fex-ios-pool-alloc-null.py" "$R/FEX" || echo "::warning::the pooled-buffer NULL guard was not applied (FEX anchor changed); xtajit.dll is built without it"
-# night round 2026-11-11 (A4 S4; Need for Speed: Underground C86TQF): a page promoted under DEP-off, freed and allocated again is promoted again (it stayed "not executable": NoExec)
-python3 "$R/tools/patch-fex-ios-dep-promote-stale.py" "$R/FEX" || echo "::warning::the stale DEP-promotion fix was not applied (FEX anchor changed); xtajit.dll is built without it"
-# night round 2026-11-11 (G2 S9; Blur 43HNJX): REPNE/REP-prefixed BSF/BSR/BTC/MOVSX/CMOVcc decode like the unprefixed forms (a protector's junk prefix was "invalid instruction")
-python3 "$R/tools/patch-fex-ios-repne-bit-ops.py" "$R/FEX" || echo "::warning::the REP/REPNE bit-op decode entries were not applied (FEX anchor changed); xtajit.dll is built without them"
-# Wine 12 WoW64 relocated arena handover (verifies relocated high arena if ordinary candidate bands are occupied)
-python3 "$R/build/wine12/wow64_arena.py" "$R/FEX"
-restore() { git -C "$R/FEX" checkout -- "$CPUIDF" Source/Windows/Common/Priv.h Source/Windows/WOW64/Module.cpp "$OPDISPF" FEXCore/Source/Interface/Core/Core.cpp FEXCore/Source/Interface/Core/JIT/MiscOps.cpp FEXCore/Source/Interface/Core/JIT/AtomicOps.cpp FEXCore/include/FEXCore/Utils/ThreadPoolAllocator.h FEXCore/Source/Interface/IR/IntrusiveIRList.h FEXCore/Source/Interface/IR/IREmitter.h FEXCore/Source/Interface/Core/OpcodeDispatcher.h FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp FEXCore/Source/Interface/Core/Frontend.h FEXCore/Source/Interface/Core/Frontend.cpp FEXCore/Source/Interface/Core/JIT/JIT.cpp Source/Windows/Common/InvalidationTracker.cpp FEXCore/Source/Interface/Core/X86Tables/SecondaryTables.cpp; git -C "$R/FEX/External/rpmalloc" checkout -- rpmalloc/rpmalloc.c; }
-trap restore EXIT
+mkdir -p "$(dirname "$B")"
 
-cmake -S "$R/FEX" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE="$R/FEX/Data/CMake/toolchain_mingw.cmake" \
+cmake -S "$SRC" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE="$SRC/Data/CMake/toolchain_mingw.cmake" \
     -DMINGW_TRIPLE=aarch64-w64-mingw32 \
     -DFEX_IOS_HOST_BUILD=ON -DCMAKE_C_FLAGS=-DFEX_IOS_HOST \
     -DCMAKE_CXX_FLAGS=-DFEX_IOS_HOST -DCMAKE_ASM_FLAGS=-DFEX_IOS_HOST \
@@ -98,4 +63,4 @@ if ! diff "$B.old-exports" "$B.new-exports"; then
     exit 1
 fi
 cp "$B/Bin/libwow64fex.dll" "$SHIP"
-echo "::notice::xtajit.dll (WOW64) built from FEX $(git -C FEX rev-parse --short HEAD) with the CPUID index wrap, the TSD-slot TEB for the WinAPI shims, the thread-map guard and the 0x82 alias, and shipped"
+echo "::notice::xtajit.dll (WOW64) built from FEX $(git -C "$SRC" rev-parse --short HEAD) with the CPUID index wrap, the TSD-slot TEB for the WinAPI shims, the thread-map guard and the 0x82 alias, and shipped"
