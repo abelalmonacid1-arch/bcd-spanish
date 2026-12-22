@@ -11,10 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/thebcd69/bcd-games/releases/latest/download/BCD.ipa"><b>Download the IPA</b></a>
-  &nbsp;·&nbsp; <a href="#install">Install</a>
+  <a href="#building"><b>Building</b></a>
   &nbsp;·&nbsp; <a href="#games">Games</a>
-  &nbsp;·&nbsp; <a href="https://discord.gg/43TmupTVug">Discord</a>
   &nbsp;·&nbsp; <a href="#credits">Credits</a>
 </p>
 
@@ -63,14 +61,6 @@ Valve's own Steam client (BCD Dock).
 BCD is a fork of [Madeira](https://github.com/willfaust/Madeira) by Will Faust and its
 contributors (see [Credits](#credits)).
 
-### Free Apple ID
-
-A free Apple ID keeps only three sideloaded apps active at once. BCD, StikDebug (where you need it for
-JIT) and SideStore or AltStore can fill all three. The usual way around it is **LiveContainer**, which
-runs more apps inside one container. A typical setup: GetMoreRam gives LiveContainer the Increased Memory
-Limit entitlement (you can remove GetMoreRam afterwards), StikDebug provides JIT, and BCD runs inside
-LiveContainer. If something breaks inside LiveContainer, try BCD outside it before you report a problem.
-
 ## What it does
 
 - **A whole new app around the games:**
@@ -99,8 +89,6 @@ LiveContainer. If something breaks inside LiveContainer, try BCD outside it befo
   one tap on a game's page fetches the newest list. Per-game settings also tune themselves
   after a crash.
 - **.NET games** through Wine Mono, downloaded in the app.
-- **Feedback from the app:** Settings › Feedback to tell us what is broken or what to improve,
-  and Send Log after a crash.
 - **iPhone Duo:** BCD is built with the iOS 27 SDK and fills both displays of the foldable iPhone,
   installed directly or inside LiveContainer: the inner display open or half open, and the outer
   display closed. The interface fits each of them in either orientation. Settings › Graphics ›
@@ -129,93 +117,6 @@ through BCD Dock:
 Also running: Warcraft II: Battle.net Edition. Work in progress: Ratchet & Clank: Rift Apart
 (around 20 FPS, with visual glitches).
 
-### Seen running in testers' logs and reports
-
-These games reached gameplay in BCD tests, in logs players sent, or in reports on BCD Discord.
-Results depend on the device, the iOS version and the settings. Open a game’s **Compatibility**
-page and choose **Refresh community list** to see reviewed results by device and build.
-
-- Aliens versus Predator Classic 2000 (M5 iPad Pro: keyboard and mouse)
-- Ancestors: The Humankind Odyssey
-- Batman: Arkham Asylum (iPhone 13 Pro Max: default settings, 50-60 FPS)
-- Batman: Arkham City (M4 iPad Pro: high settings, 1600x1200, 40-60 FPS)
-- Batman: Arkham Knight (M5 iPad Pro: maximum settings, native resolution, 30 FPS)
-- Batman: Arkham Origins (M4 iPad Pro: high settings, 1600x1200, 40-60 FPS)
-- Call of Duty 4: Modern Warfare (M5 iPad Pro)
-- Call of Duty: Black Ops (iPhone 17 Pro)
-- Call of Duty: Black Ops II, Zombies mode (iPhone 15)
-- Call of Duty: Modern Warfare 3 (iPhone 17 Pro: medium settings, 40-50 FPS)
-- Call of Duty: World at War (iPad Air M4)
-- Celeste
-- Cleared Hot
-- Counter-Strike: Source (iPhone 14 Pro)
-- Dark Souls II: Scholar of the First Sin
-- Dark Souls III (freezes during combat)
-- Dead Island 2 (missing textures)
-- Dead Rising
-- Dead Space (2008)
-- DELTARUNE
-- Dokimon (iPhone 15 Pro Max)
-- Doom 3
-- Dragon's Dogma: Dark Arisen (iPhone 17 Pro: 720p with 2x upscaling, mostly 60 FPS)
-- Dying Light (iPhone 17 Pro Max)
-- The Elder Scrolls V: Skyrim Special Edition (iPhone 15 Pro Max: 14-25 FPS)
-- F1 2020 (M5 iPad Pro: native resolution)
-- Fallout 4
-- Fallout: New Vegas
-- Far Cry 2 (iPhone 15 Pro Max: 720p low/medium, 30-60 FPS)
-- Far Cry 3
-- Final Fantasy VII Remake Intergrade (M5 iPad Pro: low settings, 900p, 30 FPS)
-- Fistful of Frags (iPhone 14 Pro: low FPS)
-- Half-Life 2 (iPhone 14: 60 FPS)
-- Hollow Knight: Silksong (M5 iPad Pro)
-- Kingdom Come: Deliverance (M5 iPad Pro: low settings, about 50 FPS)
-- Kingdom Hearts III (M5 iPad Pro: highest settings, mostly 60 FPS)
-- Left 4 Dead 2 (iPad Air M2: medium settings, online play works)
-- Marie's Room
-- Marvel's Spider-Man 2 (low frame rate and stuttering)
-- Marvel's Spider-Man Remastered (iPad Air M3: 23-30 FPS, flickering)
-- Megabonk
-- METAL GEAR SOLID: Peace Walker - Master Collection Version
-- Metro 2033 Redux (iPhone 17 Pro: 60 FPS with tessellation off)
-- Metro Exodus (M4 iPad Pro: 1280x720, 30-80 FPS)
-- Metro: Last Light Redux (iPhone 17 Pro)
-- MiSide
-- Moonlighter
-- Need for Speed: The Run (iPhone 17 Pro Max)
-- Need for Speed: Underground 2 (low frame rate during races)
-- NieR:Automata (M5 iPad Pro: lowest settings, 1728x1192, 40-60 FPS)
-- No, I'm not a Human (iPad Air M2)
-- Outlast (iPhone 17 Pro: about 45 FPS)
-- Overcooked! 2 (iPad Air M4)
-- Pacific Drive (iPhone 17 Pro: 15-20 FPS)
-- PEAK (iPad Air M3: low settings, about 30 FPS)
-- Pizza Tower
-- PlateUp! (M1 iPad: 40 FPS)
-- The Plucky Squire (may close when reloading a checkpoint)
-- POSTAL 2 (iPhone 15)
-- Prototype (video playback can appear green)
-- Requiem: Avenging Angel (iPad M5)
-- Rise of the Tomb Raider (iPhone 17 Pro Max)
-- Risk of Rain Returns
-- Satisfactory (M1 iPad)
-- Schedule I (M5 iPad Pro)
-- Sekiro: Shadows Die Twice (low frame rate; crashes reported during combat)
-- Shadow of the Tomb Raider (M4 iPad Pro)
-- Silent Hunter III (M5 iPad Pro)
-- Slay the Spire 2
-- Sleeping Dogs: Definitive Edition (iPhone 15 Pro Max: 15-30 FPS)
-- Sonic Mania
-- South Park: The Stick of Truth
-- System Shock 2 (M5 iPad Pro: keyboard and mouse)
-- Timberborn
-- Tomb Raider (2013)
-- ULTRAKILL (iPad Air M4)
-- Undertale
-- The Witcher 3: Wild Hunt (iPad Air M3, version 1.32: low settings, 40-60 FPS)
-
-How well a game runs varies a lot; many games do not start yet.
-
 ## What you need
 
 - **iPhone or iPad on iOS / iPadOS 18 or later, with an A13 chip or newer.** Games that use
@@ -227,36 +128,11 @@ How well a game runs varies a lot; many games do not start yet.
   - iOS 26 or later on A15 / M2 and newer: BCD's built-in helper (paired once on the
     device), or StikDebug;
   - iOS 18, and iOS 26 on older chips: StikDebug, with its "Always Run Scripts" setting on.
-- **A way to install the IPA:** SideStore or AltStore (a free Apple ID works), LiveContainer,
-  or your own signing. More memory for big games: GetMoreRam adds Increased Memory Limit
-  to BCD's App ID.
 - **Room:** each game needs its full install size on the device.
 
-## Install
+## What is not in the app
 
-1. Get BCD one of two ways:
-   - **From the AltStore / SideStore source** (installs BCD and keeps it updated): in AltStore
-     Classic or SideStore, add `https://thebcd69.github.io/bcd-games/source.json` under Sources,
-     or open the [source page](https://thebcd69.github.io/bcd-games/) on your iPhone or iPad for
-     one-tap Add buttons. The source is by [le0-VV](https://github.com/le0-VV).
-   - **From the IPA:** download [`BCD.ipa`](https://github.com/thebcd69/bcd-games/releases/latest/download/BCD.ipa)
-     from the latest [release](https://github.com/thebcd69/bcd-games/releases) and install it with
-     SideStore, AltStore or LiveContainer.
-2. Open BCD. Setup walks you through JIT, LocalDevVPN, Steam and the extra runtimes.
-
-## Reporting a problem
-
-1. When a game crashes, freezes or is closed by iOS, BCD's **auto-tune** suggests a fix. It is on
-   by default (**Settings › Logs**, and a switch on each game's page). Tap **Close BCD**, open BCD
-   again and start the game again. Let it go on, round after round, until it is done.
-2. When auto-tune gives up, its message offers **Send Log**. Send that log: it has what is needed
-   to look into the game.
-3. For ideas and everything else, use **Settings › Feedback**.
-4. Install help, game reports and ideas are also welcome on the [BCD-Games Discord](https://discord.gg/43TmupTVug).
-
-## What is not in the package
-
-BCD's packages carry no Microsoft software. The Visual C++ runtime most games need is
+The app carries no Microsoft software. The Visual C++ runtime most games need is
 downloaded from Microsoft inside the app, after you accept Microsoft's license terms, and
 kept unchanged on your device. Wine Mono comes from WineHQ the same way. Optional aspect
 ratio mods are not bundled either: when you install one for a game, BCD downloads it on
@@ -264,10 +140,17 @@ demand from its pinned catalog entry and verifies its SHA-256 checksum.
 
 ## Building
 
-The build is the workflow [.github/workflows/build-ipa.yml](.github/workflows/build-ipa.yml)
-and the scripts it runs under `build/` and `tools/`, step by step. Every release also carries
-`BCD-source.tar.xz`, the complete source of that release: this repository and all its
-submodules at the release's pins.
+On a Mac with Xcode, Homebrew, uv and rustup, an Apple Development team, and Apple's
+"Metal Shader Converter 4.0 beta 4.pkg" (developer.apple.com):
+
+```sh
+git clone --recursive https://github.com/ssig33/bcd-games.git
+cd bcd-games
+make build TEAM_ID=<team> BUNDLE_ID=<bundle id> MSC_PKG="<path>/Metal Shader Converter 4.0 beta 4.pkg"
+make install TEAM_ID=<team> BUNDLE_ID=<bundle id> DEVICE=<device udid or name>
+```
+
+`make build` makes `build/out/BCD.ipa`; `make install` installs it on the device. Details: [AGENTS.md](AGENTS.md).
 
 ## License
 
