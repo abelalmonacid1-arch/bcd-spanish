@@ -110,14 +110,14 @@ fi
 # (env.MADEIRA_UCRT_X64_MATH): never ship one whose four exports are
 # not the x64 bodies.
 if [ -f app/Madeira/arm64ec-windows/ucrtbase-x64math.dll ]; then
-  python3 tools/patch-wine-ucrtbase-x64-math.py --verify app/Madeira/arm64ec-windows/ucrtbase-x64math.dll
+  python3 tools/verify-wine-ucrtbase-x64-math.py app/Madeira/arm64ec-windows/ucrtbase-x64math.dll
 else
   echo "::warning::ucrtbase-x64math.dll missing: env.MADEIRA_UCRT_X64_MATH = 1 does nothing in this IPA"
 fi
 # And its kernelbase-fibertrace.dll (env.MADEIRA_FIBER_TRACE): never ship
 # one without the trace or with other exports than the shipped kernelbase.dll.
 if [ -f app/Madeira/arm64ec-windows/kernelbase-fibertrace.dll ]; then
-  python3 tools/patch-wine-kernelbase-fibertrace.py --verify app/Madeira/arm64ec-windows/kernelbase-fibertrace.dll \
+  python3 tools/verify-wine-kernelbase-fibertrace.py app/Madeira/arm64ec-windows/kernelbase-fibertrace.dll \
     app/Madeira/arm64ec-windows/kernelbase.dll
 else
   echo "::warning::kernelbase-fibertrace.dll missing: env.MADEIRA_FIBER_TRACE = 1 does nothing in this IPA"
@@ -126,7 +126,7 @@ fi
 # And the ASF source of env.MADEIRA_OPTIN_DLLS = mfasfsrcsnk,wmvdecod,wmadmod (Resident Evil 2/7): never ship the
 # handler without the winedmo patch (an unpatched one hands the game to the generic handler, which cannot read ASF).
 if [ -f app/Madeira/arm64ec-windows/mfasfsrcsnk-optin.dll ]; then
-  python3 tools/patch-wine-mfasfsrcsnk-winedmo.py --verify app/Madeira/arm64ec-windows/mfasfsrcsnk-optin.dll
+  python3 tools/verify-wine-mfasfsrcsnk-winedmo.py app/Madeira/arm64ec-windows/mfasfsrcsnk-optin.dll
 else
   echo "::warning::mfasfsrcsnk-optin.dll missing: env.MADEIRA_OPTIN_DLLS = mfasfsrcsnk does nothing in this IPA"
 fi
@@ -136,14 +136,14 @@ done
 # And the DxDiag provider of env.MADEIRA_OPTIN_DLLS = dxdiagn,ddraw (Far Cry 4): never ship one without the DirectShow
 # patch (an unpatched one fails IDxDiagProvider::Initialize without devenum.dll, which a program treats as no provider).
 if [ -f app/Madeira/arm64ec-windows/dxdiagn-optin.dll ]; then
-  python3 tools/patch-wine-dxdiagn-directshow.py --verify app/Madeira/arm64ec-windows/dxdiagn-optin.dll
+  python3 tools/verify-wine-dxdiagn-directshow.py app/Madeira/arm64ec-windows/dxdiagn-optin.dll
 else
   echo "::warning::dxdiagn-optin.dll missing: env.MADEIRA_OPTIN_DLLS = dxdiagn does nothing in this IPA"
 fi
 # And the combase-optin.dll of env.MADEIRA_OPTIN_DLLS = combase (Unreal Engine 5's loading thread): never ship one without the
 # implicit MTA, of another machine type, or with other exports than the shipped combase.dll.
 if [ -f app/Madeira/arm64ec-windows/combase-optin.dll ]; then
-  python3 tools/patch-wine-combase-implicit-mta.py --verify app/Madeira/arm64ec-windows/combase-optin.dll \
+  python3 tools/verify-wine-combase-implicit-mta.py app/Madeira/arm64ec-windows/combase-optin.dll \
     app/Madeira/arm64ec-windows/combase.dll
 else
   echo "::warning::combase-optin.dll missing: env.MADEIRA_OPTIN_DLLS = combase does nothing in this IPA"
@@ -152,7 +152,7 @@ fi
 # ship one whose SRW and critical-section exports are not the x64 bodies
 # or whose exports are not the shipped ntdll.dll's plus madeira_sync_x64_off.
 if [ -f app/Madeira/arm64ec-windows/ntdll-sync.dll ]; then
-  python3 tools/patch-wine-ntdll-sync.py --verify app/Madeira/arm64ec-windows/ntdll-sync.dll \
+  python3 tools/verify-wine-ntdll-sync.py app/Madeira/arm64ec-windows/ntdll-sync.dll \
     app/Madeira/arm64ec-windows/ntdll.dll
 else
   echo "::warning::ntdll-sync.dll missing: every game maps the shipped ntdll.dll"
@@ -160,7 +160,7 @@ fi
 # And ntdll-xsec.dll (thebcd69/bcd-games#4), mapped only by a game with env.MADEIRA_NTDLL_XSEC = 1
 # (Diablo II: Resurrected): an ARM64EC image with the marker, the three log strings and the shipped ntdll.dll's exports.
 if [ -f app/Madeira/arm64ec-windows/ntdll-xsec.dll ]; then
-  python3 tools/patch-wine-ntdll-xsec.py --verify app/Madeira/arm64ec-windows/ntdll-xsec.dll \
+  python3 tools/verify-wine-ntdll-xsec.py app/Madeira/arm64ec-windows/ntdll-xsec.dll \
     app/Madeira/arm64ec-windows/ntdll.dll
 else
   echo "::warning::ntdll-xsec.dll missing: Diablo II: Resurrected's env.MADEIRA_NTDLL_XSEC = 1 maps the shipped ntdll.dll"

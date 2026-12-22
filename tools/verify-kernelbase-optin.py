@@ -24,7 +24,7 @@ MARKER = "MADEIRA_ZERO_MITIGATION_POLICY"
 # exports the opt-in kernelbase may have beyond the shipped one
 EXTRA_EXPORTS = {"SetProcessValidCallTargets"}
 
-_spec = importlib.util.spec_from_file_location("kb_fibertrace", Path(__file__).resolve().parent / "patch-wine-kernelbase-fibertrace.py")
+_spec = importlib.util.spec_from_file_location("kb_fibertrace", Path(__file__).resolve().parent / "verify-wine-kernelbase-fibertrace.py")
 _kb = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_kb)
 

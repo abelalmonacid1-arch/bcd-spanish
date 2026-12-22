@@ -77,7 +77,7 @@ for arch in "${ARCHES[@]}"; do
 
     echo "=== Building ${#targets[@]} Wine 12 PE targets ($arch, -j$JOBS) ==="
     if [ "$arch" = arm64ec ] || [ "$arch" = i386 ]; then
-        asf_tool="$R/tools/patch-wine-mfasfsrcsnk-winedmo.py"
+        asf_tool="$R/tools/verify-wine-mfasfsrcsnk-winedmo.py"
         mkdir -p bcd-asf/dlls/mfsrcsnk
         cmp -s "$ASF/dlls/mfsrcsnk/media_source.c" bcd-asf/dlls/mfsrcsnk/media_source.c \
             || cp "$ASF/dlls/mfsrcsnk/media_source.c" bcd-asf/dlls/mfsrcsnk/media_source.c
@@ -99,7 +99,7 @@ ASF
         fi
         make -f Makefile.bcd-asf -j"$JOBS" "${targets[@]}"
         if [ "$arch" = arm64ec ]; then
-            python3 -B "$asf_tool" --verify dlls/mfasfsrcsnk/arm64ec-windows/mfasfsrcsnk.dll
+            python3 -B "$asf_tool" dlls/mfasfsrcsnk/arm64ec-windows/mfasfsrcsnk.dll
         else
             python3 -B "$D/check-media32.py" "$PWD" --dll dlls/mfasfsrcsnk/i386-windows/mfasfsrcsnk.dll
         fi

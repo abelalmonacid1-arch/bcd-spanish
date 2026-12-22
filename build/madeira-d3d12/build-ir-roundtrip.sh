@@ -53,11 +53,6 @@ fi
     cd "$OUT"
     for shader in air_msad air_samplepos air_tessellation; do
         src="$REPO_ROOT/dxmt/src/airconv/shaders/$shader.metal"
-        if [[ "$shader" == air_tessellation ]]; then
-            cp "$src" "$OUT/air_tessellation.metal"
-            src="$OUT/air_tessellation.metal"
-            python3 "$REPO_ROOT/tools/patch-dxmt-metal-atomics.py" --source "$src" --if-needed
-        fi
         xcrun -sdk macosx metal -c "$src" \
             -std=metal3.1 --target=air64-apple-macos14.0 -o "$shader.air"
         xxd -i "$shader.air" | sed "s/${shader}_air/${shader}/g" > "$shader.h.new"

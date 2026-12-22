@@ -21,7 +21,7 @@ from pathlib import Path
 
 LOW_BASE = 0x7A800000
 
-_spec = importlib.util.spec_from_file_location("kb_fibertrace", Path(__file__).resolve().parent / "patch-wine-kernelbase-fibertrace.py")
+_spec = importlib.util.spec_from_file_location("kb_fibertrace", Path(__file__).resolve().parent / "verify-wine-kernelbase-fibertrace.py")
 _kb = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_kb)
 

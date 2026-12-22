@@ -406,7 +406,7 @@ def patch(tree):
 
 
 def verify(dll, shipped):
-    spec = importlib.util.spec_from_file_location("kb", Path(__file__).resolve().parent / "patch-wine-kernelbase-fibertrace.py")
+    spec = importlib.util.spec_from_file_location("kb", Path(__file__).resolve().parent / "verify-wine-kernelbase-fibertrace.py")
     kb = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(kb)
     d, machine, names = kb.pe_exports(dll)

@@ -13,7 +13,7 @@
   wine-fresh-pe.py symbols FILE
       exit 0 when FILE still has a COFF symbol table (the committed 64-bit Wine files keep theirs after strip --strip-debug), 1 when not
 
-"Same" is tools/patch-wine-ntdll-sync.py --same-as (byte for byte, ignoring the time stamps) plus four things that change no behaviour and that the
+"Same" is tools/verify-wine-ntdll-sync.py --same-as (byte for byte, ignoring the time stamps) plus four things that change no behaviour and that the
 committed files and a rebuild differ in anyway, each shown by llvm-readobj on the 119 committed ARM64EC files (K6W, round 2026-11-15):
   - the COFF header's and the debug directory's time stamps, the export directory's time stamp and the image checksum (the --same-as rule);
   - the 2-byte hint of every by-name import: the committed files were linked against another ntdll.spec / kernelbase.spec name order, so the
