@@ -1,16 +1,16 @@
 [submodule "FEX"]
 	path = FEX
 	url = https://github.com/ssig33/bcd-fex.git
-	branch = codex/fex-2612-ios
+	branch = bcd/main
 [submodule "wine"]
 	path = wine
 	url = https://github.com/ssig33/bcd-wine.git
-	branch = wine-12.0-rc2-ios
+	branch = bcd/main
 [submodule "dxmt"]
 	path = dxmt
 	url = https://github.com/ssig33/bcd-dxmt.git
-	branch = ios-port
+	branch = bcd/main
 [submodule "madeira-dock"]
 	path = madeira-dock
 	url = https://github.com/ssig33/bcd-dock.git
-	branch = main
+	branch = bcd/main
