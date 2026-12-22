@@ -2278,7 +2278,7 @@ OVERLAY = {
                         "exception that BCD answered from the same page: RDR2 asks about 20,000 times a second, which cost a large "
                         "part of a performance core and made iOS throttle the CPU sooner. The values are the same. 0: the shipped "
                         "kernel32.dll, as before build 663. Set it in the game's own file or in bcd.cfg; read at session start.",
-                "sources": ["app/Madeira/WineProcessBridge.m", "tools/build-wine-extra-dlls.sh"]},
+                "sources": ["app/Madeira/WineProcessBridge.m", "build/wine12/profiles.py"]},
     # Round 660 (M138, owner 2026-11-15): Automatic JIT prefers BCD's own helper over an installed StikDebug once the device is paired with BCD.
     "env.MADEIRA_JIT_AUTO_BUILTIN": {"category": "App & front end", "title": "Automatic JIT prefers the built-in helper",
                 "kind": "bool", "default": "1",
@@ -2982,7 +2982,7 @@ OVERLAY = {
     # madeira-bcd (round 2026-11-15, owner's decision on the frozen 64-bit DLLs): the rebuilt 64-bit Wine set (tools/build-wine-fresh-dlls.sh).
     "env.MADEIRA_WIN64_FRESH": {"category": "Wine core (ntdll)", "title": "Rebuilt 64-bit Wine libraries (experimental)",
                 "kind": "bool", "default": "0",
-                "sources": ["build/ntdll-unix/loader_ios.c", "app/Madeira/WineProcessBridge.m", "tools/build-wine-fresh-dlls.sh"],
+                "sources": ["build/ntdll-unix/loader_ios.c", "app/Madeira/WineProcessBridge.m", "build/wine12/profiles.py"],
                 "note": "Default off. 1: the 64-bit Wine libraries of the game's session (the ARM64EC set that runs 64-bit games and the ARM64 set "
                         "of its helper programs: ntdll, kernelbase, msvcrt, user32, and the rest of the committed files) come from a rebuild of "
                         "the pinned Wine source plus BCD's patches, where the build ships one that differs from the committed file. The committed "
@@ -3089,7 +3089,7 @@ OVERLAY = {
                 "note": "Opt-in. Use the native ARM64 shell32 build with a guard for closing an Explorer folder window after its navigation pane failed to open. Read at session start. The log shows [shell32-navpane] when the guard is linked."},
     "env.MADEIRA_OPTIN_DLLS": {"category": "Wine libraries", "title": "Give the game more of Wine's DLLs",
                 "kind": "text", "default": "",
-                "sources": ["app/Madeira/WineProcessBridge.m", "tools/build-wine-extra-dlls.sh", "tools/build-dxcompiler.sh"],
+                "sources": ["app/Madeira/WineProcessBridge.m", "build/wine12/profiles.py", "tools/build-dxcompiler.sh", "tools/build-icu-optin.sh"],
                 "note": "A comma-separated list (dxva2, evr, xpsprint, sfc, sfc_os, tbs, twinapi.appcore, setupapi): each named DLL, which BCD ships as "
                         "<name>-optin.dll and never for every game, runs as <name>.dll for this game. For a program that "
                         "imports one and exits at once with c0000135 (\"Library dxva2.dll ... not found\"; Fort Solis, "
@@ -3153,7 +3153,7 @@ OVERLAY = {
                         "height ([bc-half] in the log; such a texture looks blurrier). 0: off. Read once per process."},
     "env.MADEIRA_WINTYPES": {"category": "Wine libraries", "title": "Give the game Wine's wintypes.dll",
                 "kind": "bool", "default": "0",
-                "sources": ["app/Madeira/WineProcessBridge.m", "tools/build-wine-extra-dlls.sh"],
+                "sources": ["app/Madeira/WineProcessBridge.m", "build/wine12/profiles.py"],
                 "note": "1: the game runs wintypes-optin.dll as wintypes.dll, Wine's own Windows Runtime types "
                         "library, for a program that imports it (or api-ms-win-core-winrt-robuffer-l1-1-0.dll, which "
                         "maps to it) and exits at once with c0000135: Unity IL2CPP games such as Megabonk. BCD ships "
@@ -3182,7 +3182,7 @@ OVERLAY = {
                         "game's own file; read at session start."},
     "env.MADEIRA_WER": {"category": "Wine libraries", "title": "Give the game Wine's wer.dll",
                 "kind": "bool", "default": "0",
-                "sources": ["app/Madeira/WineProcessBridge.m", "tools/build-wine-extra-dlls.sh"],
+                "sources": ["app/Madeira/WineProcessBridge.m", "build/wine12/profiles.py"],
                 "note": "1: the game runs wer-optin.dll as wer.dll, Wine's own Windows Error Reporting library, for "
                         "a program that imports it and exits at once with c0000135 (\"Library wer.dll ... not found\"; "
                         "Hello Neighbor, an Unreal Engine 4 game). BCD ships no wer.dll for every game: Wine's has "
