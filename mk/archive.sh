@@ -29,4 +29,5 @@ mkdir -p "$OUT/ipa/Payload"
 ditto "$APP" "$OUT/ipa/Payload/Madeira.app"
 (cd "$OUT/ipa" && zip -qry ../BCD.ipa Payload)
 rm -rf "$OUT/ipa"
+python3 tools/build-spatial-audio.py --ipa "$OUT/BCD.ipa"
 echo "built $OUT/BCD.ipa"
