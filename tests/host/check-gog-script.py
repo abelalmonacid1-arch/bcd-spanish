@@ -116,7 +116,7 @@ check("supportKept(listed)" in gcontent and "addSupportFiles(kept, to: &builder,
       and gcontent.index("addSupportFiles(kept, to: &builder") > gcontent.index("for depot in chosen"),
       "the plan keeps the install script and the support folder's app/ files, added after every depot's own files and never over one")
 ci = (R / "build/obj/build-definition.txt").read_text()
-check("python3 tests/host/check-gog-script.py --require-swift" in ci, "build-ipa.yml runs this check")
+check("python3 tests/host/check-gog-script.py --require-swift" in ci, "mk/checks.txt runs this check")
 
 # ---- the Swift programs ---------------------------------------------------------------------
 swiftc = os.environ.get("SWIFTC") or shutil.which("swiftc")

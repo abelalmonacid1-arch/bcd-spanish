@@ -218,7 +218,7 @@ ci = (root / 'build/obj/build-definition.txt').read_text()
 check('only the D2R list carries the line, from build 598', lst.count('"env.MADEIRA_NTDLL_DATA_SYNC_RANGE = 1"') == 1
       and '{"line": "env.MADEIRA_NTDLL_DATA_SYNC_RANGE = 1", "minBuild": 598}' in lst)
 check('the list policy allows the name; the settings catalog has it', '"MADEIRA_NTDLL_DATA_SYNC_RANGE"' in policy and 'env.MADEIRA_NTDLL_DATA_SYNC_RANGE' in catalog)
-check('build-ipa.yml runs this check', 'python3 tests/host/check-ntdll-data-sync-range.py' in ci)
+check('mk/checks.txt runs this check', 'python3 tests/host/check-ntdll-data-sync-range.py' in ci)
 
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

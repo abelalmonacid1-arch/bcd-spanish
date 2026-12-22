@@ -64,7 +64,7 @@ check('the plugs are rebuilt and released inside every attempt', take.index('for
       < take.index('requestRegion(Int(size), region: "B")') < take.index('for (a, sz) in plugs { releasePoolMapping(a, sz) }'))
 check('the first region\'s placement loop (BAD POOL re-rolls) was not touched', src.count('for attempt in 0..<3 {') == 1
       and 'BAD POOL placement 0x%lx (%@) — re-rolling (attempt %d)' in src)
-check('build-ipa.yml runs this check', 'python3 tests/host/check-pool-split-retry.py' in ci)
+check('mk/checks.txt runs this check', 'python3 tests/host/check-pool-split-retry.py' in ci)
 check('the key is in the settings catalog and the generator',
       'ConfigOption(key: "pool-split-retry"' in catalog and '"pool-split-retry"' in (root / 'build/tools/gen-config-catalog.py').read_text())
 

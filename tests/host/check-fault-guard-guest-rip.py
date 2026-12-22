@@ -66,7 +66,7 @@ check('the 2000 mark, the 256 line and the kill are the old text (the rate switc
       and 'task_terminate( mach_task_self() );\n            _exit( 76 );' in src)
 page_condition = 'if (req->exception == EXC_BAD_ACCESS || !ios_fault_guard_guest_on())\n                    {\n                        static volatile uint64_t stuck_page;'
 check('the page-fault breaker skips instruction traps only with the switch on', src.count(page_condition) == 1)
-check('build-ipa.yml runs this check', 'python3 tests/host/check-fault-guard-guest-rip.py' in ci)
+check('mk/checks.txt runs this check', 'python3 tests/host/check-fault-guard-guest-rip.py' in ci)
 catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
 gen = (root / 'build/tools/gen-config-catalog.py').read_text()

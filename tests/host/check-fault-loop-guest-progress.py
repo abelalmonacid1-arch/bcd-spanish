@@ -200,7 +200,7 @@ catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('only the D2R list carries the line, from build 598', lst.count('"env.MADEIRA_FAULT_LOOP_GUEST_PROGRESS = 1"') == 1
       and '{"line": "env.MADEIRA_FAULT_LOOP_GUEST_PROGRESS = 1", "minBuild": 598}' in lst)
 check('the list policy allows the name; the settings catalog has it', '"MADEIRA_FAULT_LOOP_GUEST_PROGRESS"' in policy and 'env.MADEIRA_FAULT_LOOP_GUEST_PROGRESS' in catalog)
-check('build-ipa.yml runs this check', 'python3 tests/host/check-fault-loop-guest-progress.py' in ci)
+check('mk/checks.txt runs this check', 'python3 tests/host/check-fault-loop-guest-progress.py' in ci)
 
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)
