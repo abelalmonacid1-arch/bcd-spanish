@@ -24,6 +24,7 @@ Notes for people and agents working on this repository: what it is, how it is ma
 - Keep following upstream dependencies (Wine, FEX-Emu, DXMT, Mesa / KosmicKrisp, MoltenVK, Apple's toolchain and Metal Shader Converter) and keep improving game compatibility.
 - Commit each change on its own, with a message that says what it does. Do not imitate BCD's public history, where each release was one squashed snapshot ("BCD 0.1.N", "Built from the private tree's <hash>") of a private tree.
 - Sign off commits (`git commit -s`, DCO), as `CONTRIBUTING.md` asks.
+- Do not commit build output (DLLs, logs, symbol lists, the stamped `Info.plist`). Build output goes to ignored paths; a prebuilt file the build needs goes into the prebuilt seed (see "Prebuilt seed").
 
 ## How BCD was maintained (and what to continue)
 
