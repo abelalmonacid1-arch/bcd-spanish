@@ -4149,6 +4149,8 @@ def scan():
         sites = sorted(o.pop("sites"), key=lambda s: (s[0].startswith("app/"), s[0], s[1]))
         o["category"] = category(sites[0][0])
         o["note"] = next((n for _, _, n in sites if n), "")
+        # The source comments name the build-time scripts BCD wrote them with; the changes are commits of the forks now.
+        o["note"] = re.sub(r"\s*\(tools/patch-[\w-]+\.py\)|,? tools/patch-[\w-]+\.py", "", o["note"])
         files = []
         for p, _, _ in sites:                 # file names only: line numbers would make
             if p not in files:                # the catalog stale on every unrelated edit
