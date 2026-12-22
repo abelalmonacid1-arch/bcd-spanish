@@ -320,3 +320,7 @@ app/Madeira/*-windows/mmdevapi-spatial.dll
 /defined-syms.txt
 # Apple's Metal Shader Converter iOS library, placed before building (build/madeira-d3d12/deps.sh).
 /app/Madeira/d3d12/libmetalirconverter.dylib
+/build/src/
+/build/out/
+/build/stamps/
+/build/obj/

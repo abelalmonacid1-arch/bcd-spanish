@@ -1,0 +1,31 @@
+# Sources built outside the four submodules: variants of a submodule's source and third-party sources.
+# make checks each out as a git worktree at build/src/<name> (tools/src.sh). The repository is a submodule's path (the
+# worktree shares that submodule's objects) or a URL (the repository is kept bare in ~/.cache/bcd/git).
+# Each commit is reachable from a bcd/* branch of its repository.
+# name                         repository                             commit
+fex-xtajit64                   FEX                                    66423d3088d9dff8b6edcca08f66c39ff6e7ddc1
+fex-xtajit-wow64               FEX                                    c4f7d9f4bb07a28a2a997432c75155f257f3c33b
+dxmt-base                      dxmt                                   55cecd983b1dc224a9cbd84ed4c682eb26a37ac7
+dxmt-dxgi-src                  dxmt                                   7872a5d41c874e70eb382a6cf5c7dc0473fc90da
+dxmt-d3d11-src                 dxmt                                   fe1ef758795f8c1ce870fc07d42a97ccec6e74b6
+dxmt-d3d9-x64                  dxmt                                   3a0c1e517011ae6b349fb284a5aa61c2dd52639e
+wine-vkd3d-msl                 wine                                   de6804c8533c82abbcea085dc128829ecf9ee728
+wine-pe-combase-implicit-mta   wine                                   665e5cf118846aeef92423f6301ae8024cef2752
+wine-pe-dcomp-null             wine                                   0a074e199cd7bee21307c647a8fa254fc7ff8066
+wine-pe-explorer-desktop-drag  wine                                   7a43e23b76fcd9d7f8b476125842c5afd1ddce9e
+wine-pe-kernel32-usd-direct    wine                                   f2a34b3fac155a0a30cad78c053b0a158520151a
+wine-pe-kernelbase-fibertrace  wine                                   1e9807ae5db083994a8391fbf561ea16507bc723
+wine-pe-mfasfsrcsnk-winedmo    wine                                   a541a9dbc071497a6be834bbfd0fa8beb5a62a48
+wine-pe-ntdll-sync             wine                                   cfa73b03d70ae1b73e4ca2036fafb0e2487f05d6
+wine-pe-ntdll-xsec             wine                                   f0541f21a408605429fdf7d14fbd900bc962281a
+wine-pe-shell32-navpane-null   wine                                   85fb101ea68aeee070eafa543478b309cf595b6b
+wine-pe-ucrtbase-x64-math      wine                                   123eac517d69ba0b4492166d7c732631a59a81a1
+wine-pe-win64-crt              wine                                   82ec571be2050241c345677bb8056a440286e1b4
+wine-pe-zero-mitigation-diag   wine                                   4bdf1ef718de5ce46b6bd0ef5db41947c3448289
+mesa-osmesa                    https://github.com/ssig33/bcd-mesa     5ea1021625dfe33b6a10c68ad1419e5aae423d6d
+mesa-kosmickrisp               https://github.com/ssig33/bcd-mesa     0e00dbe57d78d45a6c0dba6a47ec2a30d58cfc67
+moltenvk                       https://github.com/ssig33/bcd-moltenvk d06a04292b8fe131aa1e506ef5576efa8ea70084
+spirv-cross                    https://github.com/ssig33/bcd-spirv-cross 9132c9256a6e83ba7c7f6618b11b02ea200312fb
+luajit-stock                   https://github.com/ssig33/bcd-luajit   b5185362a6f1ad20b8cee51370bb92fa8f59eea9
+luajit-comments                https://github.com/ssig33/bcd-luajit   6bacd2c87d29e5fb8d405c8a35688b26b6f5fd2a
+dxc                            https://github.com/ssig33/bcd-dxc      2581ff6684c000fad464fde315b440b0fd565fcd
