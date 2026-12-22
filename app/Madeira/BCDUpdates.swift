@@ -8,7 +8,7 @@ import SwiftUI
 import UIKit
 
 // Updates: whether a newer BCD has been released. BCD asks GitHub's public API which release of
-// thebcd69/bcd-games is the newest (no account, no token), once per app start while "Check
+// ssig33/bcd-games is the newest (no account, no token), once per app start while "Check
 // automatically" is on and whenever someone taps Check for updates, and compares its tag with
 // this copy's version. It never downloads anything: "Go to update" opens the release's page.
 // A failed check (offline, no release published yet, an answer it cannot read) is one quiet
@@ -79,7 +79,7 @@ enum BCDUpdateRules {
         return checker
     }()
     static let autoCheckKey = "bcd.updates.autoCheck"
-    static let endpoint = URL(string: "https://api.github.com/repos/thebcd69/bcd-games/releases/latest")!
+    static let endpoint = URL(string: "https://api.github.com/repos/ssig33/bcd-games/releases/latest")!
 
     @Published private(set) var state = State.idle
     /// The newest release GitHub named, once a check succeeded.

@@ -507,9 +507,9 @@ updates = read(APP / "BCDUpdates.swift")
 updates_view = block(views["BCDSettingsSections.swift"], "struct BCDUpdatesSettings: View")
 front = read(APP / "BCDFrontEnd.swift")
 chip = block(updates, "struct BCDUpdateChip: View")
-check('static let endpoint = URL(string: "https://api.github.com/repos/thebcd69/bcd-games/releases/latest")!' in updates
+check('static let endpoint = URL(string: "https://api.github.com/repos/ssig33/bcd-games/releases/latest")!' in updates
       and "Authorization" not in updates and "token" not in code(updates).lower(),
-      "updates: GitHub's public API for thebcd69/bcd-games, no token")
+      "updates: GitHub's public API for ssig33/bcd-games, no token")
 check(not re.search(r"\.alert\(|\.sheet\(|fullScreenCover|download\(|downloadTask", code(updates) + code(updates_view)),
       "updates: no alert or sheet of its own, nothing downloaded")
 shown_text = re.findall(r"(?:Text|Label|Link)\(([^\n]*)", code(chip) + code(updates_view))
