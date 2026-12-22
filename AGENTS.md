@@ -117,9 +117,9 @@ make check
 
 ### Prebuilt seed
 
-`app/Madeira/{arm64ec,aarch64,i386}-windows` and `app/Madeira/nls` are not tracked. The first step (`tools/fetch-prebuilt-seed.sh`) empties them and unpacks the archive pinned in `build/prebuilt-seed.txt` (URL and SHA-256; cached in `~/.cache/bcd-prebuilt`); later steps write their output there. Most of the seed is rebuilt; the rest is used as is (the committed DXMT set, used unless `MADEIRA_DXMT_FRESH = 1`, the test programs, 7-Zip and some NLS files).
+`app/Madeira/{arm64ec,aarch64,i386}-windows` and `app/Madeira/nls` are not tracked. The first step (`tools/fetch-prebuilt-seed.sh`) empties them and unpacks the archive pinned in `build/prebuilt-seed.txt` (URL and SHA-256; cached in `~/.cache/bcd-prebuilt`); later steps write their output there. The seed holds only what the build does not produce: the default DXMT set (`d3d9`, `d3d10core`, `d3d11`, `dxgi`, `winemetal`; `MADEIRA_DXMT_FRESH = 1` selects the ones built from the dxmt submodule), the test programs, `tftrace-x64.dll` and `wineios.drv`.
 
-To change a file the build does not produce (for example after rebuilding the test programs with `tools/build-dx-tests.sh`), make a new seed instead of committing binaries: pack the four directories in their pre-build state into `madeira-windows-seed-N.tar.xz`, publish it as a release asset of https://github.com/ssig33/bcd-prebuilt, and update `build/prebuilt-seed.txt`.
+To change a file the build does not produce (for example after rebuilding the test programs with `tools/build-dx-tests.sh`), make a new seed instead of committing binaries: pack those files into `madeira-windows-seed-N.tar.xz`, publish it as a release asset of https://github.com/ssig33/bcd-prebuilt, and update `build/prebuilt-seed.txt`.
 
 ### Known issues
 

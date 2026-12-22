@@ -756,14 +756,11 @@ try:
               re.search(r"build_one %s +%s +%s +\"\$%s\"" % (arch, re.escape(exe), re.escape(src), "SHIP32" if arch == "i686" else "SHIP"), script) is not None)
     check("the script checks the PE it built (machine 0x14c for 32-bit, large-address-aware) and keeps the tracked program when a build fails", "0x14c" in script and "large-address-aware" in script
           and "keeping the tracked test" in script and 'check_pe "$OUT/$name" "$machine"' in script)
-    seed = dict(l.split("=", 1) for l in (R / "build/prebuilt-seed.txt").read_text().splitlines() if re.match(r"(url|sha256)=", l))
-    archive = Path(os.environ.get("BCD_PREBUILT_CACHE", Path.home() / ".cache/bcd-prebuilt")) / ("%s-%s" % (seed["sha256"], seed["url"].rsplit("/", 1)[1]))
-    if archive.is_file():
-        listed = sh(["tar", "-tJf", str(archive)]).stdout.split()
-        want = ["app/Madeira/%s/%s" % (v[2], e) for e, v in PROGRAMS.items()]
-        check("the prebuilt seed carries the test programs in their folders", all(w in listed for w in want), [w for w in want if w not in listed])
+    want = [R / "app/Madeira" / v[2] / e for e, v in PROGRAMS.items()]
+    if (R / "app/Madeira/arm64ec-windows").is_dir():
+        check("the build put the test programs in their folders", all(w.is_file() for w in want), [str(w) for w in want if not w.is_file()])
     else:
-        note("the prebuilt seed is not in %s: its list of programs was not read" % archive.parent)
+        note("app/Madeira/arm64ec-windows is not there (no build yet): the programs were not looked for")
     wf = (R / "build/obj/build-definition.txt").read_text()
     check("the workflow builds the test programs with tools/build-dx-tests.sh and runs this check", "bash tools/build-dx-tests.sh" in wf and "tests/host/check-bcd-tests.py" in wf)
     pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()

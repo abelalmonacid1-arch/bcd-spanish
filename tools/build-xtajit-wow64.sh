@@ -1,12 +1,13 @@
 #!/bin/bash
 # Portions copyright 2026 Russell Barton: code taken from https://github.com/thebcd69/bcd-games (pull request #46 by rbarton124)
 # under GPL-3.0-or-later with the Madeira Converter Exception and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
+# Modified by BCD 2026-12-22: the module's exports are checked against tools/xtajit-wow64.exports.
 # Build FEX's aarch64 WOW64 module (libwow64fex.dll, shipped as
 # app/Madeira/aarch64-windows/xtajit.dll -- the CPU backend wow64.dll loads for
 # 32-bit x86 programs) from build/src/fex-xtajit-wow64 (the bcd/xtajit-wow64 branch
-# of the FEX fork and of rpmalloc; build/pins.txt), and ship it over the committed copy. Options are
+# of the FEX fork and of rpmalloc; build/pins.txt), and ship it. Options are
 # build/fex-wow64/build.sh's (FEX_IOS_HOST_BUILD turns on the 32-bit guest
-# window). Run from the repo root; on a failed build the committed module stays.
+# window). Run from the repo root.
 #
 #  - patch-fex-ios-cpuid-classic.py: opt-in (MADEIRA_FEX_CPUID_CLASSIC=1): CPUID leaf 1
 #    reports DE and PSE in EDX as real processors do (Burnout Paradise's CPU check).
@@ -57,9 +58,9 @@ cmake --build "$B" --target wow64fex -j"$JOBS" > "$B.build.log" 2>&1 \
     || { grep -m 20 "error" "$B.build.log"; exit 1; }
 
 "$MINGW/llvm-readobj" --coff-exports "$B/Bin/libwow64fex.dll" | awk '$1 == "Name:" { print $2 }' | sort > "$B.new-exports"
-"$MINGW/llvm-readobj" --coff-exports "$SHIP" | awk '$1 == "Name:" { print $2 }' | sort > "$B.old-exports"
-if ! diff "$B.old-exports" "$B.new-exports"; then
-    echo "::warning::the rebuilt WOW64 module exports differ from the committed xtajit.dll; keeping the committed one"
+# The exports wow64.dll and the app expect (tools/xtajit-wow64.exports, the list of the module BCD 0.1.1023 shipped).
+if ! diff "$R/tools/xtajit-wow64.exports" "$B.new-exports"; then
+    echo "::error::the rebuilt WOW64 module's exports differ from tools/xtajit-wow64.exports"
     exit 1
 fi
 cp "$B/Bin/libwow64fex.dll" "$SHIP"
