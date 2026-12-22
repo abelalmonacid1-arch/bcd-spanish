@@ -39,7 +39,7 @@ GPL-3.0-or-later; legal/PLAYPORT.txt). The rest of BCD's GOG code is BCD's own,
 written from GOG's public replies; the protocol work follows Heroic's gogdl
 (GPL-3.0) and no gogdl code is included.
 
-Wine IOKit string fix (tools/patch-wine-iokit-string.py, applied to Wine's
+Wine IOKit string fix (bcd-wine commit 45ed483b88e on bcd/main, applied to Wine's
 dlls/ntdll/unix/system.c): (C) 2026 the Playport authors, Playport patch 0041 at
 06e83ca5, LGPL-2.1-or-later. Adapted by BCD on 2026-12-02.
 
@@ -72,26 +72,26 @@ app/Madeira/MadeiraConfig.swift (bcd.cfg is read and written as bytes), GPL-3.0-
 "Code from Madeira after BCD's fork" section of THIRD-PARTY-NOTICES.md name the source. BCD's additional terms (LICENSE-BCD) do not apply
 to those lines.
 Also from Madeira's Wine fork, pull request #78 by wenze-allen (commits 18689a0897, b0d33cbd85 and 34765056b9), 48 lines in
-tools/patch-wine-mf-session-keep-node.py, tools/patch-wine-wmreader-compressed-streams.py and tools/patch-wine-mfplat-d3d9-discard-copy.py
-(Media Foundation's session, the Windows Media Format reader and mfplat's surface buffer; applied to the Wine tree at build time),
+the Wine fork (bcd-wine commit 45ed483b88e on bcd/main: Media Foundation's session, the Windows Media Format reader and mfplat's
+surface buffer),
 LGPL-2.1-or-later like Wine; the same section names them. BCD's additional terms (LICENSE-BCD) do not apply to those lines.
 
 An opt-in switch taken on 2026-11-25 from a draft pull request of Dragooon on Madeira's DXMT fork (willfaust/dxmt #58: a burst of Direct3D 11
-event-query polls parks on the command queue's event): GPL-3.0-or-later with the exception, (C) 2026 Dragooon. The script
-tools/patch-dxmt-d11-query-park.py names the author in its header, and the "Code from Madeira after BCD's fork" part of THIRD-PARTY-NOTICES.md lists
+event-query polls parks on the command queue's event): GPL-3.0-or-later with the exception, (C) 2026 Dragooon. The DXMT fork's
+commits (bcd-dxmt 27a16fea63 on bcd/main and e9b8da535c on bcd/d3d11-src) name the author, and the "Code from Madeira after BCD's fork" part of THIRD-PARTY-NOTICES.md lists
 it. BCD's additional terms (LICENSE-BCD) do not apply to those lines.
 
 Two opt-in switches taken on 2026-11-25 from draft pull requests of Dragooon on Madeira's forks (willfaust/dxmt #58: a burst of Direct3D 11
 event-query polls parks on the command queue's event; willfaust/FEX #40: no code invalidation for an unmapped section that was never executable):
-GPL-3.0-or-later with the exception, (C) 2026 Dragooon. The scripts tools/patch-dxmt-d11-query-park.py and tools/patch-fex-ios-section-skip.py
-name the author in their headers, and the "Code from Madeira after BCD's fork" part of THIRD-PARTY-NOTICES.md lists them. BCD's additional terms
+GPL-3.0-or-later with the exception, (C) 2026 Dragooon. The forks' commits (bcd-dxmt 27a16fea63 on bcd/main and e9b8da535c on bcd/d3d11-src; bcd-fex c2ee0bd058 on
+bcd/xtajit64 and 8a837b1c7c on bcd/xtajit-wow64) name the author, and the "Code from Madeira after BCD's fork" part of THIRD-PARTY-NOTICES.md lists them. BCD's additional terms
 (LICENSE-BCD) do not apply to those lines.
 
 Taken on 2026-12-08 from Madeira's open pull requests and recent commits (#609
 SirDank; #625 alantangok; #638, #639, #640, #642, #647, #655, #656, #658, #659,
 #661 TimmyTurner51; #664 samuaz): GPL-3.0-or-later with the Madeira Converter
-Exception (lines in build/ntdll-unix, build/wineserver, and
-tools/patch-wine-wineserver-sendport-cache.py: LGPL-2.1-or-later like Wine).
+Exception (lines in build/ntdll-unix, build/wineserver, and the Wine fork's
+commit 45ed483b88e on bcd/main: LGPL-2.1-or-later like Wine).
 The "Code from Madeira after BCD's fork" section of THIRD-PARTY-NOTICES.md lists
 every file, author and source. BCD's additional terms (LICENSE-BCD) do not apply
 to those lines.
