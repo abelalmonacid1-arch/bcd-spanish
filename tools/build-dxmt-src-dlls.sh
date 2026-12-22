@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+# Modified by BCD 2026-12-22: winecrt0 is linked without its arm64ec.o (Wine 12).
 #
 # Build DXMT's 64-bit d3d10core.dll (dxmt/src/d3d10/d3d10core.cpp) and winemetal.dll (the PE half of dxmt/src/winemetal) for
 # arm64ec from the dxmt submodule and ship them as app/Madeira/arm64ec-windows/d3d10core-src.dll and winemetal-src.dll, NEXT TO
@@ -170,8 +171,12 @@ WINLIBS=(-lkernel32 -luser32 -lgdi32 -lwinspool -lshell32 -lole32 -loleaut32 -lu
     -L"$OUT" -ld3d11 -ldxgi "$OUT/libutil.a" -lntdll \
     -static -Wl,--file-alignment=4096 "${WINLIBS[@]}" \
     2>> "$OUT/build.err" || { grep -m 20 "error\|undefined" "$OUT/build.err"; fail "linking d3d10core.dll failed"; }
+# Wine 12's libwinecrt0.a carries arm64ec.o, whose __icall_helper_arm64ec llvm-mingw's libmingwex.a defines too: link
+# winecrt0 without it, as winegcc's own links get the helper from one place only.
+cp "$CRT0" "$OUT/libwinecrt0-noec.a"
+"$AR" d "$OUT/libwinecrt0-noec.a" libs/winecrt0/arm64ec-windows/arm64ec.o || fail "llvm-ar could not drop arm64ec.o from libwinecrt0.a"
 "$CC" -shared -o "$OUT/winemetal.dll" "${WM_OBJ[@]}" \
-    "$CRT0" "$WNTDLL" -ldbghelp \
+    "$OUT/libwinecrt0-noec.a" "$WNTDLL" -ldbghelp \
     -static -Wl,--file-alignment=4096 "${WINLIBS[@]}" \
     2>> "$OUT/build.err" || { grep -m 20 "error\|undefined" "$OUT/build.err"; fail "linking winemetal.dll failed"; }
 
