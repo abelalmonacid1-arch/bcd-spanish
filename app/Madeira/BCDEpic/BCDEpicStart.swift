@@ -16,8 +16,7 @@ import SwiftUI
 //
 // Only an Epic game BCD installed is ever touched: every entry point starts with the entry's install record, and
 // a start of any other entry changes nothing (not the environment, not the arguments). Log tags: [epic-launch]
-// (steps, statuses, timings and short reasons), [bcd-host] (the host's numeric report) and [epic-audit] (what the
-// search after the session found). Never a code, an ID, a name or a token.
+// (steps, statuses, timings and short reasons) and [bcd-host] (the host's numeric report). Never a code, an ID, a name or a token.
 
 /// What the front end shows when a signed-in start could not be made.
 @MainActor final class BCDEpicPromptModel: ObservableObject {
@@ -75,7 +74,6 @@ extension BCDEpic {
     func endSignedStarts() {
         ticket = nil
         offlineOnce = nil
-        auditSecrets = nil
         BCDEpicHostFiles.cleanup(base: Self.folder, drive: LibraryModel.drive, report: false)
         unsetenv("BCD_HOST_REQUEST")
     }
@@ -180,8 +178,6 @@ extension BCDEpic {
             BCDEpicHostFiles.cleanup(base: Self.folder, drive: LibraryModel.drive, report: false)
             unsetenv("BCD_HOST_REQUEST")
             hostRan = false
-            auditSecrets = nil
-            hostGame = nil
             entry.configureLaunch()   // the game's own start again, with Epic's public arguments
             BCDEpicLog.write("[epic-launch] start app=\(name) signed-in=0 reason=files")
         }
@@ -190,11 +186,9 @@ extension BCDEpic {
     private func startThroughHost(_ entry: LibraryEntry, record: BCDEpicInstallRecord, credentials: BCDEpicCredentials, holdHost: Bool) throws {
         let drive = LibraryModel.drive
         var ovtWindows: String?
-        var tokenText: String?
         if let reply = credentials.ownership {
             guard let name = BCDEpicHostFiles.ovtName(namespace: record.namespace, catalogItemId: record.catalogItemId) else { throw BCDEpicHostFiles.Problem.file }
             ovtWindows = try BCDEpicHostFiles.writeOwnership(reply, name: name, drive: drive).windows
-            tokenText = (BCDEpicAuth.jsonObject(reply)?["token"] as? String)
         }
         guard let epic = BCDEpicSignedLaunch.epicArguments(app: record.app, namespace: record.namespace, deploymentID: record.deploymentID,
                                                            credentials: credentials, ovtWindowsPath: ovtWindows,
@@ -247,8 +241,6 @@ extension BCDEpic {
             BCDEpicLog.write("[epic-launch] host start held (env.BCD_EPIC_HOST_START = 1)")
         }
         hostRan = true
-        hostGame = record.hostFolder
-        auditSecrets = (credentials.exchangeCode, credentials.accountID, tokenText)
         BCDEpicLog.write("[epic-launch] start app=\(BCDEpicLog.app(record.app)) signed-in=1 ovt=\(ovtWindows == nil ? 0 : 1) "
                          + "deployment=\(record.deploymentID == nil ? 0 : 1) host=1 tree=\(flags.contains(.tree) ? 1 : 0) "
                          + "services=\(flags.contains(.services) ? 1 : 0) desktop=\(desktop ? 1 : 0) arguments=\(own ? "epic" : "yours") held=\(hostHeld ? 1 : 0)")
@@ -256,8 +248,7 @@ extension BCDEpic {
 
     // MARK: After the session
 
-    /// The session ended: the host's report is read and logged (numbers), what the start left is removed, and the container is searched for
-    /// the start's code, ID and token (BCDEpicAudit).
+    /// The session ended: the host's report is read and logged (numbers), and what the start left is removed.
     func sessionEnded() {
         hostRan = false
         let drive = LibraryModel.drive
@@ -276,26 +267,6 @@ extension BCDEpic {
             BCDEpicLog.write("[epic-launch] the host was not the first program of this start (env.BCD_EPIC_HOST_START is off); the game ran with Epic's public arguments only")
         }
         hostHeld = false
-        guard let secrets = auditSecrets else { return }
-        auditSecrets = nil
-        let docs = LibraryModel.documents
-        let support = Self.folder.deletingLastPathComponent()
-        let game = hostGame
-        hostGame = nil
-        Task.detached(priority: .utility) {
-            let needles = BCDEpicAudit.needles(code: secrets.code, accountID: secrets.id, token: secrets.token)
-            let heavy: Set<String> = ["program files", "program files (x86)", "system32", "syswow64", "sysx64", "sysaa64", "winsxs", "fonts", "mono", "microsoft.net", ".bcd-stage", "bcd-art"]
-            var roots = [BCDEpicAudit.Root(name: "docs", url: docs, skip: heavy), BCDEpicAudit.Root(name: "support", url: support),
-                         BCDEpicAudit.Root(name: "tmp", url: URL(fileURLWithPath: NSTemporaryDirectory()))]
-            if let game {
-                roots.append(BCDEpicAudit.Root(name: "game", url: game, skip: [], suffixes: [".log", ".txt", ".json", ".ini", ".cfg", ".xml"], maxFiles: 3000))
-            }
-            let result = BCDEpicAudit.run(roots: roots, needles: needles)
-            await MainActor.run {
-                BCDEpicLog.write("[epic-audit] " + result.summary)
-                for hit in result.hits { BCDEpicLog.write("[epic-audit] hit kind=\(BCDEpicRules.sanitized(hit.label)) file=\(hit.file)") }
-            }
-        }
     }
 }
 

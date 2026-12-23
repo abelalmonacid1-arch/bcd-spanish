@@ -6,7 +6,7 @@
 // files the C reader of bcd-host/ parses in check-epic.py), the report, the files of a start (written exclusively, 0600, never
 // through a link, removed), Epic's launcher arguments, when a start is signed in, what the player is told, the calls for the exchange
 // code and the ownership token against a stand-in for Epic written here (order, retries, refresh, failures, the deadline, no secret in
-// any log line), the container search, and the rules milestone 2 changes (the ownership token, the anti-cheat exception for GTA V).
+// any log line), and the rules milestone 2 changes (the ownership token, the anti-cheat exception for GTA V).
 // Epic is never contacted; every code, token and name below is made up.
 
 import Foundation
@@ -434,65 +434,6 @@ func credentialsPhase() async {
           "...and nothing else (no address, no value)")
 }
 
-// MARK: The container search
-
-func auditPhase() throws {
-    let root = temp("audit")
-    let fm = FileManager.default
-    func put(_ rel: String, _ data: Data) throws {
-        let url = root.appendingPathComponent(rel)
-        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url)
-    }
-    let needles = BCDEpicAudit.needles(code: CODE1, accountID: ACCOUNT, token: OVTTOKEN)
-    check(needles.filter { $0.label == "code" }.count == 2 && needles.filter { $0.label == "token" }.count == 2 && needles.contains { $0.label == "arg" && $0.wide },
-          "the search looks for the exact code, ID and token (each as ASCII and as UTF-16) and for Epic's markers")
-    check(BCDEpicAudit.needles(code: "short", accountID: nil, token: nil).filter { ["code", "id", "token"].contains($0.label) }.isEmpty, "a value too short to be one is not searched for")
-
-    try put("clean/log.txt", Data("a normal log line\n[epic-launch] start app=Sugar signed-in=1\nNtCreateUserProcess: cmdline=\"a.exe -AUTH_PASSWORD=* -epicuserid=* -epicusername=* -epicapp=Sugar\"\negoc1~<redacted> eg1~<token>\n".utf8))
-    try put("clean/masked-at-end.txt", Data("x -AUTH_PASSWORD=".utf8))
-    try put("clean/quote.txt", Data("\"-AUTH_PASSWORD=\" and '-epicuserid=' and -epicusername= end".utf8))
-    try put("hit/code.log", Data("noise \(CODE1) noise".utf8))
-    try put("hit/args.log", Data("cmd -AUTH_PASSWORD=abcdef0123456789 -x".utf8))
-    try put("hit/userid.log", Data("cmd -epicuserid=\(ACCOUNT)".utf8))
-    try put("hit/token.log", Data("{\"token\":\"\(OVTTOKEN)\"}".utf8))
-    try put("hit/family.log", Data("bearer eg1~realtoken.abc.def".utf8))
-    try put("hit/wide.log", Data(("id=" + ACCOUNT).utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }))
-    try put("hit/wide-arg.log", Data("-epicusername=Bob ".utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }))
-    try put("clean/wide-masked.log", Data("-epicusername=* x".utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }))
-    try put("skip/Program Files/log.txt", Data(CODE1.utf8))
-    try put("typed/game.log", Data(CODE1.utf8))
-    try put("typed/game.bin", Data(CODE1.utf8))
-    // A match that crosses the read boundary (a megabyte), in a large file.
-    var big = Data(repeating: 0x61, count: (1 << 20) - 10)
-    big.append(Data(CODE1.utf8)); big.append(Data(repeating: 0x62, count: 3 << 20))
-    try put("hit/big.log", big)
-    var bigClean = Data(repeating: 0x61, count: (1 << 20) - 6)
-    bigClean.append(Data("-AUTH_PASSWORD=*".utf8)); bigClean.append(Data(repeating: 0x62, count: 2 << 20))
-    try put("clean/big.log", bigClean)
-    try fm.createSymbolicLink(at: root.appendingPathComponent("link.log"), withDestinationURL: root.appendingPathComponent("hit/code.log"))
-    try fm.createSymbolicLink(at: root.appendingPathComponent("linkdir"), withDestinationURL: root.appendingPathComponent("hit"))
-
-    let everything = BCDEpicAudit.run(roots: [.init(name: "t", url: root, skip: ["program files"], suffixes: [".log", ".txt"])], needles: needles, maxHits: 40)
-    let hitFiles = Set(everything.hits.map(\.file))
-    check(everything.counts["code"] == 3 && everything.counts["id"] == 2 && everything.counts["token"] == 1 && everything.counts["arg"] == 3 && everything.counts["family"] == 2 && everything.total == 11 && !everything.truncated,
-          "the search finds each file that holds a code, ID, token or an unmasked Epic argument, once per kind: \(everything.summary)")
-    check(everything.hits.count == 11 && hitFiles.contains("t:/hit/big.log") && hitFiles.contains("t:/hit/code.log") && hitFiles.contains("t:/hit/wide.log") && hitFiles.contains("t:/hit/wide-arg.log")
-          && hitFiles.contains("t:/typed/game.log") && !hitFiles.contains { $0.contains("clean/") || $0.contains("Program Files") || $0.contains("game.bin") || $0.contains("link") },
-          "...a match across the read boundary and one in UTF-16 are found; masked lines, skipped folders, other file kinds and links are not read")
-    check(everything.files == 14 && everything.bytes > 7_000_000, "...the search counts the files and bytes it read (\(everything.files), \(everything.bytes))")
-    check(everything.summary.hasPrefix("files=14 bytes=") && everything.summary.contains(" hits=11 code=3 id=2 token=1 arg=3 family=2 truncated=0 ms="), "the summary line is numbers only")
-    check(!everything.hits.contains { $0.file.contains(CODE1) || $0.file.contains(ACCOUNT) }, "a hit names a file by its place, never by what was found")
-    let limited = BCDEpicAudit.run(roots: [.init(name: "t", url: root, maxFiles: 3)], needles: needles)
-    check(limited.truncated && limited.files <= 3, "a root's file limit ends the search for that root and says so")
-    let none = BCDEpicAudit.run(roots: [.init(name: "t", url: root.appendingPathComponent("clean"))], needles: needles)
-    check(none.total == 0 && none.files == 5, "a folder with nothing to find: no hits (\(none.summary))")
-    check(BCDEpicAudit.run(roots: [.init(name: "t", url: root.appendingPathComponent("missing"))], needles: needles).files == 0, "a missing folder is no error")
-    check(BCDEpicAudit.relativeForLog("/wine/drive_c/users/Some Person/AppData/x.log") == "/wine/drive_c/users/<user>/AppData/x.log" && BCDEpicAudit.relativeForLog("/a\u{1}b|c/é.log") == "/abc/.log"
-          && BCDEpicAudit.relativeForLog("/" + String(repeating: "a", count: 200)).count == 90, "a file's place for the log: its user folder hidden, odd characters dropped, at most 90 characters")
-    try? fm.removeItem(at: root)
-}
-
 // MARK: The rules milestone 2 changes
 
 func rulesPhase() {
@@ -612,7 +553,6 @@ func writeSamples(_ directory: URL) throws {
         do { try filesPhase() } catch { check(false, "files: \(error)") }
         argumentsPhase()
         await credentialsPhase()
-        do { try auditPhase() } catch { check(false, "audit: \(error)") }
         rulesPhase()
         printPreviewWords()
         if let out = ProcessInfo.processInfo.environment["EPIC_LAUNCH_OUT"] {

@@ -156,7 +156,6 @@
 		A1000F50 /* BCDEpic/BCDEpicHostFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000F50 /* BCDEpicHostFiles.swift */; };
 		A1000F51 /* BCDEpic/BCDEpicSigned.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000F51 /* BCDEpicSigned.swift */; };
 		A1000F52 /* BCDEpic/BCDEpicCredentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000F52 /* BCDEpicCredentials.swift */; };
-		A1000F53 /* BCDEpic/BCDEpicAudit.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000F53 /* BCDEpicAudit.swift */; };
 		A1000F54 /* BCDEpic/BCDEpicStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000F54 /* BCDEpicStart.swift */; };
 		A1000F5A /* BCDEpic/EpicFormats.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000F5A /* EpicFormats.swift */; };
 		A1000F5B /* BCDEpic/EpicCloudSaves.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000F5B /* EpicCloudSaves.swift */; };
@@ -690,7 +689,6 @@
 		A2000F50 /* BCDEpicHostFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BCDEpic/BCDEpicHostFiles.swift"; sourceTree = "<group>"; };
 		A2000F51 /* BCDEpicSigned.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BCDEpic/BCDEpicSigned.swift"; sourceTree = "<group>"; };
 		A2000F52 /* BCDEpicCredentials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BCDEpic/BCDEpicCredentials.swift"; sourceTree = "<group>"; };
-		A2000F53 /* BCDEpicAudit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BCDEpic/BCDEpicAudit.swift"; sourceTree = "<group>"; };
 		A2000F54 /* BCDEpicStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BCDEpic/BCDEpicStart.swift"; sourceTree = "<group>"; };
 		A2000F5A /* EpicFormats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BCDEpic/EpicFormats.swift"; sourceTree = "<group>"; };
 		A2000F5B /* EpicCloudSaves.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BCDEpic/EpicCloudSaves.swift"; sourceTree = "<group>"; };
@@ -1304,7 +1302,6 @@
 				A2000F50 /* BCDEpicHostFiles.swift */,
 				A2000F51 /* BCDEpicSigned.swift */,
 				A2000F52 /* BCDEpicCredentials.swift */,
-				A2000F53 /* BCDEpicAudit.swift */,
 				A2000F54 /* BCDEpicStart.swift */,
 				A2000F5A /* EpicFormats.swift */,
 				A2000F5B /* EpicCloudSaves.swift */,
@@ -2028,7 +2025,6 @@
 				A1000F50 /* BCDEpic/BCDEpicHostFiles.swift in Sources */,
 				A1000F51 /* BCDEpic/BCDEpicSigned.swift in Sources */,
 				A1000F52 /* BCDEpic/BCDEpicCredentials.swift in Sources */,
-				A1000F53 /* BCDEpic/BCDEpicAudit.swift in Sources */,
 				A1000F54 /* BCDEpic/BCDEpicStart.swift in Sources */,
 				A1000F5A /* BCDEpic/EpicFormats.swift in Sources */,
 				A1000F5B /* BCDEpic/EpicCloudSaves.swift in Sources */,

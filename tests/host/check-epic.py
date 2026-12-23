@@ -52,7 +52,7 @@ exclusively, never through a link, 0600 and removed; every hook a start has in t
 lines, the front end's one); Epic off or a non-Epic entry: nothing changes (the order of the guards).
 Milestone 2, behaviour (epic_launch_checks.swift): the request's bytes and report, the files of a start, Epic's launcher
 arguments, when a start is signed in, the calls for the code and the token against a stand-in for Epic (order, retries,
-refresh, failure, deadline, no secret in any log), the container search, the rules (the ownership token, GTA V's anti-cheat
+refresh, failure, deadline, no secret in any log), the rules (the ownership token, GTA V's anti-cheat
 exception); then bcd-host's own reader (bcd-host/tests/parse_file.c) parses the request files the Swift writer made.
 
   check-epic.py [--require-swift] [--require-preview]
@@ -92,11 +92,11 @@ def code(text):
 HEADER = ("// SPDX-License-Identifier: GPL-3.0-only\n"
           "// Copyright 2026 thebcd69 (BCD)\n"
           "// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.\n")
-FILES = ["BCDEpic.swift", "BCDEpicAudit.swift", "BCDEpicAuth.swift", "BCDEpicCatalog.swift", "BCDEpicContent.swift", "BCDEpicCredentials.swift", "BCDEpicDriver.swift",
+FILES = ["BCDEpic.swift", "BCDEpicAuth.swift", "BCDEpicCatalog.swift", "BCDEpicContent.swift", "BCDEpicCredentials.swift", "BCDEpicDriver.swift",
          "BCDEpicHostFiles.swift", "BCDEpicInstall.swift", "BCDEpicLog.swift", "BCDEpicManifest.swift", "BCDEpicRules.swift", "BCDEpicSession.swift", "BCDEpicSigned.swift",
          "BCDEpicStart.swift", "BCDLiveStoreEpic.swift"]
-M2_FILES = ["BCDEpicAudit.swift", "BCDEpicCredentials.swift", "BCDEpicHostFiles.swift", "BCDEpicSigned.swift", "BCDEpicStart.swift"]
-M2_HOST_FILES = ["BCDEpicSigned.swift", "BCDEpicCredentials.swift", "BCDEpicHostFiles.swift", "BCDEpicAudit.swift"]
+M2_FILES = ["BCDEpicCredentials.swift", "BCDEpicHostFiles.swift", "BCDEpicSigned.swift", "BCDEpicStart.swift"]
+M2_HOST_FILES = ["BCDEpicSigned.swift", "BCDEpicCredentials.swift", "BCDEpicHostFiles.swift"]
 HOST_FILES = ["BCDEpicLog.swift", "BCDEpicAuth.swift", "BCDEpicSession.swift", "BCDEpicCatalog.swift"]
 INSTALL_HOST_FILES = HOST_FILES + ["BCDEpicManifest.swift", "BCDEpicRules.swift", "BCDEpicContent.swift", "BCDEpicInstall.swift"]
 M1_FILES = ["BCDEpicManifest.swift", "BCDEpicContent.swift", "BCDEpicRules.swift", "BCDEpicInstall.swift", "BCDEpicDriver.swift"]
@@ -151,7 +151,7 @@ auth = code(sources["BCDEpicAuth.swift"])
 check('static let itemName = "bcd.epic.tokens"' in session and session.count("secrets.write(") == 1 and session.count("JSONEncoder().encode(fresh)") == 1
       and session.count("secrets.delete(") == 1, "the tokens are written in one place and deleted in one: the store's one secret item")
 encoders = {n: code(t).count("JSONEncoder().encode(") for n, t in sources.items()}
-check(encoders == {"BCDEpic.swift": 1, "BCDEpicAudit.swift": 0, "BCDEpicAuth.swift": 0, "BCDEpicCatalog.swift": 0, "BCDEpicContent.swift": 0, "BCDEpicCredentials.swift": 0, "BCDEpicDriver.swift": 1,
+check(encoders == {"BCDEpic.swift": 1, "BCDEpicAuth.swift": 0, "BCDEpicCatalog.swift": 0, "BCDEpicContent.swift": 0, "BCDEpicCredentials.swift": 0, "BCDEpicDriver.swift": 1,
                    "BCDEpicHostFiles.swift": 0, "BCDEpicInstall.swift": 0, "BCDEpicLog.swift": 0, "BCDEpicManifest.swift": 0, "BCDEpicRules.swift": 0, "BCDEpicSession.swift": 1,
                    "BCDEpicSigned.swift": 0, "BCDEpicStart.swift": 0, "BCDLiveStoreEpic.swift": 0},
       "nothing is encoded to storage but the session's item, the list's cache and an install's plan facts (no token)", encoders)
@@ -179,7 +179,7 @@ SETENV_LINES = sorted([
     'setenv("MADEIRA_EXE", Self.hostProgram, 1)',
     'setenv("MADEIRA_ARGS", "--epic", 1)',
     'setenv("MADEIRA_DESKTOP", "1", 1)'])   # round 668 (R1 S2): Epic's Rockstar route runs the host in the Wine desktop
-FILE_ACCESS = {"BCDEpic.swift", "BCDEpicDriver.swift", "BCDEpicInstall.swift", "BCDLiveStoreEpic.swift", "BCDEpicHostFiles.swift", "BCDEpicAudit.swift"}
+FILE_ACCESS = {"BCDEpic.swift", "BCDEpicDriver.swift", "BCDEpicInstall.swift", "BCDLiveStoreEpic.swift", "BCDEpicHostFiles.swift"}
 for name, text in sources.items():
     c = code(text)
     check(not re.search(r"UserDefaults|AppStorage|SceneStorage|putenv|NSLog|os_log|Logger\(|debugPrint|dump\(|\bprint\(|fputs|standardError|NSUbiquitous|HTTPCookie", c),
@@ -270,8 +270,8 @@ for name, text in sources.items():
             check(not re.search(r"(?i)secret|cookie|password|\bcode=|https?:|eg1~|egoc1~|@", literal), f"{name}: log text carries no secret or address: {literal[:60]}")
 check(log_sites >= 20, f"the log sites were found ({log_sites})")
 tags = set(re.findall(r'"(\[epic-[a-z]+\])', "".join(sources.values())))
-check(tags == {"[epic-auth]", "[epic-library]", "[epic-install]", "[epic-cdn]", "[epic-launch]", "[epic-audit]"},
-      "Epic logs under [epic-auth], [epic-library], [epic-install], [epic-cdn], [epic-launch] and [epic-audit] (and the host's [bcd-host] report) only", tags)
+check(tags == {"[epic-auth]", "[epic-library]", "[epic-install]", "[epic-cdn]", "[epic-launch]"},
+      "Epic logs under [epic-auth], [epic-library], [epic-install], [epic-cdn] and [epic-launch] (and the host's [bcd-host] report) only", tags)
 check(set(re.findall(r'"(\[bcd-host\])', "".join(sources.values()))) == {"[bcd-host]"}, "the host's numeric report is logged as [bcd-host]")
 
 # The sign-in sheet.
@@ -370,8 +370,8 @@ for name in M1_FILES:
           f"{name}: no sign-in argument, account ID or name, exchange code or ownership token (those live in the signed-start files only)")
 STARTWORDS = r"AUTH_LOGIN|AUTH_PASSWORD|AUTH_TYPE|epicuserid|epicusername|epicovt|exchange_?code|exchangeCode|oauth/exchange|exchangeRequest|ownershipRequest|ownershipReply"
 named = sorted(n for n, t in sources.items() if re.search(STARTWORDS, code(t)))
-check(named == ["BCDEpicAudit.swift", "BCDEpicCredentials.swift", "BCDEpicLog.swift", "BCDEpicSigned.swift", "BCDEpicStart.swift"],
-      "Epic's start arguments and the exchange code's calls are named only in the files that build the arguments, fetch the code, start the game, search for what it leaves or mask it in a log", named)
+check(named == ["BCDEpicCredentials.swift", "BCDEpicLog.swift", "BCDEpicSigned.swift"],
+      "Epic's start arguments and the exchange code's calls are named only in the files that build the arguments, fetch the code or mask it in a log", named)
 check(not re.search(STARTWORDS, code(sources["BCDEpicHostFiles.swift"])) and not re.search(r"BCDEpicSigned|BCDEpicCredentials|exchangeCode", code(sources["BCDEpicHostFiles.swift"])),
       "the request's and the token file's writer knows no code: it is given bytes")
 check(set(re.findall(r"\.arguments = ([\w.()]+)", driver + code(sources["BCDEpicInstall.swift"]))) == {"launch.arguments", "launch(record).arguments"}
@@ -416,8 +416,6 @@ check(start.count("BCDEpicHostFiles.cleanup(") == 4 and start.count("unsetenv(\"
       "a start's files are cleaned up at the first look (leftovers), when a start cannot be made, when the session ends and at sign-out")
 check("$current.removeDuplicates().sink" in start and "self.sessionEnded()" in start and "guard let self, current == nil, self.hostRan else { return }" in start,
       "the end of a signed-in session is seen through the library's published session (no hook in the session code)")
-check(start.count("BCDEpicAudit.run(") == 1 and "Task.detached(priority: .utility)" in start and "auditSecrets = nil" in start,
-      "the container search runs once per signed-in session, off the main thread, and the values it looks for are forgotten at once")
 check('flags.insert(.tree)' in start and 'flags.insert(.services)' in start and 'entry.startServices == true' in start and "root: record.root.windowsPath()" in start,
       "the request asks for the tree wait (env.BCD_EPIC_TREE), services.exe when the entry starts services, and names the install root")
 check('if Self.flag("BCD_EPIC_SERVICES", entry: entry, fallback: entry.startServices == true\n                         || BCDEpicRules.startsRockstarLauncher(record.exceptionID, program: entry.launchWindowsPath)) {' in start

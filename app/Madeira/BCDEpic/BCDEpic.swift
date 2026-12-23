@@ -102,10 +102,6 @@ import Foundation
     var hostRan = false
     /// Round 669 (agent E S2): whether this start held BCD Host's values (env.BCD_EPIC_HOST_START), so the end can tell "the host stopped" from "the host never ran".
     var hostHeld = false
-    /// The exact values of that start, kept in memory only for the search after its session (BCDEpicAudit).
-    var auditSecrets: (code: String, id: String, token: String?)?
-    /// The game's own folder, for that search (its log files).
-    var hostGame: URL?
     var sessionWatch: AnyCancellable?
 
     /// The games BCD lists: owned, Windows, not downloadable content, with a title.

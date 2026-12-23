@@ -230,7 +230,7 @@ enum BCDEpicSignedLaunch {
     // MARK: Looking for what must not be left behind
 
     /// True when `line` carries one of the signed arguments with a value (not a masked one): for the host checks of the
-    /// log masks and for the in-app audit.
+    /// log masks.
     static func carriesSecret(_ line: String) -> Bool {
         let pattern = #"(?i)(-AUTH_PASSWORD=|-epicuserid=)(?![*<])[^\s"']"#
         return line.range(of: pattern, options: .regularExpression) != nil
