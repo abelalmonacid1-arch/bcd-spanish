@@ -1343,7 +1343,7 @@ python3 tests/host/check-power-probe.py
 
 ## Check ntdll-sync
 python3 tests/host/check-ntdll-sync.py
-docker run --rm --platform linux/amd64 -v "$PWD:/w:ro" -w /w bcd-host-amd64 python3 tests/host/check-ntdll-sync.py
+# docker run --rm --platform linux/amd64 -v "$PWD:/w:ro" -w /w bcd-host-amd64 python3 tests/host/check-ntdll-sync.py
 
 ## Check the executable-section switches (D2R)
 python3 tests/host/check-shared-section-exec.py
