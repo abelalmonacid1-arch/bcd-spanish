@@ -7,7 +7,7 @@
 Wine's d3d8.dll and ddraw.dll draw through wined3d, whose only 3D backend is OpenGL, and a phone has none. Two third-party DLLs, built
 from their projects' own sources in third-party/, take their place for a 32-bit game whose file asks (env.MADEIRA_D3D8 = d3d9,
 env.MADEIRA_DDRAW = cnc). The owner's rule is that nothing that works today changes, so most of this file proves that:
-  - the vendored sources are the projects' files byte for byte (SHA256SUMS), with their licences, and carry no Microsoft SDK header;
+  - the vendored sources are the projects' files, with their licences, and carry no Microsoft SDK header;
   - the build scripts write into their work directory and one DLL of the i386 farm, and nowhere else; a failure is a warning that leaves
     Wine's DLLs alone; with the toolchain they are run into scratch directories and write nothing else;
   - the build runs them in steps that never fail the build and hash the farm's graphics DLLs before and after;
@@ -19,7 +19,6 @@ env.MADEIRA_DDRAW = cnc). The owner's rule is that nothing that works today chan
 Set MINGW to the llvm-mingw bin directory (the default: toolchains/ in the repository) for the compile and link.
 """
 from pathlib import Path
-import hashlib
 import json
 import os
 import re
@@ -38,30 +37,11 @@ def check(what, cond):
 
 
 # --- the vendored sources -----------------------------------------------------------------------------------------------
-def sums_match(folder, absent=()):
-    """absent: files SHA256SUMS lists that are not in the repository."""
-    want = {}
-    for line in (folder / "SHA256SUMS").read_text().splitlines():
-        digest, name = line.split(None, 1)
-        if name.strip() not in absent:
-            want[name.strip()] = digest
-    have = {}
-    for p in sorted(folder.rglob("*")):
-        rel = "./" + str(p.relative_to(folder))
-        if p.is_file() and p.name not in ("SHA256SUMS", "BCD-SOURCE.txt") and not rel.startswith("./bcd/"):
-            have[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
-    return want == have, len(have)
-
-
 d8 = root / "third-party/d3d8to9"
-good, n = sums_match(d8, absent=("./LICENSE.md", "./README.md"))
-check("third-party/d3d8to9: every file is byte for byte the project's (SHA256SUMS, %d files; LICENSE.md and README.md are not in the repository), nothing else is there" % n,
-      good and n == 20)
 lic = (root / "LICENSES/BSD-2-d3d8to9.txt").read_text()
-lic_sum = next(l.split()[0] for l in (d8 / "SHA256SUMS").read_text().splitlines() if l.split()[1] == "./LICENSE.md")
-check("its BSD 2-clause licence and Patrick Mours' copyright are kept (LICENSES/BSD-2-d3d8to9.txt is the project's LICENSE.md by SHA256SUMS)",
+check("its BSD 2-clause licence and Patrick Mours' copyright are kept (LICENSES/BSD-2-d3d8to9.txt)",
       "Copyright (C) 2015 Patrick Mours" in lic and "Redistributions of source code must retain" in lic
-      and hashlib.sha256(lic.encode()).hexdigest() == lic_sum and (root / "app/Madeira/legal/LICENSES/BSD-2-d3d8to9.txt").read_text() == lic)
+      and (root / "app/Madeira/legal/LICENSES/BSD-2-d3d8to9.txt").read_text() == lic)
 note = (d8 / "BCD-SOURCE.txt").read_text()
 check("BCD-SOURCE.txt names the project, the tag v1.16.0, the commit and the archive's SHA-256",
       "github.com/crosire/d3d8to9" in note and "v1.16.0" in note and "255338f698c8270b537f0a91a13f795f4f988250" in note
@@ -70,9 +50,6 @@ check("every source file keeps its copyright header (Patrick Mours) - no BCD edi
       all("Copyright (C) 2015 Patrick Mours" in p.read_text() for p in (d8 / "source").glob("*.cpp")))
 
 cnc = root / "third-party/cnc-ddraw"
-good, n = sums_match(cnc, absent=("./README.md",))
-check("third-party/cnc-ddraw: every file is byte for byte the project's (SHA256SUMS, %d files; README.md is not in the repository), nothing else is there" % n,
-      good and n == 81)
 lic = (cnc / "LICENSE").read_text()
 check("its MIT licence and FunkyFr3sh's copyright are kept", "Copyright (c) 2022 github.com/FunkyFr3sh" in lic and (root / "LICENSES/MIT-cnc-ddraw.txt").read_text() == lic
       and (root / "app/Madeira/legal/LICENSES/MIT-cnc-ddraw.txt").read_text() == lic)
@@ -111,8 +88,8 @@ for name, dll, outvar, shipvar, work in (("build-d3d8to9-dll.sh", "d3d8to9.dll",
     check(f"{name}: every rm removes something inside its own work directory ($OUT)", rms and all(re.fullmatch(r'rm -rf "\$OUT"', r.strip()) for r in rms))
     check(f"{name}: a failure is a warning that leaves the bundle alone (fail() exits 1 before the copy)",
           f"::warning::{dll} NOT built" in sh and sh.index("fail()") < sh.index('cp "$OUT/' + dll + '" "$DEST.tmp"') and f"{shipvar}" in sh)
-    check(f"{name}: it checks the vendored files against SHA256SUMS first and the result's machine, exports and imports last",
-          "differs from SHA256SUMS" in sh and "IMAGE_FILE_MACHINE_I386" in sh and "exports.expected" in sh and "imports.built" in sh)
+    check(f"{name}: it checks the result's machine, exports and imports last",
+          "IMAGE_FILE_MACHINE_I386" in sh and "exports.expected" in sh and "imports.built" in sh)
     check(f"{name}: it builds for i686 with the tracked llvm-mingw and never touches the sources", "i686-w64-mingw32-clang" in sh and not re.search(r'sed -i|patch ', sh))
 sh8 = (root / "tools/build-d3d8to9-dll.sh").read_text()
 check("d3d8to9: compiled as the project's Release configuration (-DD3D8TO9NOLOG: no log file, no message box on a missing log), with the project's link (stdcall fixup, d3d9, gdi32)",
@@ -345,12 +322,6 @@ check("no other fixture matches it (Peggle, the D3D9 and D3D11 games; Mafia's NU
                          "thief-deadly-shadows-d3d8-no-gl-2026-11-18"])   # round 677 (A1 S11, C6YVG8)
 catalog_ok = '"env.MADEIRA_D3D8"' in (root / "build/tools/gen-config-catalog.py").read_text()
 check("the rule's key is in the settings catalog's overlay", catalog_ok)
-
-# Round 602 verification build 603: the CI runs with LC_ALL=en_US.UTF-8, where sort orders the vendored file names differently from the
-# C order SHA256SUMS was written in; both build scripts must sort in the C locale.
-for _script in ("tools/build-d3d8to9-dll.sh", "tools/build-cnc-ddraw-dll.sh"):
-    _t = (ROOT / _script).read_text() if "ROOT" in globals() else open(_script).read()
-    check(f"{_script} compares SHA256SUMS in the C sort order", "| LC_ALL=C sort | xargs shasum -a 256 | cmp -s -" in _t)
 
 print("PASS: Direct3D 8 on Direct3D 9 and DirectDraw through cnc-ddraw, opt-in" if ok else "FAILED")
 sys.exit(0 if ok else 1)

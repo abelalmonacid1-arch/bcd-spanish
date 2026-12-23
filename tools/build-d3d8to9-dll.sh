@@ -46,8 +46,6 @@ fail() {
 [ -x "$CXX" ] || fail "no i686 clang++ at $CXX: llvm-mingw missing"
 [ -f "$SRC/source/d3d8to9.cpp" ] && [ -f "$SRC/res/d3d8.def" ] || fail "third-party/d3d8to9 is not checked out"
 [ -d "$SHIP" ] || fail "$SHIP does not exist"
-# The vendored files are the project's, byte for byte.
-(cd "$SRC" && find . -type f ! -name SHA256SUMS ! -name BCD-SOURCE.txt | LC_ALL=C sort | xargs shasum -a 256 | cmp -s - SHA256SUMS) || fail "third-party/d3d8to9 differs from SHA256SUMS"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/obj"

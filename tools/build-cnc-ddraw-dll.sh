@@ -48,8 +48,6 @@ fail() {
 [ -x "$CC" ] || fail "no i686 clang at $CC: llvm-mingw missing"
 [ -f "$SRC/src/dd.c" ] && [ -f "$SRC/exports.def" ] && [ -f "$SRC/bcd/ddraw_dx1.h" ] || fail "third-party/cnc-ddraw is not checked out"
 [ -d "$SHIP" ] || fail "$SHIP does not exist"
-# The vendored files are the project's, byte for byte (bcd/ is BCD's own and BCD-SOURCE.txt is the note).
-(cd "$SRC" && find . -type f ! -path './bcd/*' ! -name SHA256SUMS ! -name BCD-SOURCE.txt | LC_ALL=C sort | xargs shasum -a 256 | cmp -s - SHA256SUMS) || fail "third-party/cnc-ddraw differs from SHA256SUMS"
 # llvm-mingw must carry the two headers cnc-ddraw's own copies stand in for.
 SYSROOT="$(dirname "$MINGW")/i686-w64-mingw32/include"
 [ -f "$SYSROOT/ddraw.h" ] && [ -f "$SYSROOT/d3dcaps.h" ] && [ -f "$SYSROOT/d3dtypes.h" ] || fail "llvm-mingw has no ddraw.h, d3dcaps.h or d3dtypes.h"

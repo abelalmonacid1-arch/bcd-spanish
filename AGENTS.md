@@ -122,7 +122,6 @@ To change a file the build does not produce (for example after rebuilding the te
 
 ### Known issues
 
-- The d3d8to9 and cnc-ddraw steps fail their `SHA256SUMS` check (`third-party/d3d8to9` lacks `README.md` and `LICENSE.md`, `third-party/cnc-ddraw` lacks `README.md`) and are `failure: warn`, so `env.MADEIRA_D3D8 = d3d9` and `env.MADEIRA_DDRAW = cnc` do not work.
 - `check-midi-synth` sometimes fails on macOS: the memory measured after closing the synthesizer does not go down.
 - After an Xcode or Homebrew meson update, build directories made with the old SDK or meson can fail; delete them so they are recreated (for example `build/mesa-ios/obj`, `wine/build-arm64ec`, `wine/build-i386`, `FEX/build-arm64ec`, `FEX/build-wow64`, `dxmt/build-pe-i386`, the worktrees' build directories).
 

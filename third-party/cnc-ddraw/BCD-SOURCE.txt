@@ -5,7 +5,7 @@ cnc-ddraw (a DirectDraw replacement for old 2D games)
   Version:   tag v7.1.0.0 (2024-12-28), commit 541b5de218ec3fbd6ea91e606ebfadc07c1786b0
   Taken from the project's own repository: https://github.com/FunkyFr3sh/cnc-ddraw/archive/refs/tags/v7.1.0.0.tar.gz, SHA-256
       25f910ddee138f3fbed7584ddd88239d1c9bec326cb5a993df3b7a96aa8b57b1
-  What is here (SHA256SUMS lists every file; tests/host/check-cnc-ddraw.py compares them): LICENSE, README.md, Makefile, exports.def,
+  What is here: LICENSE, Makefile, exports.def,
   res.rc, src/ and inc/, byte for byte. Changes by BCD to these files: none.
   What is NOT here, on purpose:
     - inc/ddraw.h and inc/d3dcaps.h: Microsoft DirectX SDK headers ("Copyright (C) Microsoft Corporation. All Rights Reserved.", no licence
