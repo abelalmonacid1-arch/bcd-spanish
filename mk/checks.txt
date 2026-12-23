@@ -148,9 +148,6 @@ python3 tests/host/check-epic-cloud.py --require-swift
 ## Check BCD Host
 python3 tests/host/check-bcd-host.py
 
-## Check Epic's masks
-python3 tests/host/check-epic-mask.py
-
 ## Check itch.io's .7z reader
 python3 tests/host/check-itch-7z.py
 

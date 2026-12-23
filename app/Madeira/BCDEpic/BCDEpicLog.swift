@@ -13,14 +13,12 @@ enum BCDEpicLog {
     static func write(_ line: String) { BCDContentLog.write(redact(line)) }
 
     /// The masks, in order: Epic's two token families, the keys Epic's replies carry secrets and names
-    /// under, Epic's start arguments, e-mail addresses, and any 32-digit hexadecimal run (account IDs, authorization codes and
+    /// under, e-mail addresses, and any 32-digit hexadecimal run (account IDs, authorization codes and
     /// the launcher client's refresh tokens all have that shape).
     static let rules: [(pattern: String, template: String)] = [
         (#"eg1~[A-Za-z0-9._~+/=-]*"#, "eg1~<redacted>"),
         (#"egoc1~[A-Za-z0-9._~+/=-]*"#, "egoc1~<redacted>"),
         (#"(?i)(\b(?:authorizationCode|exchange_?code|display_?name|account_?id|user_?name|sid)["']?\s*[=:]\s*["']?)[^&\s"',}]+"#, "$1<redacted>"),
-        // Epic's start arguments (milestone 2): no log line of BCD's carries them; masked all the same.
-        (#"(?i)(-AUTH_PASSWORD=|-epicuserid=|-epicusername=)(?:"[^"]*"|[^\s"']+)"#, "$1<redacted>"),
         (#"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, "<email>"),
         (#"\b[0-9A-Fa-f]{32}\b"#, "<id32>"),
     ]

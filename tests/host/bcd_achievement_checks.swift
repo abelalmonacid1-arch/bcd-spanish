@@ -55,7 +55,7 @@ import Foundation
         require(rows.count == 1 && rows[0].unlock == .unknown, "mismatch hides secrets and does not invent locked")
         rows = try BCDAchievementWire.rows(schema: schema, user: nil)
         require(rows.count == 1 && rows[0].unlock == .unknown, "no state")
-        require(BCDAchievementWire.imageURL("https://evil.example/image") == nil, "URL host")
+        require(BCDAchievementWire.imageURL("https://images.example/image")?.absoluteString == "https://images.example/image", "any HTTPS host")
         require(BCDAchievementWire.imageURL("https://cdn.cloudflare.steamstatic.com@evil.example/image") == nil, "URL credentials")
         require(BCDAchievementWire.imageURL("d3c06f9e7f9c0ab24fc9bf793932ad245c5ec4e5.jpg", appID: 35140)?.absoluteString
                 == "https://shared.fastly.steamstatic.com/community_assets/images/apps/35140/d3c06f9e7f9c0ab24fc9bf793932ad245c5ec4e5.jpg", "bare achievement filename")

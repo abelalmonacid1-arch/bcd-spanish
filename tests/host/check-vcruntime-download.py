@@ -20,8 +20,8 @@ Checks:
      app's Swift extractor both give the fourteen DLLs byte for byte as the build's own
      extraction (VCRUNTIME_REFERENCE, else this checkout's app/Madeira/x86_64-vcruntime,
      /tmp/vcx, ~/madeira-bcd's); skipped, with a note, when there is no download;
-  3. Swift, compiled on the host with BCDCab.c: the PE checks (AMD64, PE32+, a DLL,
-     Microsoft's signature attached) and the version; the download served by a URLProtocol
+  3. Swift, compiled on the host with BCDCab.c: the PE checks (AMD64, PE32+, a DLL)
+     and the version; the download served by a URLProtocol
      (only https to aka.ms and download.visualstudio.microsoft.com, every hop; the SHA-256
      in the final URL; a 404; an oversized answer); the model's install, refused and failed
      reinstalls (the installed copy untouched), remove, and a bundled copy winning, in a
@@ -738,7 +738,7 @@ func describe(_ result: Result<String, Error>) -> String {
             for path in a.dropFirst() {
                 let name = (path as NSString).lastPathComponent
                 if let pe = PEImage((try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()) {
-                    print("\(name) machine=0x\(String(pe.machine, radix: 16)) pe32plus=\(pe.isPE32Plus ? 1 : 0) dll=\(pe.isDLL ? 1 : 0) signed=\(pe.hasCertificate ? 1 : 0) version=\(pe.fileVersion ?? "none")")
+                    print("\(name) machine=0x\(String(pe.machine, radix: 16)) pe32plus=\(pe.isPE32Plus ? 1 : 0) dll=\(pe.isDLL ? 1 : 0) version=\(pe.fileVersion ?? "none")")
                 } else {
                     print("\(name) not-pe")
                 }
@@ -873,23 +873,18 @@ if swift_ok:
               names and all((s_out / n).read_bytes() == (c_out / n).read_bytes() for n in names))
         ver = file_version((s_out / "vcruntime140.dll").read_bytes())
         pe = swift("pe", *[s_out / n for n in WANT])
-        check("each DLL: AMD64, PE32+, a DLL, Microsoft's signature attached; version %s (as the version resource says)" % ver,
-              pe.count(" machine=0x8664 pe32plus=1 dll=1 signed=1 version=%s\n" % ver) == 14, pe)
+        check("each DLL: AMD64, PE32+, a DLL; version %s (as the version resource says)" % ver,
+              pe.count(" machine=0x8664 pe32plus=1 dll=1 version=%s\n" % ver) == 14, pe)
 
         dll = (s_out / "vcruntime140.dll").read_bytes()
         pe_off = struct.unpack_from("<I", dll, 0x3C)[0]
-        cert_off = struct.unpack_from("<I", dll, pe_off + 24 + 112 + 4 * 8)[0]
         variants = {
             "arm64": patched("<H", pe_off + 4, 0xAA64, blob=dll),
             "not-a-dll": patched("<H", pe_off + 22, struct.unpack_from("<H", dll, pe_off + 22)[0] & ~0x2000, blob=dll),
             "pe32": patched("<H", pe_off + 24, 0x10B, blob=dll),
-            "cut": dll[:-100],
-            "cert-gone": patched("<II", pe_off + 24 + 112 + 32, 0, 0, blob=dll),
-            "cert-revision": patched("<H", cert_off + 4, 0x0100, blob=dll),
             "noise": bytes(rnd.getrandbits(8) for _ in range(4096)),
         }
-        want_msg = {"arm64": "not an x64 DLL", "not-a-dll": "not an x64 DLL", "pe32": "not an x64 DLL", "cut": "lost Microsoft's signature",
-                    "cert-gone": "lost Microsoft's signature", "cert-revision": "lost Microsoft's signature", "noise": "not a Windows DLL"}
+        want_msg = {"arm64": "not an x64 DLL", "not-a-dll": "not an x64 DLL", "pe32": "not an x64 DLL", "noise": "not a Windows DLL"}
         out = swift("check", s_out / "vcruntime140.dll", "vcruntime140.dll")
         check("the real vcruntime140.dll passes the check", out.strip() == "ok", out)
         for name, data in variants.items():

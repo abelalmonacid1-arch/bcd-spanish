@@ -32,8 +32,7 @@ unredacted arguments.
 No Wine, SDK, device or credentials are needed. Run with python3.
 
 madeira-bcd: taken from upstream Madeira (88d6143 and later, check-log-redaction.py; GPL-3.0-or-later with the Madeira Converter
-Exception). The wiring checks at the end are BCD's own: BCD masks Epic's sign-in arguments first (build/bcd_epic_mask.h) and
-the redactor runs on that copy; the "cmdline-tail" echoes ([proc-gate] steamwebhelper, [sc-cef], [ea-cef], [ubi-cef], [cef-one]) share one helper.
+Exception). The Epic start arguments and the wiring checks at the end are BCD's own; the "cmdline-tail" echoes ([proc-gate] steamwebhelper, [sc-cef], [ea-cef], [ubi-cef], [cef-one]) share one helper.
 """
 import os, re, shutil, subprocess, tempfile
 from pathlib import Path
@@ -147,6 +146,12 @@ redacted = [
     ("ticket after name=", "game.exe t=" + TICKET, "game.exe t=" + R),
     ("ticket in a URL query", "app://x?a=1&s=" + TICKET + "&b=2", "app://x?a=1&s=" + R),
     ("bearer token alone", "game.exe " + BEARER + " x", "game.exe " + R + " x"),
+    ("Epic's start arguments", '"C:\\Games\\a.exe" -windowed -AUTH_LOGIN=unused -AUTH_PASSWORD=FAKE -AUTH_TYPE=exchangecode -epicapp=Sugar -epicuserid=FAKE1 -epicusername="FAKE Name" -epicenv=Prod',
+     '"C:\\Games\\a.exe" -windowed -AUTH_LOGIN=unused -AUTH_PASSWORD=' + R + ' -AUTH_TYPE=exchangecode -epicapp=Sugar -epicuserid=' + R + ' -epicusername="' + R + '" -epicenv=Prod'),
+    ("Epic's start arguments, any case", "a.exe -auth_password=FAKE -EPICUSERID=FAKE -EpicUserName=FAKE", "a.exe -auth_password=" + R + " -EPICUSERID=" + R + " -EpicUserName=" + R),
+    # not covered, as in upstream: Crashpad's `--annotation=token=<id>` (name=name=value) and the same id inside its --url path; that id
+    # ships in the game's own files (a crash-upload project id), it is no account credential
+    ("a service pipe token", "Game.exe --type=renderer --service-pipe-token=FAKE-TOKEN-4 --lang=en", "Game.exe --type=renderer --service-pipe-token=" + R + " --lang=en"),
     ("bearer token quoted", "game.exe \"" + BEARER + "\"", "game.exe \"" + R + "\""),
 ]
 unchanged = [
@@ -156,6 +161,7 @@ unchanged = [
     "x.exe -tokenizer fast --no-token-cache 1 --token-file C:\\t.txt -bypass 2 -cwd C:\\ -passes 3 tokens.txt -ticketing on",
     "x.exe \"a password hint\" -passwordless -hash 0123456789abcdef0123456789abcdef {0F3A8C6E-2B4D-4E5F-9A1B-3C4D5E6F7A8B} 1.2.3.4",
     "x.exe -token",
+    "game.exe -windowed -epicapp=Sugar -epicenv=Prod -epicovt=C:\\x.ovt -epicuser -epicusernam=x",
     "x.exe -token \"\" -x",
     "x.exe -dx11 -windowed -ResX=1920 -ResY=1080 -nosplash +map start /desktop=shell,1280x720 explorer.exe",
 ]
@@ -214,47 +220,6 @@ with tempfile.TemporaryDirectory(prefix="madeira-redact-") as tmp:
             caps += 1
     check(caps > 1000, "every buffer size gives the full copy cut with \"...\", never more, no secret (%d sizes, char and UTF-16)" % caps)
 
-# madeira-bcd: BCD's Epic mask runs first (build/bcd_epic_mask.h), the redactor on its output (process_ios.c, WineProcessBridge.m).
-chain_c = r'''
-#include <stdio.h>
-#include <string.h>
-#include "bcd_epic_mask.h"
-#include "madeira_redact.h"
-int main(void)
-{
-    static char line[4096], masked[4096], out[8192];
-    while (fgets(line, sizeof(line), stdin))
-    {
-        size_t n = strcspn(line, "\n");
-        long m;
-        line[n] = 0;
-        m = bcd_epic_mask_a(line, n, masked);
-        if (m >= 0) masked[m] = 0;
-        madeira_redact_line_a(m >= 0 ? masked : line, m >= 0 ? (size_t)m : n, out, sizeof(out));
-        printf("%s\n", out);
-    }
-    return 0;
-}
-'''
-with tempfile.TemporaryDirectory(prefix="madeira-redact-chain-") as tmp:
-    tmp = Path(tmp)
-    (tmp / "c.c").write_text(chain_c, encoding="utf-8")
-    subprocess.run([CC, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-                    "-I", str(ROOT / "build"), str(tmp / "c.c"), "-o", str(tmp / "c")], check=True)
-    cases = [
-        ('"C:\\Games\\a.exe" -windowed -AUTH_LOGIN=unused -AUTH_PASSWORD=0123456789abcdef0123456789abcdef -AUTH_TYPE=exchangecode -epicapp=Sugar -epicuserid=0123abcd -epicusername="Some Name" -epicenv=Prod',
-         '"C:\\Games\\a.exe" -windowed -AUTH_LOGIN=unused -AUTH_PASSWORD=' + R + ' -AUTH_TYPE=exchangecode -epicapp=Sugar -epicuserid=* -epicusername=* -epicenv=Prod'),
-        ('game.exe -windowed -epicapp=Sugar -epicenv=Prod', 'game.exe -windowed -epicapp=Sugar -epicenv=Prod'),
-        # not covered, as in upstream: Crashpad's `--annotation=token=<id>` (name=name=value) and the same id inside its --url path; that id
-        # ships in the game's own files (a crash-upload project id), it is no account credential
-        ('Game.exe --type=renderer --service-pipe-token=FAKE-TOKEN-4 --lang=en', 'Game.exe --type=renderer --service-pipe-token=' + R + ' --lang=en'),
-    ]
-    r = subprocess.run([str(tmp / "c")], input="".join(c + "\n" for c, _ in cases), capture_output=True, text=True)
-    got = r.stdout.split("\n")
-    check(r.returncode == 0 and not r.stderr, "the Epic mask then the redactor run clean (ASan/UBSan)", r.stderr)
-    for (line, want), g in zip(cases, got):
-        check(g == want, "mask then redact: " + line[:60], (g, want))
-
 # wiring
 nt = ROOT / "build/ntdll-unix"
 proc = read("build/ntdll-unix/process_ios.c")
@@ -267,10 +232,9 @@ hits = [f.name for f in sorted(nt.glob("*.c")) if raw.search(f.read_text(encodin
 check(not hits, "no raw debugstr of a command line in build/ntdll-unix", hits)
 check(re.search(r"creating child thread for %s[^;]*madeira_debugstr_cmdline_us\(\s*&params->CommandLine", proc, re.S),
       "spawn_process logs the redacted command line")
-check(len(re.findall(r"madeira_debugstr_cmdline_us\(\s*&params->CommandLine\s*\)", proc)) == 2
-      and re.search(r'ERR\("NtCreateUserProcess: image=%s cmdline=%s\\n",\s*debugstr_us\( &params->ImagePathName \), madeira_debugstr_cmdline_us\( &shown \)\);', proc)
-      and "bcd_epic_mask_w(" in proc and proc.index("bcd_epic_mask_w(") < proc.index("madeira_debugstr_cmdline_us( &shown )"),
-      "spawn_process ERR, NtCreateUserProcess ERR (after the Epic mask) and the TRACE: all three redacted")
+check(len(re.findall(r"madeira_debugstr_cmdline_us\(\s*&params->CommandLine\s*\)", proc)) == 3
+      and re.search(r'ERR\("NtCreateUserProcess: image=%s cmdline=%s\\n",\s*debugstr_us\( &params->ImagePathName \), madeira_debugstr_cmdline_us\( &params->CommandLine \)\);', proc),
+      "spawn_process ERR, NtCreateUserProcess ERR and the TRACE: all three redacted")
 check("madeira_debugstr_cmdline_w(cmdline)" in env, "env_ios.c's command-line TRACE is redacted")
 helper = proc[proc.index("static void ios_cmdline_tail("):]
 helper = helper[:helper.index("\n}\n")]
@@ -280,10 +244,12 @@ check(len(re.findall(r"ios_cmdline_tail\( nbuf, o, tail \);", proc)) == 5
       and "tail[ti] = (char)nbuf[" not in proc and "WCHAR c = nbuf[tstart + ti];" not in proc,
       "all five cmdline-tail echoes ([proc-gate] steamwebhelper, [sc-cef], [ea-cef], [ubi-cef], [cef-one]) use it")
 check('#include "../../build/madeira_redact.h"' in bridge
-      and "madeira_redact_arg_a(masked_len >= 0 ? masked : extra_argv[i], &credential_next, shown, sizeof(shown));" in bridge
+      and "madeira_redact_arg_a(extra_argv[i], &credential_next, shown, sizeof(shown));" in bridge
       and 'argv[%d] = %s\\n", 2 + i, shown);' in bridge
       and 'argv[%d] = %s\\n", 2 + i, extra_argv[i]);' not in bridge,
-      "WineProcessBridge.m logs each argument redacted (after the Epic mask)")
+      "WineProcessBridge.m logs each argument redacted")
+for name, text in (("WineProcessBridge.m", bridge), ("process_ios.c", proc), ("env_ios.c", env)):
+    check(not re.search(r'(dprintf|fprintf|NSLog|os_log|LOG)\([^;]*\bgetenv\("MADEIRA_ARGS"\)', text), name + ": MADEIRA_ARGS is never printed")
 check("for (int i = 0; i < extra_argc; i++) argv[argc++] = extra_argv[i];" in bridge,
       "the program still receives the unredacted arguments")
 wf = read("build/obj/build-definition.txt")

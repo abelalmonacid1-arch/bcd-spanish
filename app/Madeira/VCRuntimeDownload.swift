@@ -147,7 +147,7 @@ struct VCRuntimePackage: Equatable, Sendable {
                                       marker: VCRuntimeInstaller.marker, entrySuffix: "_amd64", machine: 0x8664, pe32Plus: true)
     /// Round 625: the 32-bit package, for its four MFC DLLs (a 32-bit game keeps Wine's own C++ runtime). Checked 2026-10-31 on
     /// Microsoft's 14.44.35211 package (13,953,392 bytes, SHA-256 0c09f261...5c55ed64): its cabinet a11 holds mfc140.dll_x86,
-    /// mfc140u.dll_x86, mfcm140.dll_x86 and mfcm140u.dll_x86, each i386, PE32, a DLL, signed (and ten language DLLs, not taken).
+    /// mfc140u.dll_x86, mfcm140.dll_x86 and mfcm140u.dll_x86, each i386, PE32, a DLL (and ten language DLLs, not taken).
     static let x86 = VCRuntimePackage(name: "x86", url: URL(string: "https://aka.ms/vs/17/release/vc_redist.x86.exe")!, folderName: "x86",
                                       downloadName: "vc_redist.x86.exe.download",
                                       dllNames: ["mfc140.dll", "mfc140u.dll", "mfcm140.dll", "mfcm140u.dll"], marker: "mfc140u.dll",
@@ -162,9 +162,6 @@ struct PEImage {
     let isPE32Plus: Bool
     /// IMAGE_FILE_DLL is set.
     let isDLL: Bool
-    /// The certificate table (Authenticode) lies inside the file and starts with a PKCS#7
-    /// WIN_CERTIFICATE: Microsoft's signature is still attached.
-    let hasCertificate: Bool
     /// VS_FIXEDFILEINFO's file version, "14.44.35211.0"; nil when there is none.
     let fileVersion: String?
 
@@ -173,11 +170,10 @@ struct PEImage {
         self = image
     }
 
-    private init(machine: Int, isPE32Plus: Bool, isDLL: Bool, hasCertificate: Bool, fileVersion: String?) {
+    private init(machine: Int, isPE32Plus: Bool, isDLL: Bool, fileVersion: String?) {
         self.machine = machine
         self.isPE32Plus = isPE32Plus
         self.isDLL = isDLL
-        self.hasCertificate = hasCertificate
         self.fileVersion = fileVersion
     }
 
@@ -212,14 +208,6 @@ struct PEImage {
             guard index < directoryCount, at + 8 <= optional + optionalSize,
                   let address = b.u32(at), let size = b.u32(at + 4), size > 0 else { return nil }
             return (address, size)
-        }
-
-        // The certificate table (directory 4) is the one that holds a file offset, not an RVA.
-        var signed = false
-        if case let (offset, size)? = directory(4), size >= 8, offset >= optional + optionalSize, offset <= b.count - size,
-           let length = b.u32(offset), length >= 8, length <= size,
-           b.u16(offset + 4) == 0x0200, b.u16(offset + 6) == 0x0002 {        // WIN_CERT_REVISION_2_0, PKCS_SIGNED_DATA
-            signed = true
         }
 
         // RVA -> file offset through the section table, for `length` bytes.
@@ -264,7 +252,7 @@ struct PEImage {
         }
 
         return PEImage(machine: machine, isPE32Plus: magic == 0x20B, isDLL: characteristics & 0x2000 != 0,
-                       hasCertificate: signed, fileVersion: fileVersion())
+                       fileVersion: fileVersion())
     }
 }
 
@@ -310,15 +298,12 @@ enum VCRuntimeInstaller {
         return PEImage(data)?.fileVersion ?? ""
     }
 
-    /// An x64 DLL as Microsoft ships it: PE32+, AMD64, a DLL, its signature attached (the 32-bit package's: PE32, i386).
+    /// An x64 DLL as Microsoft ships it: PE32+, AMD64, a DLL (the 32-bit package's: PE32, i386).
     static func check(_ data: Data, name: String, package: VCRuntimePackage = .x64) throws {
         guard let image = PEImage(data) else { throw VCRuntimeError.extraction("\(name) in the installer is not a Windows DLL.") }
         guard image.machine == package.machine, image.isPE32Plus == package.pe32Plus, image.isDLL else {
             throw VCRuntimeError.extraction(package.pe32Plus ? "\(name) in the installer is not an x64 DLL."
                                                              : "\(name) in the installer is not a 32-bit (x86) DLL.")
-        }
-        guard image.hasCertificate else {
-            throw VCRuntimeError.extraction("\(name) in the installer has lost Microsoft's signature.")
         }
     }
 

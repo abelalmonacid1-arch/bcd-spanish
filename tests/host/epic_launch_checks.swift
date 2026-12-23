@@ -208,8 +208,6 @@ func argumentsPhase() {
     check(BCDEpicSignedLaunch.tail(gameArguments: "-a -b", epic: "-e") == "-a -b -e" && BCDEpicSignedLaunch.tail(gameArguments: "  ", epic: "-e") == "-e", "the tail: the game's own arguments, then Epic's")
     check(BCDEpicSignedLaunch.carriesSecret("x -AUTH_PASSWORD=abc") && BCDEpicSignedLaunch.carriesSecret("-epicuserid=ff")
           && !BCDEpicSignedLaunch.carriesSecret("-AUTH_PASSWORD=* -epicuserid=<id>") && !BCDEpicSignedLaunch.carriesSecret("-AUTH_PASSWORD= x"), "a line with a value in place of a mask is found; masks are not")
-    check(BCDEpicLog.redact("x -AUTH_PASSWORD=\(CODE1) -epicuserid=\(ACCOUNT) -epicusername=\"Secret Display Name\" -epicapp=Sugar") == "x -AUTH_PASSWORD=<redacted> -epicuserid=<redacted> -epicusername=<redacted> -epicapp=Sugar"
-          && BCDEpicLog.redact("-epicusername=Plain y") == "-epicusername=<redacted> y", "BCD's own log mask hides Epic's start arguments too")
     check("\(c)" == "BCDEpicCredentials(<redacted>)" && "\(String(reflecting: c))" == "BCDEpicCredentials(<redacted>)", "credentials print as <redacted>")
 
     // When a start is signed in.

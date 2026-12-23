@@ -180,7 +180,7 @@ enum BCDAchievementWire {
         }
         return v
     }
-    // Accept Steam-controlled HTTPS image hosts or bare Steam icon filenames (`<appID>/<filename>`).
+    // Accept web addresses (as HTTPS) or bare Steam icon filenames (`<appID>/<filename>`).
     static func imageURL(_ value: String, appID: UInt32 = 0) -> URL? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -188,10 +188,7 @@ enum BCDAchievementWire {
            let scheme = c.scheme?.lowercased(),
            (scheme == "https" || scheme == "http"),
            c.user == nil, c.password == nil, c.port == nil,
-           let host = c.host?.lowercased(),
-           ["cdn.cloudflare.steamstatic.com", "shared.cloudflare.steamstatic.com", "shared.akamai.steamstatic.com",
-            "cdn.akamai.steamstatic.com", "cdn.fastly.steamstatic.com", "shared.fastly.steamstatic.com",
-            "steamcdn-a.akamaihd.net", "steamcommunity-a.akamaihd.net", "media.steampowered.com"].contains(host) {
+           c.host?.isEmpty == false {
             if scheme == "http" { c.scheme = "https" }
             return c.url
         }

@@ -34,7 +34,6 @@
 #include <errno.h>
 #include <dirent.h>
 #include "../../build/madeira_cfg.h"   /* ml1095: one config file */
-#include "../../build/bcd_epic_mask.h"   /* madeira-bcd (2026-10-22): Epic's sign-in arguments masked in the argv lines */
 #include "../../build/madeira_redact.h"   /* the arguments are logged with credential-like values redacted */
 #include "BCDGraphicsRoutes.h"   /* madeira-bcd (round 602): env.MADEIRA_D3D8 = d3d9 and env.MADEIRA_DDRAW = cnc replace Wine's d3d8.dll and ddraw.dll in syswow64 */
 #include "BCDJapanese.h"   /* madeira-bcd (upstream Madeira #567 by nekodesusan-prog): env.MADEIRA_JAPANESE = 1, a game's Japanese locale and font */
@@ -4045,13 +4044,8 @@ static void *wine_process_thread(void *arg) {
          * (build/madeira_redact.h, upstream Madeira's log redaction); argv itself is passed on unchanged. */
         int credential_next = 0;
         for (int i = 0; i < extra_argc; i++) {
-            /* madeira-bcd (2026-10-22, Epic Games milestone 2): Epic's sign-in code, account ID and name print as "*" (build/bcd_epic_mask.h);
-             * a signed-in start passes none of them here (BCD Host reads them from a one-use file), so this is a second line of defence. */
-            char masked[sizeof(args_buf) + 1];
             char shown[sizeof(args_buf) + 64];
-            long masked_len = bcd_epic_mask_a(extra_argv[i], strlen(extra_argv[i]), masked);
-            if (masked_len >= 0) masked[masked_len] = 0;
-            madeira_redact_arg_a(masked_len >= 0 ? masked : extra_argv[i], &credential_next, shown, sizeof(shown));
+            madeira_redact_arg_a(extra_argv[i], &credential_next, shown, sizeof(shown));
             dprintf(STDERR_FILENO, "[WineProc] argv[%d] = %s\n", 2 + i, shown);
         }
 

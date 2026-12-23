@@ -1,5 +1,5 @@
 /* Copyright 2026 Ash Hopkins. This file was taken from https://github.com/willfaust/Madeira (pull request #461)
- * under GPL-3.0-or-later. See THIRD-PARTY-NOTICES.md. */
+ * under GPL-3.0-or-later and modified for BCD in December 2026. See THIRD-PARTY-NOTICES.md. */
 /* madeira_redact.h -- credential-like values out of the command lines Madeira logs.
  *
  * Madeira logs the command line of the programs it starts: ntdll's
@@ -14,7 +14,7 @@
  * What is hidden (the value only; the name before it stays readable):
  *   - the value of an option or key whose name ends in token, password, passwd,
  *     passphrase, secret, ticket, apikey, sessionid, sessionkey, credential(s),
- *     authcode or authorization, or is pass or pwd, compared ignoring case and
+ *     authcode or authorization, or is pass, pwd, epicuserid or epicusername (Epic's start arguments), compared ignoring case and
  *     the separators '_', '-' and '.'. The forms are -name VALUE, --name VALUE,
  *     /name VALUE and +name VALUE, the same with '=' or ':' instead of the
  *     space, name=VALUE and name:VALUE, and ?name=VALUE or &name=VALUE inside
@@ -105,7 +105,7 @@ static inline int madeira_redact__credential_name(const void *s, size_t w, size_
         "token", "password", "passwd", "passphrase", "secret", "ticket", "apikey", "sessionid",
         "sessionkey", "credential", "credentials", "authcode", "authorization", NULL
     };
-    static const char *const whole[] = { "pass", "pwd", NULL };
+    static const char *const whole[] = { "pass", "pwd", "epicuserid", "epicusername", NULL };
     size_t i;
 
     for (i = 0; ends[i]; i++) if (madeira_redact__name_is(s, w, b, e, ends[i], 0)) return 1;

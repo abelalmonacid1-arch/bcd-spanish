@@ -1838,12 +1838,12 @@ enum DockCEGService {
         return out
     }
 
-    /// One log line, cut to 220 characters, with every run of nine or more digits (Steam IDs,
+    /// One log line, cut to `limit` characters, with every run of `digitRun` or more digits (Steam IDs,
     /// account numbers) replaced.
-    nonisolated static func scrub(_ line: String) -> String {
+    nonisolated static func scrub(_ line: String, digitRun: Int = 9, limit: Int = 220) -> String {
         var result = "", digits = ""
-        func flush() { result += digits.count >= 9 ? "<n>" : digits; digits = "" }
-        for character in line.prefix(220) {
+        func flush() { result += digits.count >= digitRun ? "<n>" : digits; digits = "" }
+        for character in line.prefix(limit) {
             if character.isASCII, character.isNumber { digits.append(character) } else { flush(); result.append(character) }
         }
         flush()
@@ -1886,16 +1886,7 @@ enum DockCEGService {
             let lower = line.lowercased()
             return connectionWords.contains { lower.contains($0) } && !connectionDrop.contains { lower.contains($0) }
         }
-        func scrub5(_ line: String) -> String {
-            var result = "", digits = ""
-            func flush() { result += digits.count >= 5 ? "<n>" : digits; digits = "" }
-            for character in line.prefix(200) {
-                if character.isASCII, character.isNumber { digits.append(character) } else { flush(); result.append(character) }
-            }
-            flush()
-            return result.trimmingCharacters(in: .whitespaces)
-        }
-        return ["connection_log.txt lines=\(lines.count) matching=\(kept.count)"] + kept.suffix(maxLines).map(scrub5)
+        return ["connection_log.txt lines=\(lines.count) matching=\(kept.count)"] + kept.suffix(maxLines).map { scrub($0, digitRun: 5, limit: 200) }
     }
 
     /// Writes `connectionLogLines` to the log, once per Dock start that ended with 34 or 15.

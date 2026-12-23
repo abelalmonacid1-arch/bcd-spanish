@@ -370,8 +370,8 @@ for name in M1_FILES:
           f"{name}: no sign-in argument, account ID or name, exchange code or ownership token (those live in the signed-start files only)")
 STARTWORDS = r"AUTH_LOGIN|AUTH_PASSWORD|AUTH_TYPE|epicuserid|epicusername|epicovt|exchange_?code|exchangeCode|oauth/exchange|exchangeRequest|ownershipRequest|ownershipReply"
 named = sorted(n for n, t in sources.items() if re.search(STARTWORDS, code(t)))
-check(named == ["BCDEpicCredentials.swift", "BCDEpicLog.swift", "BCDEpicSigned.swift"],
-      "Epic's start arguments and the exchange code's calls are named only in the files that build the arguments, fetch the code or mask it in a log", named)
+check(named == ["BCDEpicCredentials.swift", "BCDEpicSigned.swift"],
+      "Epic's start arguments and the exchange code's calls are named only in the files that build the arguments or fetch the code", named)
 check(not re.search(STARTWORDS, code(sources["BCDEpicHostFiles.swift"])) and not re.search(r"BCDEpicSigned|BCDEpicCredentials|exchangeCode", code(sources["BCDEpicHostFiles.swift"])),
       "the request's and the token file's writer knows no code: it is given bytes")
 check(set(re.findall(r"\.arguments = ([\w.()]+)", driver + code(sources["BCDEpicInstall.swift"]))) == {"launch.arguments", "launch(record).arguments"}
@@ -458,7 +458,7 @@ catalog2 = (APP / "ConfigCatalog.generated.swift").read_text()
 check(all(f'ConfigOption(key: "{k}", title: "", kind: .bool, defaultValue: "1"' in catalog2 for k in ("env.BCD_EPIC_SIGNIN", "env.BCD_EPIC_HOST", "env.BCD_EPIC_TREE")),
       "Settings › All settings lists env.BCD_EPIC_SIGNIN, env.BCD_EPIC_HOST and env.BCD_EPIC_TREE (all on)")
 wf = (R / "build/obj/build-definition.txt").read_text()
-check("python3 tests/host/check-epic-mask.py" in wf and "python3 tests/host/check-bcd-host.py" in wf
+check("python3 tests/host/check-log-redaction.py" in wf and "python3 tests/host/check-bcd-host.py" in wf
       and any(re.search(r"^bash build/bcd-host/build\.sh$", f.read_text(), re.M) for f in (R / "mk/steps").glob("*.sh")),
       "mk/checks.txt runs the host's and the masks' checks and a build step (mk/steps) builds bcdhost.exe")
 

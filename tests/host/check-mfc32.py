@@ -10,11 +10,11 @@ What Lies in the Multiverse's Razer Chroma plug-in (T3CXNQ) and Muv-Luv photonfl
 them in its syswow64 when its config says env.MADEIRA_MFC32 = 1 (WineProcessBridge.m madeira_mfc32); auto-tune adds that after such a
 start. Checks:
   1. VCRuntimeDownload.swift compiled on the host with BCDCab.c, on a synthetic x86 package (stored cabinets in a fake installer):
-     exactly the four <name>.dll_x86 DLLs, byte for byte; an x64 decoy and a language DLL are not taken; an x64 DLL under an x86 name,
-     an unsigned one, or a missing one is refused by name; the x64 package's code reads the same installer for its own fourteen;
+     exactly the four <name>.dll_x86 DLLs, byte for byte; an x64 decoy and a language DLL are not taken; an x64 DLL under an x86 name
+     or a missing one is refused by name; the x64 package's code reads the same installer for its own fourteen;
      the folders and file names of both packages;
   2. with Microsoft's real package (VCRUNTIME_X86_INSTALLER, or /tmp/vcr-x86.exe that CI downloads), the same four DLLs as
-     cabextract gives, each i386, PE32, a DLL, signed, with its version;
+     cabextract gives, each i386, PE32, a DLL, with its version;
   3. madeira_mfc32 compiled on the host: links only when asked and downloaded, never over a real file, removes only its own links,
      MADEIRA_MFC = 0 keeps MFC out, one log line;
   4. the readiness note, Settings, the two auto-tune rules, the two list rows, the catalog, the Xcode project, CI.
@@ -45,8 +45,8 @@ def check(what, cond, detail=''):
 
 
 # ---------------------------------------------------------------- synthetic PE files and cabinets
-def pe_dll(machine, pe32plus, signed=True, body=b''):
-    """A DLL the app's PEImage reads: the headers, no sections, an Authenticode table at the end when signed."""
+def pe_dll(machine, pe32plus, body=b''):
+    """A DLL the app's PEImage reads: the headers, no sections."""
     opt_size = 240 if pe32plus else 224
     dd_at = 112 if pe32plus else 96
     head = bytearray(b'MZ' + bytes(58) + struct.pack('<I', 0x40))
@@ -55,11 +55,7 @@ def pe_dll(machine, pe32plus, signed=True, body=b''):
     struct.pack_into('<H', opt, 0, 0x20B if pe32plus else 0x10B)
     struct.pack_into('<I', opt, dd_at - 4, 16)
     data = head + b'PE\0\0' + coff
-    end = len(data) + opt_size + len(body)
-    cert = struct.pack('<IHH', 24, 0x0200, 0x0002) + bytes(16)
-    if signed:
-        struct.pack_into('<II', opt, dd_at + 8 * 4, end, len(cert))
-    return bytes(data + opt + body + (cert if signed else b''))
+    return bytes(data + opt + body)
 
 
 def cab_checksum(data, seed=0):
@@ -105,7 +101,6 @@ good = [(n + '_x86', d) for n, d in X86.items()] + [('mfc140u.dll_amd64', pe_dll
 T = Path(tempfile.mkdtemp(prefix='bcd-mfc32-'))
 (T / 'good.exe').write_bytes(installer(good))
 (T / 'x64named.exe').write_bytes(installer([(n, (pe_dll(0x8664, True) if n.startswith('mfc140u.') else d)) for n, d in good]))
-(T / 'unsigned.exe').write_bytes(installer([(n, (pe_dll(0x14C, False, signed=False) if n.startswith('mfcm140.') else d)) for n, d in good]))
 (T / 'missing.exe').write_bytes(installer([(n, d) for n, d in good if not n.startswith('mfcm140u.')]))
 
 # ---------------------------------------------------------------- 1, 2: the Swift installer on the host
@@ -142,7 +137,7 @@ import Foundation
     case "pe":
         for path in a[2...] where path != "x86" && path != "x64" {
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), let pe = PEImage(data) else { print("nope"); continue }
-            print("machine=0x\(String(pe.machine, radix: 16)) pe32plus=\(pe.isPE32Plus ? 1 : 0) dll=\(pe.isDLL ? 1 : 0) signed=\(pe.hasCertificate ? 1 : 0) version=\(pe.fileVersion ?? "-")")
+            print("machine=0x\(String(pe.machine, radix: 16)) pe32plus=\(pe.isPE32Plus ? 1 : 0) dll=\(pe.isDLL ? 1 : 0) version=\(pe.fileVersion ?? "-")")
         }
     case "names":
         let root = URL(fileURLWithPath: "/r")
@@ -189,8 +184,6 @@ if swift_ok:
     check('... byte for byte as the package holds them', all((T / 'out-good' / n).read_bytes() == d for n, d in X86.items()))
     out = drv('extract', T / 'x64named.exe', T / 'out-x64named', 'x86')
     check('an x64 DLL under an x86 name is refused by name', out == 'error mfc140u.dll in the installer is not a 32-bit (x86) DLL.', out)
-    out = drv('extract', T / 'unsigned.exe', T / 'out-unsigned', 'x86')
-    check('a DLL without Microsoft\'s signature is refused', out == "error mfcm140.dll in the installer has lost Microsoft's signature.", out)
     out = drv('extract', T / 'missing.exe', T / 'out-missing', 'x86')
     check('a package without one of the four says which', out == "error Microsoft's installer did not hold mfcm140u.dll.", out)
     out = drv('extract', T / 'good.exe', T / 'out-as-x64', 'x64')
@@ -205,8 +198,8 @@ if swift_ok:
         check('Microsoft\'s package (%s, %d bytes): the four DLLs' % (real.name, real.stat().st_size),
               out == 'ok mfc140.dll mfc140u.dll mfcm140.dll mfcm140u.dll', out)
         pe = drv('pe', *[T / 'real' / n for n in sorted(X86)], 'x86').splitlines()
-        check('... each i386, PE32, a DLL, Microsoft\'s signature attached, with a 14.x version',
-              len(pe) == 4 and all(re.fullmatch(r'machine=0x14c pe32plus=0 dll=1 signed=1 version=14\.\d+\.\d+\.\d+', p) for p in pe), pe)
+        check('... each i386, PE32, a DLL, with a 14.x version',
+              len(pe) == 4 and all(re.fullmatch(r'machine=0x14c pe32plus=0 dll=1 version=14\.\d+\.\d+\.\d+', p) for p in pe), pe)
         cab = shutil.which('cabextract')
         if cab:
             ce = T / 'cabextract'

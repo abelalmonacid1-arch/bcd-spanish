@@ -54,13 +54,6 @@ private final class BCDAchievementNoRedirect: NSObject, URLSessionTaskDelegate, 
 }
 /// One Steam icon; no cookies, credentials, redirects or unbounded response body.
 private enum BCDAchievementImage {
-    static func allowed(_ url: URL) -> Bool {
-        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.scheme?.lowercased() == "https",
-              c.user == nil, c.password == nil, c.port == nil, let h = c.host?.lowercased() else { return false }
-        return ["cdn.cloudflare.steamstatic.com", "shared.cloudflare.steamstatic.com", "shared.akamai.steamstatic.com",
-                "cdn.akamai.steamstatic.com", "cdn.fastly.steamstatic.com", "shared.fastly.steamstatic.com",
-                "steamcdn-a.akamaihd.net", "steamcommunity-a.akamaihd.net", "media.steampowered.com"].contains(h)
-    }
     private static var cacheDirectory: URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("BCD/AchievementIcons", isDirectory: true)
@@ -77,7 +70,6 @@ private enum BCDAchievementImage {
         return URL(string: "https://cdn.fastly.steamstatic.com/steamcommunity/public/images/apps/\(tail)")
     }
     private static func fetch(_ url: URL) async -> UIImage? {
-        guard allowed(url) else { return nil }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil

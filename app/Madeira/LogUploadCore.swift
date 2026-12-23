@@ -43,7 +43,7 @@ enum LogUploadCore {
         (#"\begoc1~[A-Za-z0-9._~+/=-]+"#, "egoc1~<token>"),
         (#"("authorizationCode"\s*:\s*")[0-9A-Za-z]{16,64}"#, "$1<code>"),
         // 2026-10-22, Epic Games milestone 2 (BCDEpicStart): a game started signed in has Epic's one-time code, the account's ID and its
-        // name on its command line, and a sign-in page may have a code in an address. The runtime masks the first three ("*") before they
+        // name on its command line, and a sign-in page may have a code in an address. The runtime masks the first three before they
         // are logged; these rules are the second line (a value is replaced, a mask or placeholder is left as it is).
         (#"(?i)(-AUTH_PASSWORD=)(?![*<])[^\s"'\\]+"#, "$1<code>"),
         (#"(?i)(-epicuserid=)(?![*<])[0-9A-Za-z]{8,64}"#, "$1<id>"),
