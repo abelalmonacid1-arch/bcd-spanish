@@ -190,14 +190,13 @@ struct BCDCompatibilityReport: Codable, Equatable, Identifiable {
 }
 
 enum BCDCompatibilityError: LocalizedError {
-    case invalidReport, invalidCatalog, olderCatalog, invalidSignature, unavailable
+    case invalidReport, invalidCatalog, olderCatalog, unavailable
 
     var errorDescription: String? {
         switch self {
         case .invalidReport: return "This compatibility result is incomplete."
         case .invalidCatalog: return "The compatibility list could not be read."
         case .olderCatalog: return "This list is older than the one on this device."
-        case .invalidSignature: return "BCD couldn’t verify the compatibility list."
         case .unavailable: return "A community list is not available yet."
         }
     }
@@ -293,7 +292,7 @@ struct BCDCompatibilityCatalog: Codable, Equatable {
     }
 }
 
-/// Bounds automatic background refreshes of the signed community catalog.
+/// Bounds automatic background refreshes of the community catalog.
 enum BCDCompatibilityRefreshPolicy {
     static let interval: TimeInterval = 24 * 60 * 60
     static let retryCooldown: TimeInterval = 5 * 60

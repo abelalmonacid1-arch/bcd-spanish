@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""BCD's recommended settings as data, online and signed (owner's decision, 2026-10-18).
+"""BCD's recommended settings as data, online (owner's decision, 2026-10-18).
 
 The lists moved from Swift literals (GameRecommendations.swift) to recommended/recommendations.json,
-which every build bundles and BCD's public repository serves with an Ed25519 signature
-(GameRecommendationsList.swift reads it, GameRecommendationsSource.swift fetches and checks it,
-tools/publish-recommendations.py signs it). This check proves:
+which every build bundles and BCD's public repository serves
+(GameRecommendationsList.swift reads it, GameRecommendationsSource.swift fetches and checks it).
+This check proves:
 
   - the built-in list equals the Swift literals it replaced, byte for byte, on a 12 GB phone, an
     8 GB one and a 16 GB iPad: every rule's file text, switches, title and version, with the
@@ -18,25 +18,21 @@ tools/publish-recommendations.py signs it). This check proves:
   - games are recognised as before: every path of a generated corpus the literals matched gets
     the same rule (a path they did not match may match a newer rule);
   - the built-in list passes the policy a download must pass (it can be published as it is);
-  - signatures: valid, a changed byte, another key, a signature of other bytes, a Python-made
-    signature (the tool's Ed25519 against CryptoKit), RFC 8032's vectors for the tool;
   - the layout and the policy: unknown fields, wrong types, keys a download may not set,
     WINEDLLOVERRIDES that would load a native DLL, minBuild / maxBuild;
   - the pipeline, with a stand-in network: offline and 404 keep the list in use (a 404 quietly),
-    a bad signature, a changed byte, another key, bad JSON, an unknown key, a removed rule or a
+    bad JSON, an unknown key, a removed rule or a
     lowered rule version are rejected and logged, an older or equal list is "up to date", a newer
     one is used, kept, and used again at the next start, a kept file that no longer checks out is
     dropped for the built-in list, a newer built-in list wins over an older download, the start's
     check waits 6 hours after an answer, two refreshes share one fetch;
   - the wiring: the Xcode project (the two Swift files, the JSON as a resource), LibraryModel's
-    start hook, the CI step, the URLs, the public key, and no "Madeira" in what the model says.
+    start hook, the CI step, the URL, and no "Madeira" in what the model says.
 
 --require-swift turns a missing compiler into a failure (macOS CI).
 """
 import argparse
-import base64
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -48,10 +44,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / 'app' / 'Madeira'
 JSON_PATH = ROOT / 'recommended' / 'recommendations.json'
-SIG_PATH = ROOT / 'recommended' / 'recommendations.json.sig'
 FIXTURE = ROOT / 'tests' / 'host' / 'fixtures' / 'recommendations' / 'GameRecommendations-a9851601.swift.txt'
 FIXTURE_SHA256 = '5dbaaa4d9382e0aad3ab0dd82a5cef088df7dd8fa34742dfe079a1b4c08e08f0'   # 2026-10-28: three /// comment lines put in English (privacy); no literal changed   # git show a9851601:app/Madeira/GameRecommendations.swift
-LEDGER = Path.home() / 'madeira-local' / 'state' / 'recommendations-signed'
 HEADER = ('// SPDX-License-Identifier: GPL-3.0-only\n// Copyright 2026 thebcd69 (BCD)\n'
           '// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.\n')
 
@@ -73,9 +67,16 @@ def block(source, start, end):
     return source[i:source.index(end, i) + len(end)]
 
 
-spec = importlib.util.spec_from_file_location('publish_recommendations', ROOT / 'tools' / 'publish-recommendations.py')
-tool = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(tool)
+def strict_json(data):
+    """JSON with no key twice in an object (the app's reader would keep one of them silently)."""
+    def pairs(items):
+        keys = [k for k, _ in items]
+        twice = sorted({k for k in keys if keys.count(k) > 1})
+        if twice:
+            raise ValueError(f'"{twice[0]}" twice in one object')
+        return dict(items)
+    return json.loads(data.decode('utf-8'), object_pairs_hook=pairs)
+
 
 # ---- the files ----------------------------------------------------------------------------------
 source = (APP / 'GameRecommendationsSource.swift').read_text()
@@ -83,11 +84,10 @@ listing = (APP / 'GameRecommendationsList.swift').read_text()
 lists = (APP / 'GameRecommendations.swift').read_text()
 for path in (APP / 'GameRecommendationsSource.swift', APP / 'GameRecommendationsList.swift'):
     check(f'{path.name}: BCD\'s licence header', path.read_text().startswith(HEADER))
-for path in (ROOT / 'tools' / 'publish-recommendations.py', Path(__file__)):
-    check(f'{path.name}: BCD\'s licence header', path.read_text().split('\n', 1)[1].startswith(HEADER.replace('// ', '# ')))
+check(f'{Path(__file__).name}: BCD\'s licence header', Path(__file__).read_text().split('\n', 1)[1].startswith(HEADER.replace('// ', '# ')))
 data = JSON_PATH.read_bytes()
 try:
-    doc = tool.strict_json(data)
+    doc = strict_json(data)
 except ValueError as e:
     doc = None
     check('recommendations.json is JSON with no key twice in an object', False, str(e))
@@ -125,13 +125,9 @@ workflow = (ROOT / 'build/obj/build-definition.txt').read_text()
 check('mk/checks.txt runs this check next to the recommended-settings one',
       'python3 tests/host/check-remote-recommendations.py --require-swift' in workflow
       and workflow.index('check-game-recommendations.py') < workflow.index('check-remote-recommendations.py') < workflow.index('check-autotune.py'))
-check('the two addresses: the public repository, raw, main',
+check('the address: the public repository, raw, main',
       'URL(string: "https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/recommendations.json")!' in source
-      and 'URL(string: "https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/recommendations.json.sig")!' in source
-      and source.count('https://') == 4)   # the two above and the two in the header comment
-key = re.search(r'static let publicKey = "([A-Za-z0-9+/=]+)"', source)
-check('the app carries a 32-byte Ed25519 public key', bool(key) and len(base64.b64decode(key.group(1))) == 32)
-app_key = base64.b64decode(key.group(1)) if key else b''
+      and source.count('https://') == 2)   # the one above and the one in the header comment
 model = source[source.index('// MARK: - The model'):]
 said = re.findall(r'"((?:[^"\\]|\\.)*)"', model)
 check('nothing the model says or logs names Madeira', not any('Madeira' in s for s in said), [s for s in said if 'Madeira' in s])
@@ -139,82 +135,12 @@ check('a refresh logs with the [recs] tag; a 404 is logged quietly (not as an er
       'LogStore.shared.log("[recs] no online list yet (404); ' in source
       and 'no online list yet (404); \\(current.origin.rawValue) list v\\(current.version) stays")\n' in source)
 
-# ---- the signing tool -------------------------------------------------------------------------
-VECTORS = [   # RFC 8032 section 7.1, tests 1-3
-    ('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60', '',
-     'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a',
-     'e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b'),
-    ('4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb', '72',
-     '3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c',
-     '92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00'),
-    ('c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7', 'af82',
-     'fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025',
-     '6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a'),
-]
-ok = True
-for seed, message, public, signature in VECTORS:
-    seed, message, public, signature = (bytes.fromhex(x) for x in (seed, message, public, signature))
-    made = tool.sign(seed, message)
-    bad = bytearray(made)
-    bad[40] ^= 1
-    ok &= (tool.public_key(seed) == public and made == signature and tool.verify(public, message, made)
-           and not tool.verify(public, message + b'x', made) and not tool.verify(public, message, bytes(bad)))
-check('the tool\'s Ed25519 gives RFC 8032\'s keys and signatures, and refuses a changed byte', ok)
-check('the tool\'s key file is PKCS#8 PEM and reads back', tool.seed_from_pem(tool.pem(bytes(range(32)))) == bytes(range(32)))
-old = {'format': 1, 'version': 3, 'generated': '2026-10-18', 'rules': [
-    {'id': 'a', 'title': 'A', 'version': 2, 'match': {'programs': [{'name': 'a.exe'}]}, 'config': ['# a', 'x = 1']},
-    {'id': 'standard', 'title': 's', 'version': 1, 'config': ['# s', 'env.MADEIRA_EC_HOOK_TRACE = 0']}]}
-
-
-def variant(**changes):
-    new = json.loads(json.dumps(old))
-    for key, value in changes.items():
-        if key == 'rule_a':
-            new['rules'][0].update(value)
-        elif key == 'drop_a':
-            del new['rules'][0]
-        else:
-            new[key] = value
-    return new
-
-
-check('the tool: a newer list with its changed rule at a higher version may follow',
-      tool.compare(variant(version=4, rule_a={'version': 3, 'config': ['# a', 'x = 2']}), old) == [])
-check('the tool: notes alone may change without a rule version', tool.compare(variant(version=4, rule_a={'notes': ['n']}), old) == [])
-check('the tool refuses: the same or a lower list version',
-      len(tool.compare(variant(version=3), old)) == 1 and len(tool.compare(variant(version=2), old)) == 1)
-check('the tool refuses: a rule gone', any('is gone' in p for p in tool.compare(variant(version=4, drop_a=True), old)))
-check('the tool refuses: a rule version lowered', any('lower' in p for p in tool.compare(variant(version=4, rule_a={'version': 1}), old)))
-check('the tool refuses: a rule changed at the same version',
-      any('raise its version' in p for p in tool.compare(variant(version=4, rule_a={'config': ['# a', 'x = 2']}), old)))
-check('the tool refuses: an existing rule given a minBuild (older builds would lose it)',
-      any('minBuild' in p for p in tool.compare(variant(version=4, rule_a={'version': 3, 'minBuild': 700}), old)))
-narrower = variant(version=4, rule_a={'version': 3, 'match': {'programs': [{'name': 'a.exe', 'steam': True}]}})
-check('the tool refuses: a rule that stops matching a program it matched (unless told it is the point)',
-      any('no longer matches program' in p for p in tool.compare(narrower, old))
-      and tool.compare(narrower, old, allow_narrower=True) == []
-      and tool.compare(variant(version=4, rule_a={'version': 3, 'match': {'programs': [{'name': 'a.exe'}, {'name': 'b.exe'}],
-                                                                          'steamAppIDs': [7]}}), old) == [])
 try:
-    tool.strict_json(b'{"a": 1, "a": 2}')
+    strict_json(b'{"a": 1, "a": 2}')
     twice = False
 except ValueError:
     twice = True
-check('the tool refuses JSON with a key twice in an object', twice)
-
-# ---- the committed signature ------------------------------------------------------------------
-sig_bytes = SIG_PATH.read_bytes() if SIG_PATH.exists() else b''   # read once: the Swift side judges these same bytes
-committed = tool.signature_from_file(sig_bytes) if sig_bytes else None
-signed = bool(committed) and tool.verify(app_key, data, committed)
-if signed:
-    print(f'ok   recommendations.json.sig is valid for this list (v{doc["version"]}) under the app\'s key')
-else:
-    print('WARN recommendations.json changed after its signature (or has none): run tools/publish-recommendations.py '
-          'before the list goes online; the app\'s built-in copy needs no signature')
-previous = tool.last_signed(LEDGER) if LEDGER.is_dir() else None
-if previous and doc and doc['version'] < previous[0]:
-    print(f'WARN this list (v{doc["version"]}) is older than the last one signed on this Mac (v{previous[0]}): a device '
-          'that downloaded that one keeps it over this build\'s copy')
+check('JSON with a key twice in an object is refused', twice)
 
 # ---- the Swift fixture ------------------------------------------------------------------------
 STUBS = r'''
@@ -244,7 +170,6 @@ enum ConfigCatalog {}
 
 MAIN = r'''
 import Foundation
-import CryptoKit
 
 var failures = 0
 func check(_ ok: Bool, _ what: String, line: Int = #line) {
@@ -360,42 +285,7 @@ for path in ["", #"C:\"#, "C:", #"\\"#, "steamapps", #"steamapps\common"#, #"x\s
 print("PASS: \(compared) paths, the \(recognised) the literals recognised get the same rule"
       + (newlyRecognised > 0 ? " (\(newlyRecognised) more match newer rules)" : ""))
 
-// MARK: 3. Signatures
-
-let key = Curve25519.Signing.PrivateKey()
-let otherKey = Curve25519.Signing.PrivateKey()
-let testPublicKey = key.publicKey.rawRepresentation.base64EncodedString()
-func sigFile(_ signature: Data) -> Data { Data((signature.base64EncodedString() + "\n").utf8) }
-func sign(_ data: Data, with k: Curve25519.Signing.PrivateKey = key) -> Data { try! k.signature(for: data) }
-let goodSignature = sign(builtInData)
-var flipped = builtInData
-flipped[flipped.count / 2] ^= 0x20
-var badSignature = goodSignature
-badSignature[10] ^= 1
-check(RecommendationsSignature.isValid(goodSignature, for: builtInData, publicKey: testPublicKey), "a valid signature")
-check(!RecommendationsSignature.isValid(goodSignature, for: flipped, publicKey: testPublicKey), "one byte of the file changed")
-check(!RecommendationsSignature.isValid(badSignature, for: builtInData, publicKey: testPublicKey), "one bit of the signature changed")
-check(!RecommendationsSignature.isValid(sign(builtInData, with: otherKey), for: builtInData, publicKey: testPublicKey), "another key")
-check(!RecommendationsSignature.isValid(goodSignature, for: builtInData, publicKey: "not a key"), "no key")
-check(RecommendationsSignature.signature(fromFile: sigFile(goodSignature)) == goodSignature
-      && RecommendationsSignature.signature(fromFile: Data("  \(goodSignature.base64EncodedString())\r\n".utf8)) == goodSignature,
-      "a .sig file reads, spaces and line ends aside")
-check(RecommendationsSignature.signature(fromFile: Data("not base64\n".utf8)) == nil
-      && RecommendationsSignature.signature(fromFile: sigFile(goodSignature.prefix(63))) == nil
-      && RecommendationsSignature.signature(fromFile: Data(repeating: 0x41, count: 4096)) == nil, "a .sig file that is no signature")
-let pyData = try! Data(contentsOf: URL(fileURLWithPath: env["BCD_RECS_PY_DATA"]!))
-let pySig = RecommendationsSignature.signature(fromFile: try! Data(contentsOf: URL(fileURLWithPath: env["BCD_RECS_PY_SIG"]!)))
-check(pySig != nil && RecommendationsSignature.isValid(pySig!, for: pyData, publicKey: env["BCD_RECS_PY_KEY"]!)
-      && !RecommendationsSignature.isValid(pySig!, for: pyData + Data([0x0a]), publicKey: env["BCD_RECS_PY_KEY"]!),
-      "CryptoKit takes the tool's (Python) signature, and not for other bytes")
-// The committed list and .sig as the Python side read them (one snapshot for both sides).
-let committedJSON = try! Data(contentsOf: URL(fileURLWithPath: env["BCD_RECS_COMMITTED_JSON"]!))
-let committed = (try? Data(contentsOf: URL(fileURLWithPath: env["BCD_RECS_COMMITTED_SIG"]!))).flatMap(RecommendationsSignature.signature(fromFile:))
-print("COMMITTED-SIG: " + ((committed.map { RecommendationsSignature.isValid($0, for: committedJSON, publicKey: RecommendationsSignature.publicKey) } ?? false)
-                            ? "valid" : "invalid"))
-print("PASS: signatures: valid, a changed byte or bit, another key, a .sig file's text, the tool's own signature")
-
-// MARK: 4. The layout and the policy
+// MARK: 3. The layout and the policy
 
 func object(_ data: Data) -> [String: Any] { try! JSONSerialization.jsonObject(with: data) as! [String: Any] }
 func data(_ object: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted]) }
@@ -476,7 +366,7 @@ check(kind(addLine("breakneck", ["line": "vulkan = moltenvk-patched", "minBuild"
       && kind(addLine("breakneck", ["line": "vulkan = moltenvk-patch", "minBuild": 669]), build: 669) == .policy,
       "a line for build 669 is not read by an older build, whatever it says, and is checked by 669")
 check(kind(addLine("breakneck", ["line": "vulkan = moltenvk-patch", "minBuild": 669]), build: 600, everyLine: true) == .policy,
-      "the publishing tool checks every line, whatever its build")
+      "this check reads every line, whatever its build")
 check(kind(editRule("breakneck") { rule in
     rule["config"] = (rule["config"] as! [Any]) + [["line": "vulkan = kosmickrisp", "minBuild": 668, "maxBuild": 668], ["line": "vulkan = moltenvk-patched", "minBuild": 669]]
 }) == .ok, "the same key for builds that do not overlap, the shape an Enshrouded row would take")
@@ -514,10 +404,10 @@ check(kind(addLine("breakneck", "env._JAVA_OPTIONS = -XX:-UseZGC")) == .ok
 let later = addLine("breakneck", ["line": "a-key-of-build-700 = 1", "minBuild": 700])
 check(kind(later, build: 600) == .ok && kind(later, build: 700) == .policy && kind(later, build: 600, everyLine: true) == .policy
       && kind(later, build: nil) == .ok,
-      "a line for a later build is checked by the builds that apply it (and by the tool)")
+      "a line for a later build is checked by the builds that apply it (and by this check)")
 print("PASS: the layout (unknown fields, types, lines, builds) and the policy (catalog game keys, the environment list, DLL overrides)")
 
-// MARK: 5. minBuild / maxBuild
+// MARK: 4. minBuild / maxBuild
 
 let gated = try! RecommendationsFile.parse(editRule("breakneck") { r in
     r["config"] = (r["config"] as! [Any]) + [["line": "env.MADEIRA_FEX_AVX = 1", "minBuild": 601],
@@ -538,10 +428,9 @@ check(newRule.list(build: 649, origin: .builtIn).match(windowsPath: #"C:\G\NewGa
       "a rule's minBuild")
 print("PASS: minBuild and maxBuild, for a line and a rule")
 
-// MARK: 6. The pipeline, with a stand-in network
+// MARK: 5. The pipeline, with a stand-in network
 
-RecommendationsStore.publicKey = testPublicKey
-func signed(_ json: Data, with k: Curve25519.Signing.PrivateKey = key) -> RecommendationsFetch { .ok(json: json, signature: sigFile(sign(json, with: k))) }
+func online(_ json: Data) -> RecommendationsFetch { .ok(json: json) }
 func bumped(_ version: Int, rdr2: Int? = nil) -> Data {
     var o = object(builtInData)
     o["version"] = version
@@ -579,24 +468,15 @@ check(r == .offline(version: v1, origin: .builtIn, notPublished: true) && quiet?
 check(r.message == "No online list yet: using the built-in list (list \(v1)).", r.message)
 
 let rejections: [(String, RecommendationsFetch)] = [
-                       ("a signature of other bytes", RecommendationsFetch.ok(json: bumped(v1 + 1), signature: sigFile(sign(builtInData)))),
-                       ("one byte changed after signing", { () -> RecommendationsFetch in
-                           let json = bumped(v1 + 1)
-                           var changed = json
-                           changed[changed.count / 3] ^= 0x01
-                           return .ok(json: changed, signature: sigFile(sign(json)))
-                       }()),
-                       ("another key", signed(bumped(v1 + 1), with: otherKey)),
-                       ("a .sig file that is no signature", .ok(json: bumped(v1 + 1), signature: Data("<html>404</html>".utf8))),
-                       ("bad JSON", signed(Data("{\"format\": 1, \"version\": 9".utf8))),
-                       ("an unknown key", signed(editRule("rdr2-steam") { r in
+                       ("bad JSON", online(Data("{\"format\": 1, \"version\": 9".utf8))),
+                       ("an unknown key", online(editRule("rdr2-steam") { r in
                            r["config"] = (r["config"] as! [Any]) + ["remote = 10.0.0.1 x"]
                        }.replacingVersion(v1 + 1))),
-                       ("a rule removed", signed(edited { o in
+                       ("a rule removed", online(edited { o in
                            o["version"] = v1 + 1
                            o["rules"] = (o["rules"] as! [[String: Any]]).filter { $0["id"] as? String != "breakneck" }
                        })),
-                       ("a rule's version lowered", signed(bumped(v1 + 1, rdr2: 9))),
+                       ("a rule's version lowered", online(bumped(v1 + 1, rdr2: 9))),
                        ("a redirect elsewhere", .invalid("redirected to example.com"))]
 for (what, answer) in rejections {
     fresh()
@@ -610,18 +490,18 @@ for (what, answer) in rejections {
 }
 fresh()
 LogStore.shared.lines.removeAll()
-_ = await source(rejections[5].1).refresh()
+_ = await source(rejections[1].1).refresh()
 check(LogStore.shared.lines.contains { $0.0.contains("remote is not a game setting") && $0.1 == .error },
       "the log names the key a download may not set")
 
 fresh()
-s = source(signed(builtInData))
+s = source(online(builtInData))
 r = await s.refresh()
 check(r == .upToDate(version: v1) && r.message.hasPrefix("Up to date") && !kept(), "the same list online: up to date")
 
 fresh()
 var changes = 0
-s = source(signed(bumped(v1 + 1)))
+s = source(online(bumped(v1 + 1)))
 s.onChange = { changes += 1 }
 r = await s.refresh()
 let rdr2Title = GameRecommendations.active.recommendations.first { $0.id == "rdr2-steam" }!.title
@@ -631,10 +511,10 @@ check(GameRecommendations.active.origin == .downloaded && GameRecommendations.ac
       && s.origin == .downloaded && s.sourceDescription.hasPrefix("Downloaded: list \(v1 + 1)"), "the model shows it")
 check(GameRecommendations.match(windowsPath: #"C:\Program Files (x86)\Steam\steamapps\common\Red Dead Redemption 2"#, steamAppID: nil,
                                 fileExists: { _ in false })!.fileText.hasSuffix("env.MADEIRA_FREE_DELAY_MS = 0\n"), "games match the newer list")
-s = source(signed(bumped(v1 + 1)))
+s = source(online(bumped(v1 + 1)))
 r = await s.refresh()
 check(r == .upToDate(version: v1 + 1), "the same newer list again: up to date")
-s = source(signed(builtInData))
+s = source(online(builtInData))
 r = await s.refresh()
 check(r == .upToDate(version: v1 + 1) && GameRecommendations.active.version == v1 + 1, "an older list online: the newer one stays")
 s = source(.offline("timed out"))
@@ -646,7 +526,7 @@ check(GameRecommendations.active.origin == .downloaded && GameRecommendations.ac
 
 fresh()
 changes = 0
-s = source(signed(bumped(v1 + 1)))
+s = source(online(bumped(v1 + 1)))
 s.idle = { false }
 s.onChange = { changes += 1 }
 r = await s.refresh()
@@ -656,14 +536,14 @@ check(GameRecommendations.active.origin == .builtIn && s.version == v1 && change
 GameRecommendations.reload()
 check(GameRecommendations.active.origin == .downloaded && GameRecommendations.active.version == v1 + 1, "the next start uses it")
 var keptData = try! Data(contentsOf: RecommendationsStore.keptURL!)
-keptData[keptData.count - 40] ^= 0x02
+keptData.removeLast(40)
 try! keptData.write(to: RecommendationsStore.keptURL!)
 GameRecommendations.reload()
 check(GameRecommendations.active.origin == .builtIn && LogStore.shared.last("[recs] the kept download was not used") != nil,
       "a kept download that no longer checks out: the built-in list")
 
 fresh()
-s = source(signed(bumped(v1 + 1)))
+s = source(online(bumped(v1 + 1)))
 _ = await s.refresh()
 let newerBuiltIn = work.appendingPathComponent("newer-built-in.json")
 try! bumped(v1 + 5).write(to: newerBuiltIn)
@@ -673,7 +553,7 @@ check(GameRecommendations.active.origin == .builtIn && GameRecommendations.activ
 RecommendationsStore.builtInURL = repoJSON
 
 fresh()
-s = source(signed(editRule("rdr2-steam") { r in r["minBuild"] = 700 }.replacingVersion(v1 + 1)))
+s = source(online(editRule("rdr2-steam") { r in r["minBuild"] = 700 }.replacingVersion(v1 + 1)))
 r = await s.refresh()
 check({ if case .rejected = r { return true }; return false }() && GameRecommendations.active.origin == .builtIn,
       "a list that would take a rule away from this build (its minBuild) is rejected")
@@ -703,7 +583,7 @@ check(fetches == 0, "an answer an hour ago: the start does not ask")
 check(![RecommendationsRefreshResult.upToDate(version: 1), .updated(version: 2, changed: ["X", "Y"]), .updated(version: 2, changed: []),
         .offline(version: 1, origin: .builtIn, notPublished: true), .offline(version: 1, origin: .downloaded, notPublished: false),
         .rejected(reason: "x", version: 1)].contains { $0.message.contains("Madeira") }, "no message names Madeira")
-print("PASS: offline and 404 keep the list (quietly), bad signatures, changed bytes, other keys, bad JSON, unknown keys, removed or "
+print("PASS: offline and 404 keep the list (quietly), bad JSON, unknown keys, removed or "
       + "lowered rules are rejected, older lists are up to date, a newer one is used, kept and read again (while a game runs: "
       + "kept for the next start), a broken kept file falls back, a newer build wins, one fetch at a time, 6 hours between "
       + "the start's checks")
@@ -744,12 +624,6 @@ with tempfile.TemporaryDirectory(prefix='bcd-remote-recs-') as directory:
         (tmp / 'Stubs.swift').write_text(STUBS)
         (tmp / 'Extras.swift').write_text(EXTRAS)
         (tmp / 'main.swift').write_text(MAIN)
-        # The tool's signature, for CryptoKit to check.
-        seed = hashlib.sha256(b'bcd-remote-recommendations-test-key').digest()
-        (tmp / 'py.json').write_bytes(data)
-        (tmp / 'committed.json').write_bytes(data)
-        (tmp / 'committed.sig').write_bytes(sig_bytes)
-        (tmp / 'py.json.sig').write_bytes(tool.signature_file(tool.sign(seed, data)))
         (tmp / 'work').mkdir()
         binary = tmp / 'bcd-remote-recs-check'
         built = subprocess.run([compiler] + [str(APP / n) for n in ('GameRecommendations.swift', 'GameRecommendationsList.swift',
@@ -759,17 +633,12 @@ with tempfile.TemporaryDirectory(prefix='bcd-remote-recs-') as directory:
         check('the fixture compiles (the app\'s files, the literals as OldGameRecommendations)', built.returncode == 0,
               built.stderr[-4000:])
         if built.returncode == 0:
-            env = dict(os.environ, BCD_RECS_JSON=str(JSON_PATH), BCD_RECS_WORK=str(tmp / 'work'),
-                       BCD_RECS_PY_DATA=str(tmp / 'py.json'), BCD_RECS_PY_SIG=str(tmp / 'py.json.sig'),
-                       BCD_RECS_PY_KEY=base64.b64encode(tool.public_key(seed)).decode(),
-                       BCD_RECS_COMMITTED_JSON=str(tmp / 'committed.json'), BCD_RECS_COMMITTED_SIG=str(tmp / 'committed.sig'))
+            env = dict(os.environ, BCD_RECS_JSON=str(JSON_PATH), BCD_RECS_WORK=str(tmp / 'work'))
             run = subprocess.run([str(binary)], capture_output=True, text=True, env=env, timeout=600)
             print(run.stdout.strip())
             if run.stderr.strip():
                 print(run.stderr.strip()[-2000:])
             check('the Swift fixture passes', run.returncode == 0)
-            check('the Swift side agrees about the committed signature',
-                  ('COMMITTED-SIG: valid' in run.stdout) == signed)
 
 if failures:
     print(f'check-remote-recommendations: {len(failures)} FAILED')

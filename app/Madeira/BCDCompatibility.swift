@@ -138,7 +138,7 @@ struct BCDCompatibilityCapture: Equatable {
         services.recordRefresh(now)
     }
 
-    /// Silently refreshes the signed community catalog at most once every 24 hours.
+    /// Silently refreshes the community catalog at most once every 24 hours.
     func refreshCatalogIfStale(now: Date = .now) async {
         loadCatalogIfNeeded()
         guard !refreshing, services.refresh != nil else { return }

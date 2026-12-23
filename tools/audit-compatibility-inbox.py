@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Audit pending private Feedback compatibility reports and verify the signed catalog.
+"""Audit pending private Feedback compatibility reports and verify the catalog.
 
 Modes:
   tools/audit-compatibility-inbox.py
@@ -12,14 +12,12 @@ Modes:
       (product, verdict, build, model, ios, timing), then prints the reviewed
       candidate list and the exact prepare-compatibility.py invocation.
   tools/audit-compatibility-inbox.py --verify-only
-      CI / pre-release gate (touches only the repository): verifies the Ed25519
-      signature on recommended/compatibility.json against the app's compiled-in
-      public key, validates the JSON with BCD's own Swift parser, and confirms
-      app/Madeira.xcodeproj/project.pbxproj bundles both files as resources.
+      CI / pre-release gate (touches only the repository): validates
+      recommended/compatibility.json with BCD's own Swift parser, and confirms
+      app/Madeira.xcodeproj/project.pbxproj bundles it as a resource.
 """
 
 import argparse
-import importlib.util
 import json
 import shlex
 import subprocess
@@ -29,7 +27,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "recommended" / "compatibility.json"
-SIG = ROOT / "recommended" / "compatibility.json.sig"
 PBX = ROOT / "app" / "Madeira.xcodeproj" / "project.pbxproj"
 RECS = ROOT / "recommended" / "recommendations.json"
 DEFAULT_FEEDBACK = Path.home() / "madeira-local" / "intake" / "feedback"
@@ -48,13 +45,6 @@ import Foundation
 """
 
 
-def load_module(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def report_signature(rep):
     return (
         rep["product"]["store"],
@@ -68,23 +58,15 @@ def report_signature(rep):
 
 
 def verify_repo_catalog():
-    if not CATALOG.is_file() or not SIG.is_file():
-        raise SystemExit("FAIL: recommended/compatibility.json or .sig is missing")
+    if not CATALOG.is_file():
+        raise SystemExit("FAIL: recommended/compatibility.json is missing")
     data = CATALOG.read_bytes()
     if len(data) > MAX_BYTES:
         raise SystemExit(f"FAIL: compatibility.json exceeds {MAX_BYTES} bytes ({len(data)})")
-    signing = load_module("bcd_sign", ROOT / "tools" / "publish-recommendations.py")
-    trusted = signing.app_public_key()
-    sig = signing.signature_from_file(SIG.read_bytes())
-    if not sig or not signing.verify(trusted, data, sig):
-        raise SystemExit("FAIL: recommended/compatibility.json.sig does not match BCD's app public key")
-    print("ok Ed25519 signature verified against app public key")
-
     pbx_text = PBX.read_text(encoding="utf-8")
-    for name in ("compatibility.json", "compatibility.json.sig"):
-        if f"/* {name} in Resources */" not in pbx_text or f"path = ../recommended/{name};" not in pbx_text:
-            raise SystemExit(f"FAIL: {name} is not bundled in app/Madeira.xcodeproj/project.pbxproj Resources")
-    print("ok compatibility.json and compatibility.json.sig are bundled in project.pbxproj Resources")
+    if "/* compatibility.json in Resources */" not in pbx_text or "path = ../recommended/compatibility.json;" not in pbx_text:
+        raise SystemExit("FAIL: compatibility.json is not bundled in app/Madeira.xcodeproj/project.pbxproj Resources")
+    print("ok compatibility.json is bundled in project.pbxproj Resources")
 
     with tempfile.TemporaryDirectory(prefix="bcd-compat-verify-") as td:
         td = Path(td)
@@ -206,7 +188,7 @@ def audit_inbox(feedback_dir, emit_paths=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verify-only", action="store_true", help="Verify signed repo catalog and Xcode bundling only")
+    parser.add_argument("--verify-only", action="store_true", help="Verify the repo catalog and Xcode bundling only")
     parser.add_argument("--feedback-dir", type=Path, default=DEFAULT_FEEDBACK)
     parser.add_argument("--emit-paths", action="store_true", help="Print only accepted feedback JSON paths, one per line")
     args = parser.parse_args()

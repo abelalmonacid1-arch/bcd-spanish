@@ -34,7 +34,7 @@ import Foundation
         let catalog = BCDCompatibilityCatalog(schema: BCDCompatibilityCatalog.format, revision: 1, reports: [test])
         let signedShape = try BCDCompatibilityCatalog.parse(JSONEncoder().encode(catalog))
         require(signedShape == catalog, "separate compatibility catalogue")
-        require(signedShape.documentedGames == nil, "existing signed lists still decode")
+        require(signedShape.documentedGames == nil, "existing lists still decode")
         let listing = BCDDocumentedCompatibility(title: "No, I'm not a Human", aliases: ["No I’m not a Human"],
                                                 note: "iPad Air M2")
         let documented = BCDCompatibilityCatalog(schema: catalog.schema, revision: 2, reports: [test],

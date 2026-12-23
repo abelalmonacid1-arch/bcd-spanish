@@ -7,22 +7,19 @@
 //
 //  BCD: where the recommended settings come from (owner's decision, 2026-10-18). Every build
 //  carries recommended/recommendations.json (a bundle resource). BCD's public repository serves
-//  the newest one beside its Ed25519 signature, so a game fixed by one new line gets it without
+//  the newest one, so a game fixed by one new line gets it without
 //  a new build:
 //
 //    https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/recommendations.json
-//    https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/recommendations.json.sig
 //
 //  A download is used only when all of this holds; otherwise the list in use stays, and one
 //  "[recs]" log line says why:
-//    - its signature is valid for its exact bytes under the public key below (the private key
-//      never leaves the owner's Mac; tools/publish-recommendations.py signs);
 //    - it is format 1, laid out as GameRecommendationsList.swift says, with no unknown field;
 //    - every line this build applies sets a key RecommendationsPolicy allows;
 //    - it keeps every rule of the list in use and of the built-in list, none at a lower version;
 //    - its version is higher than the list in use.
-//  The last good download is kept in Application Support/Recommendations (signature and bytes
-//  in one file, written atomically) and checked again at every start; the app uses the newer
+//  The last good download is kept in Application Support/Recommendations (written
+//  atomically) and checked again at every start; the app uses the newer
 //  of it and its own built-in list. Applying is unchanged (GameRecommendationsApply.swift): a
 //  new or untouched game follows the list, a config the player changed is never written, and
 //  Reset to Recommended writes the newest list.
@@ -59,37 +56,12 @@
 //
 
 import Foundation
-import CryptoKit
 import Combine
-
-// MARK: - Signature
-
-enum RecommendationsSignature {
-    /// BCD's Ed25519 public key for recommended/recommendations.json: the raw 32 bytes, base64.
-    /// The private key is ~/madeira-local/state/recommendations-signing.key on the owner's Mac.
-    static let publicKey = "mbUoPyr8kxdQc1MKM+PNJTm8ag8wvvroQPJOIF4JyMI="
-
-    /// A .sig file: the 64-byte signature in base64 on one line.
-    static func signature(fromFile data: Data) -> Data? {
-        guard data.count <= 256, let text = String(data: data, encoding: .utf8),
-              let raw = Data(base64Encoded: text.trimmingCharacters(in: .whitespacesAndNewlines)), raw.count == 64 else {
-            return nil
-        }
-        return raw
-    }
-
-    static func isValid(_ signature: Data, for data: Data, publicKey: String) -> Bool {
-        guard let raw = Data(base64Encoded: publicKey),
-              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw) else { return false }
-        return key.isValidSignature(signature, for: data)
-    }
-}
 
 // MARK: - The files
 
 enum RecommendationsStore {
     static let jsonURL = URL(string: "https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/recommendations.json")!
-    static let signatureURL = URL(string: "https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/recommendations.json.sig")!
 
     // Set by the host checks before the first use; the app keeps these.
     static var builtInURL: URL? = Bundle.main.url(forResource: "recommendations", withExtension: "json")
@@ -102,15 +74,14 @@ enum RecommendationsStore {
     static func buildNumber(_ text: String) -> Int? {
         Int(text) ?? text.split(separator: ".", maxSplits: 1).first.flatMap { Int($0) }
     }
-    static var publicKey = RecommendationsSignature.publicKey
 
     /// What a download may set: the settings catalog's game settings and the allowed environment lines.
     static var policy: RecommendationsPolicy {
         RecommendationsPolicy(catalog: ConfigCatalog.generated.map { (key: $0.key, category: $0.category) })
     }
 
-    /// The last good download: its signature (base64) on the first line, then the file's exact bytes.
-    static var keptURL: URL? { directory?.appendingPathComponent("last-good.json.signed") }
+    /// The last good download: the file's exact bytes.
+    static var keptURL: URL? { directory?.appendingPathComponent("last-good.json") }
 
     /// The built-in list's file; nil (logged) when the build lacks it or it does not read, which
     /// tests/host/check-remote-recommendations.py rules out.
@@ -127,11 +98,8 @@ enum RecommendationsStore {
         }
     }
 
-    /// A download, checked as at its arrival: signature, layout, this build's policy.
-    static func check(json: Data, signature: Data) throws -> RecommendationsFile {
-        guard RecommendationsSignature.isValid(signature, for: json, publicKey: publicKey) else {
-            throw RecommendationsError.signature("its signature is not BCD's")
-        }
+    /// A download, checked as at its arrival: layout, this build's policy.
+    static func check(json: Data) throws -> RecommendationsFile {
         let file = try RecommendationsFile.parse(json)
         try file.checkPolicy(policy, build: build)
         return file
@@ -146,19 +114,12 @@ enum RecommendationsStore {
         return list
     }
 
-    static func kept() -> (json: Data, signature: Data)? {
-        guard let url = keptURL, let data = try? Data(contentsOf: url),
-              let newline = data.firstIndex(of: 0x0a),
-              let signature = RecommendationsSignature.signature(fromFile: data[data.startIndex..<newline]) else { return nil }
-        return (Data(data[(newline + 1)...]), signature)
-    }
+    static func kept() -> Data? { keptURL.flatMap { try? Data(contentsOf: $0) } }
 
-    static func keep(json: Data, signature: Data) throws {
+    static func keep(json: Data) throws {
         guard let dir = directory, let url = keptURL else { throw CocoaError(.fileNoSuchFile) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        var data = Data((signature.base64EncodedString() + "\n").utf8)
-        data.append(json)
-        try data.write(to: url, options: .atomic)
+        try json.write(to: url, options: .atomic)
     }
 
     /// The list at the first use (GameRecommendations.active): the built-in one, or the kept
@@ -168,7 +129,7 @@ enum RecommendationsStore {
         var chosen = builtIn ?? .empty
         if let download = kept() {
             do {
-                let file = try check(json: download.json, signature: download.signature)
+                let file = try check(json: download)
                 let list = try self.list(file, against: builtIn.map { [$0] } ?? [])
                 if list.version > chosen.version || builtIn == nil {
                     chosen = list
@@ -187,7 +148,7 @@ enum RecommendationsStore {
 
 /// What a check online got.
 enum RecommendationsFetch: Equatable {
-    case ok(json: Data, signature: Data)
+    case ok(json: Data)
     /// 404: no list online yet (the repository is not public).
     case notPublished
     /// No list: no connection, a timeout, a server's error (5xx, a rate limit).
@@ -198,7 +159,6 @@ enum RecommendationsFetch: Equatable {
 
 enum RecommendationsHTTP {
     static let maxJSONBytes = 2 << 20
-    static let maxSignatureBytes = 256
 
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -211,13 +171,8 @@ enum RecommendationsHTTP {
     }()
 
     static func fetch() async -> RecommendationsFetch {
-        let json: Data
         switch await get(RecommendationsStore.jsonURL, limit: maxJSONBytes) {
-        case .success(let data): json = data
-        case .failure(let failure): return failure.fetch
-        }
-        switch await get(RecommendationsStore.signatureURL, limit: maxSignatureBytes) {
-        case .success(let signature): return .ok(json: json, signature: signature)
+        case .success(let json): return .ok(json: json)
         case .failure(let failure): return failure.fetch
         }
     }
@@ -351,7 +306,7 @@ final class RecommendationsSource: ObservableObject {
 
     private struct Outcome {
         var result: RecommendationsRefreshResult
-        var install: (list: GameRecommendationList, json: Data, signature: Data)?
+        var install: (list: GameRecommendationList, json: Data)?
     }
 
     /// Off the main thread: what to do with what came.
@@ -367,12 +322,9 @@ final class RecommendationsSource: ObservableObject {
         case .invalid(let why):
             LogStore.shared.log("[recs] rejected the online list: \(why); \(current.origin.rawValue) list v\(current.version) stays")
             return Outcome(result: .rejected(reason: why, version: current.version))
-        case .ok(let json, let signatureFile):
+        case .ok(let json):
             do {
-                guard let signature = RecommendationsSignature.signature(fromFile: signatureFile) else {
-                    throw RecommendationsError.signature("its .sig file holds no signature")
-                }
-                let file = try RecommendationsStore.check(json: json, signature: signature)
+                let file = try RecommendationsStore.check(json: json)
                 guard file.version > current.version else {
                     LogStore.shared.log("[recs] up to date: online v\(file.version), in use \(current.origin.rawValue) v\(current.version)")
                     return Outcome(result: .upToDate(version: current.version))
@@ -386,7 +338,7 @@ final class RecommendationsSource: ObservableObject {
                 LogStore.shared.log("[recs] online list v\(list.version) (\(list.generated)) in use, was \(current.origin.rawValue) v\(current.version): "
                                     + (changed.isEmpty ? "no rule changed" : changed.map { "\($0.id) v\($0.version)" }.joined(separator: ", ")))
                 return Outcome(result: .updated(version: list.version, changed: changed.map(\.title)),
-                               install: (list, json, signature))
+                               install: (list, json))
             } catch {
                 LogStore.shared.log("[recs] rejected the online list: \(error); \(current.origin.rawValue) list v\(current.version) stays",
                                     level: .error)
@@ -407,7 +359,7 @@ final class RecommendationsSource: ObservableObject {
         if let install = outcome.install {
             var kept = true
             do {
-                try RecommendationsStore.keep(json: install.json, signature: install.signature)
+                try RecommendationsStore.keep(json: install.json)
             } catch {
                 kept = false
                 LogStore.shared.log("[recs] the download could not be kept (\(error)); it is used until BCD closes", level: .error)

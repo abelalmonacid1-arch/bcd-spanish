@@ -197,7 +197,7 @@ def tracked(rootdir):
 allowed = {
     'build/ntdll-unix/ios_x86_fault_diag.h', 'build/ntdll-unix/signal_arm64_ios.c', 'tests/host/check-x86-fault-diag.py',
     'build/tools/gen-config-catalog.py', 'app/Madeira/ConfigCatalog.generated.swift', 'build/obj/build-definition.txt',
-    'recommended/recommendations.json', 'recommended/recommendations.json.sig', 'app/Madeira/GameRecommendationsList.swift',
+    'recommended/recommendations.json', 'app/Madeira/GameRecommendationsList.swift',
     'tests/host/check-game-recommendations.py',
     # the int3 report's check names this switch to tell the two apart (2026-10-24)
     'tests/host/check-int3-x86-diag.py',

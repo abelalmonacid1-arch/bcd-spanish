@@ -108,7 +108,7 @@ enum BCDRecommendedCatalogSource {
     /// The kept download, as RecommendationsStore.initialList checks it; nil when there is none or it does not check out.
     static func keptFile() -> RecommendationsFile? {
         guard let download = RecommendationsStore.kept() else { return nil }
-        return try? RecommendationsStore.check(json: download.json, signature: download.signature)
+        return try? RecommendationsStore.check(json: download)
     }
 
     static func isTheList(_ file: RecommendationsFile, active: GameRecommendationList, build: Int?) -> Bool {

@@ -5,13 +5,7 @@
 import Foundation
 
 @MainActor enum BCDCompatibilityLive {
-    private struct SignedCatalog: Codable {
-        let body: Data
-        let signature: Data
-    }
-
     private static let source = URL(string: "https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/compatibility.json")!
-    private static let signatureSource = source.appendingPathExtension("sig")
     private static let lastRefreshKey = "bcd.compatibility.lastRefresh"
     private static let cached = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
         .appendingPathComponent("Compatibility/ReviewedTests.json")
@@ -31,30 +25,17 @@ import Foundation
             cancel: { BCDPerfTraceLive.shared.cancelPerformance() })
     }
 
-    private static func check(_ signed: SignedCatalog) throws -> BCDCompatibilityCatalog {
-        guard signed.body.count <= BCDCompatibilityCatalog.maxBytes, signed.signature.count == 64,
-              RecommendationsSignature.isValid(signed.signature, for: signed.body, publicKey: RecommendationsSignature.publicKey) else {
-            throw BCDCompatibilityError.invalidSignature
-        }
-        return try BCDCompatibilityCatalog.parse(signed.body)
-    }
-
     private static func cachedCatalog() throws -> BCDCompatibilityCatalog? {
         guard let cached, FileManager.default.fileExists(atPath: cached.path) else { return nil }
         guard let size = try cached.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size <= 2 * BCDCompatibilityCatalog.maxBytes else { throw BCDCompatibilityError.invalidCatalog }
-        let raw = try Data(contentsOf: cached)
-        guard raw.count <= 2 * BCDCompatibilityCatalog.maxBytes else { throw BCDCompatibilityError.invalidCatalog }
-        return try check(JSONDecoder().decode(SignedCatalog.self, from: raw))
+              size <= BCDCompatibilityCatalog.maxBytes else { throw BCDCompatibilityError.invalidCatalog }
+        return try BCDCompatibilityCatalog.parse(Data(contentsOf: cached))
     }
 
     private static func builtInCatalog() -> BCDCompatibilityCatalog? {
-        guard let bodyURL = Bundle.main.url(forResource: "compatibility", withExtension: "json"),
-              let sigURL = Bundle.main.url(forResource: "compatibility.json", withExtension: "sig"),
-              let data = try? Data(contentsOf: bodyURL),
-              let rawSignature = try? Data(contentsOf: sigURL),
-              let signature = RecommendationsSignature.signature(fromFile: rawSignature) else { return nil }
-        return try? check(SignedCatalog(body: data, signature: signature))
+        guard let url = Bundle.main.url(forResource: "compatibility", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? BCDCompatibilityCatalog.parse(data)
     }
 
     private static func bestLocalCatalog() -> BCDCompatibilityCatalog? {
@@ -68,20 +49,14 @@ import Foundation
         configuration.timeoutIntervalForResource = 40
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        async let body = fetch(source, with: session, atMost: BCDCompatibilityCatalog.maxBytes)
-        async let rawSignature = fetch(signatureSource, with: session, atMost: 256)
-        let (data, text) = try await (body, rawSignature)
-        guard let signature = RecommendationsSignature.signature(fromFile: text) else {
-            throw BCDCompatibilityError.invalidSignature
-        }
-        let value = SignedCatalog(body: data, signature: signature)
-        let next = try check(value)
+        let data = try await fetch(source, with: session, atMost: BCDCompatibilityCatalog.maxBytes)
+        let next = try BCDCompatibilityCatalog.parse(data)
         guard BCDCompatibilityCatalog.allowsReplacement(from: bestLocalCatalog(), to: next) else {
             throw BCDCompatibilityError.olderCatalog
         }
         if let cached {
             try FileManager.default.createDirectory(at: cached.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(value).write(to: cached, options: [.atomic, .completeFileProtection])
+            try data.write(to: cached, options: [.atomic, .completeFileProtection])
         }
         return next
     }

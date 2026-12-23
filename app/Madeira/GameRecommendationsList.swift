@@ -9,11 +9,11 @@
 //
 //  BCD: the recommended settings as data (owner's decision, 2026-10-18). The lists live in
 //  recommended/recommendations.json. Every build bundles that file; BCD's public repository
-//  serves the newest one with an Ed25519 signature, and GameRecommendationsSource.swift fetches
+//  serves the newest one, and GameRecommendationsSource.swift fetches
 //  it, checks it and keeps it. This file reads the format, checks it and turns it into the
 //  GameRecommendation values GameRecommendationsApply.swift writes into a game's settings.
-//  Foundation only: tests/host/check-remote-recommendations.py, check-game-recommendations.py
-//  and tools/publish-recommendations.py compile it.
+//  Foundation only: tests/host/check-remote-recommendations.py and
+//  check-game-recommendations.py compile it.
 //
 //  The file (format 1):
 //
@@ -153,15 +153,12 @@ enum RecommendationsError: Error, Equatable, CustomStringConvertible {
     case policy(String)
     /// The list would take a game's rule away or lower its version.
     case regression(String)
-    /// A download whose signature is missing or not BCD's.
-    case signature(String)
 
     var description: String {
         switch self {
         case .format(let why): return "not a valid list: \(why)"
         case .policy(let why): return "a line BCD does not take from a download: \(why)"
         case .regression(let why): return "older than the list in use: \(why)"
-        case .signature(let why): return why
         }
     }
 }
@@ -388,7 +385,7 @@ struct RecommendationsFile: Equatable {
 
     /// The lines a downloaded list may set (RecommendationsPolicy). `build`: only the lines and
     /// rules that build gets are checked (a line for a later build may use a key this build
-    /// does not know); `everyLine`: all of them (tools/publish-recommendations.py).
+    /// does not know); `everyLine`: all of them (tests/host/check-remote-recommendations.py).
     func checkPolicy(_ policy: RecommendationsPolicy, build: Int?, everyLine: Bool = false) throws {
         for (i, rule) in rules.enumerated() where everyLine || rule.applies(build: build) {
             for (name, lines) in [("config", rule.config), ("smallRAMConfig", rule.smallRAMConfig ?? [])] {

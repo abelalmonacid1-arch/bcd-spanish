@@ -40,7 +40,7 @@
 //  in the private notes (OYUN-AYARLARI); a game that gets a newer working
 //  list gets it in recommended/recommendations.json too, with a higher rule
 //  `version` and a higher file `version` (with every build, owner's order
-//  2026-10-09; tools/publish-recommendations.py checks and signs it).
+//  2026-10-09; tests/host/check-remote-recommendations.py checks it).
 //
 
 import Foundation

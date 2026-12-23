@@ -46,9 +46,9 @@ Notes for people and agents working on this repository: what it is, how it is ma
 
 - The main work is finding why a game fails and fixing Wine / FEX / DXMT / the driver layers. Changes land mostly in `app/Madeira`, `build/` (`ntdll-unix`, `win32u-unix`, `wineserver`, `wine12`, …), the forks, and `tests/`.
 - Every fix comes with a check: `tests/host/` holds about 1000 files, run by `make check` (about 760 checks in `mk/checks.txt`). They verify, for example, that a change is in the source, that a DLL is in the app, or that imports resolve.
-- Per-game settings are in two signed lists, fetched by the app from `raw.githubusercontent.com/ssig33/bcd-games/main/recommended/` (`app/Madeira/GameRecommendationsSource.swift`, `app/Madeira/BCDCompatibilityLive.swift`) and verified with `RecommendationsSignature.publicKey`. The private key is `~/madeira-local/state/recommendations-signing.key` on the maintainer's Mac. Pushing a list and its `.sig` to `main` publishes it:
-  - Recommended settings, `recommended/recommendations.json` (+ `.sig`, Ed25519, `tools/publish-recommendations.py`): environment variables and switches per game, sometimes limited to a build range (`minBuild`).
-  - Compatibility list, `recommended/compatibility.json` (+ `.sig`, `tools/prepare-compatibility.py`, `tools/audit-compatibility-inbox.py`): user reports, reviewed.
+- Per-game settings are in two lists, fetched by the app from `raw.githubusercontent.com/ssig33/bcd-games/main/recommended/` (`app/Madeira/GameRecommendationsSource.swift`, `app/Madeira/BCDCompatibilityLive.swift`). Pushing a list to `main` publishes it:
+  - Recommended settings, `recommended/recommendations.json`: environment variables and switches per game, sometimes limited to a build range (`minBuild`). With every change, raise the file's `version` and the changed rule's `version`.
+  - Compatibility list, `recommended/compatibility.json` (`tools/prepare-compatibility.py`, `tools/audit-compatibility-inbox.py`): user reports, reviewed. With every change, raise `revision`.
 
 ### Release machinery (not continued)
 

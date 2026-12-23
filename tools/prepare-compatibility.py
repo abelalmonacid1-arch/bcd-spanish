@@ -2,16 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Build a signed compatibility list from explicitly selected private Feedback files.
+"""Build a compatibility list from explicitly selected private Feedback files.
 
 Each report is a Feedback JSON envelope (text field) or a compatibility message.
---previous carries the reports and documented games from an existing signed list.
+--previous carries the reports and documented games from an existing list.
 --documented-games replaces the public README entries with the supplied JSON array.
 Output goes to a new directory for the normal release workflow.
 """
 
 import argparse
-import importlib.util
 import json
 import subprocess
 import tempfile
@@ -71,23 +70,16 @@ def canonical_catalog(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", type=int, required=True)
-    parser.add_argument("--out", type=Path, required=True, help="New directory for compatibility.json and its signature")
-    parser.add_argument("--previous", type=Path, help="Carry forward an already signed compatibility.json")
+    parser.add_argument("--out", type=Path, required=True, help="New directory for compatibility.json")
+    parser.add_argument("--previous", type=Path, help="Carry forward an existing compatibility.json")
     parser.add_argument("--documented-games", type=Path, help="JSON array of reviewed public README entries")
     parser.add_argument("report", type=Path, nargs="*")
     args = parser.parse_args()
 
-    spec = importlib.util.spec_from_file_location("bcd_sign", ROOT / "tools/publish-recommendations.py")
-    signing = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(signing)
-    trusted = signing.app_public_key()
     previous = []
     documented = None
     if args.previous:
         data = bounded(args.previous, MAX_BYTES)
-        sig = signing.signature_from_file(bounded(args.previous.with_suffix(".json.sig"), 256))
-        if not sig or not signing.verify(trusted, data, sig):
-            parser.error("The previous list's signature is invalid.")
         prior = json.loads(data)
         if prior["revision"] >= args.revision:
             parser.error("Use a revision newer than the previous list.")
@@ -111,15 +103,9 @@ def main():
     except (KeyError, TypeError, ValueError) as error:
         parser.error(str(error))
 
-    seed = signing.load_key(signing.KEY)
-    if signing.public_key(seed) != trusted:
-        parser.error("The key is not the one trusted by the app.")
-    signature = signing.sign(seed, data)
-    assert signing.verify(trusted, data, signature)
     args.out.mkdir(parents=True, mode=0o700)
     (args.out / "compatibility.json").write_bytes(data)
-    (args.out / "compatibility.json.sig").write_bytes(signing.signature_file(signature))
-    print(f"Prepared signed compatibility revision {args.revision} with {len(by_id)} reports.")
+    print(f"Prepared compatibility revision {args.revision} with {len(by_id)} reports.")
 
 
 if __name__ == "__main__":
