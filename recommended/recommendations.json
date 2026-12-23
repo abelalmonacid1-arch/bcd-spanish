@@ -1,7 +1,7 @@
 {
   "format": 1,
-  "version": 102,
-  "generated": "2026-12-14",
+  "version": 103,
+  "generated": "2026-12-23",
   "rules": [
     {
       "id": "turing-complete",
@@ -12715,6 +12715,32 @@
       ],
       "notes": [
         "WARRIORS OROCHI 3 Ultimate Definitive Edition (Steam 1879330, thebcd69/bcd-games#102 by TLin-Y, iPad Pro M5, iPadOS 27.2.1): needs dxva2.dll to start (c0000135), env.MADEIRA_D3D9_X64 = dxmt for 64-bit D3D9Ex video decoding, and env.MADEIRA_D3D11_LOCAL_SHARE = 1 (build 1013+: auto-links d3d11-src.dll and shares locally on !mach_port) so D3D11 opens the shared video texture handle."
+      ]
+    },
+    {
+      "id": "haven",
+      "title": "Haven",
+      "version": 1,
+      "match": {
+        "steamAppIDs": [983970],
+        "steamFolders": ["haven"],
+        "programs": [{"name": "haven.exe"}]
+      },
+      "config": [
+        "# BCD's recommended settings for Haven.",
+        "# Reset to Recommended, at the bottom of the game's settings, brings them back.",
+        "env.MADEIRA_EC_HOOK_TRACE = 0",
+        {"line": "env.MADEIRA_WG_64BIT = 1", "minBuild": 626},
+        {"line": "env.MADEIRA_OPTIN_DLLS = msvproc", "minBuild": 626},
+        {"line": "env.MADEIRA_WG_VPROC = 1", "minBuild": 626}
+      ],
+      "switches": {"resolution": "1280x720"},
+      "notes": [
+        "Haven (Steam 983970, Unity 2019.4 Mono, 64-bit), build 1023, iPhone19,4: the game renders at 60 FPS but does not get past the main",
+        "menu's scene (MainMenuDiorama), whose video fails with \"WindowsVideoMedia error 0xc00d36bb\", as in Hollow Knight: Silksong. With",
+        "the same three lines as Silksong it loads the save and plays. At the screen-shaped default (1152x792 there) the game's Resolution",
+        "setting is empty (\"Invalid selector option: 1152x792\", then a FormatException at each press) and its menu is cut at both sides:",
+        "the list Windows programs see leaves out sizes with more pixels than the monitor, 1280x720 among them. 1280x720 is not tried yet."
       ]
     },
     {
