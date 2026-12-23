@@ -674,7 +674,7 @@ int main( int argc, char **argv )
 '''
 
 # Round 630 (agent T2 S1): env.MADEIRA_POOL_LAZY_WINDOWS: read by the bridge (off unless set), passed before the first region, in the
-# catalog and the list policy.
+# catalog.
 _bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
 _mp = (root / 'app/Madeira/MemoryPool.m').read_text()
 check('MadeiraMemoryPoolLazy = madeira_cfg_bool("env.MADEIRA_POOL_LAZY_WINDOWS", 0);' in _bridge
@@ -682,9 +682,7 @@ check('MadeiraMemoryPoolLazy = madeira_cfg_bool("env.MADEIRA_POOL_LAZY_WINDOWS",
       and _mp.index('madeira_pool_set_lazy_windows(MadeiraMemoryPoolLazy);') < _mp.index('if (madeira_pool_add(entry, region) != 0)'),
       'lazy windows: the bridge reads env.MADEIRA_POOL_LAZY_WINDOWS (off unless set) and MemoryPool.m passes it before the first region')
 _cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-_pol = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check(re.search(r'"env\.MADEIRA_POOL_LAZY_WINDOWS": \{[^}]*"default": "0"', _cat, re.S) is not None
-      and 'MADEIRA_POOL_LAZY_WINDOWS is 0 or 1' in _pol, 'lazy windows: the catalog (default off) and the list policy know the key')
+check(re.search(r'"env\.MADEIRA_POOL_LAZY_WINDOWS": \{[^}]*"default": "0"', _cat, re.S) is not None, 'lazy windows: the catalog (default off) knows the key')
 
 if sys.platform != 'darwin':
     print('note: the runtime part needs Darwin (mach memory entries, F_PUNCHHOLE); source checks only')

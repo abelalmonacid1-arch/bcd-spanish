@@ -13,7 +13,6 @@ auto-tune rule unity-gc-stopped-thread-context. This check holds the pieces toge
 
   - the server reads the switch once, by name, and only the value "1" turns it on; the substitution is gated by it and by the same test as
     Wine's own suspend path (the stack pointer lies between the thread's kernel stack and its syscall frame), and falls through otherwise;
-  - the list policy knows the name and takes 0 or 1 only (the Swift harness of check-remote-recommendations.py runs the values);
   - only No Rest for the Wicked's list carries the line, from build 598, and its version is 4;
   - the auto-tune rule's line, signals and outcome, and a fixture whose log really has the burst and the stop.
 Needs python3 only.
@@ -48,12 +47,6 @@ check('it only replaces the native context (pc, sp, x0-x30, pstate) and logs a c
       and after.index('thread_resume( port );') < after.index('[ctx-frame] ml716'))
 check('a failed validation changes nothing (no else branch that fills a context)', 'else' not in sub.replace('n_sub++ < 48', ''))
 
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('the list policy knows the name', '"MADEIRA_CTX_FRAME"' in policy.split('static let allowedEnvNames')[1].split(']')[0])
-case = policy[policy.index('case "MADEIRA_CTX_FRAME":'):]
-case = case[:case.index('case "MADEIRA_USER_VA_GB":')]
-check('...and takes 0 or 1 only', 'guard value == "0" || value == "1" else' in case)
-
 recs = json.loads((root / 'recommended/recommendations.json').read_text())
 carriers = [r['id'] for r in recs['rules'] if 'MADEIRA_CTX_FRAME' in json.dumps(r['config'])]
 check('only No Rest for the Wicked carries the line', carriers == ['no-rest-for-the-wicked'], carriers)
@@ -85,5 +78,5 @@ check('...and expects the line', expect['matched'] == ['unity-gc-stopped-thread-
 # no other rule adds the line, and none is for this game by name: the stop is the signal
 check('no other auto-tune rule adds it', [i for i, r in rules.items() if any('MADEIRA_CTX_FRAME' in l for l in r['lines'])] == ['unity-gc-stopped-thread-context'])
 
-print('PASS: ' if ok else 'FAIL: ', 'the stopped-thread context switch: server gate, policy, list line, auto-tune rule, fixture')
+print('PASS: ' if ok else 'FAIL: ', 'the stopped-thread context switch: server gate, list line, auto-tune rule, fixture')
 raise SystemExit(0 if ok else 1)

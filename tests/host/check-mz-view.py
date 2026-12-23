@@ -14,7 +14,7 @@ Checks:
   - virtual_ios.c: the check sits after the backward MZ scan and before the ml348 range check, only for a request inside the
     header's SizeOfImage, looks the view up with find_view( image_base, 0 ), logs "[mz-view] r624" at most 24 times, and drops
     the image only with MADEIRA_MZ_VIEW_CHECK=1 (default on since the night round of 2026-11-11; 0 turns it off);
-  - the key is in the settings catalog and in the list policy's allowedEnvNames;
+  - the key is in the settings catalog;
   - virtual_ios.c still compiles for iOS (syntax only, pinned Wine headers) when the Wine tree is there.
 """
 import os
@@ -156,11 +156,9 @@ int main(void)
             r = subprocess.run([str(exe)], capture_output=True, text=True)
             check("complete split Mach views pass, PROT_NONE and gaps fail without reading them", r.returncode == 0, r.returncode)
 
-# ---------------------------------------------------------------- the key is known to the settings and to downloaded lists
+# ---------------------------------------------------------------- the key is known to the settings
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 check("settings catalog entry env.MADEIRA_MZ_VIEW_CHECK", '"env.MADEIRA_MZ_VIEW_CHECK"' in cat)
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a downloaded list may set MADEIRA_MZ_VIEW_CHECK (allowedEnvNames)", '"MADEIRA_MZ_VIEW_CHECK"' in pol)
 
 # ---------------------------------------------------------------- the real file still compiles for iOS (when the wine headers exist)
 wine = Path(os.environ.get("WINE_SRC", root / "wine"))

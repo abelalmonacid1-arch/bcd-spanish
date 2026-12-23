@@ -222,14 +222,12 @@ cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents the switch, off by default",
       re.search(r'"env\.MADEIRA_FEX_CALLRET_LEAN": \{[^}]*"default": "0"', gen, re.S) is not None
       and re.search(r'key: "env\.MADEIRA_FEX_CALLRET_LEAN", title: "[^"]*", kind: \.bool, defaultValue: "0"', cat) is not None)
-policy = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-# Build 665 (owner 2026-11-15, "adamın satırlarını koyalım direkt"): netheritenee's RDR2 settings carry it, so the list policy allows
-# it from build 665; the two RDR2 rows are the only lists that set it, from build 665, and the session end still clears it.
+# Build 665 (owner 2026-11-15, "adamın satırlarını koyalım direkt"): netheritenee's RDR2 settings carry it; the two RDR2 rows are the only lists that set it, from build 665, and the session end still clears it.
 _recs = json.loads((R / "recommended/recommendations.json").read_text())
 _setting = sorted(r["id"] for r in _recs["rules"] if "MADEIRA_FEX_CALLRET_LEAN" in json.dumps(r["config"] + r.get("smallRAMConfig", [])))
 _lines = [c for r in _recs["rules"] for c in r["config"] if "MADEIRA_FEX_CALLRET_LEAN" in json.dumps(c)]
 check("a downloaded list sets it only in the two RDR2 rows from build 665 (owner, 2026-11-15), and the session end clears it",
-      '"MADEIRA_FEX_CALLRET_LEAN"' in policy and _setting == ["rdr2-other", "rdr2-steam"]
+      _setting == ["rdr2-other", "rdr2-steam"]
       and _lines == [{"line": "env.MADEIRA_FEX_CALLRET_LEAN = 1", "minBuild": 665}] * 2
       and 'unsetenv("MADEIRA_FEX_CALLRET_LEAN");' in (R / "app/Madeira/WineProcessBridge.m").read_text())
 notices = (R / "THIRD-PARTY-NOTICES.md").read_text()

@@ -132,8 +132,6 @@ check("auto-tune has the Stardew / CoreCLR rule that turns the key on", '"id": "
       and '"lines": ["env.MADEIRA_ALIAS_HONOR_PROT = 1"]' in rules)
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 check("the catalog documents the key, off by default", re.search(r'"env\.MADEIRA_ALIAS_HONOR_PROT": \{[^}]*"default": "0"', cat, re.S) is not None)
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a list may set the key, 0 or 1", '"MADEIRA_ALIAS_HONOR_PROT",' in pol and 'case "MADEIRA_ALIAS_HONOR_PROT":' in pol)
 wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-alias-honor-prot.py" in wf)
 print("PASS: alias honor-protection (step 1)" if ok else "FAILED: alias honor-protection (step 1)")

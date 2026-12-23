@@ -14,8 +14,8 @@ Checks: the switch (exactly "1"), the two marking sites and delete_view call the
 is unchanged for the key off; the real table and binder, cut from virtual_ios.c and compiled on the host (macOS, real mach_vm_region)
 against a fake exporter and importer: key off = no slot changes even for a noted importer; key on = the data slot of a hybrid exporter
 is rewritten to the live address, a slot into its code, into a non-hybrid module or outside every module is not; an importer that was
-never noted, or was forgotten, is not touched; a copy-mode importer (in ios_jit_mappings) binds with the key off as before; the list
-policy, catalog, row, rule and fixture; CI.
+never noted, or was forgotten, is not touched; a copy-mode importer (in ios_jit_mappings) binds with the key off as before; the
+catalog, row, rule and fixture; CI.
 """
 from pathlib import Path
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -165,8 +165,6 @@ if cc and sys.platform == "darwin":
 else:
     print("note: not on macOS or no C compiler; the binder was not run")
 
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a list may set the key, 0 or 1", '"MADEIRA_X64_NOCOPY_DATAIMP",' in pol and 'case "MADEIRA_X64_NOCOPY_DATAIMP":' in pol)
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents it, off by default",
       re.search(r'key: "env\.MADEIRA_X64_NOCOPY_DATAIMP"[^\n]*kind: \.bool, defaultValue: "0"', cat) is not None)

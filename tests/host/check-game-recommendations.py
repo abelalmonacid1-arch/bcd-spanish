@@ -1825,9 +1825,8 @@ for _id, _line in (('f1-2020', 'env.MADEIRA_D3D11_SRC = 1'), ('need-for-speed-th
     assert presets[_id]['version'] == (3 if _id == 'f1-2020' else 1) and presets[_id]['lines'][2:] == ['env.MADEIRA_EC_HOOK_TRACE = 0', _line] + _extra, (_id, presets[_id])   # F1 2020 v3: any copy (round 624)
     assert presets[_id]['line_builds'][presets[_id]['lines'].index(_line)] == (620, 1000000000), (_id, presets[_id]['line_builds'])
 # F1 2020 v2 (owner, 2026-10-28; it runs on 0.1.622, logs KV4KKE/TX41T6): the switches of the runs that worked, and the pause in the
-# background from build 623 (the build whose allowedEnvNames has it); no swap line (6.7 GB at 1112x832).
+# background from build 623; no swap line (6.7 GB at 1112x832).
 assert presets['f1-2020']['line_builds'][-1] == (623, 1000000000) and presets['f1-2020']['switches'] == 'avx: false, nvidia: false, wineVCRT: true', presets['f1-2020']
-assert '"MADEIRA_PAUSE_IN_BACKGROUND",   // build 623' in (app / 'GameRecommendationsList.swift').read_text()
 # Resident Evil 3's program name is shared with another project's re3.exe: only beside the RE Engine's data file.
 assert presets['resident-evil-3']['match']['programs'] == [{'name': 're3.exe', 'beside': 're_chunk_000.pak'}], presets['resident-evil-3']['match']
 # MARVEL Cosmic Invasion's program is a generic Game.exe: only beside its engine (v2, round 624: in any library, not only Steam's; the owner's
@@ -1999,11 +1998,10 @@ for _id, _line in (('mudrunner', 'env.MADEIRA_D3D9_X64 = dxmt'), ('indivisible',
 assert sorted(r['id'] for r in recs['rules'] if 'MADEIRA_D3D9_X64' in json.dumps(r['config'])) == ['a-hat-in-time', 'counter-strike-source', 'darksiders-ii-deathinitive', 'dont-starve-together', 'far-cry-4', 'indivisible', 'mudrunner', 'no-more-room-in-hell', 'outlast', 'pico-park'], 'only Darksiders II, MudRunner, Indivisible, Counter-Strike: Source (round 2026-10-24), PICO PARK, Don\'t Starve Together, A Hat in Time (round 602), No More Room in Hell, Outlast (round 624) and Far Cry 4 (build 652) carry the 64-bit D3D9 line'
 assert sorted(r['id'] for r in recs['rules'] if 'MADEIRA_NLS_EXTRA' in json.dumps(r['config'])) == ['sekiro-shadows-die-twice', 'sword-and-fairy-3'], 'only Sword and Fairy 3 and Sekiro carry the extra code pages'
 assert presets['counter-strike-source']['lines'][2:] == [_std, 'env.MADEIRA_D3D9_X64 = dxmt', 'env.MADEIRA_DIRCACHE = 1'] and {'line': 'env.MADEIRA_D3D9_X64 = dxmt', 'minBuild': 598} in _cfg('counter-strike-source') and presets['counter-strike-source']['version'] == 2
-# build 632 (ajan63, Wine fork commit 11f6aa3a9): the two Source-engine rows turn the opt-in directory listing cache on, from build 632 only; lists may set the key to 0 or 1.
+# build 632 (ajan63, Wine fork commit 11f6aa3a9): the two Source-engine rows turn the opt-in directory listing cache on, from build 632 only.
 for _id in ('counter-strike-source', 'no-more-room-in-hell'):
     assert {'line': 'env.MADEIRA_DIRCACHE = 1', 'minBuild': 632} in _cfg(_id) and presets[_id]['version'] == 2 and presets[_id]['lines'][-1] == 'env.MADEIRA_DIRCACHE = 1', _id
 assert sorted(r['id'] for r in recs['rules'] if 'MADEIRA_DIRCACHE' in json.dumps(r['config'])) == ['counter-strike-source', 'no-more-room-in-hell'], 'only the two Source-engine rows carry the directory cache'
-assert '"MADEIRA_DIRCACHE",' in (app / 'GameRecommendationsList.swift').read_text() and 'MADEIRA_DIRCACHE is 0 or 1' in (app / 'GameRecommendationsList.swift').read_text()
 # Round 2026-10-24 (ajan22, builds 598 and later): two games whose log stop has a cause with an existing opt-in switch, each line from build 598.
 # Risk of Rain 2: Rewired_WindowsGamingInput.dll's RoGetActivationFactory finds no wintypes.dll and throws an uncaught C++ exception (Send Log 1M1KDQ).
 # Stardew Valley: the .NET 6 CoreCLR's emulated CAS leaves FEX's translation stale and its main thread spins (Send Log 7FZXF2; Jetboard Joust's cause).
@@ -2015,7 +2013,6 @@ for _id, _line in (('risk-of-rain-2', 'env.MADEIRA_WINTYPES = 1'), ('stardew-val
     assert {'line': _line, 'minBuild': 598} in _cfg(_id), _id
 assert {'line': 'env.MADEIRA_MZ_VIEW_CHECK = 1', 'minBuild': 624} in _cfg('risk-of-rain-2')
 assert sorted(r['id'] for r in recs['rules'] if 'MADEIRA_ANON_CAS_FLUSH' in json.dumps(r['config'])) == ['baldurs-gate-3', 'jetboard-joust', 'stardew-valley'], 'only the CoreCLR programs carry the CAS flush (round 630: BG3\'s .NET launcher)'
-assert '"MADEIRA_D3D9_X64"' in (app / 'GameRecommendationsList.swift').read_text() and 'guard value == "dxmt" || value == "wined3d"' in (app / 'GameRecommendationsList.swift').read_text()
 # Build 598 (ajan21-loglar, 2026-10-24): the report of a 32-bit program's access violation or int3 (ios_x86_fault_diag.h) for the two Need for Speed
 # games that stop at a fixed place of their own program (speed.exe at 0x81AB7A, SPEED2.EXE at 0x4405A9). Log only, a diagnostic and no fix;
 # only these two lists carry it (tests/host/check-x86-fault-diag.py).
@@ -2040,7 +2037,6 @@ assert presets['doki-doki-literature-club']['lines'][2:] == [_std, 'env.MADEIRA_
 assert {'line': 'env.MADEIRA_GUEST_LOG = all', 'minBuild': 623} in _cfg('doki-doki-literature-club'), 'the Ren\'Py mirror ships from 623'
 _ug = ' '.join(next(r for r in recs['rules'] if r['id'] == 'unreal-gold')['notes'])
 assert 'Fire.dll+0x15E62' in _ug and 'shortened' not in _ug and ' ...' not in _ug, 'the Unreal Gold note says what the logs show (no placeholder)'
-assert '"MADEIRA_X86_FAULT_DUMP"' in (app / 'GameRecommendationsList.swift').read_text()
 # Build 598 (ajan28-ozellik, 2026-10-24): Fallout 4's Steam launch entry is its launcher alone (Fallout4Launcher.exe, key 0), which cannot start here; the
 # game's list swaps it for Fallout4.exe of the same folder (env.MADEIRA_SPAWN_SWAP, tests/host/check-spawn-swap.py). Only Steam's copy: a copy outside
 # Steam keeps the standard list (its launcher is how a player enables mods there).
@@ -2084,8 +2080,6 @@ assert [l for l in _cfg('the-adventures-of-elliot') if isinstance(l, str) and no
 assert next(r for r in recs['rules'] if r['id'] == 'the-adventures-of-elliot')['minBuild'] == 602
 assert sorted(r['id'] for r in recs['rules'] if 'MADEIRA_KUSER_KEEP_REGS' in json.dumps(r['config'])) == ['the-adventures-of-elliot']
 assert sorted(r['id'] for r in recs['rules'] if 'pool-above-window' in json.dumps(r['config'])) == ['the-adventures-of-elliot']
-assert '"MADEIRA_KUSER_KEEP_REGS"' in (app / 'GameRecommendationsList.swift').read_text()
-assert '"MADEIRA_SPAWN_SWAP"' in (app / 'GameRecommendationsList.swift').read_text() and 'case "MADEIRA_SPAWN_SWAP":' in (app / 'GameRecommendationsList.swift').read_text()
 # ZZZ: dxva2 is an old opt-in name (Fort Solis, Dragon Ball Sparking Zero carry it at 575)
 assert presets['zenless-zone-zero']['lines'][2:] == [_std, 'env.MADEIRA_OPTIN_DLLS = dxva2'] and {'line': 'env.MADEIRA_OPTIN_DLLS = dxva2', 'minBuild': 575} in _cfg('zenless-zone-zero')
 # the two rules that already existed: GTA IV gains Social Club's layout 2 (version 2), Horizon Zero Dawn the Dock MFC link (version 17)
@@ -2097,19 +2091,11 @@ assert {'line': 'env.MADEIRA_MFC_DOCK = 1', 'minBuild': 591} in _cfg('horizon-ze
 # no other game of the list carries a build 591 switch: only these rules name them (Far Cry 3: the install-script registry, round 620)
 _names591 = ('MADEIRA_FAULT_GUARD_RATE', 'MADEIRA_USER_VA_GB', 'MADEIRA_MFC_DOCK', 'MADEIRA_DOCK_SCRIPT_REGISTRY', 'MADEIRA_ANON_CAS_FLUSH', 'MADEIRA_NLS_EXTRA', '_JAVA_OPTIONS')
 assert sorted(r['id'] for r in recs['rules'] if any(n in json.dumps(r['config']) for n in _names591)) == sorted([i for i in _new591 if 'OPTIN_DLLS' not in _new591[i]] + ['project-zomboid', 'horizon-zero-dawn', 'sekiro-shadows-die-twice', 'stardew-valley', 'far-cry-3', 'fallout-3', 'the-witcher-enhanced-edition', 'baldurs-gate-3'])   # Sekiro: build 598's NLS_EXTRA; Fallout 3: round 624 (New Vegas's script-registry line); The Witcher EE: round 630 (O3 S6)
-# the names a list line may use only from build 591 are in the policy, with a value check
-_policy_src = (app / 'GameRecommendationsList.swift').read_text()
-for _name in _names591:
-    assert '"%s"' % _name in _policy_src, _name
-assert 'case "MADEIRA_FAULT_GUARD_RATE", "MADEIRA_MFC_DOCK", "MADEIRA_DOCK_SCRIPT_REGISTRY", "MADEIRA_ANON_CAS_FLUSH", "MADEIRA_NLS_EXTRA", "MADEIRA_WG_VIDEO":' in _policy_src
-assert 'case "MADEIRA_USER_VA_GB":' in _policy_src and 'guard value == "-XX:-UseZGC" else' in _policy_src
 # The three fixed-base / pool games that already had a list keep their old lines and gain the new one at the end.
 for _id, _lines in (('star-wars-galactic-racer', [_nocopy]), ('beamng-drive', [_nocopy]), ('no-rest-for-the-wicked', ['env.MADEIRA_WINTYPES = 1', 'env.MADEIRA_CTX_FRAME = 1'])):
     assert presets[_id]['lines'][-len(_lines):] == _lines, _id
-# the names a list line may use only from build 580 are in the policy, with a 0-or-1 check
+# the lines that need build 580 say so
 for _name in ('FEX_X87REDUCEDPRECISION', 'MADEIRA_TLS_CLEAR_OWN_PROCESS', 'MADEIRA_VDCFG_PATH'):
-    _policy_src = (app / 'GameRecommendationsList.swift').read_text()
-    assert '"%s"' % _name in _policy_src and 'case "FEX_X87REDUCEDPRECISION", "MADEIRA_TLS_CLEAR_OWN_PROCESS", "MADEIRA_VDCFG_PATH":' in _policy_src, _name
     assert any(isinstance(l, dict) and l['line'].startswith('env.%s ' % _name) and l.get('minBuild') == 580 for r in recs['rules'] for l in r['config']), _name
 # a new rule's notes quote the log lines they come from
 for _id in ['blazblue-entropy-effect', 'dark-souls-iii', 'marvels-spider-man-remastered', 'marvels-spider-man-2', 'raidou-remastered', 'yakuza-like-a-dragon', 'batman-arkham-city-goty',
@@ -2532,7 +2518,7 @@ assert _uc['version'] == 2 and presets['ubisoft-connect']['lines'][2:] == ['env.
                                                                            'env.MADEIRA_WOA_RECHECK = 1', 'env.MADEIRA_SELF_WRITE = 1',
                                                                            'env.MADEIRA_FEX_SPLIT_LOCK = 1'] \
     and presets['ubisoft-connect']['line_builds'][3:] == [(598, 1000000000)] + [(652, 1000000000)] * 3, presets['ubisoft-connect']
-assert 'MADEIRA_CONTROLS_XBOX_DEFAULT' not in json.dumps(recs) and 'IMAGE_LOW_ALIAS' not in json.dumps(recs), 'names the list policy does not know yet'
+assert 'MADEIRA_CONTROLS_XBOX_DEFAULT' not in json.dumps(recs) and 'IMAGE_LOW_ALIAS' not in json.dumps(recs), 'names no list uses'
 for ident, p in presets.items():
     assert p['match'] == MATCH.get(ident), (ident, p['match'])
 assert presets['standard']['match'] is None and list(MATCH) == list(presets)[:-1]
@@ -2629,19 +2615,6 @@ final class LogStore {
     var lines: [String] = []
     func log(_ message: String, level: Level = .info) { lines.append(message) }
 }
-
-struct ConfigOption {
-    enum Kind { case bool, int, text, choice }
-    let key: String
-    let category: String
-    init(key: String, title: String, kind: Kind, defaultValue: String, category: String, note: String,
-         choices: [(String, String)], sources: [String]) {
-        self.key = key
-        self.category = category
-    }
-}
-
-enum ConfigCatalog {}
 
 struct LibraryEntry {
     var title: String
@@ -3305,7 +3278,6 @@ for _id in ('resident-evil-6', 'resident-evil-revelations-2'):
     assert _d3d9emu in _cfg(_id), _id
 assert sorted(r['id'] for r in recs['rules'] if 'MADEIRA_D3D9 =' in json.dumps(r['config'])) == ['resident-evil-6', 'resident-evil-revelations-2'], \
     'only the two Resident Evil lists set the Direct3D 9 frontend'
-assert '"MADEIRA_D3D9"' in (app / 'GameRecommendationsList.swift').read_text() and 'guard value == "emulated"' in (app / 'GameRecommendationsList.swift').read_text()
 
 #  - Fallout: New Vegas (Steam 22380): the registry line from build 591 (the launcher passes since 591/592) plus a diagnostic from build 598: 4 logs on 4 devices
 #    (builds 592) end 25-62 s into the game with a write through a NULL object in FalloutNV.exe+0x757AA9 on the loading thread; the last 64 Direct3D 9 calls
@@ -3333,12 +3305,9 @@ for _l in ('env.BCD_EPIC_HOST_START = 1', 'env.MADEIRA_GUEST_LOG = all', 'env.MA
     assert {'line': _l, 'minBuild': 598} in _cfg('bioshock-infinite-epic'), _l
 assert sorted(r['id'] for r in recs['rules'] if 'BCD_EPIC_HOST_START' in json.dumps(r['config'])) == ['bioshock-infinite-epic', 'bioshock-remastered-epic', 'farming-simulator-22-epic', 'gta5e-other', 'gta5l-other', 'rdr2-other'], \
     'only the BioShock Infinite, BioShock Remastered (round 626, VV1JGH), Farming Simulator 22 (Epic) and GTA V and RDR2 outside Steam (round 630 agent R S11; round 631 agent R3 S6) lists hold the host start (FS22: round 620, 5C4SAB)'
-# Round 626 (agent G1 S6): BioShock Remastered from Epic is a 32-bit game under the 64-bit BCD Host: the shared GDI table from the first start;
-# lists may set MADEIRA_GDI_SHARED_SECTION from build 626 only (0 or 1).
+# Round 626 (agent G1 S6): BioShock Remastered from Epic is a 32-bit game under the 64-bit BCD Host: the shared GDI table from the first start.
 assert {'line': 'env.MADEIRA_GDI_SHARED_SECTION = 1', 'minBuild': 626} in _cfg('bioshock-remastered-epic')
 assert sorted(r['id'] for r in recs['rules'] if 'MADEIRA_GDI_SHARED_SECTION' in json.dumps(r['config'])) == ['bioshock-remastered-epic']
-assert '"MADEIRA_GDI_SHARED_SECTION",   // read since build 580; lists from 626' in (app / 'GameRecommendationsList.swift').read_text() \
-    and 'MADEIRA_GDI_SHARED_SECTION is 0 or 1' in (app / 'GameRecommendationsList.swift').read_text()
 # Round 626 (agent V; Silksong DF0537, Hollow Knight H3SBFV, Power Drill Massacre 641PEM): the Unity cutscene lines, all from build 626
 # (MADEIRA_WG_VPROC and the msvproc opt-in are 626's); only these three lists name the converter.
 for _id in ('hollow-knight-silksong', 'hollow-knight'):
@@ -3346,12 +3315,10 @@ for _id in ('hollow-knight-silksong', 'hollow-knight'):
         assert {'line': _l, 'minBuild': 626} in _cfg(_id), (_id, _l)
 assert {'line': 'env.MADEIRA_WG_VPROC = 1', 'minBuild': 626} in _cfg('power-drill-massacre')
 assert sorted(r['id'] for r in recs['rules'] if 'MADEIRA_WG_VPROC' in json.dumps(r['config'])) == ['cult-of-the-lamb', 'hollow-knight', 'hollow-knight-silksong', 'power-drill-massacre']   # Cult of the Lamb: round 668 (K1 S1)
-assert '"MADEIRA_WG_VPROC",   // build 626' in (app / 'GameRecommendationsList.swift').read_text() and '$0 == "msvproc"' in (app / 'GameRecommendationsList.swift').read_text()
 # Round 624: the diagnostic lists of Blasphemous, the NW.js games and osu! mirror the game's own log too (each to name its stop).
 assert sorted(r['id'] for r in recs['rules'] if 'MADEIRA_GUEST_LOG' in json.dumps(r['config'])) == ['aliens-colonial-marines', 'arcade-paradise', 'bioshock-infinite-epic', 'blasphemous', 'call-of-duty-modern-warfare-2-2009', 'caravan-sandwitch', 'crosscode', 'danganronpa-trigger-happy-havoc', 'darksiders-warmastered-edition', 'dead-island-definitive', 'doki-doki-literature-club', 'friends-vs-friends', 'goldsrc-hl-exe', 'gta4-steam', 'haak', 'nwjs-game-exe', 'osu', 'project-zomboid', 'resident-evil-requiem-demo', 'rotfront', 'stalker-xray-engine', 'toem', 'vampire-bloodlines'], \
     'only the BioShock Infinite (Epic), Danganronpa, (round 624) Blasphemous, NW.js, osu!, Friends vs Friends, (round 626) GTA IV, Caravan SandWitch and HAAK and (round 630) Project Zomboid, MW2, Darksiders WE, the RE Requiem demo, Rotfront, Aliens: Colonial Marines, S.T.A.L.K.E.R., Vampire: Bloodlines, Half-Life engine, Arcade Paradise and TOEM lists mirror the whole log'
 assert sorted(r['id'] for r in recs['rules'] if 'MADEIRA_FILE_TRACE =' in json.dumps(r['config'])) == ['aliens-colonial-marines', 'bendy-and-the-ink-machine', 'bioshock', 'bioshock-infinite-epic', 'blasphemous', 'call-of-duty-modern-warfare-2-2009', 'caravan-sandwitch', 'danganronpa-trigger-happy-havoc', 'darksiders-ii-deathinitive', 'darksiders-warmastered-edition', 'doki-doki-literature-club', 'haak', 'hitman-blood-money', 'nfs-most-wanted', 'nfs-underground-2', 'overlord-ii', 'resident-evil-requiem-demo', 'terraria']   # + round 624's diagnostic lists; round 626: Caravan SandWitch, HAAK; round 630: MW2, Darksiders WE, RE Requiem demo
-assert '"MADEIRA_GUEST_LOG"' in (app / 'GameRecommendationsList.swift').read_text() and 'guard value == "all"' in (app / 'GameRecommendationsList.swift').read_text()
 
 #  - Danganronpa: Trigger Happy Havoc (DR1_us.exe): two logs end 1 s after the start, the program having asked for a window of 16711308 x 16711308 pixels, Direct3D 9
 #    taking 32767 x 32767 for its back buffer and Metal refusing it. Four diagnostic lines from build 598 (the game's own text logs mirrored whole, the files it opens)
@@ -3378,8 +3345,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-recommended-') as directory:
         (temporary / 'recs').mkdir()
         binary = temporary / 'recommended'
         subprocess.run([compiler] + [str(app / name) for name in ('GameRecommendations.swift', 'GameRecommendationsList.swift',
-                                                                  'GameRecommendationsSource.swift', 'GameRecommendationsApply.swift',
-                                                                  'ConfigCatalog.generated.swift')]
+                                                                  'GameRecommendationsSource.swift', 'GameRecommendationsApply.swift')]
                        + [str(temporary / 'Stubs.swift'), str(temporary / 'main.swift'), '-o', str(binary)], check=True)
         env = dict(os.environ, MADEIRA_TEST_DRIVE=str(temporary / 'drive'), MADEIRA_TEST_CONFIGS=str(temporary / 'configs'),
                    BCD_TEST_RECOMMENDATIONS=str(recs_path), BCD_TEST_RECS_DIR=str(temporary / 'recs'))

@@ -16,7 +16,7 @@ Checks:
   2. the changed function, compiled on the host with stubs for the apartment table, gives: a thread with an apartment gets it (no MTA made),
      a thread without one gets the existing MTA (no second usage), with neither the MTA is created once and every later call finds it,
      and an allocation failure gives NULL as before (the function of the commit it sits on fails the "neither" case);
-  3. CI runs this check; a downloaded list may name combase; the catalog says so; auto-tune adds it.
+  3. CI runs this check; the catalog says so; auto-tune adds it.
 NOT covered: building the DLL, Wine's own COM code and a device run.
 """
 from pathlib import Path
@@ -143,13 +143,9 @@ int main(void)
 else:
     print("skip the host run: no committed file or no C compiler")
 
-# 3. CI, the list policy, the catalog and auto-tune
+# 3. CI, the catalog and auto-tune
 wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-combase-implicit-mta.py" in wf)
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-case = pol[pol.index('case "MADEIRA_OPTIN_DLLS":'):]
-case = case[:case.index("\n            case ")]
-check("a downloaded list may name combase", '"coremessaging", "combase"].contains($0)' in case and "coremessaging, combase" in case)
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog says that combase is a second name shipped for every game, with the implicit MTA",

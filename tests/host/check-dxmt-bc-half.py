@@ -21,7 +21,7 @@ Checks:
      sample, the size test and a GPU without BC, and only under pressure; the texture learns it right after its mip bias; the clone
      (shareTo) copies it; initWithData decodes to half size only for it and level 0 and skips any other upload into it; the copy
      path and both update paths drop an operation that touches it, before the mip-bias translation;
-  5. the app: the list policy takes 0, 1 or 2; the catalog note names value 2; the rows give "= 2" from build 681 and no
+  5. the app: the catalog note names value 2; the rows give "= 2" from build 681 and no
      env.MADEIRA_D3D11_SRC line, any "= 1" line ends at 680; CI runs this check;
   6. (2026-11-20, the owner's rule that nothing that works may break) value 2 never moves a GPU that samples BC off the committed
      d3d11.dll: WineProcessBridge.m links d3d11-src.dll for it only when the game sets no MADEIRA_D3D11_SRC of its own and the GPU
@@ -198,9 +198,6 @@ int main() {
               "both update paths drop an update into such a texture, before the mip-bias translation")
 
 # --- 5. the app ---
-lst = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-check('guard value == "0" || value == "1" || value == "2" else {\n                    throw RecommendationsError.policy("\\(path): '
-      'MADEIRA_MIP_CLAMP_AUTO is 0, 1 or 2")' in lst, "the list policy takes 0, 1 or 2")
 cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 line = next((l for l in cat.splitlines() if 'key: "env.MADEIRA_MIP_CLAMP_AUTO"' in l), "")
 check("2 (from build 681 on a GPU that cannot sample BC" in line and "[bc-half]" in line and "reads 2 as 1" in line,

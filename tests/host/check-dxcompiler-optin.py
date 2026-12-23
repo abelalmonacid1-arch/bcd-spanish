@@ -19,7 +19,7 @@ Apple's Metal Shader Converter. BCD builds DXC from source for ARM64EC Windows; 
     linked in, no build machine path), stripped, checked (tools/check-dxcompiler-shipped.py) and shipped as
     arm64ec-windows/dxcompiler-optin.dll; the make step mk/steps/7870-dxcompiler.sh runs it with the pin as an input and only warns
     when it fails;
-  - RecommendationsPolicy lets a list name dxcompiler; the catalog note says what it is; auto-tune's wgpu-fxc-sm51-dxcompiler adds it
+  - the catalog note says what it is; auto-tune's wgpu-fxc-sm51-dxcompiler adds it
     after FXC's E5017 and comes before the noFix d3dcompile-sm51-resource-array; the skate. 2 row has it from build 663;
   - licences and notices: NCSA, kept as received; Microsoft's release binaries are not used.
 
@@ -128,11 +128,7 @@ check('make: mk/steps/7870-dxcompiler.sh runs the script with the pin, the scrip
       and '# outputs: app/Madeira/arm64ec-windows/dxcompiler-optin.dll' in step and '# failure: warn' in step)
 check('mk/checks.txt runs this check', 'python3 tests/host/check-dxcompiler-optin.py' in wf)
 
-# ---------------------------------------------------------------- the app: policy, bridge, catalog
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-case = policy[policy.index('case "MADEIRA_OPTIN_DLLS":'):policy.index('case "MADEIRA_WG_VPROC":')]
-allowlist, refusal = case.split('}) else {', 1)
-check('a downloaded list may name dxcompiler', '|| $0 == "dxcompiler"' in allowlist and 'combase, or dxcompiler,' in refusal)
+# ---------------------------------------------------------------- the app: bridge, catalog
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
 blk = bridge[bridge.index('const char *optList = getenv("MADEIRA_OPTIN_DLLS");'):]
 check('the bridge links any shipped <name>-optin.dll the game lists as <name>.dll in sysx64 (where an x64 program finds it) and '

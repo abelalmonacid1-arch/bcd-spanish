@@ -178,9 +178,6 @@ check("removing a fix asks first", "question: removeQuestion(item)" in page)
 check("the tables name only keys the engine reads (env.FEX_*, env.MADEIRA_APP_DLL_SHADOW, env.WINEDLLOVERRIDES)",
       all(k in tables for k in ("env.FEX_TSOENABLED", "env.FEX_VECTORTSOENABLED", "env.FEX_MEMCPYSETTSOENABLED", "env.FEX_HALFBARRIERTSOENABLED", "env.FEX_MULTIBLOCK", "env.FEX_SMCCHECKS",
                                 "env.MADEIRA_APP_DLL_SHADOW", "env.WINEDLLOVERRIDES")))
-policy = read(APP / "GameRecommendationsList.swift")
-check("a downloaded list cannot carry the setup keys (they are not catalog keys): nothing here edits the policy or the catalog",
-      "win.version" not in policy and "fix." not in policy and "desktop.dpi" not in policy)
 
 workflow = read(R / "build/obj/build-definition.txt")
 check("CI runs this check", "python3 tests/host/check-game-setup.py" in workflow)

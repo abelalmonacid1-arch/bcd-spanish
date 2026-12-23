@@ -13,11 +13,11 @@ and the data that sets it for a game that cannot start without OpenGL:
   2. Settings > Graphics says once, in an info group, that OpenGL is a game's choice and where it is made; no app-wide switch exists;
   3. BCDOpenGL.swift compiled on the host (swiftc) with its harness;
   4. the settings catalog: gl-backend in category Graphics (not the app-level one, so lists and auto-tune may set it) with the two words;
-     the list policy takes only zink or gles for it; the catalog's other OpenGL entries;
+     the catalog's other OpenGL entries;
   5. auto-tune: the rule opengl-only-no-context (and the GameMaker runner's) now carry `gl-backend = zink` instead of noFix, without a retry; the
      Godot Vulkan box stays a known failure; each rule's key is one the catalog knows;
   6. the recommended list: the games with a rule carry the line from build 632 only (minBuild), the new rules match the games' app ids, folders and
-     programs the logs show, and the line is one the policy takes;
+     programs the logs show;
   7. the Xcode project and the notices: BCDOpenGL.swift builds, the About list titles the new license texts, the three notices name Mesa,
      MoltenVK and LuaJIT.
 """
@@ -49,7 +49,6 @@ sample = (R / "app/BCDPreview/BCDGamePageSample.swift").read_text()
 sect = (R / "app/Madeira/BCDSettingsSections.swift").read_text()
 core = (R / "app/Madeira/BCDOpenGL.swift").read_text()
 proj = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-policy = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
 
 # ---- 1. the game page ----------------------------------------------------------------------------------------------------------------
 d3d = live[live.index("private func direct3D("):]
@@ -96,7 +95,7 @@ elif args.require_swift:
 else:
     print("SKIP: no swiftc; BCDOpenGL.swift was not compiled")
 
-# ---- 4. the catalog and the list policy ----------------------------------------------------------------------------------------------
+# ---- 4. the catalog ----------------------------------------------------------------------------------------------
 spec = importlib.util.spec_from_file_location("gencat", R / "build/tools/gen-config-catalog.py")
 gen = importlib.util.module_from_spec(spec)
 sys.path.insert(0, str(R / "build/tools"))
@@ -117,8 +116,6 @@ if 'key: "gl-backend"' in gen_swift:
     check("the generated catalog is current for the OpenGL keys (regenerated)", all(f'key: "{k}"' in gen_swift for k in ["gl-backend", "env.MADEIRA_GL_BACKEND", "env.MADEIRA_GL_PERF"]))
 else:
     print("note: ConfigCatalog.generated.swift is not regenerated in this tree yet (build/tools/gen-config-catalog.py needs the full tree: wine, dxmt, FEX); the lead regenerates it")
-check("the list policy takes gl-backend only as zink or gles", 'if key == "gl-backend" {' in policy and 'guard value == "zink" || value == "gles" else {' in policy)
-check("... gl-backend is not an environment name lists may set (it is a plain key)", '"MADEIRA_GL_BACKEND"' not in policy.split("static let allowedEnvNames")[1].split("]\n")[0])
 
 # ---- 5. auto-tune ---------------------------------------------------------------------------------------------------------------------
 spec = importlib.util.spec_from_file_location("atr", R / "build/tools/autotune_rules.py")

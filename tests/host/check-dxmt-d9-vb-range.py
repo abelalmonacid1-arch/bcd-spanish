@@ -25,7 +25,7 @@ This check reads the committed dxmt/src/d3d9 of the dxmt submodule:
      cut out of d3d9_device.cpp and compiled against the real Direct3D headers (when the dxmt tree has include/native) with fakes of the
      buffer, the declaration and the stream arrays: declaration extents, strides, offsets and frequencies decide which stream gets a range
      (broken glue must fail too);
-  5. the wiring outside DXMT: the settings catalog and the list policy.
+  5. the wiring outside DXMT: the settings catalog.
 """
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
@@ -918,13 +918,6 @@ int main() {
 cat = (R / 'build/tools/gen-config-catalog.py').read_text()
 check('the settings catalog knows the key (bool, default 0: off)',
       re.search(r'"env\.DXMT_D9_VB_RANGE": \{[^}]*?"kind": "bool", "default": "0",', cat, re.S) is not None)
-pol = (R / 'app/Madeira/GameRecommendationsList.swift').read_text()
-allowed = pol.split('static let allowedEnvNames')[1].split(']')[0] if 'static let allowedEnvNames' in pol else ''
-case_at = pol.find('case "DXMT_D9_VB_RANGE":')
-case_body = pol[case_at:] if case_at >= 0 else ''
-case_body = case_body[:case_body.find('\n            case ')]
-check('a downloaded list may set it, 0 or 1 (RecommendationsPolicy)',
-      '"DXMT_D9_VB_RANGE"' in allowed and case_at >= 0 and 'guard value == "0" || value == "1"' in case_body, case_body[:400])
 
 print('PASS: DXMT D3D9 vertex-buffer range refresh' if ok else 'FAILED: DXMT D3D9 vertex-buffer range refresh')
 sys.exit(0 if ok else 1)

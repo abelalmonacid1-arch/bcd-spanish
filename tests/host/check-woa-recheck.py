@@ -23,7 +23,7 @@ Checks:
      keep its start and count as infinite, another address or a non-slice wait starts a new park; the switch: only 1 turns
      it on, anything else waits a slice out as the infinite wait it stands for; read at each slice;
   4. the i386 guard: the PE change is only compiled for __i386__; the build runs this check; the catalog documents the key
-     (off by default), a list may set it, the session end clears it.
+     (off by default), the session end clears it.
 NOT covered: that the iOS alert path loses an alert (the cause stays open; the log names the class), timing on a device.
 Needs the wine submodule checked out and `cc` on PATH.
 """
@@ -348,9 +348,7 @@ check("the build runs this check", wf.count("python3 tests/host/check-woa-rechec
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the catalog documents the key, off by default; a list may set it, 0 or 1; the session end clears it",
-      re.search(r'"env\.MADEIRA_WOA_RECHECK": \{[^}]*"default": "0"', gen, re.S) is not None and 'key: "env.MADEIRA_WOA_RECHECK"' in cat
-      and '"MADEIRA_WOA_RECHECK",' in pol and 'case "MADEIRA_WOA_RECHECK":' in pol and 'unsetenv("MADEIRA_WOA_RECHECK");' in bridge)
+check("the catalog documents the key, off by default; the session end clears it",
+      re.search(r'"env\.MADEIRA_WOA_RECHECK": \{[^}]*"default": "0"', gen, re.S) is not None and 'key: "env.MADEIRA_WOA_RECHECK"' in cat and 'unsetenv("MADEIRA_WOA_RECHECK");' in bridge)
 print("PASS: woa-recheck" if ok else "FAILED: woa-recheck")
 sys.exit(0 if ok else 1)

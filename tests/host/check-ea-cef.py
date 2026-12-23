@@ -150,11 +150,9 @@ proc_wo = proc.replace(kind_block, '').replace(spawn, '')
 check('MADEIRA_EA_CEF' not in proc_wo and 'ea_cef' not in proc_wo and 'EA_BROWSER' not in proc_wo,
       'process_ios.c: the switch, ea_cef_kind and the EA kinds appear only in ea_cef_kind\'s block and the spawn block')
 
-# no list, policy or other launcher sets or may set the switch
+# no list or other launcher sets the switch
 recs = (root / 'recommended/recommendations.json').read_text()
 check('MADEIRA_EA_CEF' not in recs, 'no recommended list sets env.MADEIRA_EA_CEF')
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('MADEIRA_EA_CEF' not in policy, 'a downloaded list may not set env.MADEIRA_EA_CEF (RecommendationsPolicy.allowedEnvNames)')
 launchers = (root / 'app/Madeira/BCDLaunchers.swift').read_text()
 swift_users = sorted(p.name for p in (root / 'app/Madeira').glob('*.swift')
                      if 'MADEIRA_EA_CEF' in p.read_text() and not p.name.startswith(('ConfigCatalog', 'AutoTuneRules')))

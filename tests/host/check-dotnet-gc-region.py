@@ -19,8 +19,7 @@ the name; this check holds the wiring together:
   - a fixture from the tester's log proves the rule, and the value is the documented one that fits the gap
     the log reports;
   - the settings catalog documents the name (build/tools/gen-config-catalog.py OVERLAY);
-  - a downloaded list may set it, as a hexadecimal size from 1 GB to 64 GB, and only builds from 579 get the
-    line (older builds' policy does not know the name: a download naming it would be refused whole);
+  - only builds from 579 get the line;
   - Unrailed 2's list (Steam 2211170) carries it.
 """
 from pathlib import Path
@@ -78,10 +77,6 @@ entry = entry[:entry.index('\n    "env.MADEIRA_FIBER_TRACE"')]
 check('the catalog documents the name: text, empty by default (the runtime\'s 256 GB), the failure and the value',
       '"kind": "text", "default": ""' in entry and '0x8007000E' in entry and '400000000' in entry and '32 GB' in entry)
 
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('a downloaded list may set the name, as a hexadecimal size from 1 GB to 64 GB',
-      '"DOTNET_GCRegionRange"' in policy and 'case "DOTNET_GCRegionRange":' in policy and
-      'bytes >= 0x4000_0000, bytes <= 0x10_0000_0000' in policy)
 
 recs = json.loads((root / 'recommended/recommendations.json').read_text())
 u = [r for r in recs['rules'] if r['id'] == 'unrailed-2-back-on-track']

@@ -105,8 +105,6 @@ recs = json.loads((root / "recommended/recommendations.json").read_text())
 carriers = sorted(r["id"] for r in recs["rules"] if "MADEIRA_SRV_POLLOUT_GUARD" in json.dumps(r["config"]))
 check("only the GTA IV Steam row sets it, from build 626", carriers == ["gta4-steam"]
       and {"line": "env.MADEIRA_SRV_POLLOUT_GUARD = 1", "minBuild": 626} in next(r for r in recs["rules"] if r["id"] == "gta4-steam")["config"], carriers)
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a list may set the key, 0 or 1", '"MADEIRA_SRV_POLLOUT_GUARD",' in pol and 'case "MADEIRA_SRV_POLLOUT_GUARD":' in pol)
 rules = (root / "build/tools/autotune_rules.py").read_text()
 r = rules[rules.index('"id": "fabricated-connect-completion"'):] if '"id": "fabricated-connect-completion"' in rules else ""
 r = r[:r.index("\n    },")] if r else ""

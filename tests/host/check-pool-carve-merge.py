@@ -14,8 +14,7 @@ Checks:
      cut from its top (only that piece NOP-filled, the tail cursor untouched) and merges back; 16 KB takes 16 KB of a free
      32 MB carve; exactly 1 MB larger is cut, less is handed out whole, as with the carve table full; with the switch unset
      nothing merges and nothing is cut;
-  3. wiring: the cut and the merge run under ios_tail_carve_lock; the catalog documents the key (off by default), a list may
-     set it, the session end clears it; mk/checks.txt runs this check.
+  3. wiring: the cut and the merge run under ios_tail_carve_lock; the catalog documents the key (off by default), the session end clears it; mk/checks.txt runs this check.
 NOT covered: fresh tail placement (a model: bump down from the pool's end, no holes); thread scans (stubs); the log text; the
 policy for the program being played (check-pool-code-policy.py); a device run.
 """
@@ -403,13 +402,11 @@ check("the merge runs in the release under the carve lock, once, after the carve
       release_block.index(lock) < release_block.index("ios_tail_carves[i].free = 1;") < use < release_block.index(unlock))
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 bridge = cut((root / "app/Madeira/WineProcessBridge.m").read_text(), "static void wine_session_end(void)\n{")
 wf = (root / "build/obj/build-definition.txt").read_text()
-check("the catalog documents the key, off by default; a list may set it; the session end clears it",
+check("the catalog documents the key, off by default; the session end clears it",
       re.search(r'"env\.MADEIRA_POOL_CARVE_MERGE": \{[^}]*"default": "0"', gen) is not None
       and re.search(r'key: "env\.MADEIRA_POOL_CARVE_MERGE"[^\n]*defaultValue: "0"', cat) is not None
-      and '"MADEIRA_POOL_CARVE_MERGE",' in pol and 'case "MADEIRA_POOL_CARVE_MERGE":' in pol
       and 'unsetenv("MADEIRA_POOL_CARVE_MERGE");' in bridge)
 check("mk/checks.txt runs this check", "python3 tests/host/check-pool-carve-merge.py" in wf)
 print("PASS: pool-carve-merge" if ok else "FAILED: pool-carve-merge")

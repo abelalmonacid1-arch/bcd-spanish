@@ -11,8 +11,8 @@ env.MADEIRA_BUFFER_RTV_EMPTY = 1 (or d3d11.bufferRtvEmpty=1), returns S_OK and n
 ignores a null view and the D3D10 wrapper passes an empty view on instead of calling through it. Default off.
 
 This check reads the committed files (dxmt/src or $DXMT_SRC_DIR, and the dxmt-d3d11-src worktree that the 64-bit
-d3d11-src.dll is built from) and checks the wiring: CI runs this check, the 64-bit d3d11-src.dll, the catalog, the list
-policy, the session-end cleanup, the auto-tune rule and the game's list.
+d3d11-src.dll is built from) and checks the wiring: CI runs this check, the 64-bit d3d11-src.dll, the catalog,
+the session-end cleanup, the auto-tune rule and the game's list.
 """
 import json, os, pathlib, re, subprocess, sys
 
@@ -103,8 +103,6 @@ check('the switch and d3d11-src.dll end with the session', 'unsetenv("MADEIRA_BU
 cat = (R / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the catalog lists env.MADEIRA_BUFFER_RTV_EMPTY, off by default',
       re.search(r'key: "env\.MADEIRA_BUFFER_RTV_EMPTY".*kind: \.bool, defaultValue: "0"', cat) is not None)
-pol = (R / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('a downloaded list may set it (build 620)', '"MADEIRA_BUFFER_RTV_EMPTY",' in pol)
 
 rules = (R / 'build/tools/autotune_rules.py').read_text()
 i = rules.find('"id": "d3d11-buffer-render-target-view"')

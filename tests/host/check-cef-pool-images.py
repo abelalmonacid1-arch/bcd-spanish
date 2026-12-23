@@ -16,25 +16,22 @@ What is checked here (the compiled routing, the EA app's four asks and the byte-
     never taken from the list), and a differential run of about 19000 random and mutated strings against an independent reference;
   - process_ios.c: cef_one_kind and the browser's rewritten command line on X-Plane's real command lines (the log's), the --type= children of
     either listed program refused, a helper without --type= left alone, nothing taken without the key, and where the block sits;
-  - the settings catalog (both keys, text kind, empty default), the downloaded-list policy (the images key may be set, the flags key may not;
-    the policy's own validation, compiled with swiftc and compared with the same reference), no other source or launcher names the keys,
+  - the settings catalog (both keys, text kind, empty default), no other source or launcher names the keys,
     every list row that carries the images key also carries env.MADEIRA_SC_PA_POOLS = 2;
   - auto-tune: the rule xplane-cef-pools, its lines, its fixture cut from MX3R0X and the .expect (the fixture's replay is check-autotune.py's);
   - CI runs this check.
-Needs python3 and a C compiler; the policy test needs swiftc (skipped without it, unless --require-swift).
+Needs python3 and a C compiler.
 """
 from pathlib import Path
 import json
 import os
 import random
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-require_swift = '--require-swift' in sys.argv
 failures = 0
 
 
@@ -339,8 +336,8 @@ check(not others, 'no other engine file names the key', others)
 app_users = sorted(p.name for p in (root / 'app/Madeira').glob('*.swift') if 'MADEIRA_CEF_POOL_IMAGES' in p.read_text())
 # Branch steam-client (2026-11-21, M1): Steam for Windows' session settings (SteamDesktop.swift, SteamDesktopProfile.lines) name it for
 # steamwebhelper.exe, in that session's own file only (tests/host/check-steam-desktop.py); no launcher and no other game's start sets it.
-check(app_users == ['AutoTuneRules.generated.swift', 'ConfigCatalog.generated.swift', 'GameRecommendationsList.swift', 'SteamDesktop.swift'],
-      'in the app only the catalog, the list policy, the auto-tune rule table and the Steam for Windows session\'s settings name the key '
+check(app_users == ['AutoTuneRules.generated.swift', 'ConfigCatalog.generated.swift', 'SteamDesktop.swift'],
+      'in the app only the catalog, the auto-tune rule table and the Steam for Windows session\'s settings name the key '
       '(no launcher sets it)', app_users)
 steam_desktop = read('app/Madeira/SteamDesktop.swift')
 check(steam_desktop.count('"env.MADEIRA_CEF_POOL_IMAGES = steamwebhelper.exe"') == 1 and '"env.MADEIRA_SC_PA_POOLS = 2"' in steam_desktop
@@ -357,56 +354,6 @@ for key in ('MADEIRA_CEF_POOL_IMAGES', 'MADEIRA_CEF_FLAGS'):
     if m:
         want = ('"build/ntdll-unix/process_ios.c", "build/ntdll-unix/virtual_ios.c"' if key.endswith('IMAGES') else '"build/ntdll-unix/process_ios.c"')
         check(m.group(3) == want, 'its sources are the files that read it', m.group(3))
-
-# ---- the downloaded-list policy ------------------------------------------------------------------------------------------------
-policy = read('app/Madeira/GameRecommendationsList.swift')
-allowed = policy.split('static let allowedEnvNames')[1].split('\n    ]\n')[0]
-check('"MADEIRA_CEF_POOL_IMAGES"' in allowed and 'MADEIRA_CEF_FLAGS' not in policy,
-      'a downloaded list may set env.MADEIRA_CEF_POOL_IMAGES and may not set env.MADEIRA_CEF_FLAGS (no switch of a list reaches a program command line)')
-case_start = policy.index('case "MADEIRA_CEF_POOL_IMAGES":')
-case_body = policy[case_start:policy.index('case "MADEIRA_WG_VPROC":', case_start)]
-check('MADEIRA_CEF_POOL_IMAGES is 1 to 4 program names ending in .exe' in case_body and '(1...4).contains(names.count)' in case_body
-      and 'value.utf8.count <= 511' in case_body,
-      'the policy checks the value: 1 to 4 names ending in .exe, at most 511 characters')
-
-fuzz_values = ['x-plane.exe', 'x-plane.exe,cefclient.exe', ' x-plane.exe , cefclient.exe ', 'x-plane', 'x-plane.exe,', ',', '', 'a.exe,b.exe,c.exe,d.exe',
-               'a.exe,b.exe,c.exe,d.exe,e.exe', 'dir\\x.exe', 'x y.exe', 'x-plane.exe;cefclient.exe', 'x' * 60 + '.exe', 'x' * 61 + '.exe', '.exe', 'a.exe',
-               'é.exe', 'x-plane.EXE', 'x-plane.exe\t,\tcefclient.exe', 'x-plane.exe' + ' ' * 500, 'x-plane.exe' + ' ' * 499]
-rnd = random.Random(77)
-alphabet = ['a', 'x', '-', '_', '.', 'e', 'xe', '.exe', '.EXE', ',', ',', ' ', '\t', '\\', ';', '1', 'x-plane', 'cefclient']
-fuzz_values += [''.join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 14))) for _ in range(4000)]
-swiftc = shutil.which('swiftc')
-if swiftc:
-    swift_src = '''import Foundation
-enum RecommendationsError: Error { case policy(String) }
-func policyCheck(_ name: String, _ value: String, _ path: String) throws {
-    switch name {
-    %s
-    default:
-        break
-    }
-}
-while let line = readLine(strippingNewline: true) {
-    do { try policyCheck("MADEIRA_CEF_POOL_IMAGES", line, "list"); print("1") } catch { print("0") }
-}
-''' % case_body.rstrip()
-    with tempfile.TemporaryDirectory() as t:
-        tmp = Path(t)
-        (tmp / 'main.swift').write_text(swift_src)
-        r = subprocess.run([swiftc, str(tmp / 'main.swift'), '-o', str(tmp / 'pol')], capture_output=True, text=True)
-        check(r.returncode == 0, "the policy's own case for the key compiles with swiftc", r.stderr[-1500:])
-        if r.returncode == 0:
-            vals = [v for v in fuzz_values if '\n' not in v]
-            out = subprocess.run([str(tmp / 'pol')], input='\n'.join(vals) + '\n', capture_output=True, text=True)
-            want = ['1' if ref_parse(v) else '0' for v in vals]
-            got = out.stdout.split('\n')[:-1]
-            bad = [(v, g, w) for v, g, w in zip(vals, got, want) if g != w]
-            check(out.returncode == 0 and len(got) == len(vals) and not bad,
-                  "the policy accepts exactly the values the engine's list grammar takes (%d values, %d accepted)" % (len(vals), want.count('1')), (out.returncode, bad[:5]))
-elif require_swift:
-    raise SystemExit('Swift compiler required for the policy test')
-else:
-    print('SKIP: swiftc unavailable locally; macOS CI runs the policy test')
 
 # ---- lists: a row that carries the key carries layout 2 too ----------------------------------------------------------------
 recs = json.loads(read('recommended/recommendations.json'))

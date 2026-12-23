@@ -6,7 +6,7 @@
 
 Reads the committed sources in the dxmt submodule: the device guards a null pod_snapshot and out-of-range SetRef / Draw /
 Blit indices, and MADEIRA_D3D9_FORCE_MT=1 keeps D3DCREATE_MULTITHREADED in the device and the native glue. Also checks
-that CI runs this check, the config catalog documents the variable and the list policy accepts it.
+that CI runs this check and the config catalog documents the variable.
 """
 from pathlib import Path
 import sys
@@ -23,14 +23,11 @@ def check(what, cond, detail=""):
 
 wf = (root / "build/obj/build-definition.txt").read_text()
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 
 check("CI runs check-dxmt-d9-batch-safety.py",
       "python3 tests/host/check-dxmt-d9-batch-safety.py" in wf)
 check("catalog documents env.MADEIRA_D3D9_FORCE_MT (default 0)",
       '"env.MADEIRA_D3D9_FORCE_MT"' in cat and '"default": "0"' in cat[cat.index('"env.MADEIRA_D3D9_FORCE_MT"'):][:160])
-check("list policy accepts MADEIRA_D3D9_FORCE_MT = 0 or 1",
-      '"MADEIRA_D3D9_FORCE_MT"' in pol and 'case "MADEIRA_D3D9_FORCE_MT":' in pol)
 
 dxmt = root / "dxmt/src"
 dev = (dxmt / "d3d9/d3d9_device.cpp").read_text()

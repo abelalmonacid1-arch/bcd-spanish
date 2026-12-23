@@ -292,8 +292,6 @@ check("auto-tune keeps the 32-bit rule that reads the refusal (a refusal with th
       '"id": "wow-rwx-plain-unaligned-atomic"' in rules and 'REFUSING unaligned atomic' in rules)
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 check("the catalog documents the key, off by default", re.search(r'"env\.MADEIRA_SWP_LSE2": \{[^}]*"default": "0"', cat, re.S) is not None)
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a list may set the key, 0 or 1", '"MADEIRA_SWP_LSE2",' in pol and 'case "MADEIRA_SWP_LSE2":' in pol)
 wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-swp-lse2.py" in wf)
 print("PASS: misaligned SWPAL on LSE2" if ok else "FAILED: misaligned SWPAL on LSE2")

@@ -18,7 +18,7 @@ What this checks:
   2. process_ios.c: the one call is gated on the variable being set; it runs after the spawn gates and before the phase stamp and the session log (so
      those name the program that really starts); the helper changes only the NT image name, the DOS image name and the command line, never when the
      two image names disagree, and checks that the replacement exists in the folder before it changes anything.
-  3. Opt-in: nothing but Fallout 4's list line sets the variable; the policy accepts only a well-formed list of two .exe names for it; the list line
+  3. Opt-in: nothing but Fallout 4's list line sets the variable; the list line
      carries minBuild 598 and matches Steam 377160, its folder and its two programs; the standard line stays in that list.
   4. The auto-tune rule, its fixture, the catalog entry and the CI step exist.
 """
@@ -329,7 +329,7 @@ for path in list((root / 'build').rglob('*.[ch]')) + list((root / 'app/Madeira')
     if path.name in ('ConfigCatalog.generated.swift', 'AutoTuneRules.generated.swift'):
         continue
     t = path.read_text(errors='ignore')
-    if 'MADEIRA_SPAWN_SWAP' in t and path.name not in ('process_ios.c', 'ios_spawn_swap.h', 'GameRecommendationsList.swift', 'BCDGameStart.swift', 'Library.swift'):   # round 604: the game page's row writes the game's own line; night round 2026-11-11 (W-APP A5-S1): Library's [game-cfg] note only reads it
+    if 'MADEIRA_SPAWN_SWAP' in t and path.name not in ('process_ios.c', 'ios_spawn_swap.h', 'BCDGameStart.swift', 'Library.swift'):   # round 604: the game page's row writes the game's own line; night round 2026-11-11 (W-APP A5-S1): Library's [game-cfg] note only reads it
         other_readers.append(path.name)
 check('no other source reads or sets the variable', not other_readers, str(other_readers))
 
@@ -347,9 +347,6 @@ swap_lines = [c for c in (fo4 or {}).get('config', []) if isinstance(c, dict)]
 check('the swap line is Fallout4Launcher.exe=Fallout4.exe with minBuild 598; the standard line stays',
       [c for c in swap_lines if 'MADEIRA_SPAWN_SWAP' in c['line']] == [{'line': 'env.MADEIRA_SPAWN_SWAP = Fallout4Launcher.exe=Fallout4.exe', 'minBuild': 598}]   # v2 (round 624) adds the WMA line
       and 'env.MADEIRA_EC_HOOK_TRACE = 0' in (fo4 or {}).get('config', []))
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('the policy lists the name and checks the value: two .exe names, ASCII, no path',
-      '"MADEIRA_SPAWN_SWAP"' in policy and 'case "MADEIRA_SPAWN_SWAP":' in policy)
 catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the settings catalog lists env.MADEIRA_SPAWN_SWAP', 'key: "env.MADEIRA_SPAWN_SWAP"' in catalog)
 rules = (root / 'build/tools/autotune_rules.py').read_text()

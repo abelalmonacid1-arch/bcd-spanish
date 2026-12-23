@@ -15,7 +15,7 @@ Checks:
   2. code 130 is glGetString: read from the shipped app/Madeira/arm64ec-windows/opengl32.dll (its glGetString export's x64
      thunk, then the `mov w1, #code` before the unix call), and from wine/dlls/opengl32/unixlib.h when the submodule is present;
   3. the wiring: both bitnesses still get the stub table (the binder is unchanged); the catalog documents the key, off by
-     default; a list may set it, 0 or 1; the session end clears it; CI runs this check.
+     default; the session end clears it; CI runs this check.
 NOT covered: what Far Cry 4 does after the detection (device only); the session's gl-backend key, which binds the real OpenGL
 unix side instead of this table.
 """
@@ -187,13 +187,11 @@ check("opengl32's stub branch still hands the one table to both bitnesses",
       "funcs64 = funcs_wow64 = (const void *)ios_gl_stub_unix_call_table;" in gl_branch)
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 wf = (root / "build/obj/build-definition.txt").read_text()
-check("the catalog documents the key, off by default; a list may set it, 0 or 1; the session end clears it; CI runs this check",
+check("the catalog documents the key, off by default; the session end clears it; CI runs this check",
       re.search(r'"env\.MADEIRA_GL_EMPTY_EXTENSIONS": \{[^}]*"default": "0"', gen, re.S) is not None
-      and 'key: "env.MADEIRA_GL_EMPTY_EXTENSIONS"' in cat and '"MADEIRA_GL_EMPTY_EXTENSIONS",' in pol
-      and 'case "MADEIRA_GL_EMPTY_EXTENSIONS":' in pol and 'unsetenv("MADEIRA_GL_EMPTY_EXTENSIONS");' in bridge
+      and 'key: "env.MADEIRA_GL_EMPTY_EXTENSIONS"' in cat and 'unsetenv("MADEIRA_GL_EMPTY_EXTENSIONS");' in bridge
       and "python3 tests/host/check-gl-empty-extensions.py" in wf)
 print("PASS: gl-empty-extensions" if ok else "FAILED: gl-empty-extensions")
 sys.exit(0 if ok else 1)

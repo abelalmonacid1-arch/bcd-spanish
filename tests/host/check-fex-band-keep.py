@@ -200,8 +200,6 @@ nr = [r for r in recs["rules"] if r["id"] == "no-rest-for-the-wicked"]
 check("the recommended list has the line for build 576 and up",
       len(nr) == 1 and {"line": "env.MADEIRA_FEX_BAND_KEEP_MB = 6144", "minBuild": 576} in nr[0]["config"])
 check("the recommended list is the Steam game 1371980", len(nr) == 1 and nr[0]["match"]["steamAppIDs"] == [1371980])
-swift = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the allowed environment names include it", '"MADEIRA_FEX_BAND_KEEP_MB"' in swift)
 
 print("PASS: FEX band keep" if ok else "FAILED: FEX band keep")
 sys.exit(0 if ok else 1)

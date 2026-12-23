@@ -16,7 +16,7 @@ Checks (Patch B, the experiment, is optional: with build/ntdll-unix/ios_big_hint
   - build/ntdll-unix/ios_big_hint.h compiled on the host: the sixteen requests of the logs are all wanted, every request that fits or is small
     or unnamed is not, the table keeps the sixteen ranges apart, finds, and forgets only an exact base;
   - virtual_ios.c: where each hook sits and that nothing runs with the keys off;
-  - the keys are in the settings catalog and the list policy;
+  - the keys are in the settings catalog;
   - virtual_ios.c still compiles for iOS (syntax only, pinned Wine headers) when the Wine tree is there.
 The auto-tune rule and its fixtures are held by tests/host/check-autotune.py.
 """
@@ -438,18 +438,14 @@ if has_b:
     check("the table is guarded by its own mutex", "static pthread_mutex_t ios_big_hint_lock = PTHREAD_MUTEX_INITIALIZER;" in text)
 
 
-# ---------------------------------------------------------------- the keys are known to the settings and to downloaded lists
+# ---------------------------------------------------------------- the keys are known to the settings
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 gen = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 for key in ("MADEIRA_JUMBO_CODE_DUMP",) + (("MADEIRA_BIG_HINT_EXACT",) if has_b else ()):
     check("settings catalog entry env.%s (generator and generated file)" % key,
           '"env.%s"' % key in cat and 'ConfigOption(key: "env.%s"' % key in gen)
-    values = "0, 1, 2 or 3" if key == "MADEIRA_BIG_HINT_EXACT" else "0 or 1"   # build 635: mode 2; build 646: mode 3
-    check("a downloaded list may set %s (allowedEnvNames), %s" % (key, values),
-          ('"%s"' % key) in pol.split("static let allowedEnvNames")[1].split("]\n")[0] and ("%s is %s" % (key, values)) in pol)
 if not has_b:
-    check("...and the experiment's key is not there", "MADEIRA_BIG_HINT_EXACT" not in cat + gen + pol + text)
+    check("...and the experiment's key is not there", "MADEIRA_BIG_HINT_EXACT" not in cat + gen + text)
 
 # ---------------------------------------------------------------- the real file still compiles for iOS (when the wine headers exist)
 wine = Path(os.environ.get("WINE_SRC", root / "wine"))

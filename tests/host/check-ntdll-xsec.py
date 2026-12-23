@@ -27,7 +27,7 @@ Checks:
   3. tools/verify-wine-ntdll-xsec.py on a real PE: the shipped ntdll.dll plus the marker and log strings passes (ARM64EC image, probe sequences
      once and 0xa0 bytes apart, RtlPcToFileHeader's trampoline room, the stock export set); the shipped ntdll.dll alone, a damaged probe sequence
      and a missing marker fail;
-  4. the wiring: loader precedence, farm links, CI, policy, catalog, list, auto-tune rule, session-end unset.
+  4. the wiring: loader precedence, farm links, CI, catalog, list, auto-tune rule, session-end unset.
 Needs the worktree build/src/wine-pe-ntdll-xsec (tools/src.sh wine-pe-ntdll-xsec; WINE_SRC overrides its place) and `cc` on PATH.
 """
 from pathlib import Path
@@ -515,7 +515,6 @@ loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
 ci = (root / 'build/obj/build-definition.txt').read_text()
 lst = (root / 'recommended/recommendations.json').read_text()
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
 catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 gen = (root / 'build/tools/gen-config-catalog.py').read_text()
 rules = (root / 'build/tools/autotune_rules.py').read_text()
@@ -531,9 +530,8 @@ check('the build definition runs this check', 'python3 tests/host/check-ntdll-xs
 check('only the D2R list carries the two lines, from build 598',
       lst.count('"env.MADEIRA_NTDLL_XSEC = 1"') == 1 and lst.count('"env.MADEIRA_D2R_PROBE_RECOVERY = 1"') == 1
       and '{"line": "env.MADEIRA_NTDLL_XSEC = 1", "minBuild": 598}' in lst and '{"line": "env.MADEIRA_D2R_PROBE_RECOVERY = 1", "minBuild": 598}' in lst)
-check('the list policy allows both names; the settings catalog has both (generator and generated file)',
-      '"MADEIRA_NTDLL_XSEC"' in policy and '"MADEIRA_D2R_PROBE_RECOVERY"' in policy
-      and all(('env.' + n) in catalog and ('env.' + n) in gen for n in ('MADEIRA_NTDLL_XSEC', 'MADEIRA_D2R_PROBE_RECOVERY')))
+check('the settings catalog has both (generator and generated file)',
+      all(('env.' + n) in catalog and ('env.' + n) in gen for n in ('MADEIRA_NTDLL_XSEC', 'MADEIRA_D2R_PROBE_RECOVERY')))
 check('the auto-tune rule for D2R\'s empty code view is a fix rule with the five lines (no longer "known")',
       '"id": "d2r-loader-empty-code-view",\n        "lines": ["env.MADEIRA_NTDLL_XSEC = 1", "env.MADEIRA_SHARED_SECTION_EXEC = 1"' in rules
       and 'd2r-loader-empty-code-view' in rules[rules.index('d2r-loader-empty-code-view'):][:200]

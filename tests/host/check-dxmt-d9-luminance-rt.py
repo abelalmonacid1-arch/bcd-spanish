@@ -20,7 +20,7 @@ makes it opt-in.
 3. The conversion probe (CheckDeviceFormatConversionProbe's body) is cut out and compiled the same way, next to its form
    before 3d62913b: for every pair of those formats it answers the same as before, with the switch on and off.
 4. The format layer still maps the three formats to R8Unorm / RG8Unorm / R16Unorm for a render target.
-5. The catalog, the list policy, the session end and the CI step; the auto-tune rule that names the line on the refusal texts (noFix,
+5. The catalog, the session end and the CI step; the auto-tune rule that names the line on the refusal texts (noFix,
    evaluateWhenRan: CZ4R49 is scored "ran") with its fixture; no rule's lines and no list row set the switch.
 SKIP of the compiled parts (exit 0) without the dxmt sources (dxmt/ or $DXMT_SRC_DIR), the Direct3D headers or a C++ compiler.
 """
@@ -60,10 +60,6 @@ ent = ent[:ent.index("},") + 2] if ent else ""
 check("the catalog entry: Direct3D 9 category, a switch, default off, names the source",
       '"category": "Direct3D 9/10/11 (DXMT)"' in ent and '"kind": "bool"' in ent and '"default": "0"' in ent
       and "dxmt/src/d3d9/d3d9_format.cpp" in ent, ent[:600])
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a list may set it (allowedEnvNames), only to 0 or 1",
-      '"MADEIRA_D3D9_LUMINANCE_RT",' in pol and 'case "MADEIRA_D3D9_LUMINANCE_RT":' in pol
-      and 'throw RecommendationsError.policy("\\(path): MADEIRA_D3D9_LUMINANCE_RT is 0 or 1")' in pol)
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 end = bridge[bridge.index("ml1184: these belong to the launch that just ended"):] if "ml1184: these belong to the launch that just ended" in bridge else ""
 check("the session end drops it, so a later game of the same app run does not inherit it",

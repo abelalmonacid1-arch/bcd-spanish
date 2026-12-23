@@ -10,7 +10,7 @@ names count as well. Unset: only libmono-2.0-x86.dll, exactly as before. The [pe
 session when the store faults stay at 20,000 a second.
 
 Checks: the name match (last path component, any case, not a longer name ending the same) compiled and run; the note function takes the
-Unity names only with the key; the key is read once and only "1" turns it on; the list policy accepts 0/1; the catalog generator has it;
+Unity names only with the key; the key is read once and only "1" turns it on; the catalog generator has it;
 the [perf-hint] needs three hot reports in a row and prints once.
 """
 from pathlib import Path
@@ -90,9 +90,6 @@ hint = hint[:hint.index('\n        }\n')]
 check('[perf-hint]: 20,000 store faults a second for three reports in a row, printed once a session, log only',
       '>= 20000) hint_hot++;' in hint and 'if (hint_hot >= 3 && !hint_done)' in hint and 'hint_done = 1;' in hint
       and '"[perf-hint] r624 emulated stores keep faulting at 20000 a second or more "' in hint)
-pol = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('the list policy accepts MADEIRA_WOW_UNITY_PLAIN = 0 or 1', '"MADEIRA_WOW_UNITY_PLAIN",' in pol
-      and 'case "MADEIRA_WOW_UNITY_PLAIN":' in pol and 'MADEIRA_WOW_UNITY_PLAIN is 0 or 1' in pol)
 check('the catalog generator describes it (default off, read in virtual_ios.c)',
       '"env.MADEIRA_WOW_UNITY_PLAIN": {"category": "Memory & JIT pool"' in (root / 'build/tools/gen-config-catalog.py').read_text())
 wf = (root / 'build/obj/build-definition.txt').read_text()

@@ -15,7 +15,6 @@
 //  A download is used only when all of this holds; otherwise the list in use stays, and one
 //  "[recs]" log line says why:
 //    - it is format 1, laid out as GameRecommendationsList.swift says, with no unknown field;
-//    - every line this build applies sets a key RecommendationsPolicy allows;
 //    - it keeps every rule of the list in use and of the built-in list, none at a lower version;
 //    - its version is higher than the list in use.
 //  The last good download is kept in Application Support/Recommendations (written
@@ -75,11 +74,6 @@ enum RecommendationsStore {
         Int(text) ?? text.split(separator: ".", maxSplits: 1).first.flatMap { Int($0) }
     }
 
-    /// What a download may set: the settings catalog's game settings and the allowed environment lines.
-    static var policy: RecommendationsPolicy {
-        RecommendationsPolicy(catalog: ConfigCatalog.generated.map { (key: $0.key, category: $0.category) })
-    }
-
     /// The last good download: the file's exact bytes.
     static var keptURL: URL? { directory?.appendingPathComponent("last-good.json") }
 
@@ -96,13 +90,6 @@ enum RecommendationsStore {
             LogStore.shared.log("[recs] the built-in list does not read: \(error)", level: .error)
             return nil
         }
-    }
-
-    /// A download, checked as at its arrival: layout, this build's policy.
-    static func check(json: Data) throws -> RecommendationsFile {
-        let file = try RecommendationsFile.parse(json)
-        try file.checkPolicy(policy, build: build)
-        return file
     }
 
     /// The list a checked download gives this build, or why it may not replace `lists`.
@@ -123,13 +110,13 @@ enum RecommendationsStore {
     }
 
     /// The list at the first use (GameRecommendations.active): the built-in one, or the kept
-    /// download when it still checks out and is newer.
+    /// download when it still reads and is newer.
     static func initialList() -> GameRecommendationList {
         let builtIn = builtInFile()?.list(build: build, origin: .builtIn)
         var chosen = builtIn ?? .empty
         if let download = kept() {
             do {
-                let file = try check(json: download)
+                let file = try RecommendationsFile.parse(download)
                 let list = try self.list(file, against: builtIn.map { [$0] } ?? [])
                 if list.version > chosen.version || builtIn == nil {
                     chosen = list
@@ -324,7 +311,7 @@ final class RecommendationsSource: ObservableObject {
             return Outcome(result: .rejected(reason: why, version: current.version))
         case .ok(let json):
             do {
-                let file = try RecommendationsStore.check(json: json)
+                let file = try RecommendationsFile.parse(json)
                 guard file.version > current.version else {
                     LogStore.shared.log("[recs] up to date: online v\(file.version), in use \(current.origin.rawValue) v\(current.version)")
                     return Outcome(result: .upToDate(version: current.version))

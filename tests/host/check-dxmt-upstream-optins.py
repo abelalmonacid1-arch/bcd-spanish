@@ -17,8 +17,6 @@ path behind a switch; this check reads dxmt/src (or $DXMT_SRC_DIR) and proves th
   43d07629  MADEIRA_D3D9_X64=0      only the 64-bit PE build of the Direct3D 9 frontend reads it; BCD's values (dxmt, wined3d) are not "0"
 (Not taken: 67079a57, ea19ddf4 and e0abd4d1 refer to functions of Madeira's app that BCD's app does not have; see
 tests/host/check-winemetal-weak-refs.py.)
-It also reads the list policy (app/Madeira/GameRecommendationsList.swift): a downloaded list may set each of these switches and
-env.MADEIRA_PRECISE_MINMAX, so a game can get one from the online list without a build; the values are checked.
 SKIP (exit 0) without the dxmt sources."""
 import os
 import pathlib
@@ -192,20 +190,9 @@ check("MADEIRA_D3D9_X64=0 is read by the 64-bit PE build only (the i386 and nati
       and "return n > 0 && n < sizeof(v) && v[0] == '0';" in d3
       and "#else\nstatic bool madeira_d3d9_x64_disabled() { return false; }\n#endif" in d3)
 bridge = (R / "app/Madeira/WineProcessBridge.m").read_text()
-policy = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("BCD links d3d9-dxmt.dll only for the value dxmt, and a list may only set dxmt or wined3d: the DLL never sees a value that starts with 0",
-      'if (d3d9X64 && strcmp(d3d9X64, "dxmt") == 0) {' in bridge and "MADEIRA_D3D9_X64 may only be dxmt or wined3d" in policy)
+check("BCD links d3d9-dxmt.dll only for the value dxmt: the DLL never sees a value that starts with 0",
+      'if (d3d9X64 && strcmp(d3d9X64, "dxmt") == 0) {' in bridge)
 
-# --- the list policy: a downloaded list may set each switch (and the min/max one), with its values checked
-allowed = cut(policy, "static let allowedEnvNames: Set<String> = [", "\n    ]\n", "RecommendationsPolicy.allowedEnvNames")
-for name in ("DXMT_CMDLIST_KEEP_BLOCK", "DXMT_DYN_KEEP", "DXMT_DYN_KEEP_KB", "DXMT_D9_LATE_READBACK", "MADEIRA_D3D11_LOCAL_SHARE",
-             "DXMT_TYPELESS_COMPRESSION", "DXMT_TYPELESS_PFV", "MADEIRA_DXGI_VK_SWAPCHAIN", "MADEIRA_PRECISE_MINMAX"):
-    check(f"a downloaded list may set env.{name} (allowedEnvNames) and its value is checked",
-          f'"{name}"' in allowed and policy.count(f'"{name}"') >= 2)
-check("their values: 0 or 1 for the six switches, 0 or 65..65536 names, 64..65536 KB, 1 for the min/max switch",
-      'case "DXMT_CMDLIST_KEEP_BLOCK", "DXMT_D9_LATE_READBACK", "MADEIRA_D3D11_LOCAL_SHARE", "DXMT_TYPELESS_COMPRESSION", "DXMT_TYPELESS_PFV", "MADEIRA_DXGI_VK_SWAPCHAIN":' in policy
-      and "\\(name) is 0 or 1" in policy and "DXMT_DYN_KEEP is 0 or 65 to 65536" in policy and "n == 0 || (65...65536).contains(n)" in policy
-      and "DXMT_DYN_KEEP_KB is 64 to 65536" in policy and "MADEIRA_PRECISE_MINMAX is 1" in policy)
 if not ok:
     print("FAILED: dxmt-upstream-optins")
     sys.exit(1)

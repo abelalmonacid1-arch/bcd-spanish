@@ -17,7 +17,7 @@ This check:
      of the GPU generations (every draw's bytes, checked after everything ran, must be what the mirror held when it was recorded:
      no store overwrites bytes a draw of its generation reads, no skipped store leaves stale bytes), then the copy volume of a ring
      (Call of Duty) and of a static buffer drawn in many pieces (one whole copy, then nothing);
-  4. the wiring: the settings catalog, the list policy.
+  4. the wiring: the settings catalog.
 """
 import os, pathlib, re, shutil, subprocess, sys, tempfile
 
@@ -312,13 +312,6 @@ int main() {
 cat = (R / 'build/tools/gen-config-catalog.py').read_text()
 check('the settings catalog knows the key (bool, default 1: on)',
       re.search(r'"env\.DXMT_D9_IB_RANGE": \{[^}]*?"kind": "bool", "default": "1"', cat, re.S) is not None)
-pol = (R / 'app/Madeira/GameRecommendationsList.swift').read_text()
-allowed = pol.split('static let allowedEnvNames')[1].split(']')[0] if 'static let allowedEnvNames' in pol else ''
-case_at = pol.find('case "DXMT_D9_IB_RANGE":')
-case_body = pol[case_at:] if case_at >= 0 else ''
-case_body = case_body[:case_body.find('\n            case ')]
-check('a downloaded list may set it, 0 or 1 (RecommendationsPolicy)',
-      '"DXMT_D9_IB_RANGE"' in allowed and case_at >= 0 and 'guard value == "0" || value == "1"' in case_body, case_body[:400])
 
 print('PASS: DXMT D3D9 index-buffer range refresh' if ok else 'FAILED: DXMT D3D9 index-buffer range refresh')
 sys.exit(0 if ok else 1)

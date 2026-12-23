@@ -197,7 +197,7 @@ def tracked(rootdir):
 allowed = {
     'build/ntdll-unix/ios_x86_fault_diag.h', 'build/ntdll-unix/signal_arm64_ios.c', 'tests/host/check-x86-fault-diag.py',
     'build/tools/gen-config-catalog.py', 'app/Madeira/ConfigCatalog.generated.swift', 'build/obj/build-definition.txt',
-    'recommended/recommendations.json', 'app/Madeira/GameRecommendationsList.swift',
+    'recommended/recommendations.json',
     'tests/host/check-game-recommendations.py',
     # the int3 report's check names this switch to tell the two apart (2026-10-24)
     'tests/host/check-int3-x86-diag.py',
@@ -869,9 +869,6 @@ catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the config catalog (generator and generated Swift) has the entry, default off, with its sources',
       '"env.MADEIRA_X86_FAULT_DUMP"' in gen_cat and '"sources": ["build/ntdll-unix/ios_x86_fault_diag.h", "build/ntdll-unix/signal_arm64_ios.c"]' in gen_cat
       and 'ConfigOption(key: "env.MADEIRA_X86_FAULT_DUMP"' in catalog and 'kind: .bool, defaultValue: "0"' in catalog.split('ConfigOption(key: "env.MADEIRA_X86_FAULT_DUMP"')[1].split('\n')[0])
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('the recommendations policy lets a list set the switch, 0 or 1 only',
-      policy.count('"MADEIRA_X86_FAULT_DUMP"') == 2 and re.search(r'case "MADEIRA_X86_FAULT_DUMP":(?:\n\s*//[^\n]*)*\n\s*guard value == "0" \|\| value == "1"', policy) is not None)
 ci = (root / 'build/obj/build-definition.txt').read_text()
 check('mk/checks.txt runs this check', 'python3 tests/host/check-x86-fault-diag.py' in ci and ci.count('check-x86-fault-diag.py') == 1)
 

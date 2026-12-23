@@ -15,7 +15,7 @@ build route. This file checks BCD's parts:
   - the shader cache variables are set only for a KosmicKrisp session, never over an existing value or in a session with BCD's OpenGL on,
     and the session's end removes exactly what was set;
   - the game page offers the driver choice only where the library is bundled and the device can run it; everywhere else the switch of
-    build 646 is what it was; the settings catalog lists the word; a downloaded list still may choose only moltenvk;
+    build 646 is what it was; the settings catalog lists the word; a list row that chooses it is for build 668 on;
   - the build: the pins of the Mesa worktree and of the host libraries of Mesa's kernel compiler (LLVM 22 only), the wrapper's checks
     of the result, its job limit, iOS 26.0 as the library's minimum, the OSMesa build's own worktree, the make step with a failure
     that only warns and removes the library, mk/checks.txt, the packaging check, the licence text's place and .gitignore.
@@ -105,12 +105,10 @@ gen = (R / "build/tools/gen-config-catalog.py").read_text()
 check("the settings catalog lists the word and what it needs",
       '("kosmickrisp", "Vulkan on Metal 4 (Mesa KosmicKrisp; iOS 26)")' in gen and "it needs iOS 26 " in gen
       and '("moltenvk", "Vulkan on Metal (MoltenVK)")' in gen)
-policy = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
 # Round 668 (G2 S1; Enshrouded 7Q88YK, PNJPSK): a list may also choose kosmickrisp, for a game MoltenVK cannot run (no drawIndirectCount);
 # its line carries minBuild 668, so an older build, whose policy refuses the word, never reads it.
-check("a downloaded list may set vulkan to moltenvk, to kosmickrisp from build 668 (a game MoltenVK cannot run) and to moltenvk-patched from build 669",
-      'if key == "vulkan" {' in policy and 'guard value == "moltenvk" || value == "moltenvk-patched" || value == "kosmickrisp" else {' in policy
-      and all((c.get("minBuild", 0) if isinstance(c, dict) else 0) >= 668
+check("the lists set vulkan to kosmickrisp from build 668 only",
+      all((c.get("minBuild", 0) if isinstance(c, dict) else 0) >= 668
               for r in json.loads((R / "recommended/recommendations.json").read_text())["rules"] for c in r["config"]
               if "vulkan = kosmickrisp" in (c["line"] if isinstance(c, dict) else c)))
 

@@ -11,7 +11,7 @@ Checks: the production decision region (tiny-test) compiled and run on the host 
 switch: exactly "1"); the wiring in driver_ios.c (the poll runs from pProcessEvents, the create wrapper is
 registered, nothing is resized unless the switch is on, at most two tries, 3 s of persistence, the screen
 must be at least 320x200); Winios.m's side (the slot table, the drawable written by the Metal layer, reset
-when a slot is taken); the key in the catalog, the download policy, the session cleanup and Truck
+when a slot is taken); the key in the catalog, the session cleanup and Truck
 Simulator's list line (minBuild 578).
 """
 from pathlib import Path
@@ -119,8 +119,6 @@ catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 assert 'ConfigOption(key: "env.MADEIRA_TINY_WINDOW_FIX", title: "Size a tiny game window to the screen", kind: .bool, defaultValue: "0"' in catalog
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 assert '"env.MADEIRA_TINY_WINDOW_FIX": {"category": "Windows, display & input"' in gen and '"sources": ["build/win32u-unix/driver_ios.c"]' in gen
-policy = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-assert '"MADEIRA_TINY_WINDOW_FIX"' in policy and 'case "MADEIRA_WINTYPES", "MADEIRA_X64_MACHINE", "MADEIRA_TINY_WINDOW_FIX"' in policy  # more 0/1 names may follow (2026-10-24)
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 assert 'unsetenv("MADEIRA_TINY_WINDOW_FIX");' in bridge
 
@@ -134,5 +132,5 @@ assert "switches" not in ats[0]            # nothing but the one line changes fo
 print("PASS: a swapchain window under 160x120 with a 320x200 or larger picture is the failing signature (Truck Simulator, "
       "Dying Light, the edges, working games and small-with-small untouched); only an exact 1 turns the resize on; it waits "
       "3 s, runs on the window's own thread, at most twice, never without the drawable size and a 320x200 screen, and the "
-      "create wrapper only logs and chains to Winios.m; the key is in the catalog, the download policy and the session cleanup; "
+      "create wrapper only logs and chains to Winios.m; the key is in the catalog and the session cleanup; "
       "Truck Simulator's list has the line from build 578")

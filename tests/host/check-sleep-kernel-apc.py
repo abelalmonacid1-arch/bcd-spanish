@@ -18,7 +18,7 @@ Checks, on wine/dlls/ntdll/unix/sync.c:
          reaches the server; an alertable sleep is unchanged (SELECT_INTERRUPTIBLE | SELECT_ALERTABLE);
        - switch unset, 0 or anything but 1: Wine's own behaviour (select(), no server_wait for a non-alertable sleep;
          Sleep(0) and alertable sleeps as with the switch on); the switch is read at each sleep;
-  3. CI runs this check; the catalog documents the key (off by default), a list may set it, the session end clears it.
+  3. CI runs this check; the catalog documents the key (off by default), the session end clears it.
 NOT covered: that the iOS server delivers the APC during the wait (server_select's STATUS_KERNEL_APC loop, which the
 alertable path already uses), the cost per sleep, timing on a device.
 Needs the wine submodule checked out and `cc` on PATH.
@@ -162,9 +162,7 @@ check("CI runs this check and sync.c has sleep-kernel-apc",
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the catalog documents the key, off by default; a list may set it, 0 or 1; the session end clears it",
+check("the catalog documents the key, off by default; the session end clears it",
       re.search(r'"env\.MADEIRA_SLEEP_KERNEL_APC": \{[^}]*"default": "0"', gen, re.S) is not None
-      and 'key: "env.MADEIRA_SLEEP_KERNEL_APC"' in cat and '"MADEIRA_SLEEP_KERNEL_APC",' in pol
-      and 'case "MADEIRA_SLEEP_KERNEL_APC":' in pol and 'unsetenv("MADEIRA_SLEEP_KERNEL_APC");' in bridge)
+      and 'key: "env.MADEIRA_SLEEP_KERNEL_APC"' in cat and 'unsetenv("MADEIRA_SLEEP_KERNEL_APC");' in bridge)
 sys.exit(0 if ok else 1)

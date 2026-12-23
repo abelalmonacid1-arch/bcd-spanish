@@ -16,7 +16,7 @@ Checks:
      caches the first read): IsWow64Process2 hears ARM64 as native -> AMD64 only with the variable set to exactly 1; the
      process machine, other native machines, failures and a NULL out parameter are untouched; the log line is limited
      to 4; the environment helper of ntdll reads the variable from the environment block it is given;
-  4. the build runs this check, and the key is wired through the catalog, the recommendation list's policy, the
+  4. the build runs this check, and the key is wired through the catalog, the
      session's unsetenv, auto-tune (rule, fixture) and the BeamNG rule.
 Needs a C compiler (cc) and the Wine source tree (BCD_WINE_SRC, or wine/ in the repository, or ~/madeira-bcd/wine).
 """
@@ -269,9 +269,6 @@ check("the catalog documents env.MADEIRA_X64_MACHINE, off by default", '"kind": 
 generated = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the generated catalog has it", 'ConfigOption(key: "env.MADEIRA_X64_MACHINE"' in generated and
       generated.count('key: "env.MADEIRA_X64_MACHINE"') == 1)
-lst = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a downloaded list may set it, to 0 or 1", '"MADEIRA_X64_MACHINE"' in lst and
-      'case "MADEIRA_WINTYPES", "MADEIRA_X64_MACHINE"' in lst)   # 578: the same 0/1 case also lists TINY_WINDOW_FIX
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 check("the switch ends with the session", 'unsetenv("MADEIRA_X64_MACHINE");' in bridge)
 sw = (root / "tests/host/check-session-switches.py").read_text()

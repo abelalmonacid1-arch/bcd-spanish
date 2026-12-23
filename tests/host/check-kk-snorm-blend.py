@@ -17,7 +17,7 @@ the bit for SNORM formats with MADEIRA_KK_SNORM_BLEND=1 only.
      "1" is on and logs [kk-snorm-blend] once; the answer of the first call is kept;
   3. the feature bit (the patched condition compiled with stand-ins): without the key a SNORM format has no blend bit and every
      other colour format keeps it; with it SNORM formats get it too;
-  4. the list policy, the catalog, the X-Plane 12 row, the auto-tune rule with its fixture, and mk/checks.txt.
+  4. the catalog, the X-Plane 12 row, the auto-tune rule with its fixture, and mk/checks.txt.
 """
 import os
 import re
@@ -113,10 +113,6 @@ int main(int argc, char **argv)
                   "the first answer is kept (the key is read once per process)", (t1.stdout, t0.stdout))
 
 # ---- 4. the rest of the wiring -------------------------------------------------------------------------------------------
-swift = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-check('"MADEIRA_KK_SNORM_BLEND",' in swift and 'case "MADEIRA_KK_SNORM_BLEND":' in swift
-      and 'throw RecommendationsError.policy("\\(path): MADEIRA_KK_SNORM_BLEND is 1")' in swift,
-      "the list policy allows the key, with the value 1 only")
 gen = (R / "build/tools/gen-config-catalog.py").read_text()
 m = re.search(r'"env\.MADEIRA_KK_SNORM_BLEND": \{(.*?)\},\n', gen, re.S)
 check(m is not None and '"kind": "bool"' in m.group(1) and '"default": "0"' in m.group(1) and "[kk-snorm-blend]" in m.group(1),

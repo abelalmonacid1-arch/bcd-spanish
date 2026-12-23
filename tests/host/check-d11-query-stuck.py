@@ -15,7 +15,7 @@ switch and before the data is filled, for the three event-class types only; the 
 compiled on the host over a fake context and a fake clock, driven: nothing under 1.5 s, the line at 1.5 s and again 10 s later, 6 lines at
 most, the watchdog off (never forced), on (a TIMESTAMP forced at 2 s and answered until re-issued; an EVENT never forced), a completed
 query resets the probe; d3d11_context_imm.cpp compiles for i686 and arm64ec (d3d11-src.dll) when the toolchain is there; the WRC 9 list
-row and its policy entry.
+row.
 """
 import json
 import os
@@ -56,9 +56,6 @@ check("the WRC 9 row: Steam 1267540, its folder and WRC9.exe; the source-built D
       wrc is not None and wrc["match"] == {"steamAppIDs": [1267540], "steamFolders": ["wrc 9 fia world rally championship"], "programs": [{"name": "wrc9.exe"}]}
       and {"line": "env.MADEIRA_D3D11_SRC = 1", "minBuild": 624} in wrc["config"] and {"line": "env.DXMT_QUERY_TS_WATCHDOG = 1", "minBuild": 624} in wrc["config"]
       and sorted(r["id"] for r in recs["rules"] if "DXMT_QUERY_TS_WATCHDOG" in json.dumps(r["config"])) == ["wrc-9"], wrc)
-pol = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the list policy takes the key with the value 1 only", '"DXMT_QUERY_TS_WATCHDOG",   // build 624' in pol
-      and 'case "DXMT_QUERY_TS_WATCHDOG":' in pol and 'guard value == "1" else {\n                    throw RecommendationsError.policy("\\(path): DXMT_QUERY_TS_WATCHDOG is 1")' in pol)
 
 with tempfile.TemporaryDirectory() as tmp:
     t = pathlib.Path(tmp)

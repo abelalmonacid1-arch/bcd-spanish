@@ -18,7 +18,7 @@ only.
      first eight left-out stores are logged;
   3. Metal itself (when xcrun metal is here): a kernel of BCD's own that writes a texture2d_ms_array does not compile, the same
      kernel with the image read-only and the store left out does;
-  4. the list policy, the catalog, the X-Plane 12 row, the auto-tune rule with its fixture, and mk/checks.txt.
+  4. the catalog, the X-Plane 12 row, the auto-tune rule with its fixture, and mk/checks.txt.
 """
 import json
 import os
@@ -178,10 +178,6 @@ kernel void clamp_inf(uint3 id [[thread_position_in_grid]], @TEX@ img [[texture(
               res["ro"].stderr[-600:])
 
 # ---- 4. the rest of the wiring -------------------------------------------------------------------------------------------
-swift = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-check('"MADEIRA_KK_MS_STORE_DROP",' in swift and 'case "MADEIRA_KK_MS_STORE_DROP":' in swift
-      and 'throw RecommendationsError.policy("\\(path): MADEIRA_KK_MS_STORE_DROP is 1")' in swift,
-      "the list policy allows the key, with the value 1 only")
 gen = (R / "build/tools/gen-config-catalog.py").read_text()
 m = re.search(r'"env\.MADEIRA_KK_MS_STORE_DROP": \{(.*?)\},\n', gen, re.S)
 check(m is not None and '"kind": "bool"' in m.group(1) and '"default": "0"' in m.group(1)

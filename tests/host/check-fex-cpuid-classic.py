@@ -14,7 +14,7 @@ Checks: both xtajit builds carry the same CPUID.cpp; against the FEX submodule's
 two EDX lines of Function_01h and the 1 GB line of Function_8000_0001h change; the helper and both EDX expressions, cut from the
 xtajit64 and the submodule's file and compiled on the host, give the submodule's values for the key unset, "", "0", "yes", "11",
 "1 ", "3", "22", the submodule's leaf 1 value | 0xC for "1" (leaf 0x80000001 unchanged) and both that and bit 26 for "2" (read
-once, one log line); the list policy (0, 1 or 2), the catalog, Burnout Paradise's row, auto-tune's rule and its fixture; CI.
+once, one log line); the catalog, Burnout Paradise's row, auto-tune's rule and its fixture; CI.
 """
 from pathlib import Path
 import difflib, json, os, re, shutil, subprocess, sys, tempfile
@@ -115,9 +115,6 @@ if cxx:
                           n1 == n2 == old and x1 == x2 == xold and logs == 0, out)
 else:
     print('skip the host run: no c++ compiler')
-pol = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('a list may set the key: 0, 1 or 2', '"MADEIRA_FEX_CPUID_CLASSIC"' in pol and re.search(r'case [^\n]*"MADEIRA_FEX_CPUID_CLASSIC"', pol) is not None
-      and 'guard value == "0" || value == "1" || value == "2" else {\n                    throw RecommendationsError.policy("\\(path): MADEIRA_FEX_CPUID_CLASSIC is 0, 1 or 2")' in pol)
 cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 gen = (root / 'build/tools/gen-config-catalog.py').read_text()
 centry = gen[gen.index('"env.MADEIRA_FEX_CPUID_CLASSIC": {'):]

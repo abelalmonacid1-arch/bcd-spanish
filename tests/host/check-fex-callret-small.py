@@ -13,7 +13,7 @@ Reads build/src/fex-xtajit64 (tests/host/fex_chain.py) and needs a host C++ comp
    gives a 64 KiB reservation (56 KiB region, default in its middle), N rounds
    up to 64 KiB; every region with its two guard pages is a whole number of
    64 KiB granules and its default location lies inside it.
-3. CI runs this check; catalog entry; list policy
+3. CI runs this check; catalog entry
    name and range.
 """
 from pathlib import Path
@@ -144,15 +144,13 @@ with tempfile.TemporaryDirectory() as tmp:
         assert alloc_end - alloc_base == total
     assert run('64') == ((64 << 10) - 2 * page, ((64 << 10) - 2 * page) // 2)
 
-# 3. CI, catalog, list policy.
+# 3. CI, catalog.
 workflow = (root / 'build/obj/build-definition.txt').read_text()
 assert 'python3 tests/host/check-fex-callret-small.py' in workflow
 catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
 assert '"env.MADEIRA_FEX_CALLRET_RESERVE_KB"' in catalog
 assert 'key: "env.MADEIRA_FEX_CALLRET_RESERVE_KB"' in (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-assert '"MADEIRA_FEX_CALLRET_RESERVE_KB",' in policy and '(64...8191).contains(n)' in policy
 
 print('call-ret small region: elided stack and marker in the committed tree, no 8 MiB use left in Core.cpp/CallRetStack.h; '
       'host-compiled parsing: unset/0/<64/>=8192/stack kept = 8 MiB + 4 MiB, 64 KB = one 64 KiB granule (56 KiB region, '
-      'middle default), N rounds up to 64 KiB; CI, catalog, list policy')
+      'middle default), N rounds up to 64 KiB; CI, catalog')

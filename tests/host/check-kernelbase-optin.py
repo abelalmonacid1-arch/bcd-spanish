@@ -107,14 +107,6 @@ else:
 recs = json.loads((root / 'recommended/recommendations.json').read_text())
 gly = next(r for r in recs['rules'] if r['id'] == 'glyphica-typing-survival')
 check('Glyphica\'s list gives the DLL from build 624 with the key', {'line': 'env.MADEIRA_OPTIN_DLLS = kernelbase', 'minBuild': 624} in gly['config'])
-pol = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-case = pol.split('case "MADEIRA_OPTIN_DLLS":', 1)[1].split('case "MADEIRA_WG_VPROC":', 1)[0]
-allowlist, refusal = case.split('}) else {', 1)
-check('the download policy of build 624 lets a list name kernelbase (else a 624 device would refuse the whole online list); older builds '
-      'never check the line (minBuild 624, checkPolicy checks only the lines a build gets)',
-      '|| $0 == "kernelbase" || $0 == "dcomp" || $0 == "msvproc" || $0 == "xinputuap" || $0 == "httpapi" || $0 == "dbgcore"' in allowlist
-      and 'or kernelbase, dcomp, msvproc, xinputuap, httpapi, dbgcore,' in refusal
-      and 'for (j, line) in lines.enumerated() where everyLine || line.applies(build: build) {' in pol)
 rules = (root / 'build/tools/autotune_rules.py').read_text()
 r = rules[rules.index('"id": "chakracore-cfg-policy-failfast"'):]
 r = r[:r.index('\n    },\n')]

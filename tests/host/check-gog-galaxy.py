@@ -155,8 +155,6 @@ check('setLine(game, "env." + BCDGOGGalaxy.switchName, value == "1" ? "1" : (eve
 gen = (R / "build/tools/gen-config-catalog.py").read_text()
 check('"env.BCD_GOG_GALAXY": {"category": "App & front end"' in gen and '"choices": [("", "Default (off)"), ("1", "On"), ("0", "Off")]' in gen,
       "the settings catalog has the switch, default off")
-policy = (APP / "GameRecommendationsList.swift").read_text()
-check("BCD_GOG_GALAXY" not in policy, "a downloaded list cannot turn it on (the switch is the player's)")
 legal = (APP / "legal/PLAYPORT.txt").read_text()
 check("GalaxyWire.swift" in legal and "GalaxyService.swift" in legal and "GalaxyListener.swift" in legal, "the bundled Playport notice names the three files")
 

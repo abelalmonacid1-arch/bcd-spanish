@@ -22,7 +22,7 @@ Checks:
      behind), the release, the switch (only "1" turns it on); and FC64's upward probe replayed against that model;
   4. the wiring: map_image_view uses the request up on entry, lowers limit_high to the zone for the process's images, places the
      ntdll with its zone before its ordinary placement; loader_ios.c asks around both ntdll loads (the session's only for a 64-bit
-     main program); ios_jit_reclaim_process releases; the session end clears the switch, a list may set it, the catalog documents it.
+     main program); ios_jit_reclaim_process releases; the session end clears the switch, the catalog documents it.
 NOT covered: the kernel's placement and a race with host mappings between the unmap and the fixed map (the code falls back), the
 real view tree, FEX executing a trampoline there, what FC64 does next; only a device shows those.
 """
@@ -363,9 +363,8 @@ check("CI runs this check", wf.count("python3 tests/host/check-x64-hook-zone.py"
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the session end clears the switch; a list may set it, 0 or 1; the catalog documents it, off by default",
-      'unsetenv("MADEIRA_X64_HOOK_ZONE");' in bridge and '"MADEIRA_X64_HOOK_ZONE",' in pol and 'case "MADEIRA_X64_HOOK_ZONE":' in pol
+check("the session end clears the switch; the catalog documents it, off by default",
+      'unsetenv("MADEIRA_X64_HOOK_ZONE");' in bridge
       and re.search(r'"env\.MADEIRA_X64_HOOK_ZONE": \{[^}]*"default": "0"', gen, re.S) is not None
       and 'key: "env.MADEIRA_X64_HOOK_ZONE"' in cat)
 print("PASS: x64 hook zone" if ok else "FAILED: x64 hook zone")

@@ -224,9 +224,9 @@ for path in [root / p for p in tracked] + [root / 'recommended/recommendations.j
         continue
     if 'MADEIRA_KEYED_EVENT_PER_PROCESS' in text:
         readers.append(str(path.relative_to(root)))
-# round 624: the list policy may accept the key (0 or 1), and the list may set it for Control alone, whose every log is this crash (5 of 5).
-check('only the header and the loader name the switch in the C sources and the app (besides the list policy): no launcher entry or app code sets it',
-      set(readers) - {'recommended/recommendations.json', 'app/Madeira/GameRecommendationsList.swift'}
+# round 624: the list may set it for Control alone, whose every log is this crash (5 of 5).
+check('only the header and the loader name the switch in the C sources and the app: no launcher entry or app code sets it',
+      set(readers) - {'recommended/recommendations.json'}
       == {'build/ntdll-unix/ios_keyed_event.h', 'build/ntdll-unix/loader_ios.c'}, str(sorted(readers)))
 recs = json.loads((root / 'recommended/recommendations.json').read_text())
 setters = sorted(r['id'] for r in recs['rules'] if 'MADEIRA_KEYED_EVENT_PER_PROCESS' in json.dumps(r.get('config', [])) + json.dumps(r.get('smallRAMConfig', [])))

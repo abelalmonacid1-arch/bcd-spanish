@@ -18,7 +18,7 @@ The owner's rule is that nothing that works today changes, so most of this file 
   - a build step (mk/steps) builds it after the i386 farm, its failure is a warning, and it hashes the shipped d3d9 / d3d11 / dxgi / d3d10core / winemetal DLLs of both farms before and after;
   - the bridge's block is the only code that names the key or d3d9-dxmt.dll, runs only for the value "dxmt", links only
     d3d9.dll in sysx64 (and system32 in an ARM64EC session), never the i386 farm, and the opt-in DLL loop ignores the file;
-  - the key is in the catalog (off by default), the list policy takes only "dxmt", only Darksiders II's list carries it
+  - the key is in the catalog (off by default), only Darksiders II's list carries it
     (from build 595), and auto-tune's two rules know it (the line, then the noFix text once the line has run).
 The DXMT sources are the dxmt-d3d9-x64 worktree (build/src/dxmt-d3d9-x64; DXMT_SRC overrides it).
 Set MINGW to the llvm-mingw bin directory (the default: toolchains/ in the repository) for the compile and link.
@@ -141,7 +141,7 @@ opt = m[m.index('const char *optList = getenv("MADEIRA_OPTIN_DLLS");'):]
 opt = opt[:opt.index("\n            }\n")]
 check("the opt-in DLL loop (hasSuffix -optin.dll) ignores d3d9-dxmt.dll", 'hasSuffix:@"-optin.dll"' in opt and "d3d9-dxmt.dll".endswith("-optin.dll") is False)
 
-# --- the key: catalog, policy, list --------------------------------------------------------------------------------
+# --- the key: catalog, list --------------------------------------------------------------------------------
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 # Round 602 (ajan41): the empty choice is "automatic" (BCDGraphicsDefaults.swift picks DXMT from the game's folder, tests/host/check-d3d9-x64-default.py)
 # and "wined3d" is the game's way to keep Wine's d3d9.dll.
@@ -150,9 +150,6 @@ check("the catalog lists env.MADEIRA_D3D9_X64 as a choice, empty (automatic) by 
       and re.search(r'key: "env.MADEIRA_D3D9_X64".*choices: \[\("", "[^"]*"\), \("dxmt", "[^"]*"\), \("wined3d", "[^"]*"\)\]', cat) is not None)
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 check("the catalog generator's overlay documents it", '"env.MADEIRA_D3D9_X64": {' in gen)
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a downloaded list may set it, with the value dxmt or wined3d and nothing else",
-      '"MADEIRA_D3D9_X64"' in pol and 'case "MADEIRA_D3D9_X64":' in pol and 'guard value == "dxmt" || value == "wined3d"' in pol)
 recs = json.loads((root / "recommended/recommendations.json").read_text())
 carry = [r["id"] for r in recs["rules"] if "MADEIRA_D3D9_X64" in json.dumps(r["config"])]
 # 2026-10-24 (ajan23/loglar): MudRunner and Indivisible crash on the NULL result of the failed Direct3DCreate9 as well; their lists carry the line from build 598.

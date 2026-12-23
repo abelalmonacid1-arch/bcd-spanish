@@ -19,7 +19,7 @@ executable memory instead. Nothing in the app reads the name; this check holds t
   - a fixture from the tester's log proves the rule;
   - the settings catalog documents the line (build/tools/gen-config-catalog.py), on by default as the
     runtime's own default is;
-  - a downloaded list may set the name, only to 0, and the Quaver list does from build 576.
+  - the Quaver list sets the name to 0 from build 576.
 """
 from pathlib import Path
 import json
@@ -91,10 +91,6 @@ entry = entry[:entry.index('\n    "env.MADEIRA_FIBER_TRACE"')]
 check('the catalog documents the name: a bool, the runtime\'s own default (on)',
       '"kind": "bool", "default": "1"' in entry and 'm_pRegionToGenTableImmediate' in entry)
 
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('a downloaded list may set the name, to 0 only',
-      '"DOTNET_EnableWriteXorExecute",' in policy and
-      'case "DOTNET_EnableWriteXorExecute":' in policy and 'guard value == "0" else {' in policy)
 
 recs = json.loads((root / 'recommended/recommendations.json').read_text())
 q = [r for r in recs['rules'] if r['id'] == 'quaver']

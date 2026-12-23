@@ -12,7 +12,7 @@ description the view keeps; the Metal view is made from the translated copy as b
 This check reads d3d11/d3d11_texture_device.cpp of the dxmt submodule (or $DXMT_SRC_DIR) and of the dxmt-d3d11-src variant
 (build/src/dxmt-d3d11-src, which tools/build-d3d11-dll.sh compiles and links for arm64ec), compiles each one's resolver on the host
 with stand-in types and runs it over every view dimension, and checks the wiring: CI runs this check, the 64-bit d3d11-src.dll's
-marker list, the IPA refusal, the catalog, the list policy, the auto-tune rule with its fixtures and the game's list row.
+marker list, the IPA refusal, the catalog, the auto-tune rule with its fixtures and the game's list row.
 """
 import json, os, pathlib, re, shutil, subprocess, sys, tempfile
 
@@ -125,13 +125,6 @@ int main() {
 cat = (R / 'build/tools/gen-config-catalog.py').read_text()
 check('the settings catalog knows the key (bool, default 0)',
       re.search(r'"env\.MADEIRA_SRV_GETDESC_RESOLVE": \{[^}]*?"kind": "bool", "default": "0"', cat, re.S) is not None)
-pol = (R / 'app/Madeira/GameRecommendationsList.swift').read_text()
-case_at = pol.find('"MADEIRA_SRV_GETDESC_RESOLVE":')   # the case label (the allowed-names entry ends with a comma)
-case_body = pol[case_at:] if case_at >= 0 else ''
-case_body = case_body[:case_body.find('\n            case ')]
-check('a downloaded list may set it, 0 or 1 (RecommendationsPolicy)',
-      '"MADEIRA_SRV_GETDESC_RESOLVE"' in pol.split('static let allowedEnvNames')[1].split(']')[0]
-      and case_at >= 0 and 'guard value == "0" || value == "1"' in case_body, case_body[:400])
 spec = __import__('importlib.util').util.spec_from_file_location('autotune_rules', R / 'build/tools/autotune_rules.py')
 mod = __import__('importlib.util').util.module_from_spec(spec)
 spec.loader.exec_module(mod)

@@ -14,7 +14,7 @@ Checks:
     instructions do not;
   - virtual_ios.c: the key is read once and exactly "1" turns it on; nothing runs with it off; at most two boxes; the reads are safe ones;
   - driver_ios.c: the hook sits after the [win-name] line, only for a Static child of a #32770 dialog, through a weak symbol;
-  - the key is in the settings catalog and the list policy (0 or 1); tools/jumbo-code-disasm.py reads the rows;
+  - the key is in the settings catalog; tools/jumbo-code-disasm.py reads the rows;
   - both files still compile for iOS (syntax only, pinned Wine headers) when the Wine tree is there.
 """
 import os
@@ -119,15 +119,11 @@ check("the hook follows the [win-name] line and calls only for a Static child of
       and "static const WCHAR dialogW[] = {'#','3','2','7','7','0'};" in drv[hook:call]
       and "NtUserGetAncestor( hwnd, GA_PARENT )" in drv[hook:call], (name, hook, call))
 
-# ---------------------------------------------------------------- the key is known to the settings and to downloaded lists; the tool
+# ---------------------------------------------------------------- the key is known to the settings; the tool
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 gen = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 check("settings catalog entry env.MADEIRA_DIALOG_CODE_DUMP (generator and generated file)",
       '"env.MADEIRA_DIALOG_CODE_DUMP"' in cat and 'ConfigOption(key: "env.MADEIRA_DIALOG_CODE_DUMP"' in gen)
-check("a downloaded list may set MADEIRA_DIALOG_CODE_DUMP (allowedEnvNames), 0 or 1",
-      '"MADEIRA_DIALOG_CODE_DUMP"' in pol.split("static let allowedEnvNames")[1].split("]\n")[0]
-      and "MADEIRA_DIALOG_CODE_DUMP is 0 or 1" in pol)
 tool = subprocess.run([sys.executable, str(root / "tools/jumbo-code-disasm.py"), "--selftest"], capture_output=True, text=True)
 check("tools/jumbo-code-disasm.py reads [dlg-code] rows (its selftest)", tool.returncode == 0, tool.stdout + tool.stderr)
 

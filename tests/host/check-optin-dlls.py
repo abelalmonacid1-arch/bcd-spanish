@@ -201,9 +201,6 @@ check('only the EA app\'s launcher entry names them',
       launchers.count('"env.MADEIRA_OPTIN_DLLS = msi,mspatcha,odbccp32,sxs,rstrtmgr,dxva2"') == 1 and
       not any('mspatcha' in json.dumps(r) for r in recs['rules'] if r['id'] not in ('hearts-of-iron-iv', 'brawlhalla', 'need-for-speed-most-wanted-2012')
               + EA707))   # round 677 (A1 S2): NFS 2012's EA background service runs with the EA app's set   # night round 2026-11-11 (G5 S11): the Paradox launcher's installer needs the same set; round 668 (N007): Brawlhalla's Adobe AIR.dll imports msi.dll
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('RecommendationsPolicy lets a downloaded list name oledlg, fwpuclnt and sensapi',
-      '["oledlg", "fwpuclnt", "sensapi", "ddraw"].contains($0)' in policy and 'wmadmod, or oledlg, fwpuclnt, sensapi' in policy)
 check('the catalog note names the three DLLs', 'oledlg, fwpuclnt and sensapi are three small system DLLs' in gen)
 import importlib.util
 spec = importlib.util.spec_from_file_location('autotune_rules', root / 'build/tools/autotune_rules.py')
@@ -247,7 +244,6 @@ check('the Bloons TD 6 fixture has the import failure and Unity\'s fatal text',
       any('err:module:import_dll Library qwave.dll' in l and 'not found' in l for l in fxq) and
       any('UnhandledExceptionHandler caught: Unable to load DLL' in l for l in fxq))
 check('its fixture proves the rule', '"qwave-dll-optin"' in (root / 'tests/fixtures/autotune/bloons-td-6-qwave-2026-10-28.expect').read_text())
-check('RecommendationsPolicy lets a downloaded list name qwave', '"gamingtcui", "qwave"].contains($0)' in policy and 'tdh, gamingtcui, qwave' in policy)
 # Round 2026-11-11 (build 652): six more libraries a 64-bit program imports that only the 32-bit set had (c0000135 at the loader, or at a
 # delay load), each its own rule and the log that showed it. The line is the first column; the signal is how the tester's log spelled the name.
 NEW6 = {
@@ -327,11 +323,8 @@ check('auto-tune has paradox-launcher-installer-msi: the five msi DLLs, only for
       and rp['all'] == [{'has': ['[dll-missing]', 'Msi.dll', 'status=c0000135']}, {'has': ['[guest-log]', 'Failed to initialize Wiutil']}]
       and rp['none'] == [{'has': ['MADEIRA_OPTIN_DLLS: msi.dll -> msi-optin.dll']}])
 check('its fixture proves it', '"paradox-launcher-installer-msi"' in (root / 'tests/fixtures/autotune/paradox-launcher-wiutil-qzb4qb-2026-11-08.expect').read_text())
-check('RecommendationsPolicy lets a downloaded list name the new libraries and combase',
-      '["msvcp_win", "bluetoothapis", "gameinput", "ntdsapi", "mfplay", "avicap32", "coremessaging", "combase"].contains($0)' in policy
-      and 'or msvcp_win, bluetoothapis, gameinput, ntdsapi, mfplay, avicap32, coremessaging, combase, or dxcompiler, mscms, or sapi, or windows.gaming.ui.gamebar")' in policy)
-check('SAPI builds as an optional 64-bit DLL and may be named by a recommendation',
-      'sapi' in names and '$0 == "sapi"' in policy)
+check('SAPI builds as an optional 64-bit DLL',
+      'sapi' in names)
 check('SAPI links in the registered Speech/Common path and skips the flat farm',
       'madeira_link_sapi_optin(fm, sys32Dir, sapiSource, wantSAPI)' in blk
       and 'if ([name isEqualToString:@"sapi"]) continue;' in blk)

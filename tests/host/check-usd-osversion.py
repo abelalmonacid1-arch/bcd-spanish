@@ -20,7 +20,7 @@ Checks:
     empty, 0, 11, " 1", "1 " or true no byte of the page changes and nothing is printed; with 1 the seven fields hold 19045, NtProductWinNt,
     TRUE, 10, 0, VER_SUITE_SINGLEUSERTS and "C:\\windows", every other byte is unchanged, and one line says so;
   - virtual_ios.c compiles for iOS (syntax only, pinned wine headers; skipped without a configured wine tree);
-  - the catalog lists the key (default 0), the list policy allows it with the values 0 and 1, and CI runs this check.
+  - the catalog lists the key (default 0), and CI runs this check.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -189,10 +189,6 @@ else:
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 check("the catalog lists env.MADEIRA_USD_OSVERSION, default off, from virtual_ios.c",
       re.search(r'"env\.MADEIRA_USD_OSVERSION": \{[^}]*"default": "0"[^}]*"sources": \["build/ntdll-unix/virtual_ios\.c"\]', cat, re.S) is not None)
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the list policy allows the key with the values 0 and 1",
-      '"MADEIRA_USD_OSVERSION",' in pol and 'case "MADEIRA_USD_OSVERSION":' in pol
-      and 'MADEIRA_USD_OSVERSION is 0 or 1' in pol)
 wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-usd-osversion.py" in wf)
 print("PASS: the shared page's Windows version block (MADEIRA_USD_OSVERSION)" if ok else "FAILED: MADEIRA_USD_OSVERSION")

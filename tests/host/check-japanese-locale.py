@@ -7,7 +7,7 @@ app/Madeira/BCDJapanese.c). Off by default; a game without the line must find th
 
 1. Wiring (source): the bridge runs the prefix step only while no wineserver runs (before the registry is read), exports the locale
    after the game's own env lines and restores it at the session end; the game page's Compatibility switch writes the game's own
-   line; the catalog, the list policy, the Xcode project (BCDJapanese.c, the fonts-ja folder), .gitignore, the fetch step and this
+   line; the catalog, the Xcode project (BCDJapanese.c, the fonts-ja folder), .gitignore, the fetch step and this
    check in CI; the font's notice and licence (fonts-ja/, LICENSES/ and the app's legal/LICENSES/ alike) and THIRD-PARTY-NOTICES.
 2. BCDJapanese.c is compiled on the host with a harness and run against a scratch prefix made from the app's own prefix template:
    - which values turn it on (the environment, bcd.cfg, the game's file; only "1");
@@ -99,9 +99,6 @@ check("the catalog entry: Wine core, a switch, default off; it says it replaces 
       '"category": "Wine core (ntdll)"' in ent and '"kind": "bool"' in ent and '"default": "0"' in ent
       and "the Japanese LC_ALL replaces one its own file or its list row sets" in note
       and "A build without the font (its fetch failed) has no Japanese locale" in note, note[:600])
-pol = read(APP / "GameRecommendationsList.swift")
-check("a list may set it, only to 0 or 1", '"MADEIRA_JAPANESE",' in pol.split("static let allowedEnvNames")[1].split("]\n")[0]
-      and 'throw RecommendationsError.policy("\\(path): MADEIRA_JAPANESE is 0 or 1")' in pol)
 gi = read(R / ".gitignore")
 check(".gitignore keeps the font out of the repository", "app/Madeira/fonts-ja/*.otf" in gi.splitlines())
 wf = read(R / "build/obj/build-definition.txt")

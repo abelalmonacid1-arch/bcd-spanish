@@ -29,7 +29,7 @@ or when the one that is there does not carry the change and is not the commit th
      with its handle), another thread (none, waiting, running), and the in-process engine (off, on), against a model written here: with
      the switch off the answer is the one without this change in every case; with it on only "no waiting thread, a synchronous request of
      this thread with its wait handle" changes, to the issuing thread, and the log line says "issuing thread".
-  4. The settings catalog knows the key, the app clears it at the end of a session, a downloaded list may set it, and the CI runs this.
+  4. The settings catalog knows the key, the app clears it at the end of a session, and the CI runs this.
 Needs python3 and a C compiler.
 """
 from pathlib import Path
@@ -271,9 +271,6 @@ check('the settings catalog knows the key (a bool, off by default, read in wine/
       and 'sources: ["wine/server/thread.c"]' in catalog.split('env.MADEIRA_APC_DEFER_ISSUER')[1].split('\n')[0])
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
 check('a game\'s own line ends with its session (the bridge\'s unsetenv list)', 'unsetenv("MADEIRA_APC_DEFER_ISSUER");' in bridge)
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('a downloaded list may set it (allowedEnvNames), 0 or 1',
-      '"MADEIRA_APC_DEFER_ISSUER"' in policy.split('static let allowedEnvNames')[1].split(']\n')[0] and 'MADEIRA_APC_DEFER_ISSUER is 0 or 1' in policy)
 ci = (root / 'build/obj/build-definition.txt').read_text()
 check('CI runs this check', 'python3 tests/host/check-apc-defer-issuer.py' in ci)
 

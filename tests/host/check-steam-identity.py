@@ -10,7 +10,7 @@ LAUNCHER_ERR_STEAM_FAILED (113). The switch removes the three variables for that
 
 This check compiles the bridge's real block (from the Dock test to the two unsetenv calls after it) in a small C
 harness and runs it in every case: unset and any other value give exactly the old results (fixed identity, Dock:
-none, a direct Steam start: the game's own); only "none" removes all three. It also checks the list policy, the
+none, a direct Steam start: the game's own); only "none" removes all three. It also checks the
 catalog entry, the auto-tune rule and its fixture, and the CI step."""
 import json
 import os
@@ -89,9 +89,6 @@ with tempfile.TemporaryDirectory() as tmp:
               out['direct start'].endswith('SteamAppPath=C:\\Games\\GTAV\nSteamGameId=271590\nSteamAppId=271590\n'))
         check('a direct Steam start with the switch: none', out['direct start + none'].endswith(none))
 
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('a downloaded list may name it, with the one value none',
-      '"MADEIRA_STEAM_IDENTITY"' in policy and 'case "MADEIRA_STEAM_IDENTITY":' in policy and 'guard value == "none"' in policy)
 gen = (root / 'build/tools/gen-config-catalog.py').read_text()
 check('the catalog explains it', '"env.MADEIRA_STEAM_IDENTITY":' in gen)
 rules = (root / 'build/tools/autotune_rules.py').read_text()

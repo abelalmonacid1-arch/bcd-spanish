@@ -92,9 +92,6 @@ check("the fresh block runs before the opt-in loop, so a game's opt-in DLL keeps
       0 < bridge.index("BOOL freshNtdll = NO;") < bridge.index("env.MADEIRA_OPTIN_DLLS = dxva2,evr"))
 check("the old sync and xsec links give way only to a fresh ntdll that was linked",
       "if (ntSyncOn && !freshNtdll && [fm fileExistsAtPath:syncDll])" in bridge and "if (xsecOn && !freshNtdll && [fm fileExistsAtPath:xsecDll])" in bridge)
-policy = read("app/Madeira/GameRecommendationsList.swift")
-check("the list policy allows the name and checks 0 or 1",
-      '"MADEIRA_WIN64_FRESH",' in policy and 'case "MADEIRA_WIN64_FRESH":' in policy and "MADEIRA_WIN64_FRESH is 0 or 1" in policy)
 gen = read("build/tools/gen-config-catalog.py")
 check("the settings catalog knows the key (default off)", '"env.MADEIRA_WIN64_FRESH": {' in gen and
       re.search(r'"env\.MADEIRA_WIN64_FRESH": \{[^}]*"default": "0"', gen, re.S) is not None)

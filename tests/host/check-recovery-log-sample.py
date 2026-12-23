@@ -28,7 +28,6 @@ loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
 signal = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 ci = (root / 'build/obj/build-definition.txt').read_text()
 catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
 ok = True
 
 
@@ -65,9 +64,8 @@ check('the ILL report is wrapped after the signal is tracked and before the exce
       < ill_handler.index('if (ill_report)') < ill_handler.index('setup_exception( sigcontext, &rec );')
       and 'ios_make_wine_logging_safe()' in ill_handler[:ill_handler.index('ios_track_signal(')])
 check('mk/checks.txt runs this check', 'python3 tests/host/check-recovery-log-sample.py' in ci)
-check('the switch is in the settings catalog, the generator and the list policy (0 or 1)',
-      'env.MADEIRA_RECOVERY_LOG_SAMPLE' in catalog and 'env.MADEIRA_RECOVERY_LOG_SAMPLE' in (root / 'build/tools/gen-config-catalog.py').read_text()
-      and '"MADEIRA_RECOVERY_LOG_SAMPLE"' in policy and 'case "MADEIRA_RECOVERY_LOG_SAMPLE"' in policy)
+check('the switch is in the settings catalog and the generator',
+      'env.MADEIRA_RECOVERY_LOG_SAMPLE' in catalog and 'env.MADEIRA_RECOVERY_LOG_SAMPLE' in (root / 'build/tools/gen-config-catalog.py').read_text())
 
 # ---------------------------------------------------------------- compiled run
 unit = r'''

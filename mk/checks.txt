@@ -656,7 +656,7 @@ python3 tests/host/check-bcd-launchers.py --require-swift
 python3 tests/host/check-ea-cef.py
 
 ## Check the Chromium host list (X-Plane 12)
-python3 tests/host/check-cef-pool-images.py --require-swift
+python3 tests/host/check-cef-pool-images.py
 
 ## Check Ubisoft Connect's Chromium
 python3 tests/host/check-ubi-cef.py

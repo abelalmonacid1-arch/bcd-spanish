@@ -15,7 +15,7 @@ Checks:
   - NtTerminateProcess ends only the calling thread when, and only when: the handle is the current process, the status is an NTSTATUS
     error, the key is on, the thread's recorded entry point lies in a module whose name is listed; one [thread-isolate] line; the branch
     comes before everything else of the function;
-  - catalog (text, default empty), list policy (the value rule), the TEKKEN 7 row (from build 630), auto-tune's rule and its fixture, CI.
+  - catalog (text, default empty), the TEKKEN 7 row (from build 630), auto-tune's rule and its fixture, CI.
 """
 from pathlib import Path
 import json, re, shutil, subprocess, sys, tempfile
@@ -96,9 +96,6 @@ check("NtTerminateProcess: only the current process, an NTSTATUS error, the key 
 cat = (root / "build/tools/gen-config-catalog.py").read_text()
 check("the catalog lists env.MADEIRA_THREAD_FAULT_ISOLATE (text, default empty)",
       re.search(r'"env\.MADEIRA_THREAD_FAULT_ISOLATE": \{[^}]*"kind": "text"[^}]*"default": ""', cat, re.S) is not None)
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the list policy allows the key with 1-4 DLL names", '"MADEIRA_THREAD_FAULT_ISOLATE",' in pol and 'case "MADEIRA_THREAD_FAULT_ISOLATE":' in pol
-      and "MADEIRA_THREAD_FAULT_ISOLATE is 1 to 4 DLL names" in pol)
 recs = json.loads((root / "recommended/recommendations.json").read_text())
 tekken = next((r for r in recs["rules"] if r["id"] == "tekken-7"), None)
 check("TEKKEN 7's row carries the key for GfeSDK.dll from build 630",

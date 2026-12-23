@@ -195,11 +195,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 check('switch %s: %s -> %s' % (state, what, out.split(': ', 1)[-1] if good else 'FAILED'), good, out)
 
 lst = (root / 'recommended/recommendations.json').read_text()
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
 catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('only the D2R list carries the line, from build 598', lst.count('"env.MADEIRA_FAULT_LOOP_GUEST_PROGRESS = 1"') == 1
       and '{"line": "env.MADEIRA_FAULT_LOOP_GUEST_PROGRESS = 1", "minBuild": 598}' in lst)
-check('the list policy allows the name; the settings catalog has it', '"MADEIRA_FAULT_LOOP_GUEST_PROGRESS"' in policy and 'env.MADEIRA_FAULT_LOOP_GUEST_PROGRESS' in catalog)
+check('the settings catalog has it', 'env.MADEIRA_FAULT_LOOP_GUEST_PROGRESS' in catalog)
 check('mk/checks.txt runs this check', 'python3 tests/host/check-fault-loop-guest-progress.py' in ci)
 
 print('PASS' if ok else 'FAIL')

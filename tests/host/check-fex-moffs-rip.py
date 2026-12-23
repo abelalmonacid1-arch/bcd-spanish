@@ -178,9 +178,6 @@ check("without it the INC/SUB/ADD in front of a store ran twice", mem_old["E72"]
       {k: hex(v) for k, v in mem_old.items()})
 
 # ---- the key in lists, the catalog and auto-tune ---------------------------------------------------------------
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a list may set the key, 0 or 1", '"MADEIRA_FEX_MOFFS_RIP",' in pol
-      and re.search(r'case "MADEIRA_FEX_MOFFS_RIP":\n[^\n]*\n\s*guard value == "0" \|\| value == "1"', pol) is not None)
 cat_py = (root / "build/tools/gen-config-catalog.py").read_text()
 check("the settings catalog knows it, off by default",
       re.search(r'"env\.MADEIRA_FEX_MOFFS_RIP": \{[^}]*"kind": "bool", "default": "0"', cat_py, re.S) is not None)

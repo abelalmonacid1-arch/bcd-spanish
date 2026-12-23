@@ -21,7 +21,7 @@ Checks:
      later and gets 16 MB elsewhere, FarCry4.exe #2 gets the 128 MB back (with the switch unset upc.exe takes it, the game
      starts on 16 MB);
   3. wiring: every new carve of the tail and region C paths takes the caller's class (the model's tail stands in for the
-     production one); the catalog documents the key (off by default), a list may set it, the session end clears it and
+     production one); the catalog documents the key (off by default), the session end clears it and
      BCD_GAME_FOLDER; mk/checks.txt runs this check and check-pool-carve-merge.py in one block.
 NOT covered: the folder the app publishes (check-frontend.py); reading a live PEB; fresh tail placement (a model: bump down
 from the pool's end, no holes); thread scans (stubs); the log text beyond the [pool-fg] count; a device run.
@@ -461,13 +461,11 @@ check("every new carve takes the caller's class (region C, ml1039 and tail), a s
       src.count("ios_tail_carves[ios_tail_carve_n].fg = 0;") == 1)
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 bridge = cut((root / "app/Madeira/WineProcessBridge.m").read_text(), "static void wine_session_end(void)\n{")
 wf = (root / "build/obj/build-definition.txt").read_text()
-check("the catalog documents the key, off by default; a list may set it; the session end clears it and the game folder",
+check("the catalog documents the key, off by default; the session end clears it and the game folder",
       re.search(r'"env\.MADEIRA_POOL_CODE_FOREGROUND": \{[^}]*"default": "0"', gen) is not None
       and re.search(r'key: "env\.MADEIRA_POOL_CODE_FOREGROUND"[^\n]*defaultValue: "0"', cat) is not None
-      and '"MADEIRA_POOL_CODE_FOREGROUND",' in pol and 'case "MADEIRA_POOL_CODE_FOREGROUND":' in pol
       and 'unsetenv("MADEIRA_POOL_CODE_FOREGROUND");' in bridge and 'unsetenv("BCD_GAME_FOLDER");' in bridge)
 step = re.search(r"^## Check the code-buffer merge and the policy for the program being played\n(.*?)(?=^## |\Z)",
                  wf, re.S | re.M)

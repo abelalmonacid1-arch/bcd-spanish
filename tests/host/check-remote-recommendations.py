@@ -17,13 +17,11 @@ This check proves:
     was raised since may differ, a lower version or a missing rule fails;
   - games are recognised as before: every path of a generated corpus the literals matched gets
     the same rule (a path they did not match may match a newer rule);
-  - the built-in list passes the policy a download must pass (it can be published as it is);
-  - the layout and the policy: unknown fields, wrong types, keys a download may not set,
-    WINEDLLOVERRIDES that would load a native DLL, minBuild / maxBuild;
+  - the layout: unknown fields, wrong types, lines, minBuild / maxBuild;
   - the pipeline, with a stand-in network: offline and 404 keep the list in use (a 404 quietly),
-    bad JSON, an unknown key, a removed rule or a
+    bad JSON, an unknown field, a removed rule or a
     lowered rule version are rejected and logged, an older or equal list is "up to date", a newer
-    one is used, kept, and used again at the next start, a kept file that no longer checks out is
+    one is used, kept, and used again at the next start, a kept file that no longer reads is
     dropped for the built-in list, a newer built-in list wins over an older download, the start's
     check waits 6 hours after an answer, two refreshes share one fetch;
   - the wiring: the Xcode project (the two Swift files, the JSON as a resource), LibraryModel's
@@ -154,18 +152,6 @@ final class LogStore {
     func last(_ prefix: String) -> (String, Level)? { lines.last { $0.0.hasPrefix(prefix) } }
 }
 
-struct ConfigOption {
-    enum Kind { case bool, int, text, choice }
-    let key: String
-    let category: String
-    init(key: String, title: String, kind: Kind, defaultValue: String, category: String, note: String,
-         choices: [(String, String)], sources: [String]) {
-        self.key = key
-        self.category = category
-    }
-}
-
-enum ConfigCatalog {}
 '''
 
 MAIN = r'''
@@ -188,12 +174,6 @@ let builtInData = try! Data(contentsOf: repoJSON)
 // MARK: 1. The built-in list is the Swift literals it replaced
 
 let builtInFile = try! RecommendationsFile.parse(builtInData)
-do {
-    try builtInFile.checkPolicy(RecommendationsStore.policy, build: nil, everyLine: true)
-    check(true, "")
-} catch {
-    check(false, "the built-in list fails the download policy: \(error)")
-}
 let active = GameRecommendations.active
 check(active.origin == .builtIn && active.version == builtInFile.version && active.rules.count == builtInFile.list(build: 602, origin: .builtIn).rules.count,   // round 632: three rules start with build 632
       "the app starts with the built-in list")
@@ -285,7 +265,7 @@ for path in ["", #"C:\"#, "C:", #"\\"#, "steamapps", #"steamapps\common"#, #"x\s
 print("PASS: \(compared) paths, the \(recognised) the literals recognised get the same rule"
       + (newlyRecognised > 0 ? " (\(newlyRecognised) more match newer rules)" : ""))
 
-// MARK: 3. The layout and the policy
+// MARK: 3. The layout
 
 func object(_ data: Data) -> [String: Any] { try! JSONSerialization.jsonObject(with: data) as! [String: Any] }
 func data(_ object: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted]) }
@@ -303,14 +283,11 @@ func editRule(_ id: String, _ change: @escaping (inout [String: Any]) -> Void) -
     }
 }
 func addLine(_ id: String, _ line: Any) -> Data { editRule(id) { r in r["config"] = (r["config"] as! [Any]) + [line] } }
-enum Kind { case ok, format, policy }
-func kind(_ data: Data, build: Int? = 600, everyLine: Bool = false) -> Kind {
+enum Kind { case ok, format }
+func kind(_ data: Data) -> Kind {
     do {
-        let file = try RecommendationsFile.parse(data)
-        try file.checkPolicy(RecommendationsStore.policy, build: build, everyLine: everyLine)
+        _ = try RecommendationsFile.parse(data)
         return .ok
-    } catch RecommendationsError.policy {
-        return .policy
     } catch {
         return .format
     }
@@ -344,68 +321,7 @@ check(kind(editRule("breakneck") { rule in
 check(kind(addLine("breakneck", ["line": "swap-mb = 1024"])) == .format, "a line object without a build")
 check(kind(addLine("breakneck", ["line": "swap-mb = 1024", "minBuild": 601, "maxBuild": 600])) == .format, "maxBuild below minBuild")
 check(kind(addLine("breakneck", "# a comment the file may carry")) == .ok, "comments")
-check(kind(addLine("breakneck", "remote = 192.168.1.2 token")) == .policy, "an app-level catalog key (a remote Metal host)")
-check(kind(addLine("breakneck", "args = -evil")) == .policy, "launch arguments")
-check(kind(addLine("breakneck", "no-such-key = 1")) == .policy, "a key the catalog does not have")
-check(kind(addLine("breakneck", "env.MADEIRA_EXE = cmd.exe")) == .policy, "an environment name off the list")
-check(kind(addLine("breakneck", "env.DYLD_INSERT_LIBRARIES = x")) == .policy, "a loader variable")
-check(kind(addLine("breakneck", "env.WINEDLLOVERRIDES = d3d11=n")) == .policy && kind(addLine("breakneck", "env.WINEDLLOVERRIDES = d3d11=n,b")) == .policy,
-      "a DLL override that loads a native DLL")
-check(kind(addLine("breakneck", "env.WINEDLLOVERRIDES = video64=;mfplat=b")) == .ok, "DLLs off or Wine's own")
-check(kind(addLine("breakneck", #"env.MADEIRA_PRELOAD_DLLS = C:\x\evil.dll"#)) == .policy, "a DLL to preload given with a folder")
-check(kind(addLine("breakneck", "dxmt = d3d11.mipClampBC=1")) == .ok && kind(addLine("breakneck", "swap-min-kb = 64")) == .ok,
-      "the two app-level keys that are game settings")
-check(kind(addLine("breakneck", "env.MADEIRA_FEX_AVX = 1")) == .ok, "auto-tune's known fix")
-// Round 669 (bcd-games #57): vulkan = moltenvk-patched, the second MoltenVK; its list lines carry minBuild 669
-check(kind(addLine("breakneck", "vulkan = moltenvk")) == .ok && kind(addLine("breakneck", "vulkan = kosmickrisp")) == .ok
-      && kind(addLine("breakneck", "vulkan = moltenvk-patched")) == .ok, "the three Vulkan words")
-check(kind(addLine("breakneck", "vulkan = moltenvk-patch")) == .policy && kind(addLine("breakneck", "vulkan = /gl/libMoltenVK_patched.dylib")) == .policy
-      && kind(addLine("breakneck", "vulkan = off")) == .policy, "any other Vulkan word, a library path, and off (a list turns Vulkan on, never off)")
-check(kind(addLine("breakneck", ["line": "vulkan = moltenvk-patched", "minBuild": 669]), build: 668) == .ok
-      && kind(addLine("breakneck", ["line": "vulkan = moltenvk-patch", "minBuild": 669]), build: 668) == .ok
-      && kind(addLine("breakneck", ["line": "vulkan = moltenvk-patch", "minBuild": 669]), build: 669) == .policy,
-      "a line for build 669 is not read by an older build, whatever it says, and is checked by 669")
-check(kind(addLine("breakneck", ["line": "vulkan = moltenvk-patch", "minBuild": 669]), build: 600, everyLine: true) == .policy,
-      "this check reads every line, whatever its build")
-check(kind(editRule("breakneck") { rule in
-    rule["config"] = (rule["config"] as! [Any]) + [["line": "vulkan = kosmickrisp", "minBuild": 668, "maxBuild": 668], ["line": "vulkan = moltenvk-patched", "minBuild": 669]]
-}) == .ok, "the same key for builds that do not overlap, the shape an Enshrouded row would take")
-// god-of-war: a row without an opt-in line of its own (the Rockstar rows carry tbs since round 630, and a key may not come twice)
-check(kind(addLine("god-of-war", "env.MADEIRA_OPTIN_DLLS = oledlg")) == .ok && kind(addLine("god-of-war", "env.MADEIRA_OPTIN_DLLS = fwpuclnt,SensApi")) == .ok
-      && kind(addLine("god-of-war", "env.MADEIRA_OPTIN_DLLS = sensapi;oledlg")) == .ok && kind(addLine("god-of-war", "env.MADEIRA_OPTIN_DLLS = oledlg,evil")) == .policy
-      && kind(addLine("god-of-war", "env.MADEIRA_OPTIN_DLLS = oledlg32")) == .policy, "the opt-in DLLs oledlg, fwpuclnt and sensapi are allowed, another name is not")
-check(kind(addLine("breakneck", "env.DOTNET_GCRegionRange = 400000000")) == .ok && kind(addLine("breakneck", "env.DOTNET_GCRegionRange = 0x400000000")) == .ok
-      && kind(addLine("breakneck", "env.DOTNET_GCRegionRange = 40000000")) == .ok && kind(addLine("breakneck", "env.DOTNET_GCRegionRange = 1000000000")) == .ok,
-      "the .NET GC's address range, 1 GB to 64 GB in hexadecimal (with or without 0x)")
-check(kind(addLine("breakneck", "env.DOTNET_GCRegionRange = 20000000")) == .policy && kind(addLine("breakneck", "env.DOTNET_GCRegionRange = 2000000000")) == .policy
-      && kind(addLine("breakneck", "env.DOTNET_GCRegionRange = 16GB")) == .policy && kind(addLine("breakneck", "env.DOTNET_GCRegionRange = -400000000")) == .policy
-      && kind(addLine("breakneck", "env.DOTNET_GCRegionRange = 0x")) == .policy && kind(addLine("breakneck", "env.DOTNET_GCRegionRange = 4000000000000000000")) == .policy,
-      "...and nothing else: not under 1 GB, not over 64 GB, not text")
-check(["MADEIRA_FAULT_GUARD_RATE", "MADEIRA_MFC_DOCK", "MADEIRA_DOCK_SCRIPT_REGISTRY", "MADEIRA_ANON_CAS_FLUSH", "MADEIRA_NLS_EXTRA", "MADEIRA_WG_VIDEO"]
-        .allSatisfy { kind(addLine("breakneck", "env.\($0) = 1")) == .ok && kind(addLine("breakneck", "env.\($0) = 0")) == .ok },
-      "the build 591 switches (and Albino Lullaby's media switch) that are 0 or 1")
-check(["MADEIRA_FAULT_GUARD_RATE", "MADEIRA_MFC_DOCK", "MADEIRA_DOCK_SCRIPT_REGISTRY", "MADEIRA_ANON_CAS_FLUSH", "MADEIRA_NLS_EXTRA", "MADEIRA_WG_VIDEO"]
-        .allSatisfy { kind(addLine("breakneck", "env.\($0) = 2")) == .policy && kind(addLine("breakneck", "env.\($0) = on")) == .policy
-                      && kind(addLine("breakneck", "env.\($0) = 1;2")) == .policy },
-      "...and nothing else: not 2, not text")
-check(kind(addLine("breakneck", "env.MADEIRA_CTX_FRAME = 1")) == .ok && kind(addLine("breakneck", "env.MADEIRA_CTX_FRAME = 0")) == .ok
-      && ["2", "on", "1;2", "-1"].allSatisfy { kind(addLine("breakneck", "env.MADEIRA_CTX_FRAME = \($0)")) == .policy },
-      "the Wine server's stopped-thread context switch (build 598): 0 or 1, nothing else")
-check(["MADEIRA_NTDLL_XSEC", "MADEIRA_SHARED_SECTION_EXEC", "MADEIRA_NTDLL_DATA_SYNC_RANGE", "MADEIRA_FAULT_LOOP_GUEST_PROGRESS", "MADEIRA_D2R_PROBE_RECOVERY"]
-        .allSatisfy { name in kind(addLine("breakneck", "env.\(name) = 1")) == .ok && kind(addLine("breakneck", "env.\(name) = 0")) == .ok
-                      && ["2", "on", "1;2", "-1"].allSatisfy { v in kind(addLine("breakneck", "env.\(name) = \(v)")) == .policy } },
-      "Diablo II: Resurrected's five executable-section switches (build 598, bcd-games#4): 0 or 1, nothing else")
-check(["8", "32", "64", "512"].allSatisfy { kind(addLine("breakneck", "env.MADEIRA_USER_VA_GB = \($0)")) == .ok }
-      && ["0", "7", "513", "1000", "32GB", "-32", "3.5", "0x20"].allSatisfy { kind(addLine("breakneck", "env.MADEIRA_USER_VA_GB = \($0)")) == .policy },
-      "the advertised address space in whole GiB, 8 to 512 (FINAL FANTASY TACTICS)")
-check(kind(addLine("breakneck", "env._JAVA_OPTIONS = -XX:-UseZGC")) == .ok
-      && ["-XX:+UseZGC", "-Xmx1g", "-XX:-UseZGC -Xmx1g", "-javaagent:x.jar", "-XX:-UseZGC;-Xmx1g", "-XX:-UseG1GC"].allSatisfy { kind(addLine("breakneck", "env._JAVA_OPTIONS = \($0)")) == .policy },
-      "the JVM's own variable only with the one value that turns ZGC off (Project Zomboid)")
-let later = addLine("breakneck", ["line": "a-key-of-build-700 = 1", "minBuild": 700])
-check(kind(later, build: 600) == .ok && kind(later, build: 700) == .policy && kind(later, build: 600, everyLine: true) == .policy
-      && kind(later, build: nil) == .ok,
-      "a line for a later build is checked by the builds that apply it (and by this check)")
-print("PASS: the layout (unknown fields, types, lines, builds) and the policy (catalog game keys, the environment list, DLL overrides)")
+print("PASS: the layout (unknown fields, types, lines, builds)")
 
 // MARK: 4. minBuild / maxBuild
 
@@ -469,9 +385,10 @@ check(r.message == "No online list yet: using the built-in list (list \(v1)).", 
 
 let rejections: [(String, RecommendationsFetch)] = [
                        ("bad JSON", online(Data("{\"format\": 1, \"version\": 9".utf8))),
-                       ("an unknown key", online(editRule("rdr2-steam") { r in
-                           r["config"] = (r["config"] as! [Any]) + ["remote = 10.0.0.1 x"]
-                       }.replacingVersion(v1 + 1))),
+                       ("an unknown field", online(edited { o in
+                           o["version"] = v1 + 1
+                           o["comment"] = "x"
+                       })),
                        ("a rule removed", online(edited { o in
                            o["version"] = v1 + 1
                            o["rules"] = (o["rules"] as! [[String: Any]]).filter { $0["id"] as? String != "breakneck" }
@@ -488,12 +405,6 @@ for (what, answer) in rejections {
           && LogStore.shared.last("[recs] rejected the online list: ") != nil && r.message.hasPrefix("Rejected: ")
           && !reason.isEmpty, "\(what): rejected, the built-in list stays (\(reason))")
 }
-fresh()
-LogStore.shared.lines.removeAll()
-_ = await source(rejections[1].1).refresh()
-check(LogStore.shared.lines.contains { $0.0.contains("remote is not a game setting") && $0.1 == .error },
-      "the log names the key a download may not set")
-
 fresh()
 s = source(online(builtInData))
 r = await s.refresh()
@@ -540,7 +451,7 @@ keptData.removeLast(40)
 try! keptData.write(to: RecommendationsStore.keptURL!)
 GameRecommendations.reload()
 check(GameRecommendations.active.origin == .builtIn && LogStore.shared.last("[recs] the kept download was not used") != nil,
-      "a kept download that no longer checks out: the built-in list")
+      "a kept download that no longer reads: the built-in list")
 
 fresh()
 s = source(online(bumped(v1 + 1)))
@@ -583,7 +494,7 @@ check(fetches == 0, "an answer an hour ago: the start does not ask")
 check(![RecommendationsRefreshResult.upToDate(version: 1), .updated(version: 2, changed: ["X", "Y"]), .updated(version: 2, changed: []),
         .offline(version: 1, origin: .builtIn, notPublished: true), .offline(version: 1, origin: .downloaded, notPublished: false),
         .rejected(reason: "x", version: 1)].contains { $0.message.contains("Madeira") }, "no message names Madeira")
-print("PASS: offline and 404 keep the list (quietly), bad JSON, unknown keys, removed or "
+print("PASS: offline and 404 keep the list (quietly), bad JSON, unknown fields, removed or "
       + "lowered rules are rejected, older lists are up to date, a newer one is used, kept and read again (while a game runs: "
       + "kept for the next start), a broken kept file falls back, a newer build wins, one fetch at a time, 6 hours between "
       + "the start's checks")
@@ -627,7 +538,7 @@ with tempfile.TemporaryDirectory(prefix='bcd-remote-recs-') as directory:
         (tmp / 'work').mkdir()
         binary = tmp / 'bcd-remote-recs-check'
         built = subprocess.run([compiler] + [str(APP / n) for n in ('GameRecommendations.swift', 'GameRecommendationsList.swift',
-                                                                    'GameRecommendationsSource.swift', 'ConfigCatalog.generated.swift')]
+                                                                    'GameRecommendationsSource.swift')]
                                + [str(tmp / n) for n in ('Old.swift', 'Stubs.swift', 'Extras.swift', 'main.swift')]
                                + ['-o', str(binary)], capture_output=True, text=True)
         check('the fixture compiles (the app\'s files, the literals as OldGameRecommendations)', built.returncode == 0,

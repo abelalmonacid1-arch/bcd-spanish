@@ -13,7 +13,7 @@ MADEIRA_DOCK_DIRECTX_PROVIDED does after one failure). Batman's "amd" (the AMD D
 Checks: the parser (DockInstallScripts.installSkipNames, cut from app/Madeira/DockInstallers.swift and run on the host): the game's
 last env.MADEIRA_DOCK_INSTALL_SKIP line wins, names split on commas, semicolons and spaces, lower-cased, comments and other keys
 ignored, an empty or missing line is the empty set; the plan's `provided` closure takes the listed entries by their logged name and
-the log line says why; the list policy (names only); the catalog; exactly the six rows of round 626 and the two of round 630
+the log line says why; the catalog; exactly the six rows of round 626 and the two of round 630
 (Batman: Arkham Asylum GOTY 60GN7A, Mafia II (Classic) BKXNYD; agent A2 S14) carry the line from build 626; CI.
 No auto-tune rule: a session that runs only the one-time installs is never judged.
 """
@@ -68,8 +68,6 @@ if cmd:
 else:
     print("note: no swiftc; the parser was not run")
 
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a list may set the key, names only", '"MADEIRA_DOCK_INSTALL_SKIP",' in pol and 'case "MADEIRA_DOCK_INSTALL_SKIP":' in pol)
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents it (empty by default)", re.search(r'key: "env\.MADEIRA_DOCK_INSTALL_SKIP"[^\n]*defaultValue: ""', cat) is not None)
 recs = json.loads((root / "recommended/recommendations.json").read_text())
@@ -89,9 +87,6 @@ check("DIRECTX_FIRST is read off by default and only widens the DirectX case to 
       and "|| (directXProvided && DockInstallScripts.isDirectXSetup($0.executable)\n" in SRC
       and "&& (directXFirst || failedBefore.contains($0.run.name)))" in SRC
       and 'let why = failedBefore.contains(run.name) ? "it failed in this game before" : "env.MADEIRA_DOCK_DIRECTX_FIRST = 1 skips it at the first start"' in SRC)
-policy = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the list may set it, 0 or 1", '"MADEIRA_DOCK_DIRECTX_FIRST",' in policy and 'case "MADEIRA_DOCK_DIRECTX_FIRST":' in policy
-      and "MADEIRA_DOCK_DIRECTX_FIRST is 0 or 1" in policy)
 check("the catalog names it, off", '"env.MADEIRA_DOCK_DIRECTX_FIRST": {"category": "Steam & Dock"' in (root / "build/tools/gen-config-catalog.py").read_text())
 wf = (root / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-dock-install-skip.py" in wf)

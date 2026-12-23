@@ -12,7 +12,7 @@ env.MADEIRA_FEX_ALIAS_MAX names more (ProcessInit), and puts the table's fill an
 
 Checks (FEX tree: FEX_SRC, default build/src/fex-xtajit64): IosJitAlias.cpp, compiled on the host with stub headers, refuses the
 257th distinct image by default (counted, untranslatable) and takes it with the limit at 1024, clamps the limit to 256..1024, and
-translates below the limit; the ProcessInit and miss-line code; the list policy, catalog, list row and auto-tune rule.
+translates below the limit; the ProcessInit and miss-line code; the catalog, list row and auto-tune rule.
 """
 from pathlib import Path
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -124,9 +124,6 @@ if alias_src.exists() and module_src.exists() and shutil.which('c++'):
 else:
     print('skip the FEX part: no FEX tree (set FEX_SRC) or no c++')
 
-pol = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('a list may set the key, a whole number from 256 to 1024', '"MADEIRA_FEX_ALIAS_MAX",' in pol and 'case "MADEIRA_FEX_ALIAS_MAX":' in pol
-      and 'guard let n = Int(value), (256...1024).contains(n), String(n) == value else {' in pol)
 cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the catalog documents it (default 256)', re.search(r'key: "env\.MADEIRA_FEX_ALIAS_MAX"[^\n]*kind: \.int, defaultValue: "256"', cat) is not None)
 recs = json.loads((root / 'recommended/recommendations.json').read_text())

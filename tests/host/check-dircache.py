@@ -28,8 +28,7 @@ count; "1" turns it on with the banner and the trust window.
 
 In the source: find_file_in_dir asks the cache only for root lookups that may ignore case and are not short names, before its own shortcut, and
 only when the switch is on; the cache locks with pthread_mutex_lock (process_exiting is shared by every pseudo-process); open_unix_file and every
-delete, mkdir, rename and link in the iOS wineserver report changes; the catalog lists both switches with default 0; lists may set the switch
-(0 or 1) and the two Source-engine rows that exist (Counter-Strike: Source, No More Room in Hell) do from build 632.
+delete, mkdir, rename and link in the iOS wineserver report changes; the catalog lists both switches with default 0; the two Source-engine rows that exist (Counter-Strike: Source, No More Room in Hell) turn it on from build 632.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -105,8 +104,6 @@ gen = (root / "build/tools/gen-config-catalog.py").read_text()
 for key in ("env.MADEIRA_DIRCACHE", "env.MADEIRA_DIRCACHE_TTL_MS"):
     i = gen.find('"%s": {' % key)
     check("the catalog generator describes %s with its default (0, resp. 1000)" % key, i >= 0 and ('"default": "0"' if key.endswith("DIRCACHE") else '"default": "1000"') in gen[i:i + 900])
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("lists may set MADEIRA_DIRCACHE, and only to 0 or 1", '"MADEIRA_DIRCACHE",' in pol and "MADEIRA_DIRCACHE is 0 or 1" in pol)
 import json
 rec = json.loads((root / "recommended/recommendations.json").read_text())
 rows = {r["id"]: r for r in rec["rules"]}

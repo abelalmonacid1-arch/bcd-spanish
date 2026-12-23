@@ -15,7 +15,7 @@ is held and the start is exactly what builds 590 to 597 did.
 
   * static checks: the flag reads the game's own lines, then bcd.cfg, with the default OFF; the hold happens only inside that flag, with the same program
     and arguments as the setenv lines beside it; applyLaunch clears any hold before it looks at the entry; applyEnvironment restores right after its
-    configureLaunch; the policy allows exactly 0 and 1 for the name; the catalog lists the key off by default; the BioShock Infinite (Epic) list is the only
+    configureLaunch; the catalog lists the key off by default; the BioShock Infinite (Epic) list is the only
     list that sets it; check-epic's invariants still hold (five setenv lines in BCDEpicStart.swift, only BCD_HOST_REQUEST unset there); CI runs this;
   * the hold's code (between "epic-host-hold:begin" and ":end" in Library.swift) is compiled on the host with swiftc and run: no hold leaves
     MADEIRA_EXE and MADEIRA_ARGS as they are; a hold for the entry sets both once and is spent; a hold for another entry sets nothing and is spent; a clear
@@ -50,7 +50,6 @@ def code(text):
 library = (R / 'app/Madeira/Library.swift').read_text()
 start = (R / 'app/Madeira/BCDEpic/BCDEpicStart.swift').read_text()
 facade = (R / 'app/Madeira/BCDEpic/BCDEpic.swift').read_text()
-policy = (R / 'app/Madeira/GameRecommendationsList.swift').read_text()
 sc, lc = code(start), code(library)
 
 # ------------------------------------------------------------------ static
@@ -94,8 +93,6 @@ check('configureLaunch itself is not changed (it still sets the game\'s program;
 check('BCDEpicStart.swift still sets the environment in six places only (round 668: the Rockstar route\'s MADEIRA_DESKTOP = 1) and unsets only BCD_HOST_REQUEST',
       len([l for l in sc.splitlines() if re.search(r'(?<![un])\bsetenv\(', l)]) == 6 and sc.count('setenv("MADEIRA_DESKTOP", "1", 1)') == 1
       and sorted(set(re.findall(r'unsetenv\("(\w+)"\)', sc))) == ['BCD_HOST_REQUEST'])
-check('the policy allows BCD_EPIC_HOST_START with 0 or 1 only', '"BCD_EPIC_HOST_START",' in policy
-      and re.search(r'case "MADEIRA_WINTYPES", "MADEIRA_X64_MACHINE", "MADEIRA_TINY_WINDOW_FIX", "BCD_EPIC_HOST_START"(, "[A-Z_0-9]+")*:[^\n]*\n(\s*//[^\n]*\n)*\s*guard value == "0" \|\| value == "1"', policy) is not None)
 catalog = (R / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the generated catalog lists env.BCD_EPIC_HOST_START, off by default (regenerate it in the full tree; the line is the generator\'s)',
       re.search(r'ConfigOption\(key: "env\.BCD_EPIC_HOST_START", [^\n]*kind: \.bool, defaultValue: "0"', catalog) is not None)

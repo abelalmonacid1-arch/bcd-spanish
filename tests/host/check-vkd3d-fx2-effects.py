@@ -86,12 +86,9 @@ check("the auto-tune rule names the two refusals (fixed in 660) on BCD's 32-bit 
 catalog = (root / "build/tools/gen-config-catalog.py").read_text()
 ent = catalog[catalog.index('"env.MADEIRA_FX_WRITER"'):] if '"env.MADEIRA_FX_WRITER"' in catalog else ""
 ent = ent[:ent.index("},\n") + 2] if ent else ""
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the switch: a catalog entry (Wine libraries, on by default), a list may set it to 0 or 1, the session end drops it",
+check("the switch: a catalog entry (Wine libraries, on by default), the session end drops it",
       '"category": "Wine libraries"' in ent and '"kind": "bool"' in ent and '"default": "1"' in ent
       and '"wine/libs/vkd3d/libs/vkd3d-shader/fx.c"' in ent
-      and '"MADEIRA_FX_WRITER",' in pol.split("static let allowedEnvNames")[1].split("]\n")[0]
-      and 'throw RecommendationsError.policy("\\(path): MADEIRA_FX_WRITER is 0 or 1")' in pol
       and 'unsetenv("MADEIRA_FX_WRITER");' in (root / "app/Madeira/WineProcessBridge.m").read_text(), ent[:300])
 
 cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]

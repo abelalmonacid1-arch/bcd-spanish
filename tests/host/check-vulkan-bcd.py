@@ -7,7 +7,7 @@
 A game whose file has `vulkan = moltenvk` gets Wine's winevulkan on MoltenVK (WineProcessBridge.m, build/win32u-unix/vulkan_ios.c); every other
 session is what it was. Checks:
   - the session key: only moltenvk (and a bundled kosmickrisp) turn it on, it runs after the farm passes, and the session's end clears it;
-  - the list policy accepts `vulkan` only as moltenvk; the settings catalog has the key (default off) and its two environment names;
+  - the settings catalog has the key (default off) and its two environment names;
   - the game page has a per-game switch for it (owner 2026-11-09), which writes or removes `vulkan = moltenvk` in the game's own file;
   - Vulkan presents count as frames for BCD's front end (WiniosGL.m), counting only, never waiting;
   - the bundle folder is git-ignored, the build stages the DLLs into it, and the Xcode project carries the folder;
@@ -65,14 +65,6 @@ check("the Vulkan links go into system32 and sysx64 in every session, whatever t
 check("...is decided after the OpenGL key (after the farm passes) and cleared at the session's end",
       0 < bridge.find("bcd_gl_session_setup(bundlePath);") < call
       and 'unsetenv("MADEIRA_VULKAN_LIBRARY");   /* madeira-bcd (Windows Vulkan): likewise' in body(bridge, "static void wine_session_end(void)\n{"))
-
-policy = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-# Round 668 (G2 S1, Enshrouded): kosmickrisp too, from build 668 (its list lines carry minBuild 668; check-kosmickrisp.py holds that).
-# Round 669: moltenvk-patched too (its list lines carry minBuild 669; check-moltenvk-patched.py holds that).
-check("a downloaded list may set vulkan to moltenvk, moltenvk-patched or kosmickrisp, nothing else",
-      'if key == "vulkan" {' in policy
-      and 'guard value == "moltenvk" || value == "moltenvk-patched" || value == "kosmickrisp" else {' in policy
-      and 'RecommendationsError.policy("\\(path): \\(key) is moltenvk, moltenvk-patched or kosmickrisp")' in policy)
 
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()

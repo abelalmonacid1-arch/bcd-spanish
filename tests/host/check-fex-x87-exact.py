@@ -27,7 +27,7 @@ and the frame is left alone. This check is the proof that the switch off is FEX 
 3. THE SWITCH, compiled on the host from FPState.cpp: on only for exactly "1"; read once; one line when on.
 4. THE NEW CODE, SWITCH ON: the fork's own value-model tests (unittests/host), which cut the pass's and the dispatcher's
    statements out of the source and run them, pass with the frame layout.
-5. BCD's side: the catalog entry (off by default), the list policy (0 or 1), the session end clears it, the credit in the fork,
+5. BCD's side: the catalog entry (off by default), the session end clears it, the credit in the fork,
    CI runs this check.
 NOT covered: the JIT's bytes on a device and a 32-bit game with the switch on (the device test is the owner's).
 SKIP (exit 0) without a FEX tree that carries the series (FEX_SRC, FEX/ of this checkout, ~/madeira-bcd/FEX).
@@ -62,9 +62,6 @@ entry = cat[cat.index('"env.%s": {' % KEY):] if ('"env.%s": {' % KEY) in cat els
 entry = entry[:entry.index('"sources"')] if entry else ""
 check("the settings catalog lists it: x86 emulation, a bool, off by default",
       '"category": "x86 emulation (FEX)"' in entry and '"kind": "bool"' in entry and '"default": "0"' in entry, entry[:300])
-pol = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a downloaded list may set it (allowedEnvNames), 0 or 1",
-      ('"%s"' % KEY) in pol.split("static let allowedEnvNames")[1].split("]\n")[0] and ("%s is 0 or 1" % KEY) in pol)
 bridge = (R / "app/Madeira/WineProcessBridge.m").read_text()
 check("the session end clears it (a game's switch does not reach the next game of the app run)", 'unsetenv("%s");' % KEY in bridge)
 rules = json.loads((R / "recommended/recommendations.json").read_text())["rules"]

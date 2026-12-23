@@ -17,7 +17,7 @@ start. Checks:
      cabextract gives, each i386, PE32, a DLL, signed, with its version;
   3. madeira_mfc32 compiled on the host: links only when asked and downloaded, never over a real file, removes only its own links,
      MADEIRA_MFC = 0 keeps MFC out, one log line;
-  4. the readiness note, Settings, the two auto-tune rules, the two list rows and the policy, the catalog, the Xcode project, CI.
+  4. the readiness note, Settings, the two auto-tune rules, the two list rows, the catalog, the Xcode project, CI.
 check-vcruntime-download.py still checks the x64 path as before.
 """
 import argparse
@@ -328,10 +328,8 @@ for rid, fixture in (('mfc140-razer-chroma-gamemaker', 'what-lies-in-the-multive
           '"lines": ["env.MADEIRA_MFC32 = 1"]' in r and '"noFix"' not in r and 's("MADEIRA_MFC32=1:", "linked into syswow64")' in r
           and '"next": [\n  "env.MADEIRA_MFC32 = 1"\n ]' in exp)
 recs = (R / 'recommended/recommendations.json').read_text()
-pol = (APP / 'GameRecommendationsList.swift').read_text()
-check('the two games\' lists give it from build 625; a downloaded list may set it, 0 or 1',
-      recs.count('{"line": "env.MADEIRA_MFC32 = 1", "minBuild": 625}') == 2 and '"MADEIRA_MFC32",' in pol
-      and 'case "MADEIRA_MFC32":' in pol and 'MADEIRA_MFC32 is 0 or 1' in pol)
+check('the two games\' lists give it from build 625',
+      recs.count('{"line": "env.MADEIRA_MFC32 = 1", "minBuild": 625}') == 2)
 cat = (R / 'build/tools/gen-config-catalog.py').read_text()
 check('the settings catalog knows the switch (bool, default 0)', re.search(r'"env\.MADEIRA_MFC32": \{[^}]*?"kind": "bool", "default": "0"', cat, re.S) is not None)
 wf = (R / 'build/obj/build-definition.txt').read_text()

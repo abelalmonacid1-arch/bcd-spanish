@@ -13,7 +13,7 @@ Checks: the wrapper calls the counter only with the key, for this process, and c
 host_addr_space_limit that were refused with STATUS_CONFLICTING_ADDRESSES; the retry asks without a hint and only its success replaces
 the answer; the parser and the counter, cut from build/ntdll-unix/virtual_ios.c and run on the host: unset, "", "0", "255", "65537",
 "12x" -> off; "256", "4096", "65536" -> on; N-1 refusals do not serve, the N-th does and the following ones too; a success of the
-thread's own resets; a new size starts again; a refusal of another kind is not counted and does not reset; the list policy, catalog,
+thread's own resets; a new size starts again; a refusal of another kind is not counted and does not reset; the catalog,
 Spelunky 2's row, auto-tune's rule and its fixture; CI.
 """
 from pathlib import Path
@@ -78,8 +78,6 @@ if cc:
 else:
     print("note: no host C compiler; the counter was not run")
 
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a list may set the key, 0 or 256..65536", '"MADEIRA_HINT_STORM_N",' in pol and 'case "MADEIRA_HINT_STORM_N":' in pol)
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents it, off by default", re.search(r'key: "env\.MADEIRA_HINT_STORM_N"[^\n]*kind: \.int, defaultValue: "0"', cat) is not None)
 recs = json.loads((root / "recommended/recommendations.json").read_text())

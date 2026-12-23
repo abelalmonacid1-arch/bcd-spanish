@@ -11,7 +11,7 @@ class name at all (273,976 "[winios-tree] 0x... ''" lines in the archive).
 
 Checks: the three class-name sites use the returned count; the [win-text] line is off unless MADEIRA_WIN_TEXT is exactly "1" (read once),
 then only for a visible read-only multi-line Edit, only on the thread that owns it, once per control, 12 lines at most, 600 characters;
-the list policy accepts 0/1, the catalog describes it (default off) and FINAL FANTASY VII's launcher row carries it from build 624.
+the catalog describes it (default off) and FINAL FANTASY VII's launcher row carries it from build 624.
 """
 from pathlib import Path
 import json, re
@@ -47,9 +47,6 @@ check('the text is asked for with WM_GETTEXT (a 100 ms timeout, abort if hung), 
       and 'if (len < 0 || len > (LRESULT)ARRAY_SIZE(buf) - 1) len = 0;' in block and "'|'" in block)
 check('[win-name] keeps its words (auto-tune rules read the text)',
       '"[win-name] #%u hwnd=%p class=\'%s\' text=\\"%s\\" rev=ml853\\n"' in drv)
-pol = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('the list policy accepts MADEIRA_WIN_TEXT = 0 or 1', '"MADEIRA_WIN_TEXT",' in pol and 'case "MADEIRA_WIN_TEXT":' in pol
-      and 'MADEIRA_WIN_TEXT is 0 or 1' in pol)
 gen = (root / 'build/tools/gen-config-catalog.py').read_text()
 cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the catalog describes it, default off', '"env.MADEIRA_WIN_TEXT": {"category": "Windows, display & input"' in gen

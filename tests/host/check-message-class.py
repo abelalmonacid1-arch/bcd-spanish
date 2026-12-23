@@ -15,7 +15,7 @@ for each value of the key:
   - unset, 0 or anything else: each (pid, PEB) gets the controls once and no Message class (as before);
   - 1, on, true, yes: each (pid, PEB) gets the controls and the Message class once, the session's first process too (the
     server's CLASS_ALREADY_EXISTS for it is tolerated by register_builtin), and the log line says so;
-plus source checks of init_user, register_desktop_class, the descriptor, the catalog, the list policy and CI.
+plus source checks of init_user, register_desktop_class, the descriptor, the catalog and CI.
 """
 from pathlib import Path
 import os
@@ -62,10 +62,6 @@ check('the key is read once, with madeira_cfg_bool\'s words for on',
 cat = (root / 'build/tools/gen-config-catalog.py').read_text()
 check('the settings catalog knows the key (bool, default 0)',
       re.search(r'"env\.MADEIRA_MESSAGE_CLASS": \{[^}]*?"kind": "bool", "default": "0"', cat, re.S) is not None)
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-allowed = policy.split('static let allowedEnvNames')[1].split('\n    ]\n')[0]   # the set ends with its own line (comments hold brackets)
-check('a downloaded list may set it, 0 or 1 only', '"MADEIRA_MESSAGE_CLASS"' in allowed
-      and 'case "MADEIRA_MESSAGE_CLASS":' in policy and 'MADEIRA_MESSAGE_CLASS is 0 or 1' in policy)
 rules = (root / 'build/tools/autotune_rules.py').read_text()
 check('auto-tune offers the line on the devices-thread churn only (50 failed exits), not once the class is registered',
       '"lines": ["env.MADEIRA_MESSAGE_CLASS = 1"]' in rules

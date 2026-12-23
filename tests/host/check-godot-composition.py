@@ -14,7 +14,7 @@ Checks: the factory's CreateSwapChainForComposition (the off path first); its wi
 the host with fake Win32 calls (the thread's largest visible window; the foreground window only when this process owns it; nothing
 otherwise) and the exact-1 switch; the null compositor's device.c (Wine's header kept word for word, the calls Godot makes) and, when
 Wine's tools and llvm-mingw are present, compiled with Wine's own arm64ec flags; the shipped dcomp-optin.dll carries its marker;
-dxgi-src.dll's build checks the result; the policy, the catalog, the list and the auto-tune rule.
+dxgi-src.dll's build checks the result; the catalog, the list and the auto-tune rule.
 """
 from pathlib import Path
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -149,13 +149,10 @@ shipped = root / 'app/Madeira/arm64ec-windows/dcomp-optin.dll'
 if shipped.exists():
     check('the shipped dcomp-optin.dll is the null compositor (its marker)', SAY.encode() in shipped.read_bytes())
 
-# ---- the build, the policy, the catalog, the list, the rule ----------------------------------------------------------
+# ---- the build, the catalog, the list, the rule ----------------------------------------------------------
 bd = (root / 'tools/build-dxgi-dll.sh').read_text()
 check('dxgi-src.dll\'s build checks that the composition swap chain is in the result',
       'COMPOSITION=" + opt-in composition swap chains"' in bd and 'LC_ALL=C grep -aq "MADEIRA_DXGI_COMPOSITION" "$OUT/dxgi.dll"' in bd)
-pol = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('a list may set the switch (0 or 1) and name dcomp', '"MADEIRA_DXGI_COMPOSITION",' in pol and 'case "MADEIRA_DXGI_COMPOSITION":' in pol
-      and '|| $0 == "kernelbase" || $0 == "dcomp" || $0 == "msvproc"' in pol)   # msvproc: round 626 (agent V); round 630 adds xinputuap, httpapi, dbgcore
 cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the catalog documents the switch (off by default)', re.search(r'key: "env\.MADEIRA_DXGI_COMPOSITION"[^\n]*kind: \.bool, defaultValue: "0"', cat) is not None)
 recs = json.loads((root / 'recommended/recommendations.json').read_text())

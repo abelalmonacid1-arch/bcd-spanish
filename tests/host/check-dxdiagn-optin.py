@@ -13,7 +13,7 @@ Checks:
      section returns S_OK with one ERR line each, the marker is defined once, and the file says it was modified;
   2. the Wine 12 PE build (build/wine12/modules.tsv) ships dxdiagn-optin.dll and ddraw-optin.dll, and build/verify-pe.sh
      verifies dxdiagn-optin.dll (tools/verify-wine-dxdiagn-directshow.py);
-  3. a downloaded list may name dxdiagn; the catalog says to list it with ddraw; the farm baseline accepts its ddraw.dll
+  3. the catalog says to list it with ddraw; the farm baseline accepts its ddraw.dll
      import (resolved through the opt-in list); mk/checks.txt runs this check.
 NOT covered: building the DLL, DxDiag's other sections, and a device run.
 """
@@ -66,11 +66,7 @@ check("the build verifies the shipped dxdiagn-optin.dll",
       "python3 tools/verify-wine-dxdiagn-directshow.py app/Madeira/arm64ec-windows/dxdiagn-optin.dll" in wf)
 check("mk/checks.txt runs this check", "python3 tests/host/check-dxdiagn-optin.py" in wf)
 
-# 3. the list policy, the catalog and the farm baseline
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-case = pol[pol.index('case "MADEIRA_OPTIN_DLLS":'):]
-case = case[:case.index("\n            case ")]
-check("a downloaded list may name dxdiagn", '|| $0 == "dxdiagn"' in case and "sensapi, ddraw, dxdiagn, or msi" in case)
+# 3. the catalog and the farm baseline
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog says to list dxdiagn with ddraw", "dxdiagn is Wine's DxDiag provider" in gen

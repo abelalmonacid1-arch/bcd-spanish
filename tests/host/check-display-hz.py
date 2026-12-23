@@ -13,8 +13,8 @@ Checks: the real functions, cut from build/win32u-unix/sysparams_ios.c (the mode
 "hz-test:begin" and "hz-test:end", ios_virtual_enum_display_settings) and compiled on the host against stand-ins, for the key unset,
 "0", "yes", "1" with no published rate, "1" with 60 published, "1" with 300 published (out of range): every listed mode and the two
 current answers are the size the mode table gives at 60 Hz, as before; "1" with 120 published: twice the modes, 60 Hz first, current
-and registry at 120, one log line; the app publishes the rate after the pacing call and logs what Windows is told; the list policy
-and the catalog know the key (off); CI runs this check.
+and registry at 120, one log line; the app publishes the rate after the pacing call and logs what Windows is told; the catalog
+knows the key (off); CI runs this check.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -74,8 +74,6 @@ check("normal sessions keep one reader, one writer and per-launch clearing",
       and _all.count('setenv("BCD_SESSION_HZ"') - _all.count('unsetenv("BCD_SESSION_HZ"') == 1
       and _all.count('"BCD_SESSION_HZ"') == 4   # getenv, setenv, the bridge's per-launch entry and its unsetenv
       and '"BCD_SESSION_HZ",' in _bridge and 'unsetenv("BCD_SESSION_HZ");' in _bridge)
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a list may set the key, 0 or 1", '"MADEIRA_REPORT_HZ",' in pol and 'case "MADEIRA_REPORT_HZ":' in pol)
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents it, off by default",
       re.search(r'key: "env\.MADEIRA_REPORT_HZ"[^\n]*kind: \.bool, defaultValue: "0"', cat) is not None)

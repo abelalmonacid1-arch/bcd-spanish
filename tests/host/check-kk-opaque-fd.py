@@ -21,7 +21,7 @@ worktree build/src/mesa-kosmickrisp, build/pins.txt, tools/src.sh) makes in-proc
      MADEIRA_KK_OPAQUE_FD=1 memory and semaphore fds and their win32 forms map both ways, fences not;
   4. Zink (build/win32u-unix/opengl_ios.c): MADEIRA_ZINK_VULKAN=kosmickrisp takes the session's KosmicKrisp only when
      MADEIRA_VULKAN_LIBRARY names it, else MoltenVK with a line that says why;
-  5. the list policy, the catalog, the X-Plane 12 row, the auto-tune rule and mk/checks.txt.
+  5. the catalog, the X-Plane 12 row, the auto-tune rule and mk/checks.txt.
 """
 import os
 import re
@@ -248,12 +248,7 @@ check("Zink takes the session's KosmicKrisp only with MADEIRA_ZINK_VULKAN=kosmic
       and 'snprintf( path, sizeof(path), "%s", session_vk );' in gl
       and "needs vulkan = kosmickrisp on in this " in gl and 'setenv( "ZINK_VULKAN_LIBRARY", path, 1 );' in gl)
 
-# 5. policy, catalog, row, rule, mk/checks.txt
-policy = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the list policy knows both keys and their only values",
-      '"MADEIRA_KK_OPAQUE_FD",' in policy and '"MADEIRA_ZINK_VULKAN",' in policy
-      and 'guard value == "1" else {\n                    throw RecommendationsError.policy("\\(path): MADEIRA_KK_OPAQUE_FD is 1")' in policy
-      and 'guard value == "kosmickrisp" else {\n                    throw RecommendationsError.policy("\\(path): MADEIRA_ZINK_VULKAN is kosmickrisp")' in policy)
+# 5. catalog, row, rule, mk/checks.txt
 cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog documents both", 'ConfigOption(key: "env.MADEIRA_KK_OPAQUE_FD", title: "KosmicKrisp: share images and semaphores (opaque fds)"' in cat
       and 'ConfigOption(key: "env.MADEIRA_ZINK_VULKAN", title: "OpenGL (Zink) on KosmicKrisp"' in cat)

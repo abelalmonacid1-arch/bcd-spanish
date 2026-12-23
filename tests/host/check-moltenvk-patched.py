@@ -14,7 +14,7 @@ libMoltenVK.dylib, and no session loads two MoltenVKs. This file checks:
   2. make: the step mk/steps/2970-moltenvk-patched.sh with the two pins as inputs, a failure that only warns and drops what it left, the plain library's step without
      the patched sources, and mk/checks.txt;
   3. the app: the word in the session setup, the missing-library case (Vulkan off, a log line, never the other MoltenVK), Zink taking the same library in such a
-     session, the list's policy and minBuild, the settings catalog, the game page's choice, the auto-tune guards, the packaging check;
+     session, the list's minBuild, the settings catalog, the game page's choice, the auto-tune guards, the packaging check;
   4. the credits: the notices (both copies and the bundled text), the headers, the settings page's licence texts;
   5. run on this Mac (macOS with clang / Xcode): the session code against temporary folders, Zink's choice of library, the packaging check against made-up packages,
      and the build script itself in a scratch tree against stand-in sources (the SPIRV-Cross check, the dependency stamp, the staging, a failed build; `make` and
@@ -169,10 +169,6 @@ check("win32u's Vulkan layer loads whatever MADEIRA_VULKAN_LIBRARY names, by ful
       and re.sub(r"\s+", " ", function((R / "build/ntdll-unix/virtual_ios.c").read_text(), "static int ios_vk_session_on( void )")).endswith(
           '{ const char *e = getenv( "MADEIRA_VULKAN_LIBRARY" ); return e && *e; }'))
 
-policy = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the list policy: moltenvk-patched is allowed beside moltenvk and kosmickrisp, nothing else",
-      'guard value == "moltenvk" || value == "moltenvk-patched" || value == "kosmickrisp" else {' in policy
-      and 'is moltenvk, moltenvk-patched or kosmickrisp' in policy)
 rules = json.loads((R / "recommended/recommendations.json").read_text())["rules"]
 lines = [(r["id"], c) for r in rules for c in r["config"] if "vulkan = moltenvk-patched" in (c["line"] if isinstance(c, dict) else c)]
 check("the lists: a row that chooses moltenvk-patched has the line for build 669 on (an older build, whose policy refuses the word, never reads it); the plain word's "

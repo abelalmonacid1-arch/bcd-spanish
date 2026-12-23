@@ -68,11 +68,9 @@ page_condition = 'if (req->exception == EXC_BAD_ACCESS || !ios_fault_guard_guest
 check('the page-fault breaker skips instruction traps only with the switch on', src.count(page_condition) == 1)
 check('mk/checks.txt runs this check', 'python3 tests/host/check-fault-guard-guest-rip.py' in ci)
 catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-policy = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
 gen = (root / 'build/tools/gen-config-catalog.py').read_text()
-check('the switch is in the settings catalog (generator and generated file) and on the list policy',
-      'env.MADEIRA_FAULT_GUARD_GUEST_RIP' in catalog and 'env.MADEIRA_FAULT_GUARD_GUEST_RIP' in gen
-      and '"MADEIRA_FAULT_GUARD_GUEST_RIP"' in policy and 'case "MADEIRA_FAULT_GUARD_GUEST_RIP":' in policy)
+check('the switch is in the settings catalog (generator and generated file)',
+      'env.MADEIRA_FAULT_GUARD_GUEST_RIP' in catalog and 'env.MADEIRA_FAULT_GUARD_GUEST_RIP' in gen)
 
 # ---------------------------------------------------------------- compiled runs: the redelivery guard
 switch_start = src.index('static int ios_fault_guard_guest = -1;')

@@ -15708,8 +15708,8 @@ RULES = [
         "priority": 4,
         "noRetry": True,
         # Round 668 (K1 S6; FINAL FANTASY XIII 2F8QNW, build 659): 'Could not secure sufficient VRAM when booting the game.' 3 s after the
-        # .NET launcher; DXMT's 32-bit Direct3D 9 reports at most 1024 MB of texture memory without the line (d3d9_device.cpp). Build 668
-        # lets a list set the key (RecommendationsPolicy, 512 to 3072).
+        # .NET launcher; DXMT's 32-bit Direct3D 9 reports at most 1024 MB of texture memory without the line (d3d9_device.cpp). The
+        # lists set the key from build 668.
         "all": [s("[msgbox-origin] box", "Could not secure sufficient VRAM")],
         "none": [s("[madeira-env] game DXMT_MAX_VRAM_MB=")],
         "reason": "The game checks how much video memory Direct3D 9 reports and refused to start with what BCD reported (1 GB). The line "

@@ -13,7 +13,7 @@ Checks:
   2. NtTerminateProcess: the target's PEB is asked for only with the switch and another process's handle, BEFORE the server
      request; the teardown runs only after the request succeeded for another process (not the caller's own PEB), never for the
      owner of the fixed-base image, through ios_end_child_process_async, and logs [kill-reap] only when it started;
-  3. the catalog documents the key (off by default), a list may set it, the session end clears it, CI runs this check.
+  3. the catalog documents the key (off by default), the session end clears it, CI runs this check.
 NOT covered: process_ios.c does not build on a host; the teardown itself (the storm guard's) and a device run.
 """
 from pathlib import Path
@@ -74,12 +74,10 @@ check("[kill-reap] is logged only when the teardown started", re.search(re.escap
 # 3. settings and CI
 gen = (root / "build/tools/gen-config-catalog.py").read_text()
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 wf = (root / "build/obj/build-definition.txt").read_text()
-check("the catalog documents the key, off by default; a list may set it, 0 or 1; the session end clears it; CI runs this check",
-      re.search(r'"env\.MADEIRA_KILL_REAP": \{[^}]*"default": "0"', gen, re.S) is not None and 'key: "env.MADEIRA_KILL_REAP"' in cat
-      and '"MADEIRA_KILL_REAP",' in pol and 'case "MADEIRA_KILL_REAP":' in pol and 'unsetenv("MADEIRA_KILL_REAP");' in bridge
+check("the catalog documents the key, off by default; the session end clears it; CI runs this check",
+      re.search(r'"env\.MADEIRA_KILL_REAP": \{[^}]*"default": "0"', gen, re.S) is not None and 'key: "env.MADEIRA_KILL_REAP"' in cat and 'unsetenv("MADEIRA_KILL_REAP");' in bridge
       and "python3 tests/host/check-kill-reap.py" in wf)
 print("PASS: kill-reap" if ok else "FAILED: kill-reap")
 sys.exit(0 if ok else 1)

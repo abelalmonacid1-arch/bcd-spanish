@@ -14,7 +14,7 @@ env.MADEIRA_DDRAW = cnc). The owner's rule is that nothing that works today chan
   - the link helper (BCDGraphicsRoutes.c, compiled and run on temporary folders) links only for the one value of its variable, replaces the
     farm's link atomically, and leaves Wine's DLL in place when anything fails;
   - the bridge calls the helper once, for a session that has the i386 farm, after the farm was relinked; no other code names the DLLs;
-  - the keys are in the catalog (off by default), the list policy takes one value each, and only the games verified in the logs carry the
+  - the keys are in the catalog (off by default), and only the games verified in the logs carry the
     lines (from build 602) and have auto-tune rules.
 Set MINGW to the llvm-mingw bin directory (the default: toolchains/ in the repository) for the compile and link.
 """
@@ -233,14 +233,11 @@ check(".gitignore keeps the work directories out of git (the DLLs go into the ig
 i386 = (root / "build/wine-i386/build.sh").read_text()
 check("the i386 farm's build is not touched: it still installs Wine's d3d8.dll and ddraw.dll and names neither new DLL", "d3d8to9" not in i386 and "cnc-ddraw" not in i386)
 
-# --- catalog, policy ---------------------------------------------------------------------------------------------------
+# --- catalog ---------------------------------------------------------------------------------------------------
 cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the catalog lists env.MADEIRA_D3D8 (d3d9) and env.MADEIRA_DDRAW (cnc) as choices, empty by default",
       re.search(r'key: "env.MADEIRA_D3D8".*kind: \.choice, defaultValue: ""', cat) is not None and re.search(r'key: "env.MADEIRA_D3D8".*\("d3d9", "[^"]*"\)\]', cat) is not None
       and re.search(r'key: "env.MADEIRA_DDRAW".*kind: \.choice, defaultValue: ""', cat) is not None and re.search(r'key: "env.MADEIRA_DDRAW".*\("cnc", "[^"]*"\)\]', cat) is not None)
-pol = (root / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("a downloaded list may set them, with the one value each and nothing else",
-      '"MADEIRA_D3D8", "MADEIRA_DDRAW"' in pol and 'case "MADEIRA_D3D8":' in pol and 'guard value == "d3d9"' in pol and 'case "MADEIRA_DDRAW":' in pol and 'guard value == "cnc"' in pol)
 
 # --- the lists and auto-tune ---------------------------------------------------------------------------------------------
 recs = json.loads((root / "recommended/recommendations.json").read_text())

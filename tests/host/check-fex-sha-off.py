@@ -24,7 +24,7 @@ What this checks:
      for an explicit SHA=0 only, at the start of an entry; CPUID.cpp reports leaf 7 EBX bit 29 from it; the SHA instructions have a
      fallback when it is off; ImageTracker.cpp prints the "Load module" line the auto-tune rule reads.
   4. Opt-in: default on (the catalog says 1); no app code sets the key (the wild-jump dump of signal_arm64_ios.c only names it, in a
-     line for the case RAX == RSP-8); the list policy accepts 0 or 1; the list sets 0 for Gal*Gun 2 and
+     line for the case RAX == RSP-8); the list sets 0 for Gal*Gun 2 and
      Hello Neighbor only, from build 624; auto-tune's rule fex-sha-off-openssl-shaext proposes it after this crash only, and its four
      fixtures (two of each game, one with the jump to 0x3c itself) propose it.
   5. The settings catalog (generator) knows the key and the CI runs this check.
@@ -203,18 +203,11 @@ for path in list((root / 'app/Madeira').rglob('*.swift')) + list((root / 'app/Ma
         continue
     if '"MADEIRA_FEX_SHA"' in text or re.search(r'(?:get|set|unset)env\(\s*"MADEIRA_FEX_SHA', text):
         readers.append(str(path.relative_to(root)))
-check('only the bridge and the list policy use the key in the app and the C sources (nothing sets it by default)',
-      sorted(readers) == ['app/Madeira/GameRecommendationsList.swift', 'app/Madeira/WineProcessBridge.m'], sorted(readers))
+check('only the bridge uses the key in the app and the C sources (nothing sets it by default)',
+      sorted(readers) == ['app/Madeira/WineProcessBridge.m'], sorted(readers))
 sig = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 check('the wild-jump dump names the RAX == RSP-8 case (text only: one dprintf behind the comparison)',
       re.search(r'if \(rsp >= 8 && rax == rsp - 8\)\n\s+dprintf\( STDERR_FILENO, "\[badrip\]   RAX == RSP-8: ', sig) is not None)
-pol = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-allowed = pol.split('static let allowedEnvNames')[1].split(']')[0] if 'static let allowedEnvNames' in pol else ''
-case_at = pol.find('case "MADEIRA_FEX_SHA":')
-case_body = pol[case_at:] if case_at >= 0 else ''
-case_body = case_body[:case_body.find('\n            case ')]
-check('a downloaded list may set it, 0 or 1 (RecommendationsPolicy)',
-      '"MADEIRA_FEX_SHA"' in allowed and case_at >= 0 and 'guard value == "0" || value == "1"' in case_body, case_body[:400])
 recs = json.loads((root / 'recommended/recommendations.json').read_text())
 setters = {}
 for r in recs['rules']:

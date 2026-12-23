@@ -22,7 +22,7 @@ What this checks:
      not touched and the stub still answers TRUE. Exactly 1: a buffer of 1 to 16 bytes is zeroed and nothing after it; a NULL buffer, a length of
      0 or of 17 is left alone; the last error is the one the caller had.
   2. The list: only glyphica-typing-survival carries the line, from build 600 (rule and line), and it matches the game by App ID, folder and
-     the program beside ChakraCore.dll; the policy takes it (0 or 1) and the standard list does not have it.
+     the program beside ChakraCore.dll; the standard list does not have it.
   3. Auto-tune: the rule chakracore-cfg-policy-failfast adds the line after that crash only (stage 2 at most, the exit c0000602 and ChakraCore's
      frames), once (noRetry), never when the line is already in force; its fixture proposes the line, no other fixture matches it.
   4. Nothing else sets it: no tracked app or build source, no launcher entry, no other list; the settings catalog knows the key; the CI runs this check.
@@ -275,10 +275,6 @@ check('the rule stands before "standard" (the last rule), after it only the roun
          'hitman-absolution', 'sheepy-a-short-adventure', 'persona-5-strikers', 'kunitsu-gami']   # round 1006: the new rows
       + ['hades', 'ninja-gaiden-sigma-2', 'warriors-orochi-3-ultimate']   # batch 1013: issues #100, #101, #102
       + ['standard'])
-pol = (root / 'app/Madeira/GameRecommendationsList.swift').read_text()
-check('the list policy knows the name', pol.count('"%s"' % NAME) == 2)
-case = re.search(r'case "MADEIRA_WINTYPES"[^\n]*"%s":(.*?)guard value == "0" \|\| value == "1"' % NAME, pol, re.S)
-check('the list policy takes 0 or 1 for it', case is not None)
 
 # ---------------------------------------------------------------- 3. auto-tune
 spec = importlib.util.spec_from_file_location('autotune_rules', root / 'build/tools/autotune_rules.py')
@@ -322,7 +318,7 @@ for rel in tracked:
     p = root / rel
     if p.is_file() and p.suffix in ('.swift', '.m', '.mm', '.c', '.h', '.cpp', '.py', '.sh', '.json') and NAME in p.read_text(errors='ignore'):
         users.append(rel)
-allowed = {'app/Madeira/GameRecommendationsList.swift', 'app/Madeira/ConfigCatalog.generated.swift', 'app/Madeira/AutoTuneRules.generated.swift',
+allowed = {'app/Madeira/ConfigCatalog.generated.swift', 'app/Madeira/AutoTuneRules.generated.swift',
            'build/tools/autotune_rules.py', 'build/tools/gen-config-catalog.py',
            # round 624 (agent E2 S3): the check of kernelbase-optin.dll names the switch it ships
            'tools/verify-kernelbase-optin.py',
@@ -330,7 +326,7 @@ allowed = {'app/Madeira/GameRecommendationsList.swift', 'app/Madeira/ConfigCatal
            'app/Madeira/WineProcessBridge.m',
            # night round 2026-11-11 (G5 S7): the script that makes the opt-in kernelbase log what the policy function did
            'tools/patch-wine-zero-mitigation-diag.py'}
-check('only the policy, the catalog and auto-tune name it in the app and build sources', set(users) <= allowed, str(sorted(set(users) - allowed)))
+check('only the catalog and auto-tune name it in the app and build sources', set(users) <= allowed, str(sorted(set(users) - allowed)))
 cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 check('the settings catalog knows the key, off by default', re.search(r'key: "env\.%s".*kind: \.bool, defaultValue: "0"' % NAME, cat) is not None)
 wf = (root / 'build/obj/build-definition.txt').read_text()

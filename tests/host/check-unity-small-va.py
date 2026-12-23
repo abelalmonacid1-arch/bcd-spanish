@@ -25,7 +25,7 @@ address when the address space is free and STATUS_NO_MEMORY when it is not. Defa
      ios_reserve_fex_arena only; the reserve hook answers exactly Unity's request (NULL base, MEM_RESERVE, PAGE_NOACCESS, 0x1ffff000
      bytes); the commit hook sees commits only (MEM_COMMIT without MEM_RESERVE); the release hook follows a successful release; the arena
      guard lets the window's own views through; nothing in a hook leaves the program a window with no head;
-  4. the key is in the settings catalog and the list policy, in no recommended list, in one auto-tune rule (with the FEX call-return
+  4. the key is in the settings catalog, in no recommended list, in one auto-tune rule (with the FEX call-return
      line), and that rule has a fixture whose replay proposes exactly its two lines.
 Needs python3 and a C compiler (the host run is skipped without one).
 """
@@ -321,15 +321,11 @@ check("the periodic census lines come with the bigres report only, never from a 
       src.count("ios_fex_arena_fill_line( why );") == 1 and src.count("ios_usva_report( why );") == 1
       and 'if (!strcmp( why, "periodic" ))' in src)
 
-# ---- 4. catalog, policy, lists, auto-tune
+# ---- 4. catalog, lists, auto-tune
 cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 check("the settings catalog lists both keys, default off and 64",
       'key: "env.MADEIRA_UNITY_SMALL_VA", title: "Unity\'s address-space pieces as windows in the emulator\'s address space", kind: .bool, defaultValue: "0"' in cat
       and 'key: "env.MADEIRA_UNITY_SMALL_VA_HEAD_MB"' in cat and 'kind: .int, defaultValue: "64"' in cat)
-pol = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the list policy knows both names and checks them (0 or 1; 16 to 128)",
-      '"MADEIRA_UNITY_SMALL_VA", "MADEIRA_UNITY_SMALL_VA_HEAD_MB",' in pol and 'case "MADEIRA_UNITY_SMALL_VA":' in pol
-      and "MADEIRA_UNITY_SMALL_VA_HEAD_MB is a whole number of MB from 16 to 128" in pol)
 recs = (R / "recommended/recommendations.json").read_text()
 rules = (R / "build/tools/autotune_rules.py").read_text()
 check("no recommended list sets it (nobody's default); exactly one auto-tune rule does, with the FEX call-return line",

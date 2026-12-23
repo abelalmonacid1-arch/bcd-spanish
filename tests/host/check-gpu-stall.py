@@ -13,7 +13,7 @@ then how long it waited to be scheduled and how long the GPU ran it). Checks:
     between traces and starts the value dumps with the first trace; off for an empty, zero or unreadable value; the stall watch is
     off (no thread, no handler) outside 100-60000 ms, names the oldest unfinished buffer once per stall with its state, prints the
     scheduled/GPU split when that buffer completes, counts what the 256 slots cannot hold;
-  - CI runs this check; the list policy takes the new switch.
+  - CI runs this check.
 SKIP (exit 0) when no dxmt sources are available.
 """
 import os
@@ -37,9 +37,6 @@ def check(what, cond, detail=""):
 
 wf = (R / "build/obj/build-definition.txt").read_text()
 check("CI runs this check", "python3 tests/host/check-gpu-stall.py" in wf)
-pol = (R / "app/Madeira/GameRecommendationsList.swift").read_text()
-check("the list policy takes MADEIRA_GPU_STALL_MS, a whole number from 100 to 60000",
-      '"MADEIRA_GPU_STALL_MS"' in pol and 'case "MADEIRA_GPU_STALL_MS":' in pol and "(100...60000).contains(n)" in pol)
 
 if not (src / "winemetal" / "unix" / "winemetal_unix.c").is_file():
     print(f"SKIP: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)")
