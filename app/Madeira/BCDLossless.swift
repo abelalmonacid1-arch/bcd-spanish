@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2026 thebcd69 (BCD)
 // Portions copyright 2026 The Porthole authors: code taken from https://github.com/tylerkaska112/Porthole (commit 99ec315:
-// app/Sources/Core/LosslessLicence.swift, LosslessShaders.swift and parts of LosslessScaling.swift)
+// app/Sources/Core/LosslessShaders.swift and parts of LosslessScaling.swift)
 // under GPL-3.0-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
 //
 // The list of shader ids below (BCDLosslessShaders.required) is the one lsfg-vk 1.0.0 names for the frame generation
@@ -9,129 +9,14 @@
 // LICENSES/MIT-lsfg-vk.txt). Nothing of lsfg-vk later than 1.0.0 is used.
 
 import Foundation
-import CryptoKit
 
-// Lossless Scaling frame generation, the part that is plain values: the licence receipt, the sealed file, reading the frame generation's
+// Lossless Scaling frame generation, the part that is plain values: reading the frame generation's
 // compiled shaders out of the person's own Lossless.dll, the control file the engine reads and the words the menu shows. Nothing of
 // Lossless Scaling is in BCD: the shaders are read on the device, at run time, from the copy the person downloaded from Steam with
-// their own account. BCDLosslessLive.swift does the Steam, Keychain and file work; nothing here does, so the preview build and
+// their own account. BCDLosslessLive.swift does the Steam and file work; nothing here does, so the preview build and
 // tests/host/bcd_lossless_checks.swift use this file as it is.
 
-/// How BCD makes sure Lossless Scaling's file is only ever used by someone who bought it.
-///
-///  1. **Ownership comes from Steam.** The signed-in account's licence list (Steam's servers) must hold a licence for app 993090. That is
-///     checked online; the result is kept as a *receipt* with the account and the time, signed with a key that exists only on this device
-///     (HMAC-SHA256, key in the Keychain, this device only).
-///  2. **The file only comes from Steam.** BCD downloads Lossless Scaling's depot with the person's own account (Steam gives the depot key
-///     only to a licensed account), keeps nothing of it but `Lossless.dll`, and offers no way to bring a file in from anywhere else.
-///  3. **The file is sealed.** The DLL is stored encrypted (AES-GCM) with a key made from a secret that exists only on this device and the
-///     account. It is decrypted in memory only, and only while the receipt is valid.
-///  4. **The receipt runs out.** It must be renewed online every `graceDays` days (a refund or a revoked licence stops the feature at the
-///     next check), a receipt that was edited does not verify, a receipt for another account does not open the file, and a clock set back
-///     does not extend it.
-/// What this cannot do: BCD is open source and runs on a device its owner controls, so someone who builds a modified copy, or reads the
-/// decrypted file out of memory with a debugger, is not stopped. It makes the normal path need a purchase; it is not copy protection.
-enum BCDLosslessLicence {
-    /// Lossless Scaling's Steam app id.
-    static let appID = 993090
-    /// How long a verified receipt keeps the feature working without the device being online.
-    static let graceDays = 7
-
-    struct Receipt: Codable, Equatable {
-        var appID: Int
-        /// The Steam account the licence was seen on: a SHA-256 of its name (BCDLosslessLicence.account), so the file holds no name.
-        var account: String
-        /// When Steam's licence list last showed the licence.
-        var verifiedAt: Date
-        /// The latest time the receipt was checked at all (it only moves forward): a clock set back below it is noticed.
-        var lastSeen: Date
-        /// Hex of the HMAC over the fields above.
-        var mac: String
-    }
-
-    enum Status: Equatable {
-        /// Usable, and for how many more whole days without going online.
-        case valid(daysLeft: Int)
-        /// The week is up: go online and check again.
-        case expired
-        /// The receipt was changed, or the device's clock was set back.
-        case tampered
-        /// The receipt belongs to another Steam account than the one signed in, or nobody is signed in.
-        case otherAccount
-    }
-
-    /// The account as the receipt and the sealed file know it.
-    static func account(name: String) -> String { sha256(Data(name.lowercased().utf8)) }
-
-    // MARK: Receipt
-
-    private static func message(_ r: Receipt) -> Data {
-        Data("\(r.appID)|\(r.account)|\(Int64(r.verifiedAt.timeIntervalSince1970))|\(Int64(r.lastSeen.timeIntervalSince1970))".utf8)
-    }
-
-    static func mac(_ r: Receipt, key: SymmetricKey) -> String {
-        Data(HMAC<SHA256>.authenticationCode(for: message(r), using: key)).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// A fresh receipt: Steam's licence list showed the licence just now.
-    static func issue(account: String, now: Date, key: SymmetricKey) -> Receipt {
-        var r = Receipt(appID: appID, account: account, verifiedAt: now, lastSeen: now, mac: "")
-        r.mac = mac(r, key: key)
-        return r
-    }
-
-    /// What a receipt allows now. `signedInAccount`: the account that is signed in to Steam in BCD (nil: nobody).
-    static func status(of r: Receipt, now: Date, signedInAccount: String?, key: SymmetricKey) -> Status {
-        guard r.appID == appID, mac(r, key: key) == r.mac else { return .tampered }
-        guard let signedInAccount, signedInAccount == r.account else { return .otherAccount }
-        // A clock set back: before the last time the receipt was seen (a day of slack for time zones and corrections), or a licence
-        // "verified" in the future.
-        if now < r.lastSeen.addingTimeInterval(-86_400) || r.verifiedAt > now.addingTimeInterval(86_400) { return .tampered }
-        let age = now.timeIntervalSince(r.verifiedAt)
-        if age > Double(graceDays) * 86_400 { return .expired }
-        return .valid(daysLeft: max(0, graceDays - Int(age / 86_400)))
-    }
-
-    /// The receipt after a use: `lastSeen` moves forward (never back) and the MAC is made again.
-    static func seen(_ r: Receipt, now: Date, key: SymmetricKey) -> Receipt {
-        var out = r
-        out.lastSeen = max(r.lastSeen, now)
-        out.mac = mac(out, key: key)
-        return out
-    }
-
-    // MARK: Sealed file
-
-    enum VaultError: Error { case sealFailed, opened(String) }
-
-    /// The key the DLL is sealed with: made from this device's secret and the account, so the file does not open for another account or
-    /// on another device.
-    static func vaultKey(deviceSecret: SymmetricKey, account: String) -> SymmetricKey {
-        HKDF<SHA256>.deriveKey(inputKeyMaterial: deviceSecret, salt: Data(account.utf8), info: Data("bcd-lossless-scaling-file".utf8), outputByteCount: 32)
-    }
-
-    static func receiptKey(deviceSecret: SymmetricKey) -> SymmetricKey {
-        HKDF<SHA256>.deriveKey(inputKeyMaterial: deviceSecret, salt: Data(), info: Data("bcd-lossless-scaling-receipt".utf8), outputByteCount: 32)
-    }
-
-    static func seal(_ file: Data, deviceSecret: SymmetricKey, account: String) throws -> Data {
-        let box = try AES.GCM.seal(file, using: vaultKey(deviceSecret: deviceSecret, account: account), authenticating: Data("\(appID)".utf8))
-        guard let combined = box.combined else { throw VaultError.sealFailed }
-        return combined
-    }
-
-    static func open(_ sealed: Data, deviceSecret: SymmetricKey, account: String) throws -> Data {
-        do {
-            let box = try AES.GCM.SealedBox(combined: sealed)
-            return try AES.GCM.open(box, using: vaultKey(deviceSecret: deviceSecret, account: account), authenticating: Data("\(appID)".utf8))
-        } catch { throw VaultError.opened("\(error)") }
-    }
-
-    static func sha256(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
-}
-
-/// Reads the compiled shaders of the frame generation out of Lossless Scaling's `Lossless.dll` (in memory: the file itself is never
-/// written anywhere in the clear).
+/// Reads the compiled shaders of the frame generation out of Lossless Scaling's `Lossless.dll` (in memory).
 ///
 /// The DLL keeps its Direct3D 11 compute shaders as resources of type RCDATA (10), each one a DXBC blob. Which ids are the frame
 /// generation's is taken from lsfg-vk 1.0.0 (see the head of this file); the reader itself is Porthole's own PE reader. BCD takes the
@@ -256,7 +141,9 @@ enum BCDLossless {
     static let title = "Lossless Scaling frame generation (experimental)"
     static let note = "Your own copy of Lossless Scaling makes one to three pictures between every two frames the game draws: it needs no help from the game, and it works on the picture before MetalFX enlarges it. For Direct3D 11 and 12 games, and for Vulkan games on KosmicKrisp (Vulkan set to KosmicKrisp), where BCD translates its shaders to Metal when the game starts. Set it up once in Settings, under Graphics: BCD checks the purchase with Steam and downloads the program with your account. Extra frames cost GPU time and add a little delay; the frame-rate limit then counts every frame shown (in a Vulkan game it holds the game's own frames and the extra ones come on top). Apple frame interpolation stays off while this is on. A 64-bit game runs on BCD's own build of the Direct3D 11 library while this is on; a Direct3D 12 game uses that library for the extra frames only."
 
-    static let setupFooter = "For frame generation with your own copy of Lossless Scaling, a program sold on Steam. Nothing of it is in BCD: BCD asks Steam whether your account owns it, downloads it with your account, and keeps its file sealed on this device. The purchase is checked again every week. A game uses it when its page says so, under Display."
+    /// Lossless Scaling's Steam app id.
+    static let appID = 993090
+    static let setupFooter = "For frame generation with your own copy of Lossless Scaling, a program sold on Steam. Nothing of it is in BCD: BCD asks Steam whether your account owns it, and downloads it with your account. A game uses it when its page says so, under Display."
 
     /// The frames a game's line asks for: 1 to 3, nil for anything else.
     static func generated(_ value: String?) -> Int? {
@@ -325,27 +212,17 @@ enum BCDLossless {
         /// nil: not known yet. true/false: what Steam's licence list said at the last check.
         var owned: Bool? = nil
         var installed = false
-        var status: BCDLosslessLicence.Status? = nil
         var busy: String? = nil
         var progress: Double? = nil
         var message: String? = nil
 
-        var usable: Bool { if installed, case .valid? = status { return true } else { return false } }
-
         /// One line for the page.
         var words: String {
             if let busy { return busy }
+            if installed { return "Ready." }
             if !signedIn { return "Sign in to Steam first (Settings, Accounts)." }
-            guard installed else {
-                if owned == false { return "This Steam account does not own Lossless Scaling." }
-                return "Not set up. BCD checks your Steam purchase and downloads Lossless Scaling with your account; nothing of it is in BCD itself."
-            }
-            switch status {
-            case .valid(let days)?: return "Ready. The Steam purchase is checked again within \(days) day\(days == 1 ? "" : "s")."
-            case .expired?: return "The last check of your Steam purchase is more than a week old. Check again to go on using it."
-            case .otherAccount?: return "It was set up with another Steam account. Sign in to that account, or set it up again with this one."
-            case .tampered?, nil: return "Its record on this device cannot be read. Set it up again."
-            }
+            if owned == false { return "This Steam account does not own Lossless Scaling." }
+            return "Not set up. BCD checks your Steam purchase and downloads Lossless Scaling with your account; nothing of it is in BCD itself."
         }
     }
 }

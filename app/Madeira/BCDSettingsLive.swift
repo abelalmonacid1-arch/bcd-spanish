@@ -345,7 +345,6 @@ private enum BCDLiveKey {
 
     // madeira-bcd: Lossless Scaling's setup (BCDLosslessLive.swift); the page follows its changes.
     var lossless: BCDLossless.Setup { BCDLosslessLive.shared.setup }
-    func losslessCheck() { Task { await BCDLosslessLive.shared.verify() } }
     func losslessDownload() { Task { await BCDLosslessLive.shared.download() } }
     func losslessRemove() { BCDLosslessLive.shared.remove() }
     private lazy var losslessWatch = BCDLosslessLive.shared.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }

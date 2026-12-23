@@ -118,7 +118,6 @@ extension BCDSettingsBackends {
     func setPostFXLUT(_ value: String) { postFXLUT = value }
     func setPostFXLive(_ on: Bool) { postFXLive = on }
     func vtProbeRun() { vtProbe.text = "Preview only. No GPU test was run." }
-    func losslessCheck() { lossless.message = "Sample account." }
     func losslessDownload() { lossless.message = "Preview only. No files were downloaded." }
     func losslessRemove() { lossless.installed = false }
     func importPostFXLUT(from url: URL) {

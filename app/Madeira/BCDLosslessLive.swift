@@ -5,17 +5,15 @@
 
 import Foundation
 import UIKit
-import CryptoKit
-import Security
 import os
 
-// Lossless Scaling frame generation, the part that touches Steam, the Keychain and files (the rules are in BCDLossless.swift).
-// It checks the signed-in account's licence list, downloads Lossless Scaling from Steam with that account, seals its `Lossless.dll` on
-// this device, and, for a game whose own line `lossless-scaling` asks for it, writes the frame generation's shaders into the prefix for
+// Lossless Scaling frame generation, the part that touches Steam and files (the rules are in BCDLossless.swift).
+// It checks the signed-in account's licence list, downloads Lossless Scaling from Steam with that account, keeps its `Lossless.dll`,
+// and, for a game whose own line `lossless-scaling` asks for it, writes the frame generation's shaders into the prefix for
 // the length of the session (C:\ProgramData\BCD\lsfg.bin) with the control file the engine reads. Nothing here runs for a game without
 // that line, except removing those files if an earlier session left them. Engine-bound: the preview build leaves this file out.
 
-/// The files and the Keychain: plain calls that any thread may make (a session's start runs on the launch worker).
+/// The files: plain calls that any thread may make (a session's start runs on the launch worker).
 enum BCDLosslessFiles {
     private static var fm: FileManager { FileManager.default }
     static var root: URL {
@@ -23,8 +21,7 @@ enum BCDLosslessFiles {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
-    static var sealedURL: URL { root.appendingPathComponent("Lossless.dll.sealed") }
-    static var receiptURL: URL { root.appendingPathComponent("license.json") }
+    static var dllURL: URL { root.appendingPathComponent("Lossless.dll") }
     static var prefixFolder: URL { MadeiraDock.drive.appendingPathComponent(BCDLossless.folder, isDirectory: true) }
     static var shaderFileURL: URL { prefixFolder.appendingPathComponent(BCDLossless.shaderFile) }
     static var controlFileURL: URL { prefixFolder.appendingPathComponent(BCDLossless.controlFile) }
@@ -32,48 +29,7 @@ enum BCDLosslessFiles {
     /// The shaders as Metal Shading Language, for a Vulkan game's driver (build 706); made at the session's start, gone at its end.
     static var mslFileURL: URL { prefixFolder.appendingPathComponent(BCDLosslessMSL.file) }
 
-    /// A random secret that exists only on this device (Keychain, this device only, after first unlock). The keys are made from it.
-    static func deviceSecret() -> SymmetricKey {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.thebcd69.bcd.lossless-scaling",
-                                    kSecAttrAccount as String: "device"]
-        var read = query; read[kSecReturnData as String] = true; read[kSecMatchLimit as String] = kSecMatchLimitOne
-        var out: CFTypeRef?
-        if SecItemCopyMatching(read as CFDictionary, &out) == errSecSuccess, let data = out as? Data, data.count == 32 { return SymmetricKey(data: data) }
-        let fresh = SymmetricKey(size: .bits256)
-        var add = query
-        add[kSecValueData as String] = fresh.withUnsafeBytes { Data($0) }
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemDelete(query as CFDictionary)
-        SecItemAdd(add as CFDictionary, nil)
-        return fresh
-    }
-    static func receiptKey() -> SymmetricKey { BCDLosslessLicence.receiptKey(deviceSecret: deviceSecret()) }
-
-    /// The signed-in account as the receipt knows it (nil: nobody is signed in).
-    static var account: String? { SteamSignIn.accountName.map(BCDLosslessLicence.account(name:)) }
-
-    static func receipt() -> BCDLosslessLicence.Receipt? {
-        (try? Data(contentsOf: receiptURL)).flatMap { try? JSONDecoder().decode(BCDLosslessLicence.Receipt.self, from: $0) }
-    }
-    static func save(_ r: BCDLosslessLicence.Receipt) {
-        if let data = try? JSONEncoder().encode(r) { try? data.write(to: receiptURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
-    }
-    static var fileBytes: Int? { (try? fm.attributesOfItem(atPath: sealedURL.path)[.size] as? Int) ?? nil }
-    static func status(_ receipt: BCDLosslessLicence.Receipt?) -> BCDLosslessLicence.Status? {
-        guard let receipt else { return nil }
-        return BCDLosslessLicence.status(of: receipt, now: Date(), signedInAccount: account, key: receiptKey())
-    }
-
-    /// The file's bytes, only while the receipt is valid for the account in use and the file opens with this device's and account's key.
-    /// Every use moves the receipt's `lastSeen` forward, which is how a clock set back is noticed.
-    static func dllData() -> Data? {
-        guard fileBytes != nil, var r = receipt(), case .valid? = status(r), let account,
-              let sealed = try? Data(contentsOf: sealedURL), let file = try? BCDLosslessLicence.open(sealed, deviceSecret: deviceSecret(), account: account) else { return nil }
-        r = BCDLosslessLicence.seen(r, now: Date(), key: receiptKey())
-        save(r)
-        return file
-    }
-
+    static var fileBytes: Int? { (try? fm.attributesOfItem(atPath: dllURL.path)[.size] as? Int) ?? nil }
     static func removeSessionFiles() {
         try? fm.removeItem(at: shaderFileURL)
         try? fm.removeItem(at: mslFileURL)
@@ -81,10 +37,10 @@ enum BCDLosslessFiles {
         try? fm.removeItem(at: statusFileURL)
     }
 
-    /// Writes the frame generation's shaders for the game about to start. False when the licence is not valid, the file will not open,
-    /// or it is a version without the shaders the passes need.
+    /// Writes the frame generation's shaders for the game about to start. False when the file is not there or is a
+    /// version without the shaders the passes need.
     static func prepareForGame() -> Bool {
-        guard let dll = dllData(), let box = BCDLosslessShaders.container(from: dll) else { return false }
+        guard let dll = try? Data(contentsOf: dllURL), let box = BCDLosslessShaders.container(from: dll) else { return false }
         try? fm.createDirectory(at: prefixFolder, withIntermediateDirectories: true)
         do { try box.write(to: shaderFileURL, options: [.atomic]) } catch { return false }
         return true
@@ -99,7 +55,7 @@ enum BCDLosslessFiles {
 /// The translator for a Vulkan game's driver (build 706): gl/libbcd-dxbc-msl.dylib, Wine's vkd3d-shader with BCD's additions
 /// (LGPL-2.1-or-later; build/vkd3d-msl), turns the frame generation's DXBC shaders into Metal Shading Language on this device.
 /// Loaded only when a `vulkan = kosmickrisp` game starts with Lossless Scaling on; one translation at a time (vkd3d keeps a little
-/// state of its own). The shaders come from the person's own Lossless.dll, sealed on this device.
+/// state of its own). The shaders come from the person's own Lossless.dll.
 enum BCDLosslessTranslator {
     private typealias Translate = @convention(c) (UnsafeRawPointer?, Int, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?,
                                                   UnsafeMutablePointer<UInt32>?, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?) -> Int32
@@ -153,7 +109,6 @@ final class BCDLosslessLive: ObservableObject {
     @Published private(set) var message: String?
     /// nil: not known yet (never checked, or signed out). true/false: what Steam's licence list said at the last check.
     @Published private(set) var owned: Bool?
-    @Published private(set) var receipt: BCDLosslessLicence.Receipt?
     @Published private(set) var fileBytes: Int?
     /// What is set for the game that runs now.
     @Published private(set) var control = BCDLossless.Control()
@@ -169,46 +124,28 @@ final class BCDLosslessLive: ObservableObject {
     var signedIn: Bool { SteamSignIn.isSignedIn }
     var installed: Bool { fileBytes != nil }
 
-    /// What the stored receipt allows now.
-    var status: BCDLosslessLicence.Status? { BCDLosslessFiles.status(receipt) }
-
-    /// The file may be opened: it is stored, and the receipt is valid for the account in use.
-    var usable: Bool { if installed, case .valid? = status { return true } else { return false } }
-
     var setup: BCDLossless.Setup {
-        BCDLossless.Setup(signedIn: signedIn, owned: owned, installed: installed, status: status, busy: busy, progress: progress, message: message)
+        BCDLossless.Setup(signedIn: signedIn, owned: owned, installed: installed, busy: busy, progress: progress, message: message)
     }
 
     func reload() {
-        receipt = BCDLosslessFiles.receipt()
         fileBytes = BCDLosslessFiles.fileBytes
     }
 
-    // MARK: Checking the licence
+    // MARK: The file
 
-    /// Asks Steam, over the network, whether the signed-in account has a licence for Lossless Scaling, and writes a fresh receipt when it
-    /// has. A refund or a revoked licence is noticed here: the stored file is removed.
-    @discardableResult
-    func verify() async -> Bool {
-        guard signedIn, let account = BCDLosslessFiles.account else { message = "Sign in to Steam first (Settings, Accounts)."; return false }
-        guard busy == nil else { return false }
+    /// Asks Steam, over the network, whether the signed-in account has a licence for Lossless Scaling.
+    private func verify() async -> Bool {
+        guard signedIn else { message = "Sign in to Steam first (Settings, Accounts)."; return false }
         busy = "Checking your Steam purchase\u{2026}"; message = nil
         defer { busy = nil }
         do {
-            if try await SteamOwnedLibrary.shared.licenceNow(appID: UInt32(BCDLosslessLicence.appID)) {
+            if try await SteamOwnedLibrary.shared.licenceNow(appID: UInt32(BCDLossless.appID)) {
                 owned = true
-                BCDLosslessFiles.save(BCDLosslessLicence.issue(account: account, now: Date(), key: BCDLosslessFiles.receiptKey()))
-                reload()
-                LogStore.shared.log("[lossless] Steam lists Lossless Scaling on this account: receipt renewed")
                 return true
             }
             owned = false
-            if installed || receipt != nil {
-                remove()
-                message = "This Steam account has no license for Lossless Scaling any more, so the stored file was removed."
-            } else {
-                message = "This Steam account does not own Lossless Scaling. Buy it on Steam, then check again."
-            }
+            message = "This Steam account does not own Lossless Scaling. Buy it on Steam, then check again."
             LogStore.shared.log("[lossless] Steam does not list Lossless Scaling on this account")
             return false
         } catch {
@@ -217,13 +154,11 @@ final class BCDLosslessLive: ObservableObject {
         }
     }
 
-    // MARK: The file
-
     /// Downloads Lossless Scaling from Steam with the person's own account (Steam only releases the files to a licensed account), keeps
-    /// only `Lossless.dll`, sealed, and deletes the rest. There is no other way to bring the file in.
+    /// only `Lossless.dll`, and deletes the rest.
     func download() async {
         guard busy == nil else { return }
-        guard await verify(), let account = BCDLosslessFiles.account else { return }
+        guard await verify() else { return }
         busy = "Downloading from Steam\u{2026}"; progress = 0; message = nil
         defer { busy = nil; progress = nil }
         let work = BCDLosslessFiles.root.appendingPathComponent("download", isDirectory: true)
@@ -231,7 +166,7 @@ final class BCDLosslessLive: ObservableObject {
         defer { try? fm.removeItem(at: work) }
         do {
             try fm.createDirectory(at: work, withIntermediateDirectories: true)
-            let folder = try await SteamOwnedLibrary.shared.downloadForApp(appID: UInt32(BCDLosslessLicence.appID), steamApps: work) { [weak self] p in
+            let folder = try await SteamOwnedLibrary.shared.downloadForApp(appID: UInt32(BCDLossless.appID), steamApps: work) { [weak self] p in
                 self?.progress = p.totalBytes > 0 ? min(1, Double(p.doneBytes) / Double(p.totalBytes)) : nil
                 self?.busy = p.phase == .finishing ? "Finishing\u{2026}" : "Downloading from Steam\u{2026}"
             }
@@ -244,10 +179,8 @@ final class BCDLosslessLive: ObservableObject {
                 message = "This version of Lossless Scaling does not have the frame generation shaders BCD knows (LSFG 3.1)."
                 return
             }
-            busy = "Sealing the file on this device\u{2026}"
-            let sealed = try BCDLosslessLicence.seal(data, deviceSecret: BCDLosslessFiles.deviceSecret(), account: account)
-            try sealed.write(to: BCDLosslessFiles.sealedURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            LogStore.shared.log("[lossless] Lossless.dll sealed on this device: \(data.count) bytes, sha256 \(BCDLosslessLicence.sha256(data).prefix(16))")
+            try data.write(to: BCDLosslessFiles.dllURL, options: [.atomic])
+            LogStore.shared.log("[lossless] Lossless.dll stored on this device: \(data.count) bytes")
             reload()
         } catch is CancellationError {
             message = "Cancelled."
@@ -256,10 +189,9 @@ final class BCDLosslessLive: ObservableObject {
         }
     }
 
-    /// Removes the sealed file and the receipt (and anything a session left in the prefix).
+    /// Removes the stored file (and anything a session left in the prefix).
     func remove() {
-        try? fm.removeItem(at: BCDLosslessFiles.sealedURL)
-        try? fm.removeItem(at: BCDLosslessFiles.receiptURL)
+        try? fm.removeItem(at: BCDLosslessFiles.dllURL)
         try? fm.removeItem(at: BCDLosslessFiles.root.appendingPathComponent("download", isDirectory: true))
         BCDLosslessFiles.removeSessionFiles()
         reload()
@@ -279,8 +211,8 @@ final class BCDLosslessLive: ObservableObject {
         unsetenv("MADEIRA_LSFG_HOST_MSL")
         guard let generated = BCDLossless.generated(MadeiraConfig.gameValue(BCDLossless.key) ?? MadeiraConfig.get(BCDLossless.key)) else { return nil }
         guard BCDLosslessFiles.prepareForGame() else {
-            let setup = BCDLossless.Setup(signedIn: SteamSignIn.isSignedIn, installed: BCDLosslessFiles.fileBytes != nil, status: BCDLosslessFiles.status(BCDLosslessFiles.receipt()))
-            return "[lossless] this game asks for Lossless Scaling frame generation, but it is not ready (\(setup.words)): off for this session"
+            let setup = BCDLossless.Setup(signedIn: SteamSignIn.isSignedIn, installed: BCDLosslessFiles.fileBytes != nil)
+            return "[lossless] this game asks for Lossless Scaling frame generation, but it is not ready (\(setup.installed ? "its shaders cannot be written" : setup.words)): off for this session"
         }
         let quality = (MadeiraConfig.gameValue(BCDLossless.qualityKey) ?? MadeiraConfig.get(BCDLossless.qualityKey)) == "1"
         let flow = BCDLossless.flow(MadeiraConfig.gameValue(BCDLossless.flowKey) ?? MadeiraConfig.get(BCDLossless.flowKey))

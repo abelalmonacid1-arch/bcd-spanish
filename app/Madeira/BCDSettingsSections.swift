@@ -277,7 +277,6 @@ struct BCDResolution: Hashable {
     func setPresentFX(_ on: Bool)
     /// Lossless Scaling's setup on this device, for its frame generation (BCDLossless.swift): the state, and the three things to do.
     var lossless: BCDLossless.Setup { get }
-    func losslessCheck()
     func losslessDownload()
     func losslessRemove()
     /// The device test of Apple frame interpolation (BCDVTInterp.swift): its state and text, whether it can run now (iOS 26, no game
@@ -303,7 +302,6 @@ extension BCDGraphicsBackend {
     var presentFX: Bool { false }
     func setPresentFX(_ on: Bool) {}
     var lossless: BCDLossless.Setup { BCDLossless.Setup() }
-    func losslessCheck() {}
     func losslessDownload() {}
     func losslessRemove() {}
     var vtProbe: BCDVTInterp.Probe { BCDVTInterp.Probe() }
@@ -410,17 +408,14 @@ struct BCDGraphicsSettings<Backend: BCDGraphicsBackend>: View {
                 let setup = backend.lossless
                 BCDSettingsInfoRow(title: "Frame generation with your copy",
                                    note: [setup.words + (setup.progress.map { " \(Int(($0 * 100).rounded()))%" } ?? ""), setup.message].compactMap { $0 }.joined(separator: " "),
-                                   value: setup.usable ? "Ready" : setup.installed ? "Check needed" : "Not set up")
+                                   value: setup.installed ? "Ready" : "Not set up")
                 if setup.installed {
-                    BCDSettingsActionRow(id: BCDSettingsID.control(.graphics, "lossless-check"), title: "Check my Steam purchase again",
-                                         note: "Asks Steam whether this account still owns Lossless Scaling, and renews the week.",
-                                         symbol: "checkmark.seal", enabled: setup.signedIn && setup.busy == nil) { backend.losslessCheck() }
                     BCDSettingsActionRow(id: BCDSettingsID.control(.graphics, "lossless-remove"), title: "Remove it from this device",
-                                         note: "Deletes the sealed file and the record of the check. Games go back to running without it.",
+                                         note: "Deletes the stored file. Games go back to running without it.",
                                          symbol: "trash", destructive: true, enabled: setup.busy == nil) { backend.losslessRemove() }
                 } else {
                     BCDSettingsActionRow(id: BCDSettingsID.control(.graphics, "lossless-download"), title: "Check my purchase and download from Steam",
-                                         note: "A few megabytes, with your own Steam account. Only its Lossless.dll is kept, sealed for this device and account.",
+                                         note: "A few megabytes, with your own Steam account. Only its Lossless.dll is kept.",
                                          symbol: "arrow.down.circle", enabled: setup.signedIn && setup.busy == nil) { backend.losslessDownload() }
                 }
             }

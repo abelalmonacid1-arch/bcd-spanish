@@ -1371,7 +1371,7 @@ OVERLAY = {
                 "note": "Default off. 1 to 3: the person's own copy of Lossless Scaling (Steam app 993090) makes that many pictures "
                         "between every two frames the game draws: in DXMT's Direct3D 11 swap chain, for a Vulkan game on KosmicKrisp (vulkan = kosmickrisp, build 706: its shaders are translated to Metal on the device when the game starts, and the Vulkan frame-rate limit holds the game's own frames) in the driver's present, and for a Direct3D 12 game through a bridge in d3d11-src.dll (madeira_d3d12.dll copies each picture over and presents the generated ones); for a Vulkan game with vulkan = kosmickrisp in KosmicKrisp's own present (build 706: the shaders are translated to Metal on this device when the game starts; Apple frame interpolation then stays off for it). It has to be set up first in Settings "
                         "(Graphics, Lossless Scaling): BCD checks the purchase with Steam, downloads the program with the person's "
-                        "account and keeps its Lossless.dll sealed on the device; nothing of it is in BCD. While a game with this line "
+                        "account and keeps its Lossless.dll on the device; nothing of it is in BCD. While a game with this line "
                         "runs, the frame generation's compiled shaders are in the prefix (C:\\ProgramData\\BCD\\lsfg.bin) and are "
                         "removed when the session ends; the game runs with env.MADEIRA_D3D11_SRC = 1, MetalFX frame generation is off "
                         "and the frame-rate limit counts every frame shown. The in-game menu (Display) switches it while the game "

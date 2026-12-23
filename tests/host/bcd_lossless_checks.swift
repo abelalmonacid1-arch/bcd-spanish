@@ -1,69 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright 2026 thebcd69 (BCD)
-// Portions copyright 2026 The Porthole authors: code taken from https://github.com/tylerkaska112/Porthole (commit 99ec315:
-// app/Tests/Licence/main.swift) under GPL-3.0-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
 
-// The Swift half of tests/host/check-lsfg.py: app/Madeira/BCDLossless.swift (the licence receipt, the sealed file, reading the frame
+// The Swift half of tests/host/check-lsfg.py: app/Madeira/BCDLossless.swift (reading the frame
 // generation's shaders out of a Lossless.dll, the control file, the menu's rows) compiled as it is with small stand-ins for the menu's
 // row types, and run on the host. No file of Lossless Scaling is here or needed: the DLL in this test is made up below.
 import Foundation
-import CryptoKit
 
 var failures = 0
 func require(_ ok: @autoclosure () -> Bool, _ what: String) {
     if ok() { print("PASS: " + what) } else { print("FAIL: " + what); failures += 1 }
 }
-
-// ---- the receipt ---------------------------------------------------------------------------------------------------------------
-let key = SymmetricKey(size: .bits256)
-let other = SymmetricKey(size: .bits256)
-let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-let day: TimeInterval = 86_400
-let me = BCDLosslessLicence.account(name: "SomeAccount")
-let someoneElse = BCDLosslessLicence.account(name: "another")
-
-require(me == BCDLosslessLicence.account(name: "someaccount") && me.count == 64 && !me.contains("some"), "the account is a SHA-256 of its name, whatever the case; the name is not in it")
-let r = BCDLosslessLicence.issue(account: me, now: t0, key: key)
-require(BCDLosslessLicence.status(of: r, now: t0, signedInAccount: me, key: key) == .valid(daysLeft: 7), "a fresh receipt is valid for the whole week")
-require(BCDLosslessLicence.status(of: r, now: t0.addingTimeInterval(day + 60), signedInAccount: me, key: key) == .valid(daysLeft: 6), "... for 6 more days after a day")
-require({ if case .valid(let d) = BCDLosslessLicence.status(of: r, now: t0.addingTimeInterval(6.5 * day), signedInAccount: me, key: key) { return d <= 1 } else { return false } }(),
-        "... and on its last day")
-require(BCDLosslessLicence.status(of: r, now: t0.addingTimeInterval(7 * day + 60), signedInAccount: me, key: key) == .expired, "it runs out after the week")
-require(BCDLosslessLicence.status(of: r, now: t0, signedInAccount: someoneElse, key: key) == .otherAccount, "a receipt for another account does not count for this one")
-require(BCDLosslessLicence.status(of: r, now: t0, signedInAccount: nil, key: key) == .otherAccount, "nobody signed in: it does not count")
-
-var edited = r; edited.verifiedAt = t0.addingTimeInterval(5 * day)
-require(BCDLosslessLicence.status(of: edited, now: t0.addingTimeInterval(5 * day), signedInAccount: me, key: key) == .tampered, "a changed date does not verify")
-edited = r; edited.account = someoneElse
-require(BCDLosslessLicence.status(of: edited, now: t0, signedInAccount: someoneElse, key: key) == .tampered, "a changed account does not verify")
-require(BCDLosslessLicence.status(of: r, now: t0, signedInAccount: me, key: other) == .tampered, "a receipt made with another device's key does not verify")
-var wrongApp = r; wrongApp.appID = 440
-require(BCDLosslessLicence.status(of: wrongApp, now: t0, signedInAccount: me, key: key) == .tampered, "a receipt for another app does not verify")
-require(BCDLosslessLicence.appID == 993090 && BCDLosslessLicence.graceDays == 7, "the app is Lossless Scaling (993090) and the week is seven days")
-
-let used = BCDLosslessLicence.seen(r, now: t0.addingTimeInterval(5 * day), key: key)
-require(used.lastSeen == t0.addingTimeInterval(5 * day)
-        && BCDLosslessLicence.status(of: used, now: t0.addingTimeInterval(5 * day), signedInAccount: me, key: key) == .valid(daysLeft: 2), "using it moves lastSeen forward and stays valid")
-require(BCDLosslessLicence.status(of: used, now: t0.addingTimeInterval(2 * day), signedInAccount: me, key: key) == .tampered, "a clock set back by days after a use is noticed")
-require(BCDLosslessLicence.status(of: used, now: t0.addingTimeInterval(5 * day - 3600), signedInAccount: me, key: key) == .valid(daysLeft: 3), "a small step back (time zone, correction) is not")
-require(BCDLosslessLicence.seen(used, now: t0, key: key).lastSeen == used.lastSeen, "seen never moves lastSeen back")
-var future = BCDLosslessLicence.issue(account: me, now: t0.addingTimeInterval(30 * day), key: key)
-require(BCDLosslessLicence.status(of: future, now: t0, signedInAccount: me, key: key) == .tampered, "a licence 'verified' in the future is refused")
-require({ let d = try! JSONEncoder().encode(r); let back = try! JSONDecoder().decode(BCDLosslessLicence.Receipt.self, from: d)
-          return back == r && BCDLosslessLicence.status(of: back, now: t0, signedInAccount: me, key: key) == .valid(daysLeft: 7) }(), "a receipt survives being saved and read")
-
-// ---- the sealed file -------------------------------------------------------------------------------------------------------------
-let plain = Data((0..<4096).map { UInt8($0 & 0xff) })
-let secret = SymmetricKey(size: .bits256)
-let sealed = try! BCDLosslessLicence.seal(plain, deviceSecret: secret, account: me)
-require(sealed.count > plain.count && sealed.range(of: plain.prefix(64)) == nil, "the sealed file does not contain the file")
-require((try? BCDLosslessLicence.open(sealed, deviceSecret: secret, account: me)) == plain, "it opens for the same device and account")
-require((try? BCDLosslessLicence.open(sealed, deviceSecret: secret, account: someoneElse)) == nil, "it does not open for another account")
-require((try? BCDLosslessLicence.open(sealed, deviceSecret: SymmetricKey(size: .bits256), account: me)) == nil, "it does not open on another device")
-var broken = sealed; broken[broken.count / 2] ^= 0x01
-require((try? BCDLosslessLicence.open(broken, deviceSecret: secret, account: me)) == nil, "a changed byte is noticed")
-require((try! BCDLosslessLicence.seal(plain, deviceSecret: secret, account: me)) != sealed, "sealing twice gives different bytes (a new nonce each time)")
-require(BCDLosslessLicence.sha256(Data("abc".utf8)) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256 is the usual one")
 
 // ---- the shaders in a DLL (a made-up one: a PE file whose .rsrc section holds RCDATA resources) ----------------------------------
 /// A PE file with one section, .rsrc, holding the given RCDATA resources (and one of another type), laid out as a linker does.
@@ -173,10 +119,7 @@ require(BCDLossless.words(control: on, status: ["state": "running", "game": "118
 require(BCDLossless.Setup().words.hasPrefix("Sign in to Steam first"), "signed out")
 require(BCDLossless.Setup(signedIn: true).words.hasPrefix("Not set up"), "signed in, nothing stored")
 require(BCDLossless.Setup(signedIn: true, owned: false).words == "This Steam account does not own Lossless Scaling.", "Steam said no")
-require(BCDLossless.Setup(signedIn: true, owned: true, installed: true, status: .valid(daysLeft: 1)).words == "Ready. The Steam purchase is checked again within 1 day.", "ready, one day")
-require(BCDLossless.Setup(signedIn: true, installed: true, status: .valid(daysLeft: 5)).usable && !BCDLossless.Setup(signedIn: true, installed: true, status: .expired).usable
-        && !BCDLossless.Setup(signedIn: true, installed: false, status: .valid(daysLeft: 5)).usable, "usable only with the file and a valid receipt")
-require(BCDLossless.Setup(signedIn: true, installed: true, status: .otherAccount).words.contains("another Steam account"), "another account")
+require(BCDLossless.Setup(signedIn: true, owned: true, installed: true).words == "Ready." && BCDLossless.Setup(installed: true).words == "Ready.", "stored: ready, signed in or not")
 require(BCDLossless.Setup(signedIn: true, busy: "Downloading from Steam\u{2026}").words == "Downloading from Steam\u{2026}", "busy shows what it is doing")
 
 // ---- the in-game menu -------------------------------------------------------------------------------------------------------------

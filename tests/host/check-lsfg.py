@@ -16,8 +16,8 @@ No file of Lossless Scaling is used or needed; no Metal device, no Wine, no iPho
    there.
 5. The header logs which programs get frame generation; the build runs this check.
 6. The pacing in winemetal: compiles for iOS; with the number at 1 the mode is the game's own; the mapping itself is run on the host.
-7. The app: tests/host/bcd_lossless_checks.swift (the receipt, the sealed file, reading only the frame generation's shaders out of a
-   made-up DLL, the control file, the menu), and the wiring: a game without the `lossless-scaling` line exports nothing.
+7. The app: tests/host/bcd_lossless_checks.swift (reading only the frame generation's shaders out of a made-up DLL,
+   the control file, the menu), and the wiring: a game without the `lossless-scaling` line exports nothing.
 SKIP (exit 0) without the dxmt sources.
 """
 from pathlib import Path
@@ -187,24 +187,22 @@ check("a session's start: without the game's line nothing is exported (the files
       < launch.index("if let file, (try? file.write(to: BCDLosslessFiles.mslFileURL, options: [.atomic])) != nil {")
       < launch.index('                setenv("MADEIRA_LSFG_HOST_CTL"')
       and "if let line = BCDLosslessLive.launch() { logStore.log(line) }" in content)
-check("with the line: only when the purchase check is valid and the sealed file opens; the game then runs on d3d11-src.dll and MetalFX's generator is off",
+check("with the line: only when the stored file gives the shaders; the game then runs on d3d11-src.dll and MetalFX's generator is off",
       launch.index("guard BCDLosslessFiles.prepareForGame() else {") < launch.index('        setenv("MADEIRA_LSFG_CTL"')
-      and 'setenv("MADEIRA_D3D11_SRC", "1", 1)' in launch and "_ = madeira_fgl_set(0)" in launch and "madeira_lsfg_set_shown(Int32(generated + 1))" in launch
-      and "case .valid? = status(r)" in live and "BCDLosslessLicence.open(sealed, deviceSecret: deviceSecret(), account: account)" in live)
+      and 'setenv("MADEIRA_D3D11_SRC", "1", 1)' in launch and "_ = madeira_fgl_set(0)" in launch and "madeira_lsfg_set_shown(Int32(generated + 1))" in launch)
 check("the file comes from Steam with the account's own licence and from nowhere else (no import, no picker, no other download)",
-      "SteamOwnedLibrary.shared.licenceNow(appID: UInt32(BCDLosslessLicence.appID))" in live
-      and "SteamOwnedLibrary.shared.downloadForApp(appID: UInt32(BCDLosslessLicence.appID), steamApps: work)" in live
-      and live.count("sealed.write(to:") == 1 and not re.search(r"UIDocumentPicker|fileImporter|URLSession|importFile", live + swift)
-      and live.index("guard await verify(), let account = BCDLosslessFiles.account else { return }") < live.index("downloadForApp("))
-check("the shaders stay in the prefix only for the session; the DLL is never written in the clear",
+      "SteamOwnedLibrary.shared.licenceNow(appID: UInt32(BCDLossless.appID))" in live
+      and "SteamOwnedLibrary.shared.downloadForApp(appID: UInt32(BCDLossless.appID), steamApps: work)" in live
+      and live.count("data.write(to:") == 1 and not re.search(r"UIDocumentPicker|fileImporter|URLSession|importFile", live + swift)
+      and live.index("guard await verify() else { return }") < live.index("downloadForApp("))
+check("the shaders stay in the prefix only for the session",
       "BCDLosslessFiles.removeSessionFiles()" in live[live.index("    func sessionEnded() {"):] and "BCDLosslessLive.shared.sessionEnded()" in (APP / "BCDMenuMore.swift").read_text()
       and live.count("box.write(to: shaderFileURL") == 1
-      # every file this code writes: the receipt, the sealed DLL, the shader container, the control file, the shaders translated for a
+      # every file this code writes: the DLL, the shader container, the control file, the shaders translated for a
       # Vulkan game's driver (build 706; in the prefix too, and removed with the others)
       and "try? fm.removeItem(at: mslFileURL)" in live[live.index("    static func removeSessionFiles() {"):]
       and sorted(re.findall(r"(\w+(?:\.text\(hz: hz\))?)\.write\(to: (\w+(?:\.\w+)?)", live))
-          == [("box", "shaderFileURL"), ("control.text(hz: hz)", "controlFileURL"), ("data", "receiptURL"), ("file", "BCDLosslessFiles.mslFileURL"),
-              ("sealed", "BCDLosslessFiles.sealedURL")])
+          == [("box", "shaderFileURL"), ("control.text(hz: hz)", "controlFileURL"), ("data", "BCDLosslessFiles.dllURL"), ("file", "BCDLosslessFiles.mslFileURL")])
 steam = (APP / "SteamOwnedLibrary.swift").read_text()
 check("Steam: the licence is read from the account's list, and the download is refused while a game runs or another download is active",
       "fetcher.forgetOwnedApps()\n        return try await fetcher.ownedAppIDs().contains(appID)" in steam
@@ -212,7 +210,7 @@ check("Steam: the licence is read from the account's list, and the download is r
       and "guard active == nil else { throw SteamFileError.invalid(" in steam)
 menu = (APP / "BCDMenuMore.swift").read_text()
 check("the in-game menu: the section comes from BCDLosslessMenu (nil when it is neither set up, asked for nor running); one generator per session",
-      "return BCDLosslessMenu.section(live: lossless.live, ready: lossless.usable, wanted: wanted, control: lossless.control," in menu
+      "return BCDLosslessMenu.section(live: lossless.live, ready: lossless.installed, wanted: wanted, control: lossless.control," in menu
       and "if BCDLosslessLive.shared.live { return nil }   // madeira-bcd: one frame generator per session" in menu
       and "guard live else { return }" in live[live.index("    func apply(_ new: BCDLossless.Control) {"):])
 page = (APP / "BCDGamePageLive.swift").read_text()

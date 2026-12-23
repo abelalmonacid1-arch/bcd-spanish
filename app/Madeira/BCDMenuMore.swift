@@ -198,7 +198,7 @@ import os
         let lossless = BCDLosslessLive.shared
         let wanted = BCDLossless.generated(GameProfile(windowsPath: entry.windowsPath).get(BCDLossless.key))
         if lossless.live { BCDFrameGenLive.sectionBuilt() }   // the status line follows the engine while the menu shows it
-        return BCDLosslessMenu.section(live: lossless.live, ready: lossless.usable, wanted: wanted, control: lossless.control,
+        return BCDLosslessMenu.section(live: lossless.live, ready: lossless.installed, wanted: wanted, control: lossless.control,
                                        status: lossless.engineStatus())
     }
 
