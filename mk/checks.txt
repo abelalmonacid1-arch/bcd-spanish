@@ -1698,7 +1698,7 @@ python3 tests/host/check-pool-carve-merge.py
 python3 tests/host/check-pool-code-policy.py
 
 ## Check the FEX split-lock fast path
-python3 tests/host/check-fex-split-lock.py
+uv run --no-project --with unicorn==2.1.4 python3 tests/host/check-fex-split-lock.py
 
 ## Check the FEX ARM64EC data read experiment
 python3 tests/host/check-fex-readfile-rwx.py
