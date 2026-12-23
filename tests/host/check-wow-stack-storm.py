@@ -203,17 +203,16 @@ static int is_view_valloc( struct file_view *v ) { (void)v; return 1; }
 ''' + '\n' + FUNCS + r'''
 
 '''
-        # The TEB address is what the window lookup keys on, so the scenario needs TEBs AT window addresses: real pages are mapped
-        # there (a hint, never MAP_FIXED; the scenario is skipped when the kernel does not give exactly that address).
+        # The TEB address is what the window lookup keys on, so the scenario needs TEBs inside the windows: one range of address space
+        # is reserved wherever the kernel has room, the windows are laid out in it, and only the TEBs' pages are made accessible.
         SCEN2 = SCEN + r'''
 #include <sys/mman.h>
 static void *peb_of[8];
 static TEB *teb_at( ULONG_PTR addr, void *peb, unsigned tid )
 {
-    void *p = mmap( (void *)addr, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0 );
-    TEB *t;
-    if (p != (void *)addr) { fprintf(stderr, "mmap %lx failed\n", addr); exit(2); }
-    t = p; t->Peb = peb; t->ClientId.UniqueThread = (HANDLE)(ULONG_PTR)tid;
+    TEB *t = (TEB *)addr;
+    if (mprotect( t, 0x4000, PROT_READ | PROT_WRITE )) { perror( "mprotect" ); exit(2); }
+    t->Peb = peb; t->ClientId.UniqueThread = (HANDLE)(ULONG_PTR)tid;
     return t;
 }
 static const char *answer( void *r, ULONG_PTR old, ULONG_PTR own )
@@ -226,22 +225,25 @@ static const char *answer( void *r, ULONG_PTR old, ULONG_PTR own )
 
 int main(int argc, char **argv)
 {
-    ULONG_PTR B76 = 0x7600000000ull, B77 = 0x7700000000ull, B78 = 0x7800000000ull, B73 = 0x7300000000ull;
+    void *space = mmap( NULL, 6 * IOS_WOW_WINDOW_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0 );
+    ULONG_PTR B72 = (ULONG_PTR)space, B73 = B72 + IOS_WOW_WINDOW_SIZE, B76 = B73 + IOS_WOW_WINDOW_SIZE, B77 = B76 + IOS_WOW_WINDOW_SIZE,
+              B78 = B77 + IOS_WOW_WINDOW_SIZE, B7a = B78 + IOS_WOW_WINDOW_SIZE;
     void *guest = (void *)0x05dd0000;
     TEB *t77, *t78, *t76, *t73, *tfree, *tnone;
     (void)argc; (void)argv;
+    if (space == MAP_FAILED) { perror( "mmap" ); return 2; }
     ios_wow_windows[0] = (struct ios_wow_window){ &peb_of[0], B76, 0, 1 };   /* the exited renderer: dead, its PEB still named */
     ios_wow_windows[1] = (struct ios_wow_window){ &peb_of[1], B77, 0, 0 };
     ios_wow_windows[2] = (struct ios_wow_window){ &peb_of[2], B78, 0, 0 };
     ios_wow_windows[3] = (struct ios_wow_window){ &peb_of[4], B73, 0, 0 };   /* re-adopted by a NEW process (peb 4) */
     ios_wow_window_count = 4;
-    ios_wow_placeholders[0].base = 0x7200000000ull; ios_wow_placeholder_count = 1;
+    ios_wow_placeholders[0].base = B72; ios_wow_placeholder_count = 1;
     t77 = teb_at( B77 + 0x290000, &peb_of[1], 0x390 );
     t78 = teb_at( B78 + 0x290000, &peb_of[2], 0x354 );
     t76 = teb_at( B76 + 0x280000, &peb_of[0], 0x660 );
     t73 = teb_at( B73 + 0x290000, &peb_of[3], 0x700 );   /* a dead process's TEB in a window that now belongs to another PEB */
-    tfree = teb_at( 0x7200000000ull + 0x290000, &peb_of[5], 0x800 );   /* in a placeholder (no process) */
-    tnone = teb_at( 0x7a00000000ull + 0x290000, &peb_of[6], 0x900 );   /* in no window and no placeholder */
+    tfree = teb_at( B72 + 0x290000, &peb_of[5], 0x800 );   /* in a placeholder (no process) */
+    tnone = teb_at( B7a + 0x290000, &peb_of[6], 0x900 );   /* in no window and no placeholder */
     views[0] = (struct file_view){ (void *)(B77 + 0x05dd0000), 0x800000 };   /* the network service's live thread stack */
     views[1] = (struct file_view){ (void *)(B78 + 0x05dd0000), 0x800000 };   /* the storage service's */
     nviews = 2;
@@ -259,9 +261,9 @@ int main(int argc, char **argv)
     /* E: the window was torn down and handed to another process: this TEB is not that process's, so it is not "live" */
     printf("E recycled-window-hit %s\n", answer( ios_wow_stack_free_target( t73, guest ), B77 + 0x05dd0000, B73 + 0x05dd0000 ));
     /* F: a TEB in a placeholder (an unadopted, torn-down window): like a dead window, the live stack at the old address is not released */
-    printf("F placeholder %s\n", answer( ios_wow_stack_free_target( tfree, guest ), B77 + 0x05dd0000, 0x7200000000ull + 0x05dd0000 ));
+    printf("F placeholder %s\n", answer( ios_wow_stack_free_target( tfree, guest ), B77 + 0x05dd0000, B72 + 0x05dd0000 ));
     /* H: a TEB in no window at all: nothing to tell apart, the old address */
-    printf("H no-window %s\n", answer( ios_wow_stack_free_target( tnone, guest ), B77 + 0x05dd0000, 0x7a00000000ull + 0x05dd0000 ));
+    printf("H no-window %s\n", answer( ios_wow_stack_free_target( tnone, guest ), B77 + 0x05dd0000, B7a + 0x05dd0000 ));
     /* G: a thread without a window frees a WoW thread's TEB (its old address is a low guest number, nothing is mapped there) */
     caller_window = 0;
     printf("G caller-without-window %s\n", answer( ios_wow_stack_free_target( t78, guest ), 0x05dd0000, B78 + 0x05dd0000 ));
@@ -271,36 +273,30 @@ int main(int argc, char **argv)
         (d / 's.c').write_text(SCEN2)
         s = subprocess.run([cc, '-std=gnu11', '-w', f'-I{nt}', str(d / 's.c'), '-o', str(d / 's')], capture_output=True, text=True)
         check('ios_wow_stack_free_target and its two helpers, extracted from virtual_ios.c, compile against the fakes', s.returncode == 0, s.stderr[-3000:])
-        if s.returncode == 0 and sys.platform in ('darwin', 'linux'):
-            # the fixed addresses are 0x7x00000000: on macOS arm64 that range is free in a small process; fall back to a skip if it is not
+        if s.returncode == 0:
             r = run(d / 's')
-            if r.returncode == 2:
-                print('skip the scenario run: the fixed addresses could not be mapped here (%s)' % r.stderr.strip()[:100])
-            else:
-                check('the scenario program runs', r.returncode == 0, r.stderr + r.stdout)
-                out = {l.split()[0]: l.split()[2] for l in r.stdout.splitlines() if len(l.split()) == 3}
-                check('A  Battle.net: a thread of the network service frees a storage-service TEB while the old address is a live stack -> released in the storage service\'s own window',
-                      out.get('A') == 'own', r.stdout)
-                check('B  same window -> the old address', out.get('B') == 'old', r.stdout)
-                check('C  the dead thread\'s window is gone and the old address is a live stack -> not released', out.get('C') == 'skip', r.stdout)
-                check('D  no live view at the old address -> the old address, as before', out.get('D') == 'old', r.stdout)
-                check('E  a slot handed to another process is not live for this TEB: the live stack at the old address is not released', out.get('E') == 'skip', r.stdout)
-                check('F  a TEB in a placeholder (torn-down window) and the old address is a live stack -> not released', out.get('F') == 'skip', r.stdout)
-                check('H  a TEB in no window at all -> the old address', out.get('H') == 'old', r.stdout)
-                check('G  a caller without a window, nothing mapped at the old low address -> the old address', out.get('G') == 'old', r.stdout)
-                check('the line is printed for the cross-window cases and says live/gone, the old address and what was done',
-                      '[wow-stack-free] #1' in r.stderr and 'released in its own window' in r.stderr and 'not released (its window is gone)' in r.stderr
-                      and 'released at the old address (as before)' in r.stderr and 'IS a live view' in r.stderr, r.stderr)
-                for env_val, expect in (('0', {'A': 'old', 'C': 'old', 'E': 'old', 'F': 'old', 'G': 'old'}),
-                                  ('1', {'A': 'own', 'B': 'old', 'C': 'skip', 'D': 'own', 'E': 'skip', 'F': 'skip', 'G': 'own', 'H': 'old'})):
-                    r2 = run(d / 's', env={'MADEIRA_WOW_STACK_FREE_OWN_WINDOW': env_val})
-                    out2 = {l.split()[0]: l.split()[2] for l in r2.stdout.splitlines() if len(l.split()) == 3}
-                    check('MADEIRA_WOW_STACK_FREE_OWN_WINDOW=%s: %s' % (env_val, ', '.join('%s %s' % kv for kv in sorted(expect.items()))),
-                          all(out2.get(k) == v for k, v in expect.items()), r2.stdout)
-                    if env_val == '0':
-                        check('=0 prints nothing', '[wow-stack-free]' not in r2.stderr, r2.stderr)
-        else:
-            print('skip the scenario run (needs macOS or Linux for the 0x7x00000000 mappings)')
+            check('the scenario program runs', r.returncode == 0, r.stderr + r.stdout)
+            out = {l.split()[0]: l.split()[2] for l in r.stdout.splitlines() if len(l.split()) == 3}
+            check('A  Battle.net: a thread of the network service frees a storage-service TEB while the old address is a live stack -> released in the storage service\'s own window',
+                  out.get('A') == 'own', r.stdout)
+            check('B  same window -> the old address', out.get('B') == 'old', r.stdout)
+            check('C  the dead thread\'s window is gone and the old address is a live stack -> not released', out.get('C') == 'skip', r.stdout)
+            check('D  no live view at the old address -> the old address, as before', out.get('D') == 'old', r.stdout)
+            check('E  a slot handed to another process is not live for this TEB: the live stack at the old address is not released', out.get('E') == 'skip', r.stdout)
+            check('F  a TEB in a placeholder (torn-down window) and the old address is a live stack -> not released', out.get('F') == 'skip', r.stdout)
+            check('H  a TEB in no window at all -> the old address', out.get('H') == 'old', r.stdout)
+            check('G  a caller without a window, nothing mapped at the old low address -> the old address', out.get('G') == 'old', r.stdout)
+            check('the line is printed for the cross-window cases and says live/gone, the old address and what was done',
+                  '[wow-stack-free] #1' in r.stderr and 'released in its own window' in r.stderr and 'not released (its window is gone)' in r.stderr
+                  and 'released at the old address (as before)' in r.stderr and 'IS a live view' in r.stderr, r.stderr)
+            for env_val, expect in (('0', {'A': 'old', 'C': 'old', 'E': 'old', 'F': 'old', 'G': 'old'}),
+                              ('1', {'A': 'own', 'B': 'old', 'C': 'skip', 'D': 'own', 'E': 'skip', 'F': 'skip', 'G': 'own', 'H': 'old'})):
+                r2 = run(d / 's', env={'MADEIRA_WOW_STACK_FREE_OWN_WINDOW': env_val})
+                out2 = {l.split()[0]: l.split()[2] for l in r2.stdout.splitlines() if len(l.split()) == 3}
+                check('MADEIRA_WOW_STACK_FREE_OWN_WINDOW=%s: %s' % (env_val, ', '.join('%s %s' % kv for kv in sorted(expect.items()))),
+                      all(out2.get(k) == v for k, v in expect.items()), r2.stdout)
+                if env_val == '0':
+                    check('=0 prints nothing', '[wow-stack-free]' not in r2.stderr, r2.stderr)
 
 # ---------------------------------------------------------------- compiled run: a protection fault inside a system call's __TRY
 hsf = function(signal, 'static int ios_bus_syscall_fault( ucontext_t *ctx, EXCEPTION_RECORD *rec )')
