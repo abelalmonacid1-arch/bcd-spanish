@@ -10,8 +10,8 @@
 //  the newest one beside its Ed25519 signature, so a game fixed by one new line gets it without
 //  a new build:
 //
-//    https://raw.githubusercontent.com/thebcd69/bcd-games/main/recommended/recommendations.json
-//    https://raw.githubusercontent.com/thebcd69/bcd-games/main/recommended/recommendations.json.sig
+//    https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/recommendations.json
+//    https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/recommendations.json.sig
 //
 //  A download is used only when all of this holds; otherwise the list in use stays, and one
 //  "[recs]" log line says why:
@@ -67,7 +67,7 @@ import Combine
 enum RecommendationsSignature {
     /// BCD's Ed25519 public key for recommended/recommendations.json: the raw 32 bytes, base64.
     /// The private key is ~/madeira-local/state/recommendations-signing.key on the owner's Mac.
-    static let publicKey = "liaGBvtO1cgr3YnOzcvRALS6yZ2q/IinzEFqruNimcA="
+    static let publicKey = "mbUoPyr8kxdQc1MKM+PNJTm8ag8wvvroQPJOIF4JyMI="
 
     /// A .sig file: the 64-byte signature in base64 on one line.
     static func signature(fromFile data: Data) -> Data? {
@@ -88,8 +88,8 @@ enum RecommendationsSignature {
 // MARK: - The files
 
 enum RecommendationsStore {
-    static let jsonURL = URL(string: "https://raw.githubusercontent.com/thebcd69/bcd-games/main/recommended/recommendations.json")!
-    static let signatureURL = URL(string: "https://raw.githubusercontent.com/thebcd69/bcd-games/main/recommended/recommendations.json.sig")!
+    static let jsonURL = URL(string: "https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/recommendations.json")!
+    static let signatureURL = URL(string: "https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/recommendations.json.sig")!
 
     // Set by the host checks before the first use; the app keeps these.
     static var builtInURL: URL? = Bundle.main.url(forResource: "recommendations", withExtension: "json")

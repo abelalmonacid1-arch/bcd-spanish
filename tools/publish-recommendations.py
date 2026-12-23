@@ -11,7 +11,7 @@
     tools/publish-recommendations.py              check recommended/recommendations.json and sign
                                                   it: recommended/recommendations.json.sig
     tools/publish-recommendations.py --check      check only, and that the .sig is valid: the gate
-                                                  before the two files go to thebcd69/bcd-games
+                                                  before the two files go to ssig33/bcd-games
 
 The app (GameRecommendationsSource.swift) takes an online list only with a valid Ed25519
 signature over the file's exact bytes under the public key compiled into it. The private key
@@ -30,7 +30,7 @@ Before it signs, the tool checks:
   - that the key's public key is the one in the app.
 
 Publishing is the release step's: copy recommended/recommendations.json and its .sig, byte for
-byte, to thebcd69/bcd-games (recommended/). Nothing here touches the network.
+byte, to ssig33/bcd-games (recommended/). Nothing here touches the network.
 """
 import argparse
 import base64
@@ -482,7 +482,7 @@ def main():
     for line in what:
         print(f'  changed: {line}')
     print(f'wrote {sig_path.relative_to(ROOT) if sig_path.is_relative_to(ROOT) else sig_path}; '
-          'the release step copies both files to thebcd69/bcd-games (recommended/)')
+          'the release step copies both files to ssig33/bcd-games (recommended/)')
 
 
 if __name__ == '__main__':

@@ -10,7 +10,7 @@ import Foundation
         let signature: Data
     }
 
-    private static let source = URL(string: "https://raw.githubusercontent.com/thebcd69/bcd-games/main/recommended/compatibility.json")!
+    private static let source = URL(string: "https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/compatibility.json")!
     private static let signatureSource = source.appendingPathExtension("sig")
     private static let lastRefreshKey = "bcd.compatibility.lastRefresh"
     private static let cached = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?

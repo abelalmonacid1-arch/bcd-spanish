@@ -46,7 +46,7 @@ Notes for people and agents working on this repository: what it is, how it is ma
 
 - The main work is finding why a game fails and fixing Wine / FEX / DXMT / the driver layers. Changes land mostly in `app/Madeira`, `build/` (`ntdll-unix`, `win32u-unix`, `wineserver`, `wine12`, …), the forks, and `tests/`.
 - Every fix comes with a check: `tests/host/` holds about 1000 files, run by `make check` (about 760 checks in `mk/checks.txt`). They verify, for example, that a change is in the source, that a DLL is in the app, or that imports resolve.
-- Per-game settings were shipped in two signed lists, fetched by the app:
+- Per-game settings are in two signed lists, fetched by the app from `raw.githubusercontent.com/ssig33/bcd-games/main/recommended/` (`app/Madeira/GameRecommendationsSource.swift`, `app/Madeira/BCDCompatibilityLive.swift`) and verified with `RecommendationsSignature.publicKey`. The private key is `~/madeira-local/state/recommendations-signing.key` on the maintainer's Mac. Pushing a list and its `.sig` to `main` publishes it:
   - Recommended settings, `recommended/recommendations.json` (+ `.sig`, Ed25519, `tools/publish-recommendations.py`): environment variables and switches per game, sometimes limited to a build range (`minBuild`).
   - Compatibility list, `recommended/compatibility.json` (+ `.sig`, `tools/prepare-compatibility.py`, `tools/audit-compatibility-inbox.py`): user reports, reviewed.
 
@@ -57,7 +57,6 @@ Notes for people and agents working on this repository: what it is, how it is ma
 
 ## What broke when `thebcd69` disappeared
 
-- The app fetches the recommended settings and the compatibility list from `raw.githubusercontent.com/thebcd69/bcd-games/main/recommended/` (`app/Madeira/GameRecommendationsSource.swift`, `app/Madeira/BCDCompatibilityLive.swift`), and verifies the recommendations with `RecommendationsSignature.publicKey`. The matching private key is not available. Updating these lists needs a new location and a new key.
 - About 60 references to `https://github.com/thebcd69/bcd-games` (issues, releases) remain in the app and the README.
 - Issue numbers below (#25, #100, #104) refer to BCD's former issue tracker.
 
