@@ -16,7 +16,7 @@ import Foundation
 //
 // To add a launcher (Ubisoft Connect, for one): one more BCDLauncherSpec in `BCDLauncherSpec.all`
 // below, with the company's own installer address and download host, the launcher's program in the
-// prefix and two new entry ids. Nothing else changes; tests/host/check-bcd-launchers.py reads the table.
+// prefix and two new entry ids. Nothing else changes.
 //
 // This file names no engine type. The engine's side (the files in drive_c, the library entries, the
 // session) is BCDLauncherEngine, carried out by BCDLaunchersLive.swift in the app and by a sample in

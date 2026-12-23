@@ -11,7 +11,7 @@ import CryptoKit
 // steam.exe with its window, store and library, in a Wine desktop. A separate choice beside BCD Dock, off unless Settings › BCD Dock ›
 // Steam for Windows turns it on.
 //
-// What is here, Foundation only (tests/host/check-steam-desktop.py compiles this file with SteamRuntime.swift and runs it):
+// What is here, Foundation only:
 //   - SteamDesktop: the folder (never the Dock's), the library entry, the switch, the command line;
 //   - SteamDesktopManifest: Valve's public client manifest, read into packages with their sizes and SHA-256 sums;
 //   - SteamDesktopInstaller: steam.exe fetched and unpacked with the app's own ZIP reader, and Valve's other packages put into
@@ -1237,7 +1237,7 @@ enum SteamDesktopRegistry {
 /// of processes and the new lines of the session's log go in, "[steam-desktop]" lines come out, so that one Send Log answers what the
 /// plan's measurement asks (§11 M0): the memory at the sign-in window and at the main window, how often the web helper started and
 /// how it ended, how often libcef.dll was loaded, how full the JIT pool's two ends are, and whether a code buffer was refused.
-/// Pure: text in, text out (tests/host/check-steam-desktop.py runs it on a real log). Only file names are written, never a path.
+/// Pure: text in, text out. Only file names are written, never a path.
 struct SteamDesktopWatch {
     struct Memory: Equatable {
         /// What iOS counts against the app's limit, and what is left before it, in MB.

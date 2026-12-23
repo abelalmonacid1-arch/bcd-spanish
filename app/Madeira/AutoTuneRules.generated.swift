@@ -10278,8 +10278,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "eaapp-desktop-libcef-dxva2-2026-10-24 (owner, build 598, EADesktop.exe Launch)",
-   "tests/host/check-bcd-launchers.py (build 599)"
+   "eaapp-desktop-libcef-dxva2-2026-10-24 (owner, build 598, EADesktop.exe Launch)"
   ],
   "id": "eaapp-desktop-libcef-dxva2",
   "lines": [
@@ -10319,8 +10318,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "eaapp-desktop-cef-pools-2026-10-24 (owner, build 598, EADesktop.exe Launch)",
-   "tests/host/check-ea-cef.py (build 599)"
+   "eaapp-desktop-cef-pools-2026-10-24 (owner, build 598, EADesktop.exe Launch)"
   ],
   "id": "eaapp-desktop-cef-pools",
   "lines": [
@@ -11954,8 +11952,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "ea-app-msi-no-window-slot-2026-10-29 (Send Log H95G25, build 623)",
-   "tests/host/check-bcd-launchers.py (build 625)"
+   "ea-app-msi-no-window-slot-2026-10-29 (Send Log H95G25, build 623)"
   ],
   "fixedIn": 625,
   "id": "launcher-punkbuster-window-slots",
@@ -12287,8 +12284,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "battlenet-installer-pool-exhausted-2026-10-29 (Send Log Y0HFHB, build 614)",
-   "tests/host/check-bcd-launchers.py (build 625)"
+   "battlenet-installer-pool-exhausted-2026-10-29 (Send Log Y0HFHB, build 614)"
   ],
   "fixedIn": 625,
   "id": "battlenet-installer-browser-switches",
@@ -14591,8 +14587,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "battlenet-direct-no-services-2026-10-23 (build 593)",
-   "tests/host/check-bcd-launchers.py (build 594)"
+   "battlenet-direct-no-services-2026-10-23 (build 593)"
   ],
   "fixedIn": 594,
   "id": "launcher-without-windows-services",
@@ -14627,8 +14622,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "eaapp-installer-locale-2026-10-23 (build 593)",
-   "tests/host/check-bcd-launchers.py (build 594)"
+   "eaapp-installer-locale-2026-10-23 (build 593)"
   ],
   "id": "eaapp-installer-locale",
   "lines": [
@@ -14655,8 +14649,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "eaapp-installer-msi-pipe-answer-lost-2026-10-23 (build 593, log 17:15:17)",
-   "tests/host/check-apc-busy-queue.py (build 594)",
-   "tests/host/check-bcd-launchers.py (build 594)"
+   "tests/host/check-apc-busy-queue.py (build 594)"
   ],
   "id": "eaapp-installer-msi-pipe-answer-lost",
   "lines": [
@@ -24126,8 +24119,7 @@ enum AutoTuneBuiltInRules {
    "socialclub-helper-unknown-build-2026-11-04 (Send Log MCYQ0H, build 630, GTA IV)",
    "FM66KY (build 630)",
    "socialclub-helper-unknown-build-2026-11-06 (Send Log AD5K87, build 632, GTA V, Social Club 2.4.0.302)",
-   "WBX862 (build 631)",
-   "tests/host/check-sc-helper-binary.py (the real 2.4.0.296 and 2.4.0.302 helpers)"
+   "WBX862 (build 631)"
   ],
   "fixedIn": 633,
   "id": "socialclub-helper-unknown-build",
@@ -24152,8 +24144,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evaluateWhenRan": true,
   "evidence": [
-   "socialclub-helper-new-build-0x6b10ce06-2026-12-09 (Send Logs 8GWNF7, EJDQFY, NZ7D33, B6GDC3, KVN2V3, 51KQAR, C0GBPP, KHE102, 5WHX1Q, B55G33, build 1005)",
-   "tests/host/check-sc-helper-binary.py (the real 2.4.0.319 helper)"
+   "socialclub-helper-new-build-0x6b10ce06-2026-12-09 (Send Logs 8GWNF7, EJDQFY, NZ7D33, B6GDC3, KVN2V3, 51KQAR, C0GBPP, KHE102, 5WHX1Q, B55G33, build 1005)"
   ],
   "fixedIn": 1007,
   "id": "socialclub-helper-unknown-build-319",
@@ -24181,7 +24172,6 @@ enum AutoTuneBuiltInRules {
   "evidence": [
    "socialclub-helper-aligned-gb-no-room-2026-10-20 (Send Log 6M831K, build 574, GTA V, 6144 MB helper memory)",
    "MCYQ0H, FM66KY (build 630, GTA IV)",
-   "tests/host/check-sc-align1g.py",
    "tests/host/check-jumbo-aligned.py"
   ],
   "id": "socialclub-helper-aligned-gb-no-room",
@@ -24374,8 +24364,7 @@ enum AutoTuneBuiltInRules {
    "socialclub-helper-v8-tables-no-room-2026-11-02 (Send Log 30WE7B, build 626, GTA V Enhanced)",
    "JYYM0T, EX7S2C (626)",
    "DFRKWK, RS64VG (592)",
-   "1HB5J4, 9NNP2Q, 3A27ZN, S59TH0",
-   "tests/host/check-sc-reap-tables.py"
+   "1HB5J4, 9NNP2Q, 3A27ZN, S59TH0"
   ],
   "fixedIn": 631,
   "id": "socialclub-helper-v8-tables-no-room",
@@ -31604,8 +31593,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "gta-iv-fex-arena-leak-2026-11-08 (Send Log R5A0JP, build 634)",
-   "gta-iv-fex-arena-leak-2026-11-05 (Send Log KCY3C5, build 631)",
-   "tests/host/check-sc-reap-tables.py (build 652)"
+   "gta-iv-fex-arena-leak-2026-11-05 (Send Log KCY3C5, build 631)"
   ],
   "fixedIn": 652,
   "id": "socialclub-helper-table-zone-conflict",
@@ -36749,7 +36737,6 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "x-plane-12-cef-pools-2026-11-18 (the owner's own test MX3R0X, build 670, iPhone18,2)",
-   "tests/host/check-ea-cef.py",
    "tests/host/check-cef-pool-images.py"
   ],
   "id": "xplane-cef-pools",

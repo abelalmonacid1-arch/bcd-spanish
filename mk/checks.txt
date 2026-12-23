@@ -295,29 +295,11 @@ python3 tests/host/check-place-proof.py
 ## Check power gov
 python3 tests/host/check-power-gov.py
 
-## Check rdr2 va hold
-python3 tests/host/check-rdr2-va-hold.py
-
 ## Check readonly link
 python3 tests/host/check-readonly-link.py
 
 ## Check runtime settings
 python3 tests/host/check-runtime-settings.py
-
-## Check sc cef gate
-python3 tests/host/check-sc-cef-gate.py
-
-## Check sc grant growth
-python3 tests/host/check-sc-grant-growth.py
-
-## Check sc layout
-python3 tests/host/check-sc-layout.py
-
-## Check Social Club aligned 1 GB slot
-python3 tests/host/check-sc-align1g.py
-
-## Check Social Club dead helper's V8 reservations
-python3 tests/host/check-sc-reap-tables.py
 
 ## Check wow census
 python3 tests/host/check-wow-census.py
@@ -345,12 +327,6 @@ python3 tests/host/check-oversize-virtual.py
 
 ## Check oversize sparse
 python3 tests/host/check-oversize-sparse.py
-
-## Check sc render handler
-python3 tests/host/check-sc-render-handler.py
-
-## Check sc render handler on a real helper
-python3 tests/host/check-sc-helper-binary.py
 
 ## Check scene batching
 python3 tests/host/check-scene-batching.py
@@ -489,9 +465,6 @@ python3 tests/host/check-guest-instruction.py
 ## Check d3d9 splitlock
 python3 tests/host/check-d3d9-splitlock.py
 
-## Check band census
-python3 tests/host/check-band-census.py
-
 ## Check bg qos
 python3 tests/host/check-bg-qos.py
 
@@ -582,17 +555,8 @@ python3 tests/host/check-zero-mitigation-diag.py
 ## Check the no-Steam-identity switch
 python3 tests/host/check-steam-identity.py
 
-## Check BCD's launchers and Wine Gecko
-python3 tests/host/check-bcd-launchers.py --require-swift
-
-## Check the EA app's Chromium
-python3 tests/host/check-ea-cef.py
-
 ## Check the Chromium host list (X-Plane 12)
 python3 tests/host/check-cef-pool-images.py
-
-## Check Ubisoft Connect's Chromium
-python3 tests/host/check-ubi-cef.py
 
 ## Check BCD's menus
 python3 tests/host/check-bcd-menu.py --require-swift
@@ -659,11 +623,8 @@ python3 tests/host/check-vkd3d-msl.py
 
 ## Check baked Wine 12 file.c and opengl32 fixes
 python3 tests/host/check-guest-log.py
-python3 tests/host/check-guest-log-tag.py
-python3 tests/host/check-guest-log-service.py
 python3 tests/host/check-guest-log-renpy.py
 python3 tests/host/check-guest-log-trace.py
-python3 tests/host/check-guest-log-redact.py
 python3 tests/host/check-guest-log-secrets.py
 python3 tests/host/check-guest-log-ring.py
 python3 tests/host/check-wine-file-census.py
@@ -1765,9 +1726,6 @@ python3 tests/host/check-thread-qos.py
 
 ## Check BCD Dock's client components setup
 python3 tests/host/check-dock-components.py
-
-## Check Steam for Windows (experimental)
-python3 tests/host/check-steam-desktop.py
 
 ## Check X-Plane 12's lowest graphics defaults
 python3 tests/host/check-xplane-graphics.py

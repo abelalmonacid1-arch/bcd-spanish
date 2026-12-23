@@ -6,8 +6,7 @@ import Foundation
 
 // The download of a launcher's installer (BCDLaunchers.swift): the company's own address over HTTPS,
 // every redirect checked against the company's own download host, the size watched, and the file looked at
-// before it is kept (a Windows program with a PE header, not an error page). Foundation only: the host
-// check (tests/host/check-bcd-launchers.py) compiles this file and serves the answers from a URLProtocol.
+// before it is kept (a Windows program with a PE header, not an error page). Foundation only.
 // Nothing is run here; the file is saved in drive_c and the engine starts it as a session's first program.
 
 // MARK: - Errors, in the words the card shows

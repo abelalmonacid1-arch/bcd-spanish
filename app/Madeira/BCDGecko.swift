@@ -18,14 +18,13 @@ import Foundation
 // session that never needs mshtml never reads the folder. The launchers' flow (BCDLaunchers.swift) downloads Gecko
 // before an installer that needs it.
 //
-// Foundation and CryptoKit only: tests/host/check-bcd-launchers.py compiles this file with BCDLauncherDownload.swift
-// and serves the answers from a URLProtocol. No UI and no engine type here (BCDGeckoSection.swift draws the page).
+// Foundation and CryptoKit only. No UI and no engine type here (BCDGeckoSection.swift draws the page).
 // Log tag: [gecko].
 
 // MARK: - What Wine pins
 
 enum BCDGeckoPin {
-    /// addons.c's GECKO_VERSION (tests/host/check-bcd-launchers.py compares the three constants with it).
+    /// addons.c's GECKO_VERSION.
     static let version = "2.47.4"
 
     struct Package: Equatable {

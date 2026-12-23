@@ -456,10 +456,6 @@ lines alternate inside the functions BCD took.
 | `tests/host/check-oversize-reserve.py` | portions | 4 | `62e47df` spitefulowl 4 |
 | `tests/host/check-place-proof.py` | portions | 7 | `8deb759` 125hz 7 |
 | `tests/host/check-rusage-sdk.py` | whole file | 83 | #399 Jelly-RayTian 83 |
-| `tests/host/check-sc-helper-binary.py` | whole file | 265 | #559 125hz 265 |
-| `tests/host/check-sc-ipc-split.py` | portions | 257 | #559 125hz 247; `fb9158d` 125hz 10 |
-| `tests/host/check-sc-render-handler.py` | portions | 95 | #559 125hz 95 |
-| `tests/host/check-sc-render-loop.py` | portions | 253 | #559 125hz 247; `fb9158d` 125hz 6 |
 | `tests/host/check-session-object-alignment.py` | whole file | 50 | #377 alantangok 50 |
 | `tests/host/check-startup-cwd-layout.py` | whole file | 100 | #471 Jelly-RayTian 100 |
 | `tests/host/check-steam-cloud.py` | portions | 16 | #237 125hz 16 |
@@ -837,7 +833,6 @@ Far Cry 3, Far Cry 4 and Ubisoft Connect. Counted from the pull request's own di
 | `tests/host/check-self-write.py` | whole file | 385 | #46 rbarton124 385 |
 | `tests/host/check-sleep-kernel-apc.py` | whole file | 178 | #46 rbarton124 178 |
 | `tests/host/check-tls-index-sync.py` | whole file | 182 | #46 rbarton124 182 |
-| `tests/host/check-ubi-cef.py` | whole file | 235 | #46 rbarton124 235 |
 | `tests/host/check-woa-recheck.py` | whole file | 313 | #46 rbarton124 313 |
 | `tests/host/check-x64-hook-zone.py` | whole file | 370 | #46 rbarton124 370 |
 | bcd-fex commits `ad78146dcc` on `bcd/xtajit64` and `095450ee9b` on `bcd/xtajit-wow64` | whole file | 194 | #46 rbarton124 194 |

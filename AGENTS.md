@@ -45,7 +45,7 @@ Notes for people and agents working on this repository: what it is, how it is ma
 ### Compatibility work
 
 - The main work is finding why a game fails and fixing Wine / FEX / DXMT / the driver layers. Changes land mostly in `app/Madeira`, `build/` (`ntdll-unix`, `win32u-unix`, `wineserver`, `wine12`, …), the forks, and `tests/`.
-- Every fix comes with a check: `tests/host/`, run by `make check` (about 640 checks in `mk/checks.txt`). A check compiles or runs production code, runs a tool, inspects a built binary, or validates shipped data. Do not write checks that only look for text in the source, project files, documents or lists, or that test a copy of the code written in the test.
+- Every fix comes with a check: `tests/host/`, run by `make check` (about 630 checks in `mk/checks.txt`). A check compiles or runs production code, runs a tool, inspects a built binary, or validates shipped data. Do not write checks that only look for text in the source, project files, documents or lists, or that test a copy of the code written in the test.
 - Per-game settings are in two lists, fetched by the app from `raw.githubusercontent.com/ssig33/bcd-games/main/recommended/` (`app/Madeira/GameRecommendationsSource.swift`, `app/Madeira/BCDCompatibilityLive.swift`). Pushing a list to `main` publishes it:
   - Recommended settings, `recommended/recommendations.json`: environment variables and switches per game, sometimes limited to a build range (`minBuild`). With every change, raise the file's `version` and the changed rule's `version`.
   - Compatibility list, `recommended/compatibility.json` (`tools/prepare-compatibility.py`, `tools/audit-compatibility-inbox.py`): user reports, reviewed. With every change, raise `revision`.

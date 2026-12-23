@@ -1,9 +1,7 @@
 /* Copyright 2026 125hz. This file was taken from https://github.com/willfaust/Madeira (pull request #559)
  * under GPL-3.0-or-later. See THIRD-PARTY-NOTICES.md. */
 /* [sc-rph] browser CefApp::GetRenderProcessHandler replacement embedded in
- * virtual_ios.c (ios_sch_thunk, ios_sch296_thunk). check-sc-render-handler.py
- * links the symbols to each build's guarded helper RVAs and compares the bytes
- * with the production blob. RDX is the returned CefRefPtr; the renderer app
+ * virtual_ios.c (ios_sch_thunk, ios_sch296_thunk). RDX is the returned CefRefPtr; the renderer app
  * is built once with the helper's own operator new and constructor, and one
  * reference to it stays in the .data tail cache. */
 .intel_syntax noprefix

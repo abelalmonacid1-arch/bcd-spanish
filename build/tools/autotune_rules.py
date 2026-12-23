@@ -4943,8 +4943,7 @@ RULES = [
         "none": [s("MADEIRA_OPTIN_DLLS: dxva2.dll -> dxva2-optin.dll")],
         "reason": "The EA app's built-in browser (CEF) needs dxva2.dll, which BCD does not ship for every program; the line gives this "
                   "session Wine's dxva2.dll next to the DLLs the EA app's service needs.",
-        "evidence": ["eaapp-desktop-libcef-dxva2-2026-10-24 (owner, build 598, EADesktop.exe Launch)",
-                     "tests/host/check-bcd-launchers.py (build 599)"],
+        "evidence": ["eaapp-desktop-libcef-dxva2-2026-10-24 (owner, build 598, EADesktop.exe Launch)"],
     },
     {
         "id": "eaapp-desktop-cef-pools",
@@ -4966,8 +4965,7 @@ RULES = [
         "none": [s("[madeira-env] game MADEIRA_EA_CEF=")],
         "reason": "The EA app's built-in browser needs four 16 GB memory pools and BCD gave two of them the same address space; the lines "
                   "run the browser in one process and give each pool its own slot.",
-        "evidence": ["eaapp-desktop-cef-pools-2026-10-24 (owner, build 598, EADesktop.exe Launch)",
-                     "tests/host/check-ea-cef.py (build 599)"],
+        "evidence": ["eaapp-desktop-cef-pools-2026-10-24 (owner, build 598, EADesktop.exe Launch)"],
     },
     {
         "id": "nettle-cbc-unaligned-abort",
@@ -5769,7 +5767,7 @@ RULES = [
         "none": [s("[wow-window] refused: map too small")],
         "reason": "The launcher's installer could not start one of its 32-bit helpers: every address window BCD keeps for 32-bit programs was "
                   "held, two of them by PunkBuster's idle services. From build 625 those services start only when a program asks for them.",
-        "evidence": ["ea-app-msi-no-window-slot-2026-10-29 (Send Log H95G25, build 623)", "tests/host/check-bcd-launchers.py (build 625)"],
+        "evidence": ["ea-app-msi-no-window-slot-2026-10-29 (Send Log H95G25, build 623)"],
     },
     {
         "id": "wow-window-slots-all-held",
@@ -5957,7 +5955,7 @@ RULES = [
         "none": [s("[child-args] env.MADEIRA_CHILD_ARGS: appended")],
         "reason": "Battle.net's installer starts the launcher's browser itself, without the switches BCD gives Battle.net, so its many 32-bit "
                   "processes used up the memory BCD translates code into. From build 625 the installer's session gives them too.",
-        "evidence": ["battlenet-installer-pool-exhausted-2026-10-29 (Send Log Y0HFHB, build 614)", "tests/host/check-bcd-launchers.py (build 625)"],
+        "evidence": ["battlenet-installer-pool-exhausted-2026-10-29 (Send Log Y0HFHB, build 614)"],
     },
     {
         "id": "wow-initblock-overwritten",
@@ -6979,7 +6977,7 @@ RULES = [
         "none": [s("[phase] spawn:", "services.exe")],
         "reason": "Battle.net needs Windows' services, and BCD started it without them; from this build the launcher starts in a Wine "
                   "desktop with services (or set Launch: In a Wine desktop and Start Windows services first on its game page).",
-        "evidence": ["battlenet-direct-no-services-2026-10-23 (build 593)", "tests/host/check-bcd-launchers.py (build 594)"],
+        "evidence": ["battlenet-direct-no-services-2026-10-23 (build 593)"],
     },
     {
         "id": "eaapp-installer-locale",
@@ -6993,7 +6991,7 @@ RULES = [
         "all": [s("CAtlException@ATL"), s("[nls-getptr] type=11 id=1254"), s("EAappInstaller.exe")],
         "none": [s("[madeira-env] game LC_ALL=")],
         "reason": "The EA app's installer fails when the phone is set to a language other than English; the line gives it an English locale.",
-        "evidence": ["eaapp-installer-locale-2026-10-23 (build 593)", "tests/host/check-bcd-launchers.py (build 594)"],
+        "evidence": ["eaapp-installer-locale-2026-10-23 (build 593)"],
     },
     # ajan14/ea-mono (2026-10-23) ------------------------------------------------------------------------------------------------------
     {
@@ -7017,8 +7015,7 @@ RULES = [
         "all": [s("Execution halted, action L\"JunoInitializeSession\" returned 1603")],
         "none": [s("[madeira-env] game MADEIRA_APC_BUSY_QUEUE=1")],
         "reason": "The EA app's installer lost an answer between its setup steps; the line keeps that answer until the installer is ready for it.",
-        "evidence": ["eaapp-installer-msi-pipe-answer-lost-2026-10-23 (build 593, log 17:15:17)", "tests/host/check-apc-busy-queue.py (build 594)",
-                     "tests/host/check-bcd-launchers.py (build 594)"],
+        "evidence": ["eaapp-installer-msi-pipe-answer-lost-2026-10-23 (build 593, log 17:15:17)", "tests/host/check-apc-busy-queue.py (build 594)"],
     },
     {
         "id": "msi-custom-action-pipe-answer-lost",
@@ -11127,7 +11124,7 @@ RULES = [
         "priority": 1,
         # Beta 632 (GTA V AD5K87, build 632, 2026-11-06): Rockstar shipped another helper on 2026-11-04 (Social Club 2.4.0.302,
         # TimeDateStamp 0x6aeb6937, Launcher 1.0.110.3150); build 633 knows it too (ios_sch_builds' third entry: 2.4.0.296's code
-        # moved, checked function by function; check-sc-helper-binary.py with the real file). fixedIn moved from 631 to 633.
+        # moved, checked function by function). fixedIn moved from 631 to 633.
         # Round 1006: gated to maxBuild 632 because Rockstar shipped a newer build (2.4.0.319, 0x6b10ce06 / 0x270000);
         # socialclub-helper-unknown-build-319 below covers builds 633..1006 and points players to build 1007.
         "all": [s("[sc-rph] madeira-bcd: SocialClubHelper.exe at", "not patched: another build")],
@@ -11137,8 +11134,7 @@ RULES = [
                   "build 633 it knows the 2026-11-04 helper (Social Club 2.4.0.302).",
         "evidence": ["socialclub-helper-unknown-build-2026-11-04 (Send Log MCYQ0H, build 630, GTA IV)", "FM66KY (build 630)",
                      "socialclub-helper-unknown-build-2026-11-06 (Send Log AD5K87, build 632, GTA V, Social Club 2.4.0.302)",
-                     "WBX862 (build 631)",
-                     "tests/host/check-sc-helper-binary.py (the real 2.4.0.296 and 2.4.0.302 helpers)"],
+                     "WBX862 (build 631)"],
     },
     {
         "id": "socialclub-helper-unknown-build-319",
@@ -11150,13 +11146,12 @@ RULES = [
         "evaluateWhenRan": True,
         # Round 1006/1007 (10 logs across GTA V Legacy/Enhanced, GTA IV, RDR2: 8GWNF7, EJDQFY, NZ7D33, 5WHX1Q, B55G33, KHE102, B6GDC3, KVN2V3, 51KQAR, C0GBPP):
         # Rockstar shipped SocialClubHelper.exe 2.4.0.319 on 2026-12-03 (TimeDateStamp 0x6b10ce06, SizeOfImage 0x270000).
-        # Build 1007 adds ios_sch_builds' fourth entry (IOS_SCH319_*: 2.4.0.302's code moved, verified against the real PE with check-sc-helper-binary.py).
+        # Build 1007 adds ios_sch_builds' fourth entry (IOS_SCH319_*: 2.4.0.302's code moved).
         "all": [s("[sc-rph] madeira-bcd: SocialClubHelper.exe at", "not patched: another build")],
         "reason": "Rockstar updated its Social Club (on 2026-12-03), and this build of BCD does not know the new SocialClubHelper.exe "
                   "(2.4.0.319), so the Rockstar launcher's pages cannot load and the game does not start. Update BCD: from build 1007 "
                   "it knows Social Club 2.4.0.319.",
-        "evidence": ["socialclub-helper-new-build-0x6b10ce06-2026-12-09 (Send Logs 8GWNF7, EJDQFY, NZ7D33, B6GDC3, KVN2V3, 51KQAR, C0GBPP, KHE102, 5WHX1Q, B55G33, build 1005)",
-                     "tests/host/check-sc-helper-binary.py (the real 2.4.0.319 helper)"],
+        "evidence": ["socialclub-helper-new-build-0x6b10ce06-2026-12-09 (Send Logs 8GWNF7, EJDQFY, NZ7D33, B6GDC3, KVN2V3, 51KQAR, C0GBPP, KHE102, 5WHX1Q, B55G33, build 1005)"],
     },
     {
         "id": "socialclub-helper-aligned-gb-no-room",
@@ -11166,7 +11161,7 @@ RULES = [
         # Round 631 (agent R1 S2; GTA IV MCYQ0H, FM66KY, build 630; 6M831K, build 574): libcef.dll asks for 1 GB on a 4 GB
         # boundary; with no free aligned slot it over-reserves 5119 MB, finds no 5 GB hole (helper memory's windows, GTA IV's
         # 32-bit window placeholder) and Chromium's out-of-memory handler closes the helper (6 of 143 archive helper starts, all
-        # with a 6144 MB pool). The line (build 631, layout 2) keeps one aligned 1 GB slot for it (check-sc-align1g.py). Before
+        # with a 6144 MB pool). The line (build 631, layout 2) keeps one aligned 1 GB slot for it. Before
         # socialclub-helper-va-exhausted (3), which stays for the helper's other exhaustion (S59TH0: no 5119 MB ask).
         # Build 632 (upstream Madeira v0.2.0 ml2020, A1 SC1a): env.MADEIRA_JUMBO_ALIGNED = 1 comes with it: when the held slot cannot serve
         # the ask, the free 4 GB-aligned bases of the furniture band are tried before the unaligned pick (FM66KY: 0x7300000000 was free for
@@ -11182,7 +11177,7 @@ RULES = [
                   "for another aligned stretch before settling for an unaligned one. With helper memory on, "
                   "env.MADEIRA_POOL_LAZY_WINDOWS = 1 also gives its room back.",
         "evidence": ["socialclub-helper-aligned-gb-no-room-2026-10-20 (Send Log 6M831K, build 574, GTA V, 6144 MB helper memory)",
-                     "MCYQ0H, FM66KY (build 630, GTA IV)", "tests/host/check-sc-align1g.py", "tests/host/check-jumbo-aligned.py"],
+                     "MCYQ0H, FM66KY (build 630, GTA IV)", "tests/host/check-jumbo-aligned.py"],
     },
     {
         "id": "socialclub-helper-aligned-gb-window-guard",
@@ -11261,7 +11256,7 @@ RULES = [
         # 3 x 512 MB placeholders (type 0x42000) and commits almost nothing. When the band has no room for one, Chromium exits
         # 0xE0000008 and, until build 631, the dead helper's tables stayed mapped, so every restart died within seconds ("The CEF
         # browser ... could not restart"). Build 631 releases a helper's own reservations when it ended out of memory, before the
-        # next one starts (env.MADEIRA_SC_REAP_DEAD, default on; check-sc-reap-tables.py), and with env.MADEIRA_SC_ALIGN1G = 1 gives
+        # next one starts (env.MADEIRA_SC_REAP_DEAD, default on), and with env.MADEIRA_SC_ALIGN1G = 1 gives
         # a refused table a slot of that key's hold. In a 631 log the line means it still happened: "send the report" (fixedIn).
         # Over the 3255 archive logs these signals match exactly the nine above. Before socialclub-helper-va-exhausted (3), whose
         # "none" leaves this class here; helper-memory-windows-starve-socialclub (1) goes first where helper memory keeps its windows.
@@ -11273,8 +11268,7 @@ RULES = [
                   "found the closed browser's reservations still taken (the launcher's \"could not restart\"). Update BCD: from build 631 "
                   "a browser that closed out of memory gives its reservations back before it restarts.",
         "evidence": ["socialclub-helper-v8-tables-no-room-2026-11-02 (Send Log 30WE7B, build 626, GTA V Enhanced)",
-                     "JYYM0T, EX7S2C (626)", "DFRKWK, RS64VG (592)", "1HB5J4, 9NNP2Q, 3A27ZN, S59TH0",
-                     "tests/host/check-sc-reap-tables.py"],
+                     "JYYM0T, EX7S2C (626)", "DFRKWK, RS64VG (592)", "1HB5J4, 9NNP2Q, 3A27ZN, S59TH0"],
     },
     {
         "id": "helper-memory-windows-starve-socialclub",
@@ -14631,8 +14625,7 @@ RULES = [
         "none": [s("[sc-cef] r652 V8 table slot")],
         "reason": "Rockstar's Social Club browser asked for address space the launcher's page needs and the first spare slot BCD keeps for it was taken, "
                   "so the browser closed instead of trying the next slot. Update BCD: from build 652 it tries the other slots.",
-        "evidence": ["gta-iv-fex-arena-leak-2026-11-08 (Send Log R5A0JP, build 634)", "gta-iv-fex-arena-leak-2026-11-05 (Send Log KCY3C5, build 631)",
-                     "tests/host/check-sc-reap-tables.py (build 652)"],
+        "evidence": ["gta-iv-fex-arena-leak-2026-11-08 (Send Log R5A0JP, build 634)", "gta-iv-fex-arena-leak-2026-11-05 (Send Log KCY3C5, build 631)"],
     },
     {
         "id": "slay-spire-2-seam-stub",
@@ -16515,8 +16508,7 @@ RULES = [
         "none": [s("[madeira-env] game MADEIRA_CEF_POOL_IMAGES=")],
         "reason": "X-Plane's built-in browser (Chromium) needs four 16 GB memory pools and BCD gave two of them the same address space; the "
                   "lines run the browser in one process and give each pool its own slot.",
-        "evidence": ["x-plane-12-cef-pools-2026-11-18 (the owner's own test MX3R0X, build 670, iPhone18,2)",
-                     "tests/host/check-ea-cef.py", "tests/host/check-cef-pool-images.py"],
+        "evidence": ["x-plane-12-cef-pools-2026-11-18 (the owner's own test MX3R0X, build 670, iPhone18,2)", "tests/host/check-cef-pool-images.py"],
     },
     {
         "id": "xplane-kk-snorm-blend",

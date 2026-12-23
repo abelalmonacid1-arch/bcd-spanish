@@ -8,7 +8,7 @@ PartitionAlloc pools get the address band's four slots, only for the programs th
 X-Plane.exe hosts libcef.dll and chrome_elf.dll in its own process and asked what EADesktop.exe asks (jumbo#1 plain 16 GB, #2 guard-style
 16 GB + 64 KB, #3 plain, #4 guard, the same hint shapes); a session without layout 2 gave #3 and #4 soft grants on the views of #2 and #1 (a
 commit of size 0 at 0x780020d000, c000000d, PartitionAlloc's int3 in libcef.dll) and its helper cefclient.exe --type=gpu-process found no slot.
-The EA app's solution (check-ea-cef.py) had its image names in the code; the key names them in the game's own file.
+The EA app's solution had its image names in the code; the key names them in the game's own file.
 """
 from pathlib import Path
 import json

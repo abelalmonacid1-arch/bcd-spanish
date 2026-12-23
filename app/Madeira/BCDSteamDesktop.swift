@@ -57,7 +57,7 @@ struct BCDSteamDesktopState: Equatable {
 
 // MARK: - The card
 
-/// The words, apart from the view, so the host check reads them (tests/host/check-steam-desktop.py).
+/// The words, apart from the view.
 enum BCDSteamDesktopWords {
     static let title = "Steam for Windows (experimental)"
     static let switchTitle = "Steam for Windows"

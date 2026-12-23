@@ -1,8 +1,6 @@
 /* Portions copyright 2026 125hz: code taken from https://github.com/willfaust/Madeira (pull request #559; commit fb9158d)
  * under GPL-3.0-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md. */
 /* Win64 renderer-loop adapter embedded in virtual_ios.c.
- * check-sc-render-loop.py links the symbols to the guarded helper RVAs and
- * checks these bytes against the production blob before executing it.
  * With --defsym SCH296=1 (Social Club 2.4.0.296) the four task callbacks are
  * in sections of their own, linked at verified int3 padding between helper
  * functions; the adapter itself is unchanged. */
