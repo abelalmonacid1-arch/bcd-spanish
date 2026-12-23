@@ -60,36 +60,8 @@ enter = function('void server_enter_uninterrupted_section( pthread_mutex_t *mute
 leave = function('void server_leave_uninterrupted_section( pthread_mutex_t *mutex, sigset_t *sigset )')
 
 # ------------------------------------------------------------------ static
-# ml1183 adds a third: wine_server_receive_fd's dead fd socket, read inside the
-# fd_cache_mutex section of server_get_unix_fd.
-require(src.count('ios_defer_section_abort()') == 3, 'three deferral points: the EPIPE write, the EOF read and the fd read')
-receive_fd = function('int wine_server_receive_fd( obj_handle_t *handle )')
-require('if (ios_defer_section_abort()) return -1;' in receive_fd
-        and receive_fd.index('ios_defer_section_abort()') < receive_fd.rindex('abort_thread(0)'),
-        'ml1183: a dead fd socket inside a section fails the read before abort_thread')
-require('if (ios_defer_section_abort()) return STATUS_THREAD_IS_TERMINATING;\n#endif\n        abort_thread(0);' in send_request,
-        'send_request: EPIPE outside a section still exits at once')
-require('if (ios_defer_section_abort()) return FALSE;\n#endif\n    /* the server closed the connection; time to die... */\n    abort_thread(0);' in read_reply,
-        'read_reply_data: EOF outside a section still exits at once')
-require('if (read_error == EFAULT)' in read_reply and '"[reply-read-fault] part=%s dst=%p bytes=%zu\\n", part, buffer, size' in read_reply
-        and read_reply.index('errno = read_error;') < read_reply.index('server_protocol_perror("read")')
-        and 'sizeof(req->u.reply), "header"' in wait_reply and 'reply_size, "payload"' in wait_reply,
-        'reply read EFAULT distinguishes header and payload and preserves errno')
-require(call_unlocked.index('IOS_SECTION_ABORT') < call_unlocked.index('send_request( req )'),
-        'server_call_unlocked: a killed thread sends nothing more')
-require(leave.index('mutex_unlock( mutex );') < leave.index('pthread_sigmask( SIG_SETMASK, sigset, NULL );') < leave.index('abort_thread( 0 );'),
-        'leave: unlock, restore the mask, then exit (where Linux delivers SIGQUIT)')
-require(src.count('server_enter_uninterrupted_section( &fd_cache_mutex') == 4 ==
-        src.count('server_leave_uninterrupted_section( &fd_cache_mutex'),
-        'the four fd_cache_mutex sections themselves are unchanged')
-require('wait_select_reply' not in helpers and src.count('if (!reply.cookie) abort_thread( reply.signaled );') == 1,
-        'a thread woken as killed in a server wait still exits at once')
-log_line = helpers[helpers.index('dprintf( 2, "[section-abort]'):helpers.index(');', helpers.index('dprintf( 2, "[section-abort]'))]
-require('%s' not in log_line, 'the log line prints numbers only')
-require('_Thread_local' not in helpers.split('*/', 1)[1], 'no thread-local variable (first touch allocates on Darwin)')
 
 x18 = '__asm__ volatile("mov %0, x18" : "=r"(x18_val));'
-require(read_reply.count(x18) == 1, 'the x18 diagnostic read is the only host-specific line replaced')
 read_reply = read_reply.replace(x18, 'x18_val = 0;')
 
 harness = r'''

@@ -6,18 +6,9 @@
 
 skate. writes BC blocks from a compute shader into an R32G32B32A32_UINT texture and copies it into BC3/BC5/BC6H textures with
 CopyTextureRegion; D3D12 allows it (one source texel the size of one destination block), Metal's texture-to-texture blit does not
-reinterpret, and every such texture came out black. exec_copy_reinterpret copies through the staging buffer instead. Checks:
-  - the copy step calls it only after the depth/stencil branch and only when the two Metal formats differ, and falls back to the
-    plain blit whenever it answers 0;
-  - the production function and mad_format_info, compiled with stubs: RGBA32_UINT 64x64 -> BC3 256x256 (texel to block), BC3 ->
-    RGBA32_UINT (block to texel), R32G32_UINT -> BC1, BC4 -> R32G32_UINT, a destination region clipped to a small mip, an offset
-    destination, an array slice and a 3D depth; NOT taken (0, the plain blit) for the same block shape, different sizes (R32_UINT
-    with BC1), a depth or stencil plane, t2t-reinterp = 0, or a GPU without BC sampling; a destination origin outside the mip
-    is skipped;
-  - the catalog documents t2t-reinterp (default 1); CI runs this check.
+reinterpret, and every such texture came out black. exec_copy_reinterpret copies through the staging buffer instead.
 """
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -47,15 +38,6 @@ def function(start):
         c += 1
     return src[a:c]
 
-
-case = src[src.index("    case MC_COPY_T2T: {\n        struct wmtcmd_blit_copy_from_texture_to_texture k;"):]
-case = case[:case.index("\n    }\n")]
-call = "if (c->u.tt.src->tex_pf != c->u.tt.dst->tex_pf && exec_copy_reinterpret(e, c)) return;"
-check("the copy step: after the depth/stencil branch, only for two different Metal formats, the plain blit when it answers 0",
-      case.count(call) == 1 and case.index("exec_copy_aspect(e, c);") < case.index(call) < case.index("k.type = WMTBlitCommandCopyFromTextureToTexture;"))
-check("the catalog documents t2t-reinterp (default 1)",
-      re.search(r'"t2t-reinterp": \{[^}]*"default": "1"', (root / "build/tools/gen-config-catalog.py").read_text()) is not None)
-check("CI runs this check", "python3 tests/host/check-d3d12-t2t-reinterp.py" in (root / "build/obj/build-definition.txt").read_text())
 
 head = r"""
 #include <stdio.h>

@@ -7,7 +7,7 @@
 GTBQHV / DCE9MT / 9X8JNF (Slay the Spire 2, build 600) first fault on b8f50106,
 LDADDAL W21,W6,[X8], with an existing writable alias. Only this previously
 undecoded 32-bit AL family is enabled ONLY with MADEIRA_ANON_LDADDAL32=1;
-default off and changing sessions preserve the old path. Invalid encodings,
+default off, and clearing the variable in the same process, keep the old path. Invalid encodings,
 registers and addresses decline without writing. No Wine or device is run.
 """
 from pathlib import Path
@@ -22,20 +22,13 @@ end = source.index('\n}\n', start) + 3
 get_start = source.index('static int ios_anon_ldaddal32_on(void)')
 get_end = source.index('\n}\n', get_start) + 3
 helper = source[get_start:get_end] + '\n' + source[start:end]
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-cleanup_start = bridge.index('static void wine_session_end(void)\n{')
-cleanup_end = bridge.index('    // Stop wineserver', cleanup_start)
-cleanup = bridge[cleanup_start:cleanup_end]
-reset = 'unsetenv("MADEIRA_ANON_LDADDAL32");'
-assert reset in cleanup, 'the shared normal/abandoned-session cleanup must reset the opt-in'
-assert 'wine_session_end();' in bridge[bridge.index('void wine_session_abandon(void)\n{'):]
 harness = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
 #include <stdlib.h>
-''' + helper + '\nstatic void end_game_session(void) { ' + reset + ' }\n' + r'''
+''' + helper + r'''
 static uint32_t word __attribute__((aligned(16)));
 static uint64_t returns[4];
 static void *increment(void *arg) {
@@ -109,14 +102,13 @@ int main(void) {
     CHECK(word == 160000);
     /* Every fetch-add returned a distinct old value, not just a final total. */
     CHECK(returns[0] + returns[1] + returns[2] + returns[3] == 159999ull * 160000 / 2);
-    /* Run the production session reset: an enabled game ends, then a game with
-     * no key must go back to the old path in the same host process. */
-    end_game_session();
-    CHECK(getenv("MADEIRA_ANON_LDADDAL32") == NULL);
+    /* The gate is read on every call: without the variable the same host
+     * process goes back to the old path. */
+    CHECK(!unsetenv("MADEIRA_ANON_LDADDAL32"));
     memcpy(before, g, sizeof g);
     CHECK(!ios_mach_emulate_ldaddal32(0xb8f50106u, (uintptr_t)&word, g));
     CHECK(word == 160000 && !memcmp(before, g, sizeof g));
-    puts("PASS: atomic LDADDAL word semantics, refusal, concurrency and session reset");
+    puts("PASS: atomic LDADDAL word semantics, refusal, concurrency and the default-off gate");
     return 0;
 }
 '''
@@ -126,12 +118,3 @@ with tempfile.TemporaryDirectory(prefix='bcd-anon-ldadd-') as tmp:
     subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-D_POSIX_C_SOURCE=200809L', '-Wall', '-Wextra', '-Werror',
                     '-pthread', str(path / 'check.c'), '-o', str(path / 'check')], check=True)
     subprocess.run([str(path / 'check')], check=True)
-
-branch = source[source.index('/* build 608: the first unhandled write'):source.index('/* ml350 DISCRIMINATOR:')]
-assert 'if (!emulated && !in_jit && !anon_cas_handoff &&' in branch
-assert '!(fault_addr & 3)' in branch
-assert 'ios_jit_anon_alias_lookup( fault_addr + 3 ) == rw_addr + 3' in branch
-assert 'ios_mach_emulate_ldaddal32(insn, rw_addr, state.__x)' in branch
-assert 'if (!ios_anon_ldaddal32_on()) return 0;' in helper
-assert 'python3 tests/host/check-anon-ldadd.py' in (root / 'build/obj/build-definition.txt').read_text()
-print('PASS: default-off per-game gate and aligned, fully covered anonymous-alias path')

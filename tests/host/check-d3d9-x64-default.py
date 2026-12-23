@@ -11,15 +11,12 @@ What has to hold, because the owner's rule is that nothing that works today chan
     sub-folder, is "unchanged": Unity and Unreal games, Direct3D 11 and 12 games, a launcher with Chromium (libcef.dll) included;
   - a scan that cannot finish (a file larger than the limit, too many entries) is "unchanged", never "dxmt";
   - "dxmt" needs a 64-bit program that shows Direct3D 9 (imports d3d9.dll, or names it) and nothing modern anywhere; a 32-bit Direct3D 9
-    game (it has DXMT's i386 d3d9 already) and a folder with no Direct3D at all are "unchanged";
-  - the hook is one line in LibraryEntry.applyEnvironment, after the game's own lines were applied; the game's own word wins; a master
-    switch turns the default off; the decision is logged; nothing else in the app names the key.
+    game (it has DXMT's i386 d3d9 already) and a folder with no Direct3D at all are "unchanged".
 Run from the repository root; needs swiftc on PATH.
 """
 from pathlib import Path
 import json
 import os
-import re
 import struct
 import subprocess
 import sys
@@ -219,73 +216,6 @@ with tempfile.TemporaryDirectory() as tmp:
     check("Games/Bar/Bar.exe: the program's own folder (Games is never climbed into)", root_of(top / "Games/Bar/Bar.exe").endswith("Games/Bar"))
     (top / "Games/bin").mkdir(parents=True)
     check("Games/bin/Baz.exe stops at Games (a shared folder is not an installation)", root_of(top / "Games/bin/Baz.exe").endswith("Games/bin"))
-
-# --- the wiring ---------------------------------------------------------------------------------------------------------
-lib = (root / "app/Madeira/Library.swift").read_text()
-glue = (root / "app/Madeira/BCDGraphicsDefaults.swift").read_text()
-scan_src = (root / "app/Madeira/BCDGraphicsScan.swift").read_text()
-env = lib[lib.index("    func applyEnvironment() {"):]
-env = env[:env.index("    /// What the bridge starts.")]
-check("LibraryEntry.applyEnvironment calls the default once, after the game's own lines were applied (applyGame) and before the profile line",
-      env.count("BCDGraphicsDefaults.applyD3D9X64(for: self)") == 1
-      and env.index("try MadeiraConfig.applyGame(gameConfigText)") < env.index("BCDGraphicsDefaults.applyD3D9X64(for: self)") < env.index('fputs("[frontend] launch profile applied'))
-check("Library.swift holds nothing else of it: one call, no scan, no setenv of the key",
-      lib.count("BCDGraphicsDefaults.applyD3D9X64") == 1 and "BCDGraphicsScan" not in lib and 'setenv("MADEIRA_D3D9_X64"' not in lib)
-# Round 602 review: a remembered answer (check-d3d9-x64-cache.py) exports the same value without a new scan; it was a scan's answer too.
-_sets = [m.start() for m in re.finditer(r'(?<!un)setenv\(d3d9X64Key, "dxmt", 1\)', glue)]
-check("the default is exported only as the value dxmt, and only after the scan said so (now or at an earlier start: the remembered answer)",
-      len(re.findall(r"(?<!un)setenv\(", glue)) == 2 and len(_sets) == 2
-      and glue.index("if let cached = cachedDecision(") < _sets[0] < glue.index("let (dxmt, why) = BCDGraphicsScan.decide(result)")
-      < glue.index("remember(root, signature: signature") < _sets[1])
-check("the game's own word wins: bcd.cfg, the entry's lines, the profile file and the process environment are asked first",
-      all(w in glue for w in ("MadeiraConfig.get(key)", "MadeiraConfig.parse(entry.gameConfigText", "MadeiraConfig.gameValue(key)", "getenv(d3d9X64Key)"))
-      and glue.index("MadeiraConfig.gameValue(key)") < glue.index("BCDGraphicsScan.scan(root)"))
-check("a library entry already known as Direct3D 11 or 12 (its program's imports) is left alone without a scan",
-      'known.contains("D3D11") || known.contains("D3D12")' in glue and glue.index('known.contains("D3D11")') < glue.index("BCDGraphicsScan.scan(root)"))
-check("env.BCD_D3D9_X64_AUTO = 0 turns it off for every game", 'static let d3d9X64AutoKey = "BCD_D3D9_X64_AUTO"' in glue and "guard MadeiraConfig.flag(d3d9X64AutoKey)" in glue)
-check("a value this file set is removed again at the next call (no session inherits it)", "if setHere { unsetenv(d3d9X64Key); setHere = false }" in glue)
-check("the decision is logged in both directions with the reason",
-      "[d3d9-x64] default=dxmt because" in glue and "[d3d9-x64] default unchanged (Wine's d3d9.dll):" in glue)
-check("it never looks at the Desktop entry, a batch file or a folder that is a drive or a system folder",
-      "entry.desktop != true, !entry.isBatch" in glue and "url.path != drive.path" in glue and '"program files"' in glue and '"windows"' in glue)
-check("the scan reads and never writes (no write, remove, move, create in BCDGraphicsScan.swift)",
-      not re.search(r"\.write\(|removeItem|moveItem|createFile|createDirectory|setenv|unsetenv", scan_src))
-check("the bridge is untouched: it still links d3d9-dxmt.dll only for the value dxmt (the existing block)",
-      (root / "app/Madeira/WineProcessBridge.m").read_text().count('getenv("MADEIRA_D3D9_X64")') == 1)
-
-# --- auto-tune: the three games whose own program fails the probe (their lists carry the line too, tests/host/check-d3d9-x64.py) ------------
-import importlib.util
-spec = importlib.util.spec_from_file_location("autotune_rules", root / "build/tools/autotune_rules.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-rule = next(r for r in mod.RULES if r["id"] == "d3d9-64bit-dxmt-games")
-fx = root / "tests/fixtures/autotune"
-
-
-def signal_hits(text, sig):
-    return sum(1 for l in text.split("\n") if all(h in l for h in sig["has"])) >= sig.get("count", 1)
-
-
-def rule_matches(r, text):
-    return (all(signal_hits(text, x) for x in r.get("all", [])) and (not r.get("any") or any(signal_hits(text, x) for x in r["any"]))
-            and not any(signal_hits(text, x) for x in r.get("none", [])))
-
-
-check("rule d3d9-64bit-dxmt-games adds the one line after the GL failure and the failed probe, for three games only, once, and not after the bridge's link line or in a 32-bit session",
-      rule["lines"] == ["env.MADEIRA_D3D9_X64 = dxmt"] and rule.get("noRetry") and len(rule["any"]) == 9
-      and {"has": ["wined3d_adapter_gl_init Failed to get a GL context"]} in rule["all"] and {"has": ["Direct3DCreate9 called -> d3d9_init FAILED"]} in rule["all"]
-      and {"has": ["MADEIRA_D3D9_X64=dxmt: d3d9.dll -> d3d9-dxmt.dll"]} in rule["none"] and {"has": ["[wow-window]"]} in rule["none"] and {"has": ["wow64cpu"]} in rule["none"])
-for name, outcome in (("pico-park-d3d9-64bit-2026-10-20", "crashed"), ("dont-starve-together-d3d9-64bit-2026-10-19", "crashed"), ("a-hat-in-time-d3d9-64bit-2026-10-17", "exited-early")):
-    expect = json.loads((fx / (name + ".expect")).read_text())
-    log = (fx / (name + ".log")).read_text()
-    check(f"{name}: the fixture proposes the line ({outcome})", expect["matched"] == ["d3d9-64bit-dxmt-games"] and expect["next"] == ["env.MADEIRA_D3D9_X64 = dxmt"] and expect["outcome"] == outcome)
-    check(f"{name}: not after the link line, not in a 32-bit session, not without the failed probe, not for another game",
-          rule_matches(rule, log) and not rule_matches(rule, log + "\n[WineProc] MADEIRA_D3D9_X64=dxmt: d3d9.dll -> d3d9-dxmt.dll (x)\n")
-          and not rule_matches(rule, log + "\n[wow-window] session armed\n") and not rule_matches(rule, log.replace("d3d9_init FAILED", "ok"))
-          and not rule_matches(rule, re.sub(r"library launch [^:\n]*:|\[session-log\] Steam game [^:\n]*:|Session log: logs/[^ \n]*", "library launch Some Other Game:", log)))
-    check(f"{name}: scrubbed", not re.search(r"/var/mobile/Containers|/Users/(?!<user>)|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}", log))
-fires = sorted(p.name[:-7] for p in fx.glob("*.expect") if "d3d9-64bit-dxmt-games" in json.loads(p.read_text()).get("matched", []))
-check("no other fixture matches it: %s" % fires, fires == ["a-hat-in-time-d3d9-64bit-2026-10-17", "dont-starve-together-d3d9-64bit-2026-10-19", "pico-park-d3d9-64bit-2026-10-20"])
 
 print("PASS: 64-bit Direct3D 9 by default through DXMT" if ok else "FAILED")
 sys.exit(0 if ok else 1)

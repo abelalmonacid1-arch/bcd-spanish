@@ -4,23 +4,6 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """The VideoToolbox frame interpolation experiment (its block in dxmt/src/winemetal/unix/winemetal_unix.c, and the app side). No
 iPhone, no GPU, no model.
-
-1. CI runs this check.
-2. Off path, on the source: both hooks in present-fx's code start with madeira_vti_want(), which reads MADEIRA_VT_INTERP once and is
-   0 without it, without MADEIRA_PRESENT_FX or below iOS 26; the three changed lines of madeira_pfx_next read as before while the
-   worker has no frame; the game's thread never waits for the model or the GPU; the locks are only tried; the probe is called by
-   nothing in the engine.
-3. The plain C functions on the host: the key, how many pictures a frame gets, when they are shown, which pixel format is taken.
-4. Behaviour (tests/host/vt_interp_harness.m around the experiment's block, on top of present-fx's harness, with stand-ins for
-   VideoToolbox and Metal and real pixel buffers): without the key present-fx's frame is what it was, to the letter; with it the
-   session loads in the background, frames go to the worker in order, pictures are made only when the screen can show them and the
-   worker is free; limits, a slow model, errors, a size change, the menu's switch, a layer that goes away; 4:2:0 and BGRA; and the
-   device probe from end to end (it finds its own test picture's bar in what the stand-in model made).
-5. winemetal_unix.c compiles for iOS (arm64) without a warning in the experiment's code, and the two shader sources compile with the Metal
-   compiler when it is there.
-6. The app: the game's line, what a session's start does with it, the menu's rows and the test's words
-   (tests/host/bcd_vt_interp_checks.swift); the wiring in the app, the catalog and the project.
-SKIP (exit 0) without the dxmt sources.
 """
 from pathlib import Path
 import os
@@ -48,61 +31,8 @@ def check(what, cond):
 
 
 APP = R / "app/Madeira"
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-vt-interp.py" in wf)
 src = kit.source()
-body = kit.body
-
-# ---- 2. off path, on the source
-want = body(src, "static int madeira_vti_want(void) {")
-check("madeira_vti_want: the key is read once; 0 without it, below iOS 26, in the simulator, or without MADEIRA_PRESENT_FX",
-      want.index("if (w >= 0) return w;") < want.index('madeira_vti_parse(getenv("MADEIRA_VT_INTERP"))') and "if (MADEIRA_VTI_AVAILABLE) ok = MADEIRA_VTI_BUILT;" in want
-      and "} else if (!madeira_fgl_mode()) {" in want and want.count("w = 0;") == 2 and src.count('getenv("MADEIRA_VT_INTERP")') == 1
-      and "#define MADEIRA_VTI_AVAILABLE @available(iOS 26.0, macOS 26.0, *)" in src)
-_ended = body(src, "void madeira_vti_session_ended(void) {")
-check("a session's end clears the key's reading, also for a session that never asked for it, and the app always calls it",
-      "  }\n  atomic_store_explicit(&g_vti.want, -1, memory_order_relaxed);   /* the next session reads its own MADEIRA_VT_INTERP */" in _ended
-      and "if (atomic_load_explicit(&g_vti.want, memory_order_relaxed) > 0) {" in _ended
-      and "        madeira_vti_session_ended()   // its reading of MADEIRA_VT_INTERP goes too" in (APP / "BCDVTInterpLive.swift").read_text())
-nxt = body(src, "static int madeira_pfx_next(CAMetalLayer *layer, id *out) {")
-check("madeira_pfx_next: the experiment is asked only with the key, and without a frame at its worker the three lines decide as before",
-      "int vti_busy = madeira_vti_want() ? madeira_vti_poll(e) : 0;" in nxt and nxt.count("vti_busy") == 4
-      and "if (pthread_mutex_trylock(&g_pfx_mu) && !(vti_busy && madeira_pfx_lock())) return (enlarged || vti_busy) ? -1 : 0;" in nxt
-      and "if (!tex) return (enlarged || vti_busy) ? -1 : 0;" in nxt)
-after = body(src, "static void madeira_pfx_after_commit(id<MTLCommandBuffer> cb) {")
-check("madeira_pfx_after_commit: a frame goes to the worker only with the key, before anything of the present is done here",
-      "if (madeira_vti_want() && madeira_vti_take(cb, px)) {" in after
-      and after.index("madeira_vti_take(cb, px)") < after.index("id<MTLCommandBuffer> out = [cb.commandQueue commandBuffer];"))
 block = src[src.rindex("/* madeira-bcd: vt-interp (", 0, src.index("). An experiment, inert unless MADEIRA_VT_INTERP")):src.index("static NTSTATUS\n_MTLCommandBuffer_presentDrawable(void *obj) {")]
-outside = src.replace(block, "")
-check("outside its own block the file asks the experiment only through the two hooks (and their declarations)",
-      outside.count("madeira_vti_") == 7 and outside.count("madeira_vti_want()") == 2 and outside.count("madeira_vti_take(cb, px)") == 1
-      and outside.count("madeira_vti_poll(e)") == 1 and "g_vti" not in outside)
-take = body(src, "static int madeira_vti_take(id<MTLCommandBuffer> cb, MadeiraPFXDrawable *px) {")
-job = body(src, "static void madeira_vti_job(")
-kick = body(src, "static void madeira_vti_kick(")
-check("the game's thread never waits for the GPU or for VideoToolbox: the copy is waited for, and the model run, on the worker",
-      "waitUntilCompleted" not in take and "processWithParameters" not in take and "madeira_vti_open(" not in take
-      and "[copy waitUntilCompleted];" in job and block.count("waitUntilCompleted") == 1 and block.count("processWithParameters:params error:&err]") == 2
-      and "dispatch_async(madeira_vti_queue()" in take and "dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0)" in kick and "madeira_vti_open(" in kick)
-check("its lock is only ever tried, never waited on without a bound", "pthread_mutex_lock(&g_vti_mu)" not in src and src.count("pthread_mutex_trylock(&g_vti_mu)") == 1)
-check("a frame is handed over in order: while the worker has frames, every frame of the followed layer goes to it",
-      take.index("busy = atomic_load_explicit(&g_vti.outstanding") < take.index("if (!busy && !gen) return 0;")
-      and "if (busy || w < 640 || h < 360 ||" in take)
-check("three buffers go round, and a third frame while two are with the worker gets none (it would be written over one still read)",
-      "#define MADEIRA_VTI_RING 3" in src and "atomic_load_explicit(&g_vti.outstanding, memory_order_acquire) <= 1) {" in take
-      and "src = (s->g_last + 1) % MADEIRA_VTI_RING;" in take)
-check("the present call's start stays on the game's thread (pause while inactive, the governor's cap, the frame boundary), and a limit holds the game's frames there",
-      take.index('madeira_app_wait_active("present");') < take.index("ios_fps_cap_dxmt_pace()") < take.index("ios_frame_encode_present(0)")
-      and "if (capped && (s || madeira_present_limiter_enabled()))\n    ios_frame_limiter(madeira_present_limit_to(period));" in take)
-check("each picture goes out from a command buffer of its own, committed before the next drawable is taken; the layer is held for the job and released on the main thread",
-      job.index("madeira_vti_encode_out(g, s, i);") < job.index("d = [layer nextDrawable];") < job.index("madeira_pfx_commit(g);")
-      < job.index("madeira_pfx_resolve(real, px)") and "dispatch_async(dispatch_get_main_queue(), ^{ [layer release]; });" in job
-      and "objc_loadWeak(&e->weak)" in job)
-check("the probe is called by nothing in the engine (the app's button only)", src.count("madeira_vti_probe(") == 1 and "int madeira_vti_probe(char *out, int cap) {" in src)
-check("VideoToolbox is told what the numbers mean (sRGB, BT.709), and the processor's own buffer attributes are used",
-      "kCVImageBufferTransferFunction_sRGB" in src and "kCVImageBufferYCbCrMatrix_ITU_R_709_2" in src
-      and "config.sourcePixelBufferAttributes" in src and "config.destinationPixelBufferAttributes" in src and "CVPixelBufferCreateResolvedAttributesDictionary" in src)
 
 with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)
@@ -202,8 +132,6 @@ int main(void) {
             assert h.count(f"/*@{name}@*/") == 1, name
             h = h.replace(f"/*@{name}@*/", text)
         h = h[:h.index("int main(int argc, char **argv) {")]
-        check("the harness has present-fx's code with the experiment's hook lines, as winemetal_unix.c has them",
-              h.count("madeira_vti_want()") == 2 and h.count("madeira_vti_poll(e)") == 1 and h.count("madeira_vti_take(cb, px)") == 1)
         mine = (R / "tests/host/vt_interp_harness.m").read_text()
         prelude = mine[mine.index("//@@PRELUDE"):mine.index("//@@AFTER")]
         after_block = mine[mine.index("//@@AFTER"):mine.index("//@@TESTS")]
@@ -272,54 +200,6 @@ int main(void) {
             c = subprocess.run(["xcrun", "-sdk", "iphoneos", "metal", "-c", str(t / f"{name}.metal"), "-o", str(t / f"{name}.air")], capture_output=True, text=True)
             if not check(f"the shader source {name} compiles with the Metal compiler (iOS), without a warning", c.returncode == 0 and "warning" not in c.stderr):
                 print(c.stderr[-2000:])
-
-# ---- 6. the app
-plain = (APP / "BCDVTInterp.swift").read_text()
-live = (APP / "BCDVTInterpLive.swift").read_text()
-content = (APP / "ContentView.swift").read_text()
-check("the plain file never reaches the engine; the live file is the only caller of madeira_vti_*",
-      re.search(r"madeira_\w+\(", plain) is None and "getenv" not in plain and "setenv" not in plain
-      and not [p.name for p in APP.rglob("*.swift") if p.name != "BCDVTInterpLive.swift" and re.search(r"madeira_vti_\w+\(", p.read_text())])
-launch = kit.body(live.replace("\n    }\n", "\n}\n"), "    nonisolated static func launch() -> String? {")
-check("a session's start: the variable is cleared first and exported only for a game whose own line asks; MetalFX frame generation is switched off with it",
-      launch.index("unsetenv(BCDVTInterp.variable)") < launch.index("MadeiraConfig.gameValue(BCDVTInterp.key)") < launch.index("setenv(BCDVTInterp.variable, String(frames), 1)")
-      and launch.count("setenv(") == 2 and "MadeiraConfig.get(BCDVTInterp.key)" not in live and "_ = madeira_fgl_set(0)" in launch
-      and "if case .on(let frames) = start {" in launch)
-check("ContentView asks it after Lossless Scaling's start (which decides whether that generator runs), and logs its line",
-      content.index("BCDLosslessLive.launch()") < content.index("if let line = BCDVTInterpLive.launch() { logStore.log(line) }")
-      and content.count("BCDVTInterpLive.launch()") == 1)
-check("no string literal names the engine's variables in a reading call (the catalog's scan would take the line above it for the note)",
-      re.search(r'getenv\(\s*"MADEIRA', live) is None and 'static let variable = "MADEIRA_VT_INTERP"' in plain)
-menu = (APP / "BCDMenuMore.swift").read_text()
-check("the in-game menu: the section, its choice, and the end of a session",
-      "BCDVTInterp.section(wanted:" in menu and 'case "mm.vti":' in menu and "BCDVTInterpLive.switched(on:" in menu and "BCDVTInterpLive.sessionEnded()" in menu)
-check("the menu shows it on iOS 26 only, not on the Windows desktop, and not beside Lossless Scaling's section",
-      re.search(r"private static var vtInterpSection: BCDMenuSection\? \{.*?\n    \}\n", menu, re.S) is not None
-      and all(x in re.search(r"private static var vtInterpSection: BCDMenuSection\? \{.*?\n    \}\n", menu, re.S).group(0)
-              for x in ("#available(iOS 26.0, *)", "entry.desktop != true", "if BCDLosslessLive.shared.live { return nil }", "guard wanted > 0 || live else { return nil }"))
-      and "if BCDVTInterpLive.live { return nil }" in menu)
-page = (APP / "BCDGamePageLive.swift").read_text()
-check("the game's page: the line on iOS 26, and choosing it switches the live present path on for the game (its switch shows it)",
-      "Self.line(BCDVTInterp.key, BCDVTInterp.title, profile, BCDVTInterp.choices, note: BCDVTInterp.note)" in page
-      and re.search(r"case BCDVTInterp\.key:.*?setLine\(game, BCDVTInterp\.key, value\).*?setLine\(game, BCDVTInterp\.presentKey, \"1\"\)", page, re.S) is not None)
-check("the screen is held at its top rate while the session adds frames", "if BCDVTInterpLive.holdsPanel { return panelMaxFPS }" in (APP / "ProMotionIntent.swift").read_text())
-sections = (APP / "BCDSettingsSections.swift").read_text()
-settings_live = (APP / "BCDSettingsLive.swift").read_text()
-check("Settings > Graphics > Experimental has the device test: on iOS 26, not while a game runs, with its result on the page",
-      "BCDVTInterp.Probe.title" in sections and "backend.vtProbeRun()" in sections and "var vtProbe: BCDVTInterp.Probe { get }" in sections
-      and "func vtProbeRun()" in settings_live and "BCDVTInterpLive.probe" in settings_live)
-header = (APP / "Madeira-Bridging-Header.h").read_text()
-check("the bridging header declares the engine's functions as winemetal_unix.c defines them",
-      all(d in header and d[:-1] + " {" in src for d in ("int madeira_vti_set(int on);", "int madeira_vti_status(int *width, int *height, double *game_fps, double *generated_fps, double *pair_ms);",
-                                                           "int madeira_vti_why(char *out, int cap);", "void madeira_vti_session_ended(void);", "int madeira_vti_probe(char *out, int cap);")))
-catalog = (APP / "ConfigCatalog.generated.swift").read_text()
-check("the catalog has the game's line (off by default) and the engine's variable",
-      re.search(r'key: "vt-interpolation", title: "[^"]*", kind: \.choice, defaultValue: ""', catalog) is not None
-      and 'ConfigOption(key: "env.MADEIRA_VT_INTERP"' in catalog)
-project = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-preview = (R / "tools/ui-preview.py").read_text()
-check("both files are in the project; the preview build leaves the engine-bound one out",
-      project.count("BCDVTInterp.swift in Sources") >= 1 and project.count("BCDVTInterpLive.swift in Sources") >= 1 and '"BCDVTInterpLive.swift"' in preview)
 
 if not shutil.which("xcrun"):
     check("xcrun swiftc is here for the Swift part", "--require-swift" not in sys.argv)

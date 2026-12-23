@@ -7,24 +7,12 @@
 iOS refuses GPU work from the background; what a game submitted in the seconds after Home was
 lost (gameplay.md section 2.2 of the iOS 18 audit). winemetal's commit and present
 (dxmt/src/winemetal/unix/winemetal_unix.c) call madeira_app_wait_active (WineProcessBridge.m) first.
-
-Checks:
-  - in winemetal_unix.c the call comes after the remote-Metal branch of _MTLCommandBuffer_commit
-    and of _MTLCommandBuffer_presentDrawable, before anything else they do;
-  - the bridge: the flag that makes it wait is set only by the resign-active observer, only with
-    the switch; become-active always clears it; no observer is registered without a switch;
-  - compiled (macOS): while active the call returns at once; the main thread never waits; a worker
-    thread waits until the app is active again, then goes on;
-  - the catalog entry, off by default; the build runs this check.
 """
 from pathlib import Path
-import re, shutil, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-wm_pin = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -33,41 +21,6 @@ def check(what, cond):
     print(("ok   " if cond else "FAIL ") + what)
     ok &= bool(cond)
 
-
-if wm_pin.is_file():
-    wm = wm_pin.read_text()
-    commit = wm[wm.index("_MTLCommandBuffer_commit(void *obj) {"):]
-    commit = commit[:commit.index("\n}\n")]
-    present = wm[wm.index("_MTLCommandBuffer_presentDrawable(void *obj) {"):]
-    present = present[:present.index("\n}\n")]
-    check("declared once, before the commit function",
-          wm.count("extern int madeira_app_wait_active(const char *where);") == 1
-          and wm.index("extern int madeira_app_wait_active") < wm.index("_MTLCommandBuffer_commit(void *obj) {"))
-    check("commit: the wait comes right after the remote branch, before the buffer is touched",
-          commit.count('madeira_app_wait_active("commit");') == 1
-          and commit.index("wmtr_call(RM_OP_COMMIT") < commit.index('madeira_app_wait_active("commit");')
-          < commit.index("[(id<MTLCommandBuffer>)params->handle commit];"))
-    check("present: the wait comes after the remote branch, before the pacing mode is read",
-          present.count('madeira_app_wait_active("present");') == 1
-          and present.index("wmtr_call(RM_OP_PRESENT_DRAWABLE") < present.index('madeira_app_wait_active("present");')
-          < present.index("int mode = madeira_lsfg_present_mode(g_madeira_vsync_mode,"))
-else:
-    print("SKIP: no dxmt sources (check out the submodule)")
-
-wait = bridge[bridge.index("int madeira_app_wait_active(const char *where)"):]
-wait = wait[:wait.index("\n}\n")]
-check("the bridge's wait returns at once while active and on the main thread",
-      "if (!atomic_load_explicit(&g_madeira_inactive, memory_order_acquire) || pthread_main_np()) return 0;" in wait)
-check("only the resign-active observer sets the flag, only with the switch; become-active always clears it",
-      bridge.count("madeira_set_inactive(1);") == 1 and "if (madeira_pause_switch()) madeira_set_inactive(1);" in bridge
-      and "madeira_set_inactive(0);   /* always: the switch may have changed since */" in bridge)
-check("the switch is read from the environment, only \"1\" turns it on",
-      'const char *v = getenv("MADEIRA_PAUSE_IN_BACKGROUND");' in bridge)
-inst = bridge[bridge.index("static void madeira_engine_observers_install(void)"):]
-check("no observer without a switch", inst.index("if (!audio && !pause) return;") < inst.index("addObserverForName:"))
-check("the catalog lists env.MADEIRA_PAUSE_IN_BACKGROUND, off by default",
-      re.search(r'ConfigOption\(key: "env\.MADEIRA_PAUSE_IN_BACKGROUND", [^\n]*kind: \.bool, defaultValue: "0"', catalog) is not None)
-check("the build runs this check", "python3 tests/host/check-gpu-pause-inactive.py" in workflow)
 
 code = bridge[bridge.index("static pthread_mutex_t g_madeira_active_lock"):bridge.index("/* Activate the session and ask the driver")]
 harness = r"""

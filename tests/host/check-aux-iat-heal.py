@@ -7,23 +7,7 @@ ntdll.dll: both images are laid out by RVA as PE mappings and as pool copies,
 the pool is one memfd mapped twice (a read-only RX view and the RW alias, so a
 write through the wrong view faults), kernel32's copy holds its linker import
 stubs and AuxiliaryIAT, and its main IAT slots hold ntdll's x64 fast-forward
-thunks as the loader leaves them (ml943). Checks:
-  - kernel32!timeGetTime's two calls fault at
-    ntdll!RtlQueryPerformanceCounter / RtlQueryPerformanceFrequency: each
-    heal stores exactly the redirect's copy address in the stub's
-    AuxiliaryIAT slot, through the RW view only (the call sites, stubs, slots
-    and thunks are read from the shipped images' exports, imports and code);
-  - a slot already healed, or holding anything but the continuation, is left;
-  - a copy shared with another process, a thread of another process, a main
-    IAT value that does not decode to the faulting pc, a call that is not a
-    BL, a redirect target other than the process's own copy: nothing written;
-  - MADEIRA_AUX_IAT_HEAL=0 writes nothing;
-  - build 665: a child process (its own kernel32 copy, no owner, mapped by it alone; its own ntdll copy) heals to
-    its own ntdll copy; never to another process's copy, not with MADEIRA_AUX_IAT_HEAL_CHILD=0 and not with
-    MADEIRA_IMAGE_RELOAD=0 (an unloaded copy may then be adopted by another process);
-and textually that the exec-fault handler calls it with lr and the faulting
-thread's PEB before it redirects pc.
-Needs python3 and a C compiler (CC, default cc).
+thunks as the loader leaves them (ml943).
 """
 from pathlib import Path
 import os
@@ -33,7 +17,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 virtual = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-signal = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 k32 = (root / 'app/Madeira/arm64ec-windows/kernel32.dll').read_bytes()
 ntd = (root / 'app/Madeira/arm64ec-windows/ntdll.dll').read_bytes()
 
@@ -401,12 +384,3 @@ with tempfile.TemporaryDirectory() as tmp:
     out = run_aux([str(exe), str(tmp / 'k32.img'), str(tmp / 'ntd.img'), 'child-off'], capture_output=True, text=True, env=env)
     print(out.stdout.strip()); print(out.stderr.strip()) if out.returncode else None
     assert out.returncode == 0, 'child switch-off run failed'
-
-block = signal[signal.index('/* madeira-bcd: an EC import stub that reached this'):]
-block = block[:block.index('handled = 1;')]
-assert 'ios_jit_heal_aux_iat( (uintptr_t)fault_pc,' in block
-assert '(uintptr_t)__darwin_arm_thread_state64_get_lr(state),' in block
-assert 'fault_owner_peb, (uintptr_t)jit_pc );' in block
-assert block.index('ios_jit_heal_aux_iat(') < block.index('__darwin_arm_thread_state64_set_pc_fptr(state, jit_pc);'), \
-    'healed before pc is redirected (lr is still the caller)'
-print('PASS: the exec-fault redirect heals with the caller lr and the faulting thread\'s PEB before it moves pc')

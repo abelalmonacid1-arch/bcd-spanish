@@ -15,17 +15,9 @@ build/ntdll-unix/thread_ios.c, both off by default:
   MADEIRA_EXIT_POOL_SKIP = 1   the exiting Wine thread clears libobjc's autorelease-pool TSD slot (found, not assumed: the one direct slot of 40..49 that
                                goes from NULL to non-NULL on an objc_autoreleasePoolPush) before pthread_exit, so the destructor never walks the pool.
 
-Held here, on this Mac (arm64 macOS has the same direct TSD slots and the same libobjc; skipped elsewhere):
-  1. Source shape: both switches default off and are read once; nothing is done without them (the exit hook returns first); the key is looked up with dlsym
-     (no link dependency) and used only when exactly one slot changed and the push was cleared again; the slot is cleared last, after ios_thread_qos_exit.
-  2. The real helpers, extracted from thread_ios.c and compiled against a stand-in TEB: the key is found on a fresh thread (a slot in 40..49, NULL again after
-     the pop); with neither switch nothing is looked up and nothing touched.
-  3. The bug and the mitigation, run in a child process with MallocScribble=1: a thread pushes a pool, autoreleases an NSObject, frees it behind the pool's back
-     (object_dispose) and exits. WITHOUT the switch the process dies with a signal in libobjc's destructor (the log's crash); with MADEIRA_EXIT_POOL_SKIP=1 the
-     same thread exits cleanly and says so; with DIAG alone a healthy pool is printed and the thread exits cleanly.
-Needs python3 and a C compiler on a Mac. On an x86_64 Mac (no arm64 code can run there) the only change to the extracted code is the way the TSD base is read
-(`mrs x, TPIDRRO_EL0` becomes a helper that finds the thread's TSD array from %gs:0 and proves it with a dynamic key: the same direct TSD slots, the
-same libobjc); the logic under test is the same."""
+The helpers are cut out of thread_ios.c, compiled and run on real threads of this Mac (arm64 macOS has the same direct TSD slots and the same libobjc;
+skipped elsewhere).
+"""
 import platform
 import re
 import shutil
@@ -50,34 +42,10 @@ src = (R / "build/ntdll-unix/thread_ios.c").read_text()
 a = src.find("static volatile int ios_exit_pool_key = -1;")
 b = src.find("/***********************************************************************\n *           pthread_exit_wrapper")
 block = src[a:b]
-check("the helpers are found in thread_ios.c", a > 0 and b > a and "static void ios_exit_pool_at_exit( void )" in block)
-check("both switches are read once, each by a literal getenv (the settings catalog scans for the name and takes its note from the comment), and 0 / unset / empty is off",
-      block.count('on = e && *e && strcmp( e, "0" ) != 0;') == 2 and 'getenv( "MADEIRA_EXIT_POOL_DIAG" );   /* 1:' in block and 'getenv( "MADEIRA_EXIT_POOL_SKIP" );   /* 1:' in block
-      and block.count("static volatile int on = -1;") == 2)
-check("nothing is looked up or touched without a switch (find_key and the exit hook return first)",
-      "if (ios_exit_pool_key != -1 || (!ios_exit_pool_diag_on() && !ios_exit_pool_skip_on())) return;" in block
-      and "if (!ios_exit_pool_diag_on() && !ios_exit_pool_skip_on()) return;" in block)
-check("libobjc's functions come from dlsym (no link dependency, no header), and the key is used only for exactly one changed slot that the pop cleared again",
-      block.count("dlsym( RTLD_DEFAULT,") == 6 and "if (n == 1 && !tsd[found])" in block and "if (ios_exit_pool_skip_on() && key >= 40 && tsd[key])" in block)
-# madeira-bcd (2026-11-17): libobjc may keep a pool's first objects in further direct slots instead of a page (the macos-15
-# runner: 44 and 45, with the pool's own slot 43 left at 0x1). find_key autoreleases one probe object to see them, keeps only the slots
-# the pop gives back, and the exit clears them with the pool's slot.
-check("find_key also records the slots of a pool's first objects (one autoreleased probe, only those the pop clears) and the exit clears them",
-      'dlsym( RTLD_DEFAULT, "objc_autorelease" )' in block and 'get_class( "NSObject" )' in block
-      and "if (40 + k != found && !before[k] && tsd[40 + k]) more |= 1u << k;" in block
-      and "if (((more >> k) & 1) && tsd[40 + k]) more &= ~(1u << k);" in block
-      and block.index("pop( token );") < block.index("ios_exit_pool_more = more;")
-      and "if ((more >> k) & 1) tsd[40 + k] = NULL;" in block[block.index("tsd[key] = NULL;"):])
-check("the exit wrapper calls the hook once, after ios_thread_qos_exit and just before pthread_exit; start_thread calls find_key once, after the TEB is published",
-      src.count("ios_exit_pool_at_exit();") == 1 and src.count("ios_exit_pool_find_key();") == 1
-      and src.index("ios_thread_qos_exit( (unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread );") < src.index("ios_exit_pool_at_exit();")
-      < src.index("pthread_exit( UIntToPtr(status) );\n}\n", src.index("ios_exit_pool_at_exit();"))
-      and src.index("pthread_setspecific( ios_teb_tls_key, teb );") < src.index("ios_exit_pool_find_key();"))
 
 cc = shutil.which("clang") or shutil.which("cc")
 ARM_ASM = '__asm__ volatile("mrs %0, TPIDRRO_EL0" : "=r"(tsd_base));'
 X86_ASM = 'tsd_base = x86_tsd_base();'
-check("the TSD base is read with the arm64 instruction in both places", block.count(ARM_ASM) == 2)
 if not cc or sys.platform != "darwin" or platform.machine() not in ("arm64", "x86_64"):
     print("note: the compiled runs need a Mac and a C compiler; skipped")
 else:
@@ -212,7 +180,5 @@ int main( int argc, char **argv )
             check("with both switches on a damaged pool DIAG prints first (the libobjc dump may itself fault on the garbage entry, as the log's destructor does)",
                   "[exit-pool] tid=00ec exiting" in both.stderr, "rc=%d %s" % (both.returncode, both.stderr[-800:]))
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "tests/host/check-exit-pool.py" in wf)
 print("PASS: the exit-time autorelease pool switches" if ok else "FAILED")
 sys.exit(0 if ok else 1)

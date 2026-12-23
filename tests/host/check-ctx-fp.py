@@ -5,11 +5,7 @@
 
 The server's Mach capture read only ARM_THREAD_STATE64, so every cross-thread GetThreadContext
 returned zeroed XMM registers. Persona 5 Royal reads another thread's floating-point context into
-a CONTEXT inside its image and jumps to the XMM13 slot, and executed zeros. Checks that the syscall
-frame offsets the capture reads match struct syscall_frame, that the syscall dispatcher saves every
-vector register there, that the capture is gated by MADEIRA_CTX_FP and runs while the thread is
-halted, and the switch itself: unset or 1 captures, 0 restores the zeroed registers, and the
-madeira.cfg line wins over the environment.
+a CONTEXT inside its image and jumps to the XMM13 slot, and executed zeros.
 """
 from pathlib import Path
 import re, subprocess, tempfile
@@ -43,25 +39,6 @@ with tempfile.TemporaryDirectory() as t:
     subprocess.run(["cc", "-std=gnu11", "-Wall", str(c), "-o", str(Path(t) / "layout")], check=True)
 print("PASS: the IOS_SCF offsets match struct syscall_frame, including fpcr, fpsr and v[32]")
 
-dispatcher = sig[sig.index("__ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,"):]
-dispatcher = dispatcher[:dispatcher.index("__ASM_GLOBAL_FUNC(", 10)]
-for q in range(0, 32, 2):
-    assert re.search(rf'"stp q{q},\s+q{q + 1},\s+\[x10, #0x{0x130 + q * 16:x}\]', dispatcher), q
-assert '"str w9, [x10, #0x128]' in dispatcher and '"str w9, [x10, #0x12c]' in dispatcher
-print("PASS: the syscall dispatcher saves q0-q31, fpcr and fpsr where the capture reads them")
-
-fill = function(src, "int ios_fill_thread_context(")
-neon = fill.index("thread_get_state( port, ARM_NEON_STATE64")
-assert fill.index("thread_suspend( port )") < fill.index("thread_get_state( port, ARM_THREAD_STATE64") < neon
-assert neon < fill.index("f + IOS_SCF_V") < fill.rindex("thread_resume( port );")
-# Round 660 (M001): the switch is read before the halt (a config read while the target is suspended can wait on a lock it holds),
-# and the capture tests the value read then.
-assert "ctx_fp = ios_ctx_fp_enabled();" in fill[:fill.index("thread_suspend( port )")]
-assert "if (have_native && ctx_fp)" in fill[:neon]
-assert "(native->flags & SERVER_CTX_FLOATING_POINT)" in fill[neon:fill.index("f + IOS_SCF_V")]
-assert "native->flags |= SERVER_CTX_FLOATING_POINT" in fill
-print("PASS: the vector capture is gated by MADEIRA_CTX_FP, runs while the thread is halted, and the "
-      "frame override only replaces a capture that happened")
 
 switch = function(src, "static int ios_ctx_fp_enabled(void)")
 harness = r"""

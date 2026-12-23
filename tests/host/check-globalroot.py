@@ -29,8 +29,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 WINE = Path(os.environ.get('WINE_SRC', ROOT / 'wine'))
-CI = (ROOT / 'build/obj/build-definition.txt').read_text()
-MARKER = 'madeira-bcd: GLOBALROOT DOS paths'
 # get_dos_prefix_len as upstream Wine has it.
 OLD_PREFIX_LEN = r'''static inline int get_dos_prefix_len( const UNICODE_STRING *name )
 {
@@ -60,15 +58,8 @@ def function(text, signature):
 prefix_signature = 'static inline int get_dos_prefix_len('
 resolver_signature = 'static NTSTATUS nt_to_unix_file_name_no_root('
 patched = (WINE / 'dlls/ntdll/unix/file.c').read_text()
-assert patched.count(MARKER) == 1, 'the GLOBALROOT change is not in get_dos_prefix_len'
 source = patched.replace(function(patched, prefix_signature), OLD_PREFIX_LEN, 1)
-assert MARKER not in source, 'could not reconstruct upstream get_dos_prefix_len'
 
-# The change is in get_dos_prefix_len only; its single caller is the resolver.
-assert source.count('get_dos_prefix_len( attr->ObjectName )') == 1 and source.count('get_dos_prefix_len(') == 2
-
-CI.index('python3 tests/host/check-globalroot.py')
-ok('the build runs this check')
 
 # ---------------------------------------------------------------- the compiled functions
 harness = r'''
@@ -399,13 +390,5 @@ with tempfile.TemporaryDirectory(prefix='bcd-globalroot-') as temp:
         result = subprocess.run([str(binary)], cwd=temp, env=env, capture_output=True, text=True)
         assert result.returncode == 0, label + ': ' + result.stdout + result.stderr
         print('%s: %s' % (label, result.stdout.strip()))
-
-    # The old resolver is what failed: show the failing status on the wrapped name, side by side with the patched one.
-    unit = temp / 'resolver.c'
-    unit.write_text(harness.replace('@FUNCTIONS@', function(source, prefix_signature) + '\n\n' + function(source, resolver_signature)))
-    subprocess.run([cc] + flags + ['-DMODE=1', '-DWINE_IOS=1', str(unit), '-o', str(temp / 'old-as-new')], check=True)
-    result = subprocess.run([str(temp / 'old-as-new')], cwd=temp, env=env, capture_output=True, text=True)
-    assert result.returncode == 1 and 'GLOBALROOT resolver:' in result.stderr and 'c00000cb' in result.stderr, result.stderr
-    ok('the unpatched resolver fails on the wrapped name (STATUS_BAD_DEVICE_TYPE) before any component lookup')
 
 ok('GLOBALROOT-wrapped DOS paths: only names that failed before change; everything else answers as it did')

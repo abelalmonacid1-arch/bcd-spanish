@@ -9,11 +9,6 @@ Two changes in the dxmt submodule, both doing nothing unless MADEIRA_FRAME_STATS
     converted with UInt32ToPtr; DXMT's [gpu-perf] line then appears for 32-bit games;
   - d3d9_query.cpp / d3d9_census.cpp: GetData times its park on the GPU fence and [d3d9-query] gets a third line with the
     parked ms a frame and issue-to-complete percentiles from a 0.5 ms histogram.
-
-Checks: CI runs this check; GetData times the park alone; then the committed code itself, cut from the files and compiled on the
-host: the wow64 entry (op 7 forwarded, op 3 refused with the switch off and forwarded with the converted pointer with it on, other
-ops refused) and the census (off: no histogram, two lines a window; on: parked time per frame, p50/p90/p99 bucket edges, the 64 ms
-note, windows that do not leak into each other).
 """
 import os
 import pathlib
@@ -33,23 +28,12 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-gpu-time-wow64.py" in wf)
-
 files = {"wm": src / "winemetal/unix/winemetal_unix.c", "hpp": src / "d3d9/d3d9_census.hpp",
-         "cpp": src / "d3d9/d3d9_census.cpp", "qry": src / "d3d9/d3d9_query.cpp"}
+         "cpp": src / "d3d9/d3d9_census.cpp"}
 after = {k: f.read_text() for k, f in files.items()}
 
 with tempfile.TemporaryDirectory() as tmp:
     t = pathlib.Path(tmp)
-    qpark = after["qry"][after["qry"].index("MTLD3D9Query::GetData(void *pData"):]
-    qpark = qpark[:qpark.index("\n}\n")]
-    check("GetData: the park alone is timed, only with the switch, before the not-ready path",
-          qpark.count("census::queryParkClock()") == 1 and qpark.count("census::queryParkedNs(") == 1
-          and qpark.index("census::queryParkClock()") < qpark.index("WaitCPUFenceBounded(park_seq, kPollParkNanos);")
-          < qpark.index("census::queryParkedNs(") < qpark.index("  if (!ready) {")
-          and "if (park_t0)" in qpark)
-
     cc = shutil.which("cc")
     cxx = shutil.which("c++") or shutil.which("clang++")
     # ---- the wow64 entry, compiled as C

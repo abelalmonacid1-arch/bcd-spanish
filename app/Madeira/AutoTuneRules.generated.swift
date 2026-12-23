@@ -1451,7 +1451,7 @@ enum AutoTuneBuiltInRules {
    "Duck Game QDH12X (iPhone13,1, iOS 18.6): [x18-emul3] #1 pc=0x3ffac10a8 = libwow64fex base 0x3ffac0000 + _CRT_INIT+0xa8",
    "pes2013 4GQK0Y, 853B78, 7Y599P, B39EXN, KF01JG, TYAKAG; Dead Space DVXWGA, E05X42; Stick Fight KDY8E6; Terraria 9VGQVC; Yume Nikki E69NBH; You Have 10 Seconds TTHVRF; speed.exe BFRJ1Z; S67X5G",
    "docs/research/ios18-2026-10-18/runtime.md section 3.4 (PE images may execute in place on iOS 18)",
-   "tests/host/check-wow-cpu-pool.py, tests/host/check-fex-wow-threads-ctor.py (build 576)"
+   "tests/host/check-wow-cpu-pool.py (build 576)"
   ],
   "fixedIn": 576,
   "id": "wow64-thread-map-uninitialised",
@@ -2198,8 +2198,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "ntprotect-bass-armed-page-host-store-2026-11-29 (Send Log 8QVEA9, build 721; also 7M0G5Q)",
-   "pvz-ntprotect-armed-bass-2026-12-10 (Send Logs FZ475S, HA5NDR, HD3A9Q, builds 1000-1005)",
-   "tests/host/check-ntprotect-early-store.py"
+   "pvz-ntprotect-armed-bass-2026-12-10 (Send Logs FZ475S, HA5NDR, HD3A9Q, builds 1000-1005)"
   ],
   "fixedIn": 1006,
   "id": "ntprotect-bass-armed-page-host-store",
@@ -2270,7 +2269,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "Peggle Nights DNHPQ2 (1012); compare VRTQK6; tests/host/check-ntprotect-early-store.py"
+   "Peggle Nights DNHPQ2 (1012); compare VRTQK6"
   ],
   "id": "bass-loaded-guest-image-store-after-protect",
   "lines": [],
@@ -2298,8 +2297,7 @@ enum AutoTuneBuiltInRules {
   "evidence": [
    "peggle-deluxe-ntprotect-host-store-2026-11-09 (Send Log METSK8, build 634)",
    "peggle-deluxe-srw-hang-2026-11-07 (SF5ZDS: the same fault, then the lock hang)",
-   "ftl-ntprotect-host-store-2026-11-16 (Send Log MYQWVW, build 659)",
-   "tests/host/check-ntprotect-early-store.py"
+   "ftl-ntprotect-host-store-2026-11-16 (Send Log MYQWVW, build 659)"
   ],
   "fixedIn": 668,
   "id": "wow-rwx-plain-host-store",
@@ -3237,8 +3235,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "f1-2020-copy-structure-count-2026-10-27 (4W6WMV, build 614)",
-   "tests/host/check-dxmt-copy-structure-count.py (build 620)"
+   "f1-2020-copy-structure-count-2026-10-27 (4W6WMV, build 614)"
   ],
   "id": "dxmt-copy-structure-count-null",
   "lines": [
@@ -3258,8 +3255,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "fifa-23-update-subresource-staging-2026-11-03 (HPM5D7, KAXT96, build 626)",
-   "tests/host/check-dxmt-update-subresource-staging.py (build 652)"
+   "fifa-23-update-subresource-staging-2026-11-03 (HPM5D7, KAXT96, build 626)"
   ],
   "id": "dxmt-update-subresource-staging-null",
   "lines": [
@@ -3452,8 +3448,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "need-for-speed-the-run-buffer-rtv-2026-10-28 (Discord log, build 614)",
-   "tests/host/check-dxmt-buffer-rtv.py (build 620)"
+   "need-for-speed-the-run-buffer-rtv-2026-10-28 (Discord log, build 614)"
   ],
   "id": "d3d11-buffer-render-target-view",
   "lines": [
@@ -7870,8 +7865,7 @@ enum AutoTuneBuiltInRules {
   "api": "d3d12",
   "evidence": [
    "spider-man-remastered-2026-10-21 (T3EXJB)",
-   "Miles Morales X1TNT2",
-   "tests/host/check-d3d12-zero-extent.py (build 580)"
+   "Miles Morales X1TNT2"
   ],
   "fixedIn": 580,
   "id": "d3d12-zero-extent-texture",
@@ -9143,8 +9137,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "watch-dogs-dxdiagn-2026-11-08 (Send Log 8B1TQH, build 634)",
-   "T5YTAR, 24JAE9, MS7CF5, BSZ1W2, 1R4J10, 59QP5Y (build 574)",
-   "tests/host/check-dxdiagn-optin.py"
+   "T5YTAR, 24JAE9, MS7CF5, BSZ1W2, 1R4J10, 59QP5Y (build 574)"
   ],
   "id": "dxdiagn-dll-optin",
   "lines": [
@@ -10778,8 +10771,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "robobeat-gs-input-assert-2026-10-23 (HH0KNF, build 592)",
-   "tests/host/check-airconv-gs-instance-id.py (build 598)"
+   "robobeat-gs-input-assert-2026-10-23 (HH0KNF, build 592)"
   ],
   "fixedIn": 598,
   "id": "gs-input-instance-id-assert",
@@ -11724,8 +11716,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "1000xresist-il2cpp-object-race-lost-2026-11-07 (Send Log 63G9QV, build 634; 0DA164, build 614)",
-   "tests/host/check-il2cpp-gc-vtable.py"
+   "1000xresist-il2cpp-object-race-lost-2026-11-07 (Send Log 63G9QV, build 634; 0DA164, build 614)"
   ],
   "fixedIn": 652,
   "id": "il2cpp-gc-klass-object-race-lost",
@@ -12063,7 +12054,6 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "ubisoft-uplay-loader-op82-2026-10-27 (XSSVTQ, build 600: uplay_r1_loader.dll)",
-   "tests/host/check-fex-op82-alias.py",
    "tests/x86/op82-alias-x86.c (device test)"
   ],
   "fixedIn": 624,
@@ -12124,8 +12114,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "livecontainer-app-text-unaligned-2026-10-29 (Send Log BTHD1F, build 622)",
-   "tests/host/check-app-text-dladdr.py"
+   "livecontainer-app-text-unaligned-2026-10-29 (Send Log BTHD1F, build 622)"
   ],
   "fixedIn": 624,
   "id": "app-text-livecontainer-unaligned",
@@ -12331,8 +12320,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "battle-net-wow-initblock-overwritten-2026-10-29 (Send Log Y0HFHB, build 614)",
-   "garrys-mod-wow-initblock-overwritten-2026-10-27 (9RRBCX; MD7Z5X the same); 9Z35CW, DHBA30 (600), NYPGH6 (611)",
-   "tests/host/check-wow-slot-owner.py"
+   "garrys-mod-wow-initblock-overwritten-2026-10-27 (9RRBCX; MD7Z5X the same); 9Z35CW, DHBA30 (600), NYPGH6 (611)"
   ],
   "fixedIn": 624,
   "id": "wow-initblock-overwritten",
@@ -12856,8 +12844,7 @@ enum AutoTuneBuiltInRules {
   ],
   "api": "d3d12",
   "evidence": [
-   "spider-man-remastered-wbi-2026-10-23 (owner, build 592)",
-   "tests/host/check-write-buffer-immediate.py (build 593)"
+   "spider-man-remastered-wbi-2026-10-23 (owner, build 592)"
   ],
   "id": "d3d12-write-buffer-immediate-spider-man",
   "lines": [
@@ -12924,8 +12911,7 @@ enum AutoTuneBuiltInRules {
   "evidence": [
    "spider-man-remastered-dxbc-flat-views-2026-11-04 (Send Log BZQMTZ, build 626, A18)",
    "6NN9D6, 92W7NF (build 626)",
-   "PD7S1E (Miles Morales, iPad Pro M4)",
-   "tests/host/check-sm5-flat-views.py"
+   "PD7S1E (Miles Morales, iPad Pro M4)"
   ],
   "fixedIn": 632,
   "id": "d3d12-dxbc-texture2d-array-view-below-apple10",
@@ -13038,8 +13024,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "battlenet-agent-window-slots-2026-10-23 (build 592, explorer.exe session)",
-   "tests/host/check-wow-reap.py (build 593)"
+   "battlenet-agent-window-slots-2026-10-23 (build 592, explorer.exe session)"
   ],
   "fixedIn": 593,
   "id": "wow-window-held-by-exited-process-threads",
@@ -13068,8 +13053,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "battlenet-storm-end-parked-threads-2026-10-23 (build 593)",
-   "tests/host/check-wow-reap.py (build 594)"
+   "battlenet-storm-end-parked-threads-2026-10-23 (build 593)"
   ],
   "fixedIn": 594,
   "id": "wow-storm-end-worker-teb",
@@ -13092,8 +13076,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "battlenet-storm-end-parked-threads-2026-10-23 (build 593)",
-   "tests/host/check-wow-reap.py (build 594)"
+   "battlenet-storm-end-parked-threads-2026-10-23 (build 593)"
   ],
   "fixedIn": 594,
   "id": "wow-window-held-by-unterminable-threads",
@@ -13829,8 +13812,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "gta-v-legacy-gpu-reset-2026-10-23 (Discord tester, build 592; Very High settings, lower ones played)",
-   "gta-v-legacy-2026-10-15-12-35-46 (owner, build 546: the same recovery at Story Mode)",
-   "tests/host/check-gta5l-gpu-reset.py"
+   "gta-v-legacy-2026-10-15-12-35-46 (owner, build 546: the same recovery at Story Mode)"
   ],
   "id": "gpu-reset-lower-graphics-settings",
   "lines": [],
@@ -13956,7 +13938,6 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "darksiders-2-d3d9-64bit-2026-10-23 (Discord tester, build 592, iPad16,5, Send Log 3F3TYX)",
-   "tests/host/check-d3d9-x64.py (build 595)",
    "docs/OPENGL.md",
    "counter-strike-source-d3d9-64bit-2026-10-23 (38S4C1, build 592, iPad17,2)"
   ],
@@ -14213,7 +14194,6 @@ enum AutoTuneBuiltInRules {
   "evidence": [
    "mudrunner-d3d9-64bit-2026-10-23 (96X0F0, build 580)",
    "indivisible-d3d9-64bit-2026-10-23 (YE8TT0, build 592)",
-   "tests/host/check-d3d9-x64.py (build 595)",
    "docs/OPENGL.md"
   ],
   "id": "d3d9-64bit-dxmt-crash",
@@ -17492,8 +17472,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "clear-sky-ps11-texture-instruction-2026-11-29 (Send Log V6914V, build 721)",
-   "11PC6B, S314FX (build 1005)",
-   "tests/host/check-vkd3d-sm1-texld.py"
+   "11PC6B, S314FX (build 1005)"
   ],
   "fixedIn": 1006,
   "id": "clear-sky-ps11-texture-instruction",
@@ -18515,8 +18494,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "kingdom-hearts-launcher-d3d12-2026-10-29 (8X1X2V, build 622; 7EHABT, S5EPGT)",
-   "kingdom-hearts-bundle-allocator-2026-11-07 (GY47CH, build 634)",
-   "tests/host/check-d3d12-bundles.py"
+   "kingdom-hearts-bundle-allocator-2026-11-07 (GY47CH, build 634)"
   ],
   "fixedIn": 652,
   "id": "kingdom-hearts-launcher-null-d3d12-allocator",
@@ -20309,8 +20287,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "sable-corehaptics-uncaught-2026-10-30 (Send Log PVTSYM, build 623, iPhone17,4)",
-   "tests/host/check-pad-output-haptics-guard.py"
+   "sable-corehaptics-uncaught-2026-10-30 (Send Log PVTSYM, build 623, iPhone17,4)"
   ],
   "fixedIn": 626,
   "id": "corehaptics-uncaught-exception",
@@ -20481,8 +20458,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "thps12-getcontext-null-2026-10-30 (Send Log HSDNPN, build 623)",
-   "NK0SRY (build 623), NZECAK (build 578)",
-   "tests/host/check-ctx-null.py"
+   "NK0SRY (build 623), NZECAK (build 578)"
   ],
   "fixedIn": 626,
   "id": "get-context-thread-null-context",
@@ -20930,8 +20906,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "skyrim-xaudio2-callbacks-null-2026-11-03 (Send Log 93EMSH, build 626)",
-   "tests/host/check-xaudio2-callbacks.py"
+   "skyrim-xaudio2-callbacks-null-2026-11-03 (Send Log 93EMSH, build 626)"
   ],
   "id": "xaudio2-callbacks-null",
   "lines": [
@@ -21007,8 +20982,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "stalker-clear-sky-register-target-2026-11-05 (Send Log N8E3WW, build 630)",
-   "tests/host/check-vkd3d-register-target.py"
+   "stalker-clear-sky-register-target-2026-11-05 (Send Log N8E3WW, build 630)"
   ],
   "fixedIn": 652,
   "id": "hlsl-register-shader-target",
@@ -21054,8 +21028,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "requiem-wineserver-suspend-getenv-2026-11-11 (Send Log 643J42, build 653; also 66HCT0, AJEJWV)",
-   "csnz-wineserver-suspend-getenv-2026-11-13 (Send Log YK0CTE, build 653)",
-   "tests/host/check-suspend-windows.py"
+   "csnz-wineserver-suspend-getenv-2026-11-13 (Send Log YK0CTE, build 653)"
   ],
   "fixedIn": 660,
   "id": "wineserver-suspend-window-deadlock",
@@ -21073,8 +21046,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "skate-vulkan-stand-in-2026-11-12 (Send Log EBRECM, build 653; Blood GP8RY2 ran on its OpenGL fallback, so no rule speaks)",
-   "tests/host/check-vulkan-bcd.py"
+   "skate-vulkan-stand-in-2026-11-12 (Send Log EBRECM, build 653; Blood GP8RY2 ran on its OpenGL fallback, so no rule speaks)"
   ],
   "fixedIn": 660,
   "id": "vulkan-stand-in-in-system32",
@@ -23051,8 +23023,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "splatterhouse-rexglue-fixed-window-2026-10-31 (Send Log YWX9P5, build 623, iPhone17,2)",
-   "tests/host/check-map-beyond-limit.py"
+   "splatterhouse-rexglue-fixed-window-2026-10-31 (Send Log YWX9P5, build 623, iPhone17,2)"
   ],
   "id": "fixed-window-2n-unavailable",
   "lines": [],
@@ -23121,8 +23092,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "risk-of-rain-2-ordinary-graphics-pso-2026-11-30 (Send Log 72XNM6, build 712)",
-   "tests/host/check-dxmt-d11-graphics-pso-failed.py"
+   "risk-of-rain-2-ordinary-graphics-pso-2026-11-30 (Send Log 72XNM6, build 712)"
   ],
   "fixedIn": 724,
   "id": "dxmt-ordinary-graphics-pipeline-failed",
@@ -23152,8 +23122,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "batman-arkham-city-tess-pso-2026-10-31 (Send Logs 9AGR39, AE9TXK, build 623, iPad17,2)",
-   "tests/host/check-dxmt-tess-pso-failed.py"
+   "batman-arkham-city-tess-pso-2026-10-31 (Send Logs 9AGR39, AE9TXK, build 623, iPad17,2)"
   ],
   "fixedIn": 626,
   "id": "tessellation-mesh-pso-failed",
@@ -25716,8 +25685,7 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "the-wolf-among-us-dinput-cdecl-2026-11-17 (Send Log 4VHH72, build 665)",
-   "kotor-zero-execute-not-dinput-2026-12-15 (Send Log FPM9CY, build 1012; must not match)",
-   "tests/host/check-dinput-cdecl-callbacks.py"
+   "kotor-zero-execute-not-dinput-2026-12-15 (Send Log FPM9CY, build 1012; must not match)"
   ],
   "fixedIn": 669,
   "id": "dinput-ansi-callback-cdecl",
@@ -28141,7 +28109,6 @@ enum AutoTuneBuiltInRules {
   ],
   "evidence": [
    "mighty-no-9-readprocessmemory-2026-11-02 (Send Log DT9961, build 626; Outlast 92JTXE, KT2K8F; Satisfactory GEZ8HT)",
-   "tests/host/check-syscall-fault-loop.py",
    "broforce-guarded-probe-unrelated-fault-2026-12-02 (Send Log 5P0SQQ)"
   ],
   "fixedIn": 630,
@@ -28685,8 +28652,7 @@ enum AutoTuneBuiltInRules {
   "evidence": [
    "alan-wake-d3d9-vs-ps-interface-2026-10-31 (Send Log A6232G, build 625)",
    "W5XXV1 (614)",
-   "amazing-spider-man-shader-rule-ranonly-2026-11-04 (Send Log 645788, build 630: a crash keeps its own verdict)",
-   "tests/host/check-dxmt-d9-sm3-vs-interface.py"
+   "amazing-spider-man-shader-rule-ranonly-2026-11-04 (Send Log 645788, build 630: a crash keeps its own verdict)"
   ],
   "fixedIn": 630,
   "id": "dxmt-d3d9-vs-ps-interface",
@@ -29510,8 +29476,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "hearts-of-iron-iv-dowser-processorid-2026-11-02 (Send Log TM3HCY, build 614)",
-   "tests/host/check-fex-processorid.py"
+   "hearts-of-iron-iv-dowser-processorid-2026-11-02 (Send Log TM3HCY, build 614)"
   ],
   "fixedIn": 630,
   "id": "fex-processorid-unsupported",
@@ -29540,8 +29505,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "lonely-mountains-gc-race-lost-2026-10-31 (Send Log F6JNBQ, build 626)",
-   "tests/host/check-il2cpp-gc-vtable.py"
+   "lonely-mountains-gc-race-lost-2026-10-31 (Send Log F6JNBQ, build 626)"
   ],
   "fixedIn": 630,
   "id": "il2cpp-gc-klass-race-lost",
@@ -29573,8 +29537,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "outlast-fex-inval-null-thread-2026-10-31 (Send Log Y09766, build 623)",
-   "tests/host/check-fex-inval-null-thread.py"
+   "outlast-fex-inval-null-thread-2026-10-31 (Send Log Y09766, build 623)"
   ],
   "fixedIn": 630,
   "id": "fex-inval-null-thread",
@@ -29639,8 +29602,7 @@ enum AutoTuneBuiltInRules {
   "evidence": [
    "mrx800-ec-session-32bit-child-rtcs-storm-2026-11-05 (Send Log MRX800, build 634)",
    "KT9K9S (634)",
-   "tur626 R S6: 28 child starts in ARM64EC sessions",
-   "tests/host/check-ntdll-rtcs-null-area.py"
+   "tur626 R S6: 28 child starts in ARM64EC sessions"
   ],
   "id": "exception-dispatcher-null-cpu-area",
   "lines": [
@@ -29731,8 +29693,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "nfs-underground-dep-off-stale-promotion-2026-11-10 (Send Log C86TQF, build 634)",
-   "tests/host/check-fex-dep-promote-stale.py"
+   "nfs-underground-dep-off-stale-promotion-2026-11-10 (Send Log C86TQF, build 634)"
   ],
   "fixedIn": 652,
   "id": "fex-dep-off-stale-promotion",
@@ -29789,8 +29750,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "blur-repne-bsf-2026-11-08 (Send Log 43HNJX, build 634, iPad16,1)",
-   "tests/host/check-fex-repne-bit-ops.py"
+   "blur-repne-bsf-2026-11-08 (Send Log 43HNJX, build 634, iPad16,1)"
   ],
   "fixedIn": 652,
   "id": "x86-repne-bsf-invalid",
@@ -29813,8 +29773,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "splinter-cell-conviction-threadterm-stale-state-2026-11-10 (Send Log 2QWXFW, build 634)",
-   "tests/host/check-fex-threadterm-clear-area.py"
+   "splinter-cell-conviction-threadterm-stale-state-2026-11-10 (Send Log 2QWXFW, build 634)"
   ],
   "fixedIn": 652,
   "id": "fex-threadterm-stale-state",
@@ -29839,8 +29798,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "gta-v-legacy-child-allocwatch-clear-tls-2026-11-08 (Send Log ZDWTFF, build 634)",
-   "tests/host/check-fex-allocwatch-clear.py"
+   "gta-v-legacy-child-allocwatch-clear-tls-2026-11-08 (Send Log ZDWTFF, build 634)"
   ],
   "fixedIn": 652,
   "id": "fex-allocwatch-clear-tls",
@@ -32705,8 +32663,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "baba-is-you-d3d9-64bit-2026-11-06 (Send Log 70PP89, build 634)",
-   "tests/host/check-d3d9-x64.py"
+   "baba-is-you-d3d9-64bit-2026-11-06 (Send Log 70PP89, build 634)"
   ],
   "id": "d3d9-64bit-dxmt-dxvk-fallback",
   "lines": [
@@ -37113,8 +37070,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "spiderman-launcher-battery-crash-2026-12-07 (Send Log DQH5TE, build 712)",
-   "tests/host/check-wine-battery-ios.py"
+   "spiderman-launcher-battery-crash-2026-12-07 (Send Log DQH5TE, build 712)"
   ],
   "fixedIn": 1002,
   "id": "wine-battery-state-ios-crash",
@@ -37891,8 +37847,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "evidence": [
-   "dmc5-dxbc-unhandled-ftod-2026-12-09 (Send Log 00T7G1, build 1005)",
-   "tests/host/check-dxmt-airconv-unhandled-op.py"
+   "dmc5-dxbc-unhandled-ftod-2026-12-09 (Send Log 00T7G1, build 1005)"
   ],
   "fixedIn": 1006,
   "id": "dxmt-unhandled-dxbc-ftod",

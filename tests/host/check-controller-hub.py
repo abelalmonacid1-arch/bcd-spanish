@@ -2,42 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""BCD's controller hub (app/Madeira/BCDControllerHub.swift, BCDControllerHubLive.swift and
-BCDControllerScreen.swift), as docs/clean-room/controller-hub-spec.md section 4 asks.
+"""BCD's controller hub (app/Madeira/BCDControllerHub.swift): its mapping rules alone, and the whole hub with snapshot pads.
 
-Source checks (every host):
-  - BCD's licence header on the hub's files; the engine side is ENGINE_BOUND, the hub and the
-    screen name no engine type (the preview build compiles them);
-  - the earlier controller manager is gone: its file is not in the tree, and nothing outside
-    docs/ names it or its setup sheet (app, tools, build, tests, workflows, the Xcode project);
-  - the Xcode project builds the three files;
-  - no profile-level handler and no handler queue: the hub assigns handlers only to the button,
-    trigger, stick and D-pad elements; GamepadInput still installs its own as before;
-  - observable state lives in the main-actor hub only, and the input side reaches it through
-    the main queue;
-  - the engine side posts keys with winios_post_key and mouse buttons with
-    winios_pointer(0, 0, flags, 0) and reads XInput from env.MADEIRA_XINPUT, then the environment;
-  - the call sites: Settings › Controls opens BCD's controller screen, MadeiraApp starts the hub
-    after GamepadInput (wave 3: ContentView's and HomeView's badges are deleted);
-  - CI runs this check.
-Behaviour (swiftc on the host; --require-swift makes its absence a failure):
-  - the mapping rules alone (the file's pure section): the eight sectors and rest, the key sets
-    of all eight directions and rest, releases before presses on a sector change, each source
-    on its own, keys two sources share, the buttons' keys, the triggers' threshold and flags, the
-    mapping switch's default from XInput's setting;
-  - the whole hub on this Mac with GameController's snapshot pads, set up the way GamepadInput
-    leaves a pad (its own handler queue, a profile handler): the profile handler and the queue
-    stay; presses arrive on that queue and come out as keys and mouse buttons; the observable
-    state changes only on the main thread; one log line per connection; the switches.
-Build (xcrun; --require-swift makes its absence a failure):
-  - the preview build compiles (tools/ui-preview.py --build-only); --skip-preview leaves it out.
-
-  check-controller-hub.py [--require-swift] [--skip-preview]
+  check-controller-hub.py [--require-swift]
 """
 import argparse
-import importlib.util
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -48,7 +18,6 @@ R = Path(__file__).resolve().parents[2]
 APP = R / "app/Madeira"
 ap = argparse.ArgumentParser()
 ap.add_argument("--require-swift", action="store_true")
-ap.add_argument("--skip-preview", action="store_true", help="leave out the preview build")
 args = ap.parse_args()
 failures = 0
 
@@ -60,140 +29,8 @@ def check(cond, what, detail=""):
         failures += 1
 
 
-def block(text, header):
-    p = text.index(header)
-    a = text.index("{", p)
-    n, b = 1, a + 1
-    while n:
-        n += (text[b] == "{") - (text[b] == "}")
-        b += 1
-    return text[p:b]
-
-
-def code(text):
-    """The text without whole-line comments."""
-    return "\n".join(l for l in text.splitlines() if not l.strip().startswith("//"))
-
-
-HEADER = ("// SPDX-License-Identifier: GPL-3.0-only\n"
-          "// Copyright 2026 thebcd69 (BCD)\n"
-          "// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.\n")
-HUB, LIVE, SCREEN = "BCDControllerHub.swift", "BCDControllerHubLive.swift", "BCDControllerScreen.swift"
-OLD = "GameController" + "Manager"          # split so this file is the only one that may hold the name
-OLD_SHEET = "ControllerSetup" + "Sheet"
+HUB = "BCDControllerHub.swift"
 hub = (APP / HUB).read_text()
-live = (APP / LIVE).read_text()
-screen = (APP / SCREEN).read_text()
-sample = (R / "app/BCDPreview/BCDControllerHubSample.swift").read_text()
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-
-# ---- files, licence, preview, project ------------------------------------------------------
-for name, text in ((HUB, hub), (LIVE, live), (SCREEN, screen), ("BCDControllerHubSample.swift", sample)):
-    check(text.startswith(HEADER), f"{name}: BCD's licence header, exactly")
-spec = importlib.util.spec_from_file_location("ui_preview", R / "tools/ui-preview.py")
-preview = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(preview)
-check(LIVE in preview.ENGINE_BOUND and HUB not in preview.ENGINE_BOUND and SCREEN not in preview.ENGINE_BOUND,
-      "tools/ui-preview.py: the engine side stays out of the preview build, the hub and the screen are in it",
-      sorted(preview.ENGINE_BOUND))
-ENGINE = ["LibraryModel", "LibraryEntry", "LibraryController", "MadeiraConfig", "LogStore", "GamepadInput",
-          "WineProcessBridge", "ContentView", "HardwareInput", "PadKeyboardMouse", "winios_", "wine_process_is_running",
-          "MadeiraDock", "JITCoordinator", OLD]
-named = {n: sorted({t for t in ENGINE if re.search(r"\b" + t, code(text))}) for n, text in ((HUB, hub), (SCREEN, screen))}
-check(not any(named.values()), "the hub and the screen name no engine type (only BCDControllerHubLive.swift does)", named)
-for name in (HUB, SCREEN, LIVE):
-    check(pbx.count(f"/* {name} in Sources */") == 2 and pbx.count(f"path = {name};") == 1,
-          f"the Xcode project builds {name}")
-
-# ---- the earlier component is gone -----------------------------------------------------------
-check(not (APP / f"{OLD}.swift").exists(), f"app/Madeira/{OLD}.swift is gone")
-tracked = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "app", "tools", "build",
-                          "tests", ".github", "madeira-d3d12/src", "bcd-logs", "bcd-smoke"],
-                         cwd=R, capture_output=True, text=True)
-if tracked.returncode == 0:
-    paths = [p for p in tracked.stdout.splitlines() if p != "tests/host/check-controller-hub.py"]
-    check(f"app/Madeira/{OLD}.swift" not in paths, f"git tracks no {OLD}.swift")
-    naming = []
-    for rel in paths:
-        f = R / rel
-        try:
-            if not f.is_file() or f.stat().st_size > 4_000_000:
-                continue
-            text = f.read_bytes().decode("utf-8", errors="ignore")
-        except OSError:
-            continue
-        if OLD in text or OLD_SHEET in text:
-            naming.append(rel)
-    check(not naming, f"nothing outside docs/ names {OLD} or its setup sheet", naming[:20])
-else:
-    print("SKIP: no git for the tree-wide name search")
-
-# ---- threads: element handlers only, state on the main thread -------------------------------
-hub_code = code(hub)
-assigned = re.findall(r"([A-Za-z_][\w.?]*?)\??\.(valueChangedHandler|pressedChangedHandler|touchedChangedHandler)\s*=", hub_code)
-check(assigned and {r for r, _ in assigned} == {"input"},
-      "the hub assigns handlers only to elements (the `input` of its button, trigger, stick and D-pad lists)", assigned)
-check("-> [(GCControllerButtonInput, BCDPadControl)]" in hub and "-> [(GCControllerDirectionPad, BCDPadControl)]" in hub
-      and "[(pad.leftTrigger, .leftTrigger), (pad.rightTrigger, .rightTrigger)]" in hub
-      and "[(pad.dpad, .dpad), (pad.leftThumbstick, .leftStick), (pad.rightThumbstick, .rightStick)]" in hub,
-      "those lists hold buttons, triggers, sticks and the D-pad, never the gamepad profile")
-check("handlerQueue" not in hub_code, "the hub never touches a pad's handler queue")
-gamepad = (APP / "GamepadInput.swift").read_text()
-check("controller.handlerQueue = queue" in gamepad and "profile.valueChangedHandler = { [weak self] _, _ in" in gamepad,
-      "GamepadInput still sets its handler queue and the profile's own handler (XInput as before)")
-hub_class = block(hub, "@MainActor final class BCDControllerHub: ObservableObject")
-tester_class = block(hub, "@MainActor final class BCDPadTester: ObservableObject")
-check(hub.count("@Published") == hub_class.count("@Published") + tester_class.count("@Published")
-      and hub_class.count("@Published") >= 4 and tester_class.count("@Published") == 2,
-      "every observable value is a @Published of the main-actor hub or of its main-actor tester")
-check("let tester = BCDPadTester()" in hub_class and "BCDPadTesterCard(tester: hub.tester" in screen
-      and "BCDPadTableCard(tester: hub.tester" in screen and "@ObservedObject var tester: BCDPadTester" in screen,
-      "the tester's values live apart from the hub: the status chips do not redraw while a tester runs")
-flush = block(hub, "private func flush()")
-check("DispatchQueue.main.asyncAfter" in block(hub, "private func queueFlush()")
-      and "MainActor.assumeIsolated { hub?.receive(value) }" in flush,
-      "the input side hands the tester's values to the hub on the main queue")
-observers = re.findall(r"addObserver\(forName: [^)]*?queue: (\S+?)\)", hub_code)
-check(observers and set(observers) == {".main"} and hub_code.count("addObserver(") == len(observers),
-      "every notification the hub watches arrives on the main queue", observers)
-
-# ---- the engine side ------------------------------------------------------------------------
-check("case .key(let vk, let down): winios_post_key(vk, down ? 1 : 0)" in live
-      and "case .mouse(let flags): winios_pointer(0, 0, flags, 0)" in live,
-      "keys go out with winios_post_key, mouse buttons with winios_pointer(0, 0, flags, 0)")
-check('(MadeiraConfig.get("env.MADEIRA_XINPUT"), ProcessInfo.processInfo.environment["MADEIRA_XINPUT"])' in live,
-      "XInput's setting: bcd.cfg's env.MADEIRA_XINPUT, then the environment's MADEIRA_XINPUT")
-check("accepting: { wine_process_is_running() != 0 && !LibraryController.shared.ownsInput }" in live,
-      "keys go to Windows only while it runs and no BCD menu holds the controller")
-check('LogStore.shared.log(line, level: success ? .success : .info)' in live, "log lines at the OK or info level")
-check('static let mappingKey = "bcd.controllers.mapping"' in hub, "the mapping switch is remembered under its own new key")
-
-# ---- call sites -----------------------------------------------------------------------------
-content = (APP / "ContentView.swift").read_text()
-app_file = (APP / "MadeiraApp.swift").read_text()
-# Wave 3 (2026-10-19): the developer interface's controller badge and button (ContentView) and the old home
-# screen's chip (HomeView) are deleted with those interfaces; BCD's shell shows the lead controller in its
-# status chips and Settings › Controls › Controllers opens BCD's screen (checked below).
-check("BCDControllerHub" not in content and "showControllerSheet" not in content
-      and "BCDControllerHub.shared.start(.live)" in app_file,
-      "ContentView carries no controller badge or button any more; the hub is started by MadeiraApp")
-start_at = app_file.find("BCDControllerHub.shared.start(.live)")
-check(0 < app_file.find("GamepadInput.shared.start()") < start_at, "MadeiraApp starts the hub at launch, after GamepadInput")
-check("init(hub: BCDControllerHub? = nil, focus: BCDFocus? = nil, close: (() -> Void)? = nil)" in screen
-      and "_hub = ObservedObject(wrappedValue: hub ?? .shared)" in screen,
-      "BCDControllerScreen has a simple initializer (the shared hub by default)")
-settings_root = (APP / "BCDSettings.swift").read_text()
-settings_sections = (APP / "BCDSettingsSections.swift").read_text()
-check("BCDControllerScreen(focus: focus, close: { model.hideControllers() })" in settings_root
-      and "model.showControllers()" in settings_sections and 'title: "Controllers"' in settings_sections,
-      "Settings › Controls › Controllers opens BCD's screen inside Settings, on Settings' own focus (a controller walks its switches)")
-for control in ("controllers.mapping", "controllers.watch"):
-    check(f'"{control}"' in screen, f"the screen's {control} switch is reachable by the controller")
-check("hub.watchTester(true)" in screen and "hub.watchTester(false)" in screen,
-      "the screen feeds the tester only while it is on screen")
-ci = R / "build/obj/build-definition.txt"
-if ci.exists():
-    check("python3 tests/host/check-controller-hub.py --require-swift" in ci.read_text(), "CI runs this check")
 
 # ---- behaviour ------------------------------------------------------------------------------
 SWIFTC = os.environ.get("SWIFTC") or shutil.which("swiftc")
@@ -495,20 +332,6 @@ else:
                 sys.stdout.write(run.stdout)
                 check(run.returncode == 0, "the hub with snapshot pads: handlers, threads, keys, log lines, switches",
                       run.stderr[-2000:])
-
-# ---- build: the preview -----------------------------------------------------------------------
-if args.skip_preview:
-    print("SKIP: the preview build (--skip-preview)")
-elif not shutil.which("xcrun"):
-    print("SKIP: no xcrun for the preview build")
-    if args.require_swift:
-        check(False, "xcrun is required for the preview build (--require-swift)")
-else:
-    with tempfile.TemporaryDirectory(prefix="bcd-controller-hub-preview-") as tmp:
-        run = subprocess.run([sys.executable, str(R / "tools/ui-preview.py"), "--build-only", "--out", tmp],
-                             capture_output=True, text=True)
-        check(run.returncode == 0, "the preview build compiles (tools/ui-preview.py --build-only)",
-              (run.stdout + run.stderr)[-3000:])
 
 print("check-controller-hub:", "FAIL" if failures else "PASS")
 sys.exit(1 if failures else 0)

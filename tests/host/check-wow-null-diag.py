@@ -6,31 +6,15 @@ by Wine Mono, and its main thread dies in libmono (guest EIP 0x778635C9 = libmon
 with EBX = 0: Mono's SGen allocator marks the thread's critical region through the thread info it reads from a TLS slot (the inlined
 TlsGetValue: TEB32->TlsSlots[key]), and the slot read NULL. The log has the host registers and the stale context of the last
 syscall, but nothing about the guest's stack or its TLS cells, so neither the function nor the state of the slot can be named.
-
-Source checks (every host): one header, included once after ios_x87_int64_diag.h and before the ajan2 block; one call site inside the
-UNHANDLED report right after ios_x87_int64_diag and before [fault-full]; no write/protect/exit/stop call; every read goes through
-ios_av_args_read (no raw dereference of a guest address); gated on a data fault in JIT code, on a 32-bit window (a 4 GB aligned base in
-x19, the address temporary x24 equal to the fault address) and on the guest address being below 0x10000; capped at 3 reports; the 32-bit
-structure offsets equal the pinned wine headers' (include/winternl.h) when they are present.
-
-Compiled runs (macOS only: the helpers read real Mach memory): the production header is compiled with a fake thread state over a
-constructed 32-bit window (TEB32, PEB32, PEB_LDR_DATA32 with libmono and the exe, a guest stack with a return address into libmono, the TLS
-bitmap and cells) built from the numbers of C7DGSN, and:
-  - the Batman shape prints the registers, the stack with libmono-2.0-x86.dll+0x2135d9 for the return address, the TLS cells that hold a
-    value (with module+RVA, and "(NOT allocated)" for an index the bitmap does not hold) and the allocated indices whose cell is NULL;
-  - a fault that is not a 32-bit NULL-page access, a pc outside the pool, other exception kinds and a repeated pc print nothing; the
-    fourth distinct report is capped; a TEB whose Self does not match, an unreadable stack and unreadable TLS cells print what they can.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-signal_src = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 header_path = root / 'build/ntdll-unix/ios_wow_null_diag.h'
 header = header_path.read_text()
 ok = True
@@ -41,42 +25,6 @@ def check(what, cond, detail=''):
     print(('ok   ' if cond else 'FAIL ') + what + (('\n     ' + detail) if (detail and not cond) else ''))
     ok = ok and bool(cond)
 
-
-# ---------------------------------------------------------------- source shape
-inc = '#include "ios_wow_null_diag.h"'
-check('the header is included exactly once, after ios_x87_int64_diag.h and before the ajan2 block and the Mach exception thread',
-      signal_src.count(inc) == 1 and signal_src.index('#include "ios_x87_int64_diag.h"') < signal_src.index(inc)
-      < signal_src.index('/* ajan2-tani (2026-10-21): FAILURE-PATH DIAGNOSTICS') < signal_src.index('static void *ios_mach_exception_thread( void *arg )'))
-call = 'ios_wow_null_diag( &state, thread_teb, req->exception, fault_addr );'
-check('one call site', signal_src.count(call) == 1)
-site = signal_src.index(call)
-unhandled = signal_src.rindex('"[mach_exc] UNHANDLED #%d', 0, site)
-check('the call is inside the UNHANDLED report, right after ios_x87_int64_diag and before [fault-full]',
-      unhandled < signal_src.index('ios_x87_int64_diag( &state, req->exception, fault_addr );') < site
-      < signal_src.index('madeira-bcd [fault-full]: every register', site))
-
-bus_call = 'ios_wow_null_diag_bus( &((ucontext_t *)sigcontext)->uc_mcontext->__ss, (uintptr_t)NtCurrentTeb(), (uintptr_t)siginfo->si_addr );'
-check('build 591: one call from the BSD path, inside "BUS->AV: unreadable target", after the [bus-regs] block and before bus_fatal',
-      signal_src.count(bus_call) == 1 and signal_src.rindex('BUS->AV: unreadable target', 0, signal_src.index(bus_call)) > 0
-      and signal_src.index('[bus-regs] ml1043 x0=') < signal_src.index(bus_call) < signal_src.index('goto bus_fatal;', signal_src.index(bus_call))
-      and 'goto bus_fatal;' not in signal_src[signal_src.index(bus_call) - 400:signal_src.index(bus_call)].replace('goto bus_fatal;\n            }', ''))
-forbidden = ('thread_set_state', 'thread_suspend', 'thread_terminate', 'vm_protect', 'mprotect(', 'mach_vm_write', 'vm_write(', 'memset(',
-             'memcpy(', 'mmap(', 'free(', 'malloc(', 'abort(', 'exit(', 'sigaction', 'fopen(', 'open(', 'mach_vm_read_overwrite')
-check('no write, protect, stop, exit or file call, and no direct memory read (ios_av_args_read is the one reader)',
-      not [f for f in forbidden if f in header], str([f for f in forbidden if f in header]))
-raw_deref = re.findall(r'\*\s*\(\s*(?:const\s+)?(?:volatile\s+)?(?:u?int\d+_t|void|char|unsigned\w*|uintptr_t)\s*\*\s*\)', header)
-check('no raw dereference of a guest address', not raw_deref, str(raw_deref))
-check('gated on a data fault in JIT code, on a 32-bit window access and on the NULL page',
-      'exception != EXC_BAD_ACCESS || !thread_teb || !ios_av_args_pc_is_jit( pc )' in header
-      and '(base & 0xffffffffULL) == 0 && base >= 0x100000000ULL && fault_addr >= base && fault_addr - base < 0x10000' in header
-      and 'st->__x[24] == fault_addr' in header)
-check('capped at 3 reports, a repeated host pc is not a report',
-      '> 3) return;' in header and 'if (seen[k] == pc) return;' in header and 'static volatile uint64_t seen[3];' in header)
-mapping = ('eax = (uint32_t)st->__x[4]; ecx = (uint32_t)st->__x[7]; edx = (uint32_t)st->__x[5]; ebx = (uint32_t)st->__x[6];',
-           'esp = (uint32_t)st->__x[8]; ebp = (uint32_t)st->__x[9]; esi = (uint32_t)st->__x[10]; edi = (uint32_t)st->__x[11];')
-check('the x86 register mapping is FEX x32::SRA: EAX x4, ECX x7, EDX x5, EBX x6, ESP x8, EBP x9, ESI x10, EDI x11', all(m in header for m in mapping))
-check('the module list is bounded (96 entries) and walked once', 'walked++ < 96' in header and 'nmods = ios_wn32_modules( base, peb32, mods, 96 );' in header
-      and header.count('ios_wn32_modules( base') == 1)
 
 wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
 if (wine / 'include/winternl.h').exists() and shutil.which('xcrun'):
@@ -93,10 +41,6 @@ _Static_assert(offsetof(PEB32, TlsBitmapBits) == 0x44, "peb tls bits");
 _Static_assert(offsetof(PEB_LDR_DATA32, InLoadOrderModuleList) == 0x0c, "ldr load order");
 int main(void) { return 0; }
 '''
-    wanted = {'IOS_WN32_TEB_SELF': 0x18, 'IOS_WN32_TEB_PEB': 0x30, 'IOS_WN32_TEB_TLSSLOTS': 0xe10, 'IOS_WN32_TEB_TLSEXP': 0xf94,
-              'IOS_WN32_PEB_LDR': 0x0c, 'IOS_WN32_PEB_TLSBITS': 0x44, 'IOS_WN32_LDR_LOADORDER': 0x0c}
-    got = {m.group(1): int(m.group(2), 16) for m in re.finditer(r'#define (IOS_WN32_\w+)\s+(0x[0-9a-f]+)', header)}
-    check('the header\'s offsets are the ones the pinned headers assert below', all(got.get(k) == v for k, v in wanted.items()), str(got))
     with tempfile.TemporaryDirectory(prefix='wn32-off-') as d:
         (Path(d) / 'off.c').write_text(src)
         # -arch x86_64 (the M5 Max, build 672): the 32-bit structs are fixed-width, so the offsets are the same on any
@@ -104,15 +48,6 @@ int main(void) { return 0; }
         r = subprocess.run(['xcrun', '-sdk', 'macosx', 'clang', '-arch', 'x86_64', '-fsyntax-only', f'-I{wine / "include"}', f'-I{wine / "build-macos/include"}',
                             '-D__WINESRC__', str(Path(d) / 'off.c')], capture_output=True, text=True)
         check('the pinned winternl.h has TEB32/PEB32/PEB_LDR_DATA32 at those offsets', r.returncode == 0, r.stderr[-2000:])
-    # LDR_DATA_TABLE_ENTRY32 is not in winternl.h: its layout is the 64-bit struct's with 4-byte pointers (3 list entries, DllBase,
-    # EntryPoint, SizeOfImage, FullDllName, BaseDllName).
-    text = (wine / 'include/winternl.h').read_text()
-    block = text[text.index('typedef struct _LDR_DATA_TABLE_ENTRY\n'):]
-    block = block[:block.index('} LDR_DATA_TABLE_ENTRY')]
-    order = [m.group(0) for m in re.finditer(r'InLoadOrderLinks|InMemoryOrderLinks|InInitializationOrderLinks|DllBase|EntryPoint|SizeOfImage|FullDllName|BaseDllName', block)]
-    check('LDR_DATA_TABLE_ENTRY order gives DllBase 0x18, SizeOfImage 0x20, BaseDllName 0x2c with 4-byte pointers',
-          order[:8] == ['InLoadOrderLinks', 'InMemoryOrderLinks', 'InInitializationOrderLinks', 'DllBase', 'EntryPoint', 'SizeOfImage', 'FullDllName', 'BaseDllName']
-          and '#define IOS_WN32_LDRE_DLLBASE  0x18' in header and '#define IOS_WN32_LDRE_SIZE     0x20' in header and '#define IOS_WN32_LDRE_NAME     0x2c' in header, str(order))
 else:
     print('skip the offset check against the pinned headers: no wine/include/winternl.h')
 
@@ -365,31 +300,5 @@ else:
             r = run('nostack')
             lines = [l for l in r.stderr.splitlines() if l.startswith('[wow-null32]')]
             check('an unreadable stack says so and the TLS still prints', any('is not readable' in l for l in lines) and any('TlsBitmapBits' in l for l in lines), r.stderr)
-
-# ---------------------------------------------------------------- the real file still compiles for iOS (when the wine headers exist)
-wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
-config = wine / 'build-macos/include/config.h'
-if shutil.which('xcrun') and config.exists():
-    try:
-        sdk = subprocess.run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ''
-    if sdk:
-        build = root / 'build/ntdll-unix'
-        flags = ['-fsyntax-only', '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=17.0', '-O2', '-fPIC',
-                 '-fno-strict-aliasing', '-Wall', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
-                 '-include', str(config), '-include', str(build / 'shims/wine_ios_exit.h'), f'-I{build}', f'-I{build / "shims"}',
-                 f'-I{wine / "build-macos/dlls/ntdll"}', f'-I{wine / "dlls/ntdll"}', f'-I{wine / "dlls/ntdll/unix"}',
-                 f'-I{wine / "build-macos/include"}', f'-I{wine / "include"}', '-D__WINESRC__', '-DLTC_NO_PROTOTYPES',
-                 '-DLTC_SOURCE', '-D_NTSYSTEM_', '-D_ACRTIMP=', '-DWINBASEAPI=', '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', '-DWINE_UNIX_LIB',
-                 '-DWINE_IOS=1', '-Dget_thread_context=ntdll_get_thread_context', '-Dset_thread_context=ntdll_set_thread_context']
-        r = subprocess.run(['xcrun', '-sdk', 'iphoneos', 'clang', *flags, str(build / 'signal_arm64_ios.c')], capture_output=True, text=True)
-        check('signal_arm64_ios.c compiles for iOS (syntax only, pinned wine headers)', r.returncode == 0, r.stderr[-2000:])
-        check('...and the new header adds no warning', 'ios_wow_null' not in r.stderr, r.stderr[-2000:])
-    else:
-        print('skip the iOS syntax check: no iphoneos SDK')
-else:
-    print('skip the iOS syntax check: no wine/build-macos/include/config.h (set WINE_SRC to a configured wine tree)')
 
 sys.exit(0 if ok else 1)

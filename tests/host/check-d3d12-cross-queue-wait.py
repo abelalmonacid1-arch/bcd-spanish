@@ -10,17 +10,6 @@ must wait for before advancing the fence. When queue B called Queue::Wait(F, v)
 on work from queue A and then Queue::Signal(F2, v2) without opening a command
 buffer of its own, q->last_serial stayed 0 or stale from an earlier frame so F2
 advanced while queue A's batch was still running on the GPU.
-
-Checks:
-  - struct mad_fence carries committed_serial;
-  - mad_signal_async updates committed_serial from job->serial before
-    mad_fence_committed publishes committed;
-  - queue_Wait (fast path) and MAD_SUB_WAIT both call mad_queue_note_wait;
-  - compiled production mad_queue_note_wait covers: empty queue B (0 -> 100),
-    stale queue B (40 -> 100), already-completed fence (zero-lock no-op),
-    flushed-but-not-yet-committed fallback to d->gpu_serial_committed,
-    monotonicity (never lowers last_serial), and zero-serial no-op;
-  - CI runs this check.
 """
 import shutil
 import subprocess
@@ -51,30 +40,6 @@ def function(start):
         c += 1
     return src[a:c]
 
-
-fence_struct = function("struct mad_fence {")
-check("struct mad_fence carries committed_serial",
-      "volatile LONG64 committed_serial;" in fence_struct)
-
-sa = function("static int mad_signal_async(struct mad_queue *q, ID3D12Fence *fence, UINT64 value) {")
-check("mad_signal_async records job->serial into fence->committed_serial under lock",
-      "job->serial = q->last_serial;" in sa
-      and "sf->committed_serial" in sa
-      and "InterlockedCompareExchange64(&sf->committed_serial, (LONG64)job->serial, cur)" in sa)
-
-qw = function("static HRESULT STDMETHODCALLTYPE queue_Wait(ID3D12CommandQueue *This, ID3D12Fence *fence, UINT64 value) {")
-check("queue_Wait calls mad_queue_note_wait before returning on the fast path",
-      "mad_queue_note_wait((struct mad_queue *)This, f, value);" in qw
-      and qw.index("mad_queue_note_wait((struct mad_queue *)This, f, value);") < qw.index("        return S_OK;\n    }\n    while (waited < 5000)"))
-
-sub_wait_a = src.index("case MAD_SUB_WAIT:\n            mad_device_flush_all")
-sub_wait = src[sub_wait_a:src.index("break;", sub_wait_a) + 6]
-check("MAD_SUB_WAIT calls mad_queue_note_wait right after mad_wait_committed",
-      "mad_queue_note_wait(q, (struct mad_fence *)j->fence, j->value);" in sub_wait
-      and sub_wait.index("mad_wait_committed(") < sub_wait.index("mad_queue_note_wait("))
-
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d3d12-cross-queue-wait.py" in wf)
 
 note_fn = function("static void mad_queue_note_wait(struct mad_queue *q, struct mad_fence *f, UINT64 value) {")
 

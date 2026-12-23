@@ -14,10 +14,9 @@ user32 / kernel32 calls and checks:
   - user32 is looked up at run time (no new import): no user32, a missing
     function, a dead window or no monitor info leave the window alone;
   - the switch is read once; the [swap-diag] line says whether it moved.
-The catalog lists fullscreen-window, off by default.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
@@ -33,13 +32,6 @@ def check(what, cond):
 start = src.index("static int g_fs_window = -1;")
 end = src.index("\n}\n", src.index("static HRESULT STDMETHODCALLTYPE swap_SetFullscreenState(")) + 3
 cut = src[start:end]
-check("the two functions are found together", "static int mad_swap_fullscreen_window(" in cut)
-check("no user32 import: looked up with GetProcAddress",
-      all('GetProcAddress(u, "%s")' % f in cut for f in ("IsWindow", "MonitorFromWindow", "GetMonitorInfoW", "SetWindowPos"))
-      and 'GetModuleHandleW(L"user32.dll")' in cut and "LoadLibrary" not in cut)
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("catalog lists fullscreen-window, off by default",
-      re.search(r'key: "fullscreen-window".*kind: \.bool, defaultValue: "0"', cat) is not None)
 
 harness = r'''
 #include <stdio.h>

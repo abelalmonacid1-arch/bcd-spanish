@@ -25,8 +25,6 @@ def function_end(text, start):
 root = Path(__file__).resolve().parents[2]
 wine = Path(os.environ.get("MADEIRA_WINE_SRC", root / "wine"))
 effect = (wine / "dlls/d3dx9_36/effect.c").read_text()
-assert "madeira-bcd (2026-12-15): D3DX9 effect compiler" in effect
-assert 'compiler, messages, srcfile);' in effect
 start = effect.index("static BOOL bcd_effect_compiler_enabled(void)")
 init_start = effect.index("static HRESULT d3dx9_effect_compiler_init(", start)
 SOURCE_INIT = effect[start:function_end(effect, init_start)]

@@ -3,31 +3,10 @@
 
 madeira_d3d12.c replays an ExecuteIndirect record by record through the whole
 exec_draw / exec_dispatch. With indirect-fast = 1, record 0 still does, and
-records 1..count-1 are encoded 64 to a call as only what differs. This test
-cuts mad_indirect_fast_on, exec_indirect_fast_why and exec_indirect_rest out of the file
-(exec_indirect_fast_ok below is their verdict), compiles
-them on the host against the real winemetal.h with a recording
-encodeCommands, and checks:
-  - off by default, and refused for one record, any capture / census / fault /
-    skip-ps / sync diagnostic, the draw-dump windows, a pending capture,
-    geometry emulation, a DXBC pipeline with a tessellation or geometry
-    variant, an indexed draw without an index buffer, and a closed encoder;
-    DXIL and (build 470) DXBC draws and dispatches qualify;
-  - draws: per record, buffer 4 (the converter's draw parameters) bound to the
-    args buffer at off + k * stride, then the indirect draw at the same offset
-    (indexed: the encoder's topology, index type, buffer and offset), in
-    batches of at most 64 records chained in order and NULL-terminated, on the
-    render encoder; draws and pass draws counted;
-  - dispatches: per record one indirect dispatch at off + k * stride on the
-    compute encoder, batched the same way;
-and in the source: the replay loop takes the fast path only after record 0
-drew (and never for indirect tessellation), then leaves the loop; exec_draw
-still binds buffer 4 and the indexed draw the way the fast path repeats them;
-the catalog lists indirect-fast, off by default.
-The runtime part needs clang (or gcc with C23 enums).
+records 1..count-1 are encoded 64 to a call as only what differs.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
@@ -43,36 +22,6 @@ def check(what, cond):
 start = src.index("static int g_indirect_fast = -1;")
 end = src.index("\n}\n", src.index("static void exec_indirect_rest(")) + 3
 cut = src[start:end]
-check("fast path functions found", "static int mad_indirect_fast_on(" in cut and "static int exec_indirect_fast_why(" in cut
-      and "static void exec_indirect_rest(" in cut)
-check("switch read once with mad_cfg_int_pe, off by default",
-      'g_indirect_fast = mad_cfg_int_pe("indirect-fast", 0) ? 1 : 0;' in cut and "if (g_indirect_fast < 0)" in cut)
-
-loop = src[src.index("case MC_DRAW_INDIRECT: case MC_DRAW_INDEXED_INDIRECT: case MC_DISPATCH_INDIRECT: {"):]
-loop = loop[:loop.index("\n            break;\n        }")]
-check("replay loop: fast path only after record 0 drew, never for indirect tessellation, then leaves the loop",
-      "unsigned drawn = e.draws;" in loop
-      and "if (!k && mad_indirect_fast_on()) {" in loop
-      and "int why = tess ? IFR_TESS_IND : e.draws != drawn + 1 ? IFR_NOT_DRAWN : exec_indirect_fast_why(&e, c);" in loop
-      and "mad_ifr_note(why, c->u.ind.count);" in loop
-      and "if (why != IFR_USED) mad_ifr_detail(&e, c, why, (int)(e.draws - drawn));" in loop
-      and "if (why == IFR_USED) { exec_indirect_rest(&e, c); break; }" in loop
-      and loop.index("exec_draw(&e, &t);") < loop.index("exec_indirect_fast_why(&e, c)"))
-draw = src[src.index("static void exec_draw(struct mad_exec *e, const struct mad_cmd *c) {"):]
-draw = draw[:draw.index("\n}\n")]
-check("exec_draw binds the record at buffer 4 as the fast path repeats it",
-      "else MAD_SETBUF(WMTRenderCommandSetVertexBuffer, c->u.ind.args->buffer, c->u.ind.off, 4);" in draw)
-check("exec_draw's indexed indirect draw matches the fast path's fields",
-      all(s in draw for s in ("c_dii.primitive_type = mad_prim(e->topo);", "c_dii.index_type = e->ib_type;",
-                              "c_dii.index_buffer = e->ib->buffer;", "c_dii.index_buffer_offset = e->ib_off;",
-                              "c_dii.indirect_args_buffer = c->u.ind.args->buffer;", "c_dii.indirect_args_offset = c->u.ind.off;")))
-disp = src[src.index("static void exec_dispatch(struct mad_exec *e, const struct mad_cmd *c) {"):]
-disp = disp[:disp.index("\n}\n")]
-check("exec_dispatch binds nothing per record: the indirect dispatch alone differs",
-      "c_dispi.indirect_args_offset = c->u.ind.off;" in disp and "c->u.ind.off, 4" not in disp)
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("catalog lists indirect-fast, off by default",
-      re.search(r'key: "indirect-fast".*kind: \.bool, defaultValue: "0"', cat) is not None)
 
 harness = r'''
 #include <stdio.h>

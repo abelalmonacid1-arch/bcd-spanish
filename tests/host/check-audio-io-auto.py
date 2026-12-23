@@ -8,22 +8,9 @@ An XAudio2/FAudio-style client (Quake II, Counter-Strike 2, Deadlock, Resonance,
 periods queued, 960 frames (882 at 44.1 kHz). RemoteIO pulls one pass of about 21 ms, 1024 frames, so every pass finds the ring too short: the sound runs
 6 % slow with a gap in every pass. With the audio session's IO buffer asked for at the start (env.MADEIRA_AUDIO_IO_MS = 5) the same kind of client plays
 cleanly (passes of 240-256 frames, Dead Rising and Mewgenics logs). The driver now recognises the failure in its own ml1230 pacing windows and asks once.
-
-  1. ios_audio_underrun_window and ios_audio_io_auto_window, cut out of build/ntdll-unix/audio_null_ios.c and run on the host with the numbers of
-     real pacing lines (log codes in the case names): the signature in A3ZNFE / H1SBJJ / PTMY3S (Quake II), A82ECP (Resonance, passes of 1115), AJJ4RC and
-     4VVX0Z (44.1 kHz), a 48.7 % window (nwjs) and a 4096-frame pass (jazzpunk) is one; windows that are not: healthy streams (BioShock, Mewgenics with the key,
-     Dead Rising with the key), an idle client (0.0 % written), a client with a full ring, Horizon's 12-channel spatial bed (23 %), too few passes, 89 % short;
-  2. the state machine: nothing at the first window, the request at the second in a row, never twice in a run (two streams, many windows), a good window
-     in between starts the count again, env.MADEIRA_AUDIO_IO_MS set (any value, 0 too) asks nothing and says so once, an empty value is not "set", and with
-     the app side absent (a weak symbol) nothing is called;
-  3. from the sources: the timer loop calls it only from the pacing report block and only while nothing has been asked; the bridge's
-     madeira_audio_request_io_slice refuses a range outside 1..100 ms and the game's own key, asks once, works on a background queue (never the caller's thread),
-     publishes no MADEIRA_AUDIO_IO_US; the driver has no Objective-C in it; the settings catalog note says it; the rule's signals are the pacing line's own words;
-     CI runs this check.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -31,10 +18,6 @@ import tempfile
 
 R = Path(__file__).resolve().parents[2]
 drv = (R / "build/ntdll-unix/audio_null_ios.c").read_text()
-bridge = (R / "app/Madeira/WineProcessBridge.m").read_text()
-catalog_py = (R / "build/tools/gen-config-catalog.py").read_text()
-workflow = (R / "build/obj/build-definition.txt").read_text()
-rules_py = (R / "build/tools/autotune_rules.py").read_text()
 ok = True
 
 
@@ -208,39 +191,6 @@ int main(void)
                       run.stderr)
             else:
                 check("without the app side the line is printed and nothing is called", sum("ml2300" in l for l in lines) == 1, run.stderr)
-
-# ---- from the sources ----------------------------------------------------------------------------------------------------------------
-loop = drv[drv.index("static NTSTATUS ios_timer_loop(void *args) {"):]
-loop = loop[:loop.index("\n}\n")]
-check("the timer loop calls the window code only in the pacing report block and only while nothing has been asked",
-      loop.count("ios_audio_io_auto_window(") == 1
-      and loop.index("ml1230 pacing stream=") < loop.index("ios_audio_io_auto_window(") < loop.index("rep_ns = now; rep_wr = wr; rep_short = shrt;")
-      and "if (!atomic_load_explicit(&g_io_auto_asked, memory_order_relaxed))" in loop
-      and "&underrun_windows" in loop)
-check("the pacing line keeps the words the auto-tune rule reads (largest pass N frames); ring A..B frames",
-      "passes (largest pass %u frames); \"\n                    \"ring %llu..%llu frames;" in drv)
-check("the driver has no Objective-C and does not touch the audio session itself (the app does, on a queue)",
-      "[AVAudioSession" not in drv and "setPreferredIOBufferDuration" not in drv and "extern int madeira_audio_request_io_slice(double ms) __attribute__((weak));" in drv)
-fn = bridge[bridge.index("int madeira_audio_request_io_slice(double ms)"):]
-fn = fn[:fn.index("\n}\n")]
-check("the bridge refuses a range outside 1..100 ms and the game's own key, and asks once per app run",
-      "if (ms < 1 || ms > 100 || (own && *own)) return 0;" in fn and "if (atomic_exchange(&asked, 1)) return 0;" in fn
-      and 'const char *own = getenv("MADEIRA_AUDIO_IO_MS");' in fn)
-check("the bridge works on a background queue, sets the preferred IO buffer and reactivates the session, as the session-start call does",
-      "dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0)" in fn and "setPreferredIOBufferDuration:ms / 1000.0" in fn
-      and "[session setActive:YES error:&err];" in fn and "pthread_main_np" not in fn)
-check("the bridge publishes no MADEIRA_AUDIO_IO_US (the engine period is read once, before this can run)", "MADEIRA_AUDIO_IO_US" not in fn and "setenv" not in fn)
-check("the bridge logs what it asked, what was granted at once and what the session settled on a second later",
-      "[audio] io buffer asked %.1f ms (the stream's queue is shorter than one pass), was %.2f ms, granted %.2f ms" in fn
-      and "[audio] io buffer is now %.2f ms (asked %.1f ms)" in fn)
-check("the session-start call (env.MADEIRA_AUDIO_IO_MS) is unchanged: it still returns at once without the key",
-      "static void madeira_audio_io_slice(void)\n{\n    const char *io = getenv(\"MADEIRA_AUDIO_IO_MS\");\n    double ms = io && *io ? atof(io) : 0;\n    if (ms <= 0 || ms > 100) return;" in bridge)
-note = catalog_py[catalog_py.index('"env.MADEIRA_AUDIO_IO_MS"'):catalog_py.index('"env.MADEIRA_AUDIO_PERIOD_MS"')]
-check("the settings catalog's note for env.MADEIRA_AUDIO_IO_MS tells the automatic request and that any value of the key switches it off",
-      "automatic request" in note and "Any value of this key in the game's own file, 0 included, switches the automatic request off" in note)
-check("the auto-tune rule audio-short-passes: fixedIn 652, no lines, spoken for a session that played, silent once the request was made",
-      '"id": "audio-short-passes"' in rules_py and '"none": [s("[ios_audio] ml2300"), s("[audio] io buffer asked"), s("[ios_audio] ml2304")]' in rules_py)   # round 668: not the spatial bed
-check("CI runs this check", "python3 tests/host/check-audio-io-auto.py" in workflow)
 
 print("PASS: audio IO buffer request" if ok else "FAIL: audio IO buffer request")
 sys.exit(0 if ok else 1)

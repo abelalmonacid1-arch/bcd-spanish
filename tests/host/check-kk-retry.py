@@ -8,14 +8,6 @@ Under memory pressure iOS ends the Metal compiler service; Metal 4's MTL4Compile
 hands "Failed to create MTLLibrary" to the game and Enshrouded ends itself. The shim is a small library in front of the real one
 (libvulkan_kosmickrisp_real.dylib, re-exported whole): it retries such a compile with a fresh compiler, runs at most four at once, compiles
 libraries at the size optimisation level and raises the shader cache cap. Only a game with vulkan = kosmickrisp loads it.
-
-  1. the sources: the contributor's MIT header and BCD's changes marked; the marker the build step reads; the slow-compile dump capped;
-     the compile census (a "[kk-retry] compiles" line every 10 s with activity; a compile past 60 s named while it runs);
-  2. make: its own step (mk/steps/2930-kk-retry.sh) after KosmicKrisp's (2900), left alone without a KosmicKrisp library, a failed run
-     only warns, a failed KosmicKrisp build also removes a _real left over; the packaging check knows the shim; the notices credit it;
-  3. on a Mac with Xcode: build.sh against a stand-in KosmicKrisp (an arm64 iOS 26 dylib with the two entry points) in a scratch tree:
-     the shim re-exports @rpath/libvulkan_kosmickrisp_real.dylib with @loader_path, a second run leaves the same real library, a fresh real
-     library replaces an older _real, and a tree without KosmicKrisp is left alone.
 """
 import os
 import shutil
@@ -34,66 +26,6 @@ def check(what, cond, detail=""):
     print(("ok   " if cond else "FAIL ") + what + ("" if cond or not detail else "\n     " + str(detail)[:1500]))
     ok = ok and bool(cond)
 
-
-m = (K / "kk_retry.m").read_text()
-b = (K / "build.sh").read_text()
-check("kk_retry.m: the contributor's MIT header and pull request, and BCD's changes marked",
-      m.startswith("// SPDX-License-Identifier: MIT\n// Copyright 2026 RageMC\n// From bcd-games pull request #57") and "// Modified by BCD (thebcd69), 2026-11-16:" in m)
-check("kk_retry.m: the marker the build step reads, kept in the binary",
-      '__attribute__((used)) static const char kkr_marker[] = "kk-retry: shim in front of KosmicKrisp";' in m)
-check("kk_retry.m: at most eight slow-compile sources saved a run",
-      "if (__atomic_fetch_add(&kkr_dumps, 1, __ATOMIC_RELAXED) >= 8) {" in m and m.index("kkr_dumps, 1") < m.index("createDirectoryAtPath"))
-check("kk_retry.m: retries only a lost compiler connection, with a fresh compiler, and passes every other error back",
-      "XPC_ERROR_CONNECTION_INTERRUPTED" in m and "if (r || !kkr_is_xpc(err) || i == KKR_TRIES) break;" in m and "id fresh = kkr_fresh(self);" in m)
-check("kk_retry.m: a shader cache cap the player set is kept (only BCD's default 512M is raised)", 'if (!cs || !strcmp(cs, "512M"))' in m)
-check("kk_retry.m: the compile census (2026-11-20, X-Plane 12): BCD's change marked; every compile timed inside the gate; a line every 10 s"
-      " only when compiles finished, failed or run; a compile past 60 s named while it runs and its MSL saved under the same cap, not twice",
-      "// Modified by BCD (thebcd69), 2026-11-20: a compile census (log only, nothing else changes)" in m
-      and "int _slot = kkr_begin(KIND, DESC); KKR_TEST_DELAY id _r = (X);" in m
-      and m.index("dispatch_semaphore_wait(kkr_sem, DISPATCH_TIME_FOREVER)") < m.index("int _slot = kkr_begin(KIND, DESC)") < m.index("if (kkr_sem) dispatch_semaphore_signal(kkr_sem); _r; })")
-      and "static const double kkr_overdue_s = 60;" in m and "if (any) {" in m
-      and "dispatch_source_set_timer(kkr_timer, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), 10 * NSEC_PER_SEC, NSEC_PER_SEC);" in m
-      and "kkr_dump(d, late[i].secs, YES);" in m and "if (dt > 10 && !named && [desc isKindOfClass:[MTL4LibraryDescriptor class]]) kkr_dump(desc, dt, NO);" in m
-      and 'KKR_BODY(o_rps(self, s, desc, opt, &err), "render pipeline", KKR_RPS)' in m and 'KKR_BODY(o_cps(self, s, desc, opt, &err), "compute pipeline", KKR_CPS)' in m)
-check("kk_retry.m: a library request without MSL (2026-11-22, X-Plane 12): BCD's change marked; refused with an error before the gate,"
-      " so it never reaches Metal's compiler; counted in the census; the first four named with their caller; another descriptor class goes on",
-      "// Modified by BCD (thebcd69), 2026-11-22: a library request without MSL" in m
-      and "if ([desc isKindOfClass:[MTL4LibraryDescriptor class]] && ((MTL4LibraryDescriptor *)desc).source.length == 0) {\n        kkr_no_source(desc);" in m
-      and m.index("kkr_no_source(desc);") < m.index("KKR_BODY_EXPR(o_lib(self, s, desc, &err)")
-      and "return nil;\n    }\n    if (![desc isKindOfClass:[MTL4LibraryDescriptor class]]) kkr_other_class(desc);" in m
-      and 'if (refused) n += snprintf(line + n, sizeof line - n, "; %ld without MSL refused", refused);' in m
-      and "if (n > 4) return;" in m)
-t = (K / "test_mac.m").read_text()
-check("test_mac.m: the no-MSL cases (nil and empty source refused at once with the shim's error, counted in the census)",
-      'printf("no-MSL case' in t and 'strstr(line, "; 2 without MSL refused")' in t and "took < 0.5" in t)
-check("test_mac.m: the census cases (quiet when idle, a running compile named, the finished one counted); its dumps go to the temporary folder",
-      'printf("census when idle' in t and "in flight 1 (oldest " in t and 'strstr(line, "library 1 (avg ")' in t
-      and "NSTemporaryDirectory()" in m)
-check("build.sh: the contributor's header and BCD's changes; the shim told by its marker; made in a temporary folder, moved in only when linked",
-      b.startswith("#!/bin/bash\n# SPDX-License-Identifier: MIT\n# Copyright 2026 RageMC\n") and "# Modified by BCD (thebcd69), 2026-11-16:" in b
-      and 'MARK="kk-retry: shim in front of KosmicKrisp"' in b and 'if grep -q "$MARK" "$LIB"; then' in b
-      and b.index('-o libvulkan_kosmickrisp.dylib') < b.index('mv "$REAL.tmp" "$REAL"') < b.index('mv "$LIB.tmp" "$LIB"'))
-ci = (R / "build/obj/build-definition.txt").read_text()
-steps = sorted(p.name for p in (R / "mk/steps").glob("*.sh"))
-shim_step = (R / "mk/steps/2930-kk-retry.sh").read_text()
-kk_step = (R / "mk/steps/2900-kosmickrisp.sh").read_text()
-check("make: the shim's own step comes after KosmicKrisp's, does nothing without a KosmicKrisp library, and only warns when it fails",
-      "2900-kosmickrisp.sh" in steps and "2930-kk-retry.sh" in steps
-      and steps.index("2900-kosmickrisp.sh") < steps.index("2930-kk-retry.sh")
-      and "bash build/mesa-ios/kk-retry/build.sh" in shim_step and "# failure: warn" in shim_step
-      and "[ -f app/Madeira/gl/libvulkan_kosmickrisp.dylib ] || { echo 'no KosmicKrisp: nothing to wrap'; exit 0; }" in shim_step
-      and "build/mesa-ios/kk-retry" in shim_step.split("# inputs:", 1)[1].splitlines()[0])
-check("make: a failed KosmicKrisp build also drops a _real library an earlier run left",
-      "app/Madeira/gl/libvulkan_kosmickrisp_real.dylib" in kk_step[kk_step.index("if ! bash build/mesa-ios/build-kosmickrisp-bcd.sh; then"):])
-check("mk/checks.txt runs this check", "python3 tests/host/check-kk-retry.py" in ci)
-shipped = (R / "tools/check-vulkan-shipped.py").read_text()
-check("the packaging check: the shim needs its _real library and has to re-export it; a _real without the shim is refused",
-      "is the kk-retry shim, but libvulkan_kosmickrisp_real.dylib is missing" in shipped and "is not the shim that loads it" in shipped
-      and "LC_REEXPORT_DYLIB" in shipped and "path @loader_path" in shipped)
-notices = (R / "THIRD-PARTY-NOTICES.md").read_text()
-bundled = (R / "app/Madeira/licenses/THIRD-PARTY-NOTICES.txt").read_text()
-check("THIRD-PARTY-NOTICES names the three files, the contributor and the licence; the bundled notice too",
-      "build/mesa-ios/kk-retry" in notices and "RageMC" in notices and "RageMC" in bundled and "kk-retry" in bundled)
 
 if sys.platform == "darwin" and shutil.which("xcrun") and subprocess.run(["xcrun", "-sdk", "iphoneos", "--show-sdk-path"], capture_output=True).returncode == 0:
     with tempfile.TemporaryDirectory(prefix="bcd-kkr-") as t:

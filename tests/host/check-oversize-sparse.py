@@ -7,32 +7,14 @@ A UE5 Shipping game reserves one unhinted 48 GiB block and commits each of its b
 served it with 15 GiB real at its start, so the first commit of pool 15 failed (c0000019) and the game waited with no window. With the key, the
 block gets a real head at every stride (1024 MB, 256 MB heads, halved down to 16 MB where the whole head is not free) and a view for every
 commit where the address space is free.
-
-  1. ios_oversize_sparse.h compiled on the host (it needs no Wine header): the MB sizes (default, clamps), the head count (48 GiB / 1 GiB = 48,
-     too many heads = not served), a head's range (clipped to the reserve, the map's end and 64 KB) and its largest free size, the base picked
-     in a model of the iOS 27 band of the logs (JIT alias and furniture at the bottom, the emulator's return sentinel page, the images under
-     0x7200000000): the whole reserve below the emulator's arena, so with its 16 GB arena at 0x7c00000000 there is no base, and with the key's
-     8 GB arena at 0x7e00000000 the base is 0x7200000000 with 48 of 48 heads at full size; a 32-bit window still held costs 4 strides; with no
-     free first head anywhere, none; the view grown for a commit (to the grain, held by the views around it, the reserve and the map's end;
-     refused where its 64 KB block is not free); and which commits inside a foreign view are refused (only the stride's next step: build 1005
-     refused the emulator's own call-ret stack in a stride without a head, and the game ended);
-  2. the source: the key is read with oversize-reserve on; the reserve path tries the sparse placement first and falls back to the paths
-     without the key; every hook is gated by ios_osp_live_n; the commit hook sees commits only (MEM_COMMIT without MEM_RESERVE); the decommit
-     and release hooks follow the soft-pool and unity-va ones; the arena guard lets the reserve's own views through; heads and growth views are
-     made only on free address space (views, 32-bit windows, soft pools, the emulator's arena, thin and fixed-only areas, and the kernel's own
-     mappings outside Wine's reserved areas); the reserve is placed below the emulator's arena after exited 32-bit windows are reclaimed; with
-     the key the arena is the top 8 GB of the map (ios_osp_hold_arena, ios_reserve_fex_arena's first step), never without it.
-Needs python3 and a C compiler (the host run is skipped without one).
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import tempfile
 
 R = Path(__file__).resolve().parents[2]
-src = (R / "build/ntdll-unix/virtual_ios.c").read_text(encoding="utf-8")
 hdr_path = R / "build/ntdll-unix/ios_oversize_sparse.h"
 ok = True
 
@@ -190,73 +172,6 @@ else:
             check("the map's end bounds a grown view", out.get("mapend") == "1 8000000000", out.get("mapend"))
             check("a commit at or past the map's end is refused", out.get("pastend") == "0", out.get("pastend"))
             check("an empty range is refused", out.get("empty") == "0", out.get("empty"))
-
-# ---------------------------------------------------------------- source shape
-check("virtual_ios.c includes ios_oversize_sparse.h once", src.count('#include "ios_oversize_sparse.h"') == 1)
-check("the key is read once, with oversize-reserve on", src.count('madeira_cfg_bool( "oversize-reserve-sparse", 0 )') == 1 and
-      "ios_oversize_real_mb() > 0 &&\n             madeira_cfg_bool( \"oversize-reserve-sparse\", 0 )" in src)
-check("the three sizes are read once each",
-      all(src.count('madeira_cfg_int( "%s"' % k) == 1 for k in ("oversize-sparse-stride-mb", "oversize-sparse-head-mb", "oversize-sparse-grow-mb")))
-res = src[src.index("static NTSTATUS ios_oversize_reserve("):]
-res = res[:res.index("\n}\n")]
-check("ios_oversize_reserve tries the sparse placement before the virtual anchor and the served-in-part loop",
-      "if (ios_osp_on() && !ios_osp_place( ret, size_ptr, want )) return STATUS_SUCCESS;" in res and
-      res.index("ios_osp_place(") < res.index("ios_vres_place(") < res.index("for (; real >= floor; real >>= 1)"))
-check("the commit hook sees only commits, only while a sparse reserve lives",
-      "if (*ret && (type & MEM_COMMIT) && !(type & MEM_RESERVE) && __atomic_load_n( &ios_osp_live_n, __ATOMIC_ACQUIRE ))" in src and
-      src.count("ios_osp_commit( ret, size_ptr, type, protect, &osp_status )") == 1)
-check("the commit hook keeps each stride's high-water mark and refuses a foreign view at the stride's next step",
-      "ios_osp_refuse_foreign( off, ios_osp[i].hw[k], ios_osp[i].held[k] )" in src and src.count("ios_osp_note_hw( i, x, e );") == 2)
-check("the decommit and release hooks are gated and follow the soft-pool and unity-va hooks",
-      "if (ios_osp_live_n && type == MEM_DECOMMIT && base && size && ios_osp_decommit( base, &size ))" in src and
-      "if ((type & MEM_RELEASE) && ios_osp_live_n) ios_osp_released( base );" in src and
-      src.index("ios_soft_decommit( base, size ))") < src.index("ios_osp_decommit( base, &size ))") and
-      src.index("ios_usva_released( base );") < src.index("ios_osp_released( base );"))
-check("the arena guard lets the reserve's own views through", "if (ios_osp_placing) return 0;" in src)
-mk = src[src.index("static NTSTATUS ios_osp_make_view("):]
-mk = mk[:mk.index("\n}\n")]
-check("a head or growth view is a PAGE_NOACCESS reserve at exactly its address, tagged as ours",
-      "allocate_virtual_memory( &b, &s, MEM_RESERVE, PAGE_NOACCESS, 0, 0, 0, 0 )" in mk and "v->ios_flags |= IOS_VIEW_OSP;" in mk and
-      "ios_osp_placing = 1;" in mk and "ios_osp_placing = 0;" in mk)
-fill = src[src.index("static NTSTATUS ios_osp_fill("):]
-fill = fill[:fill.index("\n}\n")]
-check("growth only on free address space: a foreign view refuses, every view made is checked free first",
-      "if (!(v->ios_flags & IOS_VIEW_OSP)) return STATUS_CONFLICTING_ADDRESSES;" in fill and
-      fill.count("ios_osp_range_free( NULL, gb, ge - gb )") == 2)
-free_fn = src[src.index("static int ios_osp_range_free("):]
-free_fn = free_fn[:free_fn.index("\n}\n")]
-check("a head never goes on a view, a 32-bit window or placeholder, a soft pool, a thin or fixed-only area, or a kernel mapping",
-      "find_view_range( start, len )" in free_fn and "ios_wow_window_covering( start, end )" in free_fn and
-      "ios_soft[i].base" in free_fn and "area->thin_only || area->fixed_only" in free_fn and "ios_osp_host_free( start, end )" in free_fn)
-flags = re.findall(r'#define (IOS_VIEW_\w+)\s+(0x[0-9a-fA-F]+)', src)
-END_FN = "\n}\n"   # the end of a function in virtual_ios.c
-place =src[src.index("static NTSTATUS ios_osp_place("):]
-place = place[:place.index(END_FN)]
-check("the whole reserve is placed below the emulator's arena, and exited 32-bit windows are reclaimed (their leftover threads ended) first",
-      "band_end = ios_fex_arena_base_unix > band_lo && ios_fex_arena_base_unix < map_end ? ios_fex_arena_base_unix : map_end;" in place and
-      "ios_osp_pick_base( band_lo, band_end," in place and 'ios_osp_free_idle_wow( "a sparse reserve is placed", 1 )' in place and
-      "ios_wow_reap_dead_windows()" in src[src.index("static unsigned ios_osp_free_idle_wow("):src.index("static NTSTATUS ios_osp_place(")])
-idle = src[src.index("static unsigned ios_osp_free_idle_wow("):src.index("static NTSTATUS ios_osp_place(")]
-dead = src[src.index("int ios_teb_in_dead_window( const void *teb )"):]
-dead = dead[:dead.index(END_FN)]
-check("a window handed back is remembered before its range goes, and exit_thread's dead-window test still knows it (v2 device run: the game's "
-      "exiting thread read a vc_redist TEB at 0x73002e0000, now a head of the reserve, and faulted)",
-      idle.index("ios_wow_note_retired( base );") < idle.index("remove_reserved_area( (void *)base, size );") and
-      "ios_wow_retired[i] + IOS_WOW_WINDOW_SIZE" in dead and "return !ios_wow_live_slot_for_addr( teb );" in dead and
-      "if (ios_wow_addr_in_any_window( teb ) && !ios_wow_live_slot_for_addr( teb )) return 1;" in dead)
-check("no head or growth view in the emulator's arena",
-      "if (ios_fex_arena_base_unix && lo < ios_fex_arena_end_unix && lo + len > ios_fex_arena_base_unix) return 0;" in free_fn and
-      "area->fex_only || area->thin_only || area->fixed_only" in free_fn)
-hold = src[src.index("static int ios_osp_hold_arena("):]
-hold = hold[:hold.index(END_FN)]
-arena = src[src.index("void ios_reserve_fex_arena(void)"):]
-check("with the key the emulator's arena is the top 8 GB, held natively as PROT_NONE at a fixed address; never without the key",
-      "if (tried || !ios_osp_on()) return 0;" in hold and "#define IOS_OSP_ARENA_SIZE 0x200000000ULL" in src and
-      "VM_FLAGS_FIXED" in hold and "PROT_NONE" in hold and
-      "if (i == 0 && ios_osp_hold_arena( &addr, &size )) goto sc_arena_placed;" in arena and
-      arena.index("ios_sc_pa_hold_arena( &addr, &size )") < arena.index("ios_osp_hold_arena( &addr, &size )") and
-      "else if (ios_osp_arena_moved) { ios_osp_arena_moved = 0; i--; }" in arena)
-check("IOS_VIEW_OSP is a view flag of its own", ("IOS_VIEW_OSP", "0x200") in flags and [v for n, v in flags].count("0x200") == 1, flags)
 
 print("check-oversize-sparse: " + ("ok" if ok else "FAILED"))
 raise SystemExit(0 if ok else 1)

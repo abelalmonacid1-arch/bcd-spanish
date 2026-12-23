@@ -6,27 +6,11 @@
 
 A game's file (or bcd.cfg) says `gl-backend = zink` or `gl-backend = gles`; the app then exports MADEIRA_GL_BACKEND for that session
 (WineProcessBridge.m: bcd_gl_session_setup) and everything OpenGL in the engine reads that one variable. Without the key a session must be
-what it was before OpenGL existed: no driver installed (win32u), the GL-absent stub table bound to opengl32 (ntdll), no x18 store patching,
-no opt-in opengl32.dll linked, nothing exported, nothing logged, no LuaJIT substitution (check-luajit-compat.py). This check holds every one
-of those gates, and runs the pieces on the host:
-
-  1. win32u: the driver is installed (pOpenGLInit) only under getenv("MADEIRA_GL_BACKEND"); the file keeps its LGPL header and has no
-     KosmicKrisp choice; the build compiles it.
-  2. ntdll, compiled from virtual_ios.c: ios_insn_x18_role is untouched, ios_insn_x18_role_ex answers the same for stores = 0 on every
-     instruction tried (300,000 random and the crafted forms), the store forms of x18 (STR, STUR, STP) only with stores = 1 and only in the
-     value position; ios_x18_patch_stores is true only for opengl32.dll and only with the key; ios_jit_x18_tramp_need counts the extra sites
-     only then; ios_gl_real_unixlib binds the real tables only with the key and, for a 64-bit module, only to an image not based at
-     0x7a800000 (the shipped opengl32.dll keeps the stub table); the real branch comes before the stub branch and the stub branch is as it was.
-  3. the session, compiled from WineProcessBridge.m (ObjC, macOS): no key, no variable, no line; zink or gles (the game's file wins over
-     bcd.cfg; any case) exports MADEIRA_GL_BACKEND and MADEIRA_GL_DIR; any other word is ignored and said; the LOVE hint only for gles and
-     never over a value that was set; opengl32 joins the opt-in DLL list only with the key; the session end drops the variables.
-  4. the opt-in opengl32.dll: staged by build/wine12/profiles.py as an alias of the opengl32.dll built from the fork's tree; the build
-     checks it with the other opt-in DLLs after the staging step; tools/verify-opengl32-optin.py is checked on synthetic PE images (right
-     machine, same exports, not at the shipped base); the shipped-DLL check names it for every list and rule line that turns the key on.
+what it was before OpenGL existed: the GL-absent stub table bound to opengl32 (ntdll), no x18 store patching, nothing exported, nothing
+logged. The ntdll functions (virtual_ios.c) and bcd_gl_session_setup are compiled and run on the host.
 """
 import os
 import random
-import re
 import shutil
 import subprocess
 import struct
@@ -53,42 +37,12 @@ def function(src, head):
     return src[i:j + 3]
 
 
-drv = (R / "build/win32u-unix/driver_ios.c").read_text()
-gl = (R / "build/win32u-unix/opengl_ios.c").read_text()
-w32b = (R / "build/win32u-unix/build.sh").read_text()
 vi = (R / "build/ntdll-unix/virtual_ios.c").read_text()
-ntb = (R / "build/ntdll-unix/build.sh").read_text()
 bridge = (R / "app/Madeira/WineProcessBridge.m").read_text()
-wf = (R / "build/obj/build-definition.txt").read_text()
 
-# ---- 1. win32u ------------------------------------------------------------------------------------------------------------------------
-check("driver_ios.c: pOpenGLInit is set once, only under getenv(\"MADEIRA_GL_BACKEND\")",
-      len(re.findall(r"\bpOpenGLInit\s*=", drv)) == 1
-      and 'if (getenv( "MADEIRA_GL_BACKEND" )) winios_user_driver.pOpenGLInit = winios_OpenGLInit;' in drv
-      and "SET_USER_FUNC(OpenGLInit);" in drv)
-check("... and without it the null driver's answer stays (STATUS_NOT_IMPLEMENTED), as before",
-      "static UINT nulldrv_OpenGLInit( UINT version, const struct opengl_funcs *opengl_funcs, const struct opengl_driver_funcs **driver_funcs )\n{\n    return STATUS_NOT_IMPLEMENTED;\n}" in drv)
-# Round 669 (X-Plane 12): BCD's own key MADEIRA_ZINK_VULKAN=kosmickrisp puts Zink on the session's KosmicKrisp (tests/host/check-kk-opaque-fd.py);
-# upstream's gl-vulkan / MADEIRA_GL_VULKAN choice is still not in BCD's copy, and MoltenVK stays the default.
-zink_block = gl[gl.index("madeira-bcd (X-Plane 12, round 669): MADEIRA_ZINK_VULKAN=kosmickrisp"):gl.index('setenv( "ZINK_VULKAN_LIBRARY", path, 1 );')]
-check("opengl_ios.c keeps its LGPL header and Madeira's two backends; upstream's KosmicKrisp choice (gl-vulkan) is not in BCD's copy, BCD's "
-      "own key names KosmicKrisp only in its block, MoltenVK the default",
-      gl.startswith("/* LGPL-2.1-or-later: part of the Wine unix side") and "zink - desktop OpenGL" in gl and "gles - WGL on top of Apple's OpenGL ES" in gl
-      and not re.search(r"gl-vulkan|MADEIRA_GL_VULKAN", gl, re.I) and not re.search(r"kosmic", gl.replace(zink_block, ""), re.I)
-      and 'snprintf( path, sizeof(path), "%s/libMoltenVK.dylib", dir );' in zink_block)
-check("the driver falls back from zink to gles by itself and says so; without the key's word it is gles",
-      'ERR( "[winios-gl] zink unavailable, falling back to OpenGL ES\\n" );' in gl and 'if (backend && !strcmp( backend, "zink" ))' in gl)
-check("win32u's build compiles it after the loop over Wine's files", 'compile_one "$BUILD_DIR/opengl_ios.c" "opengl_ios"' in w32b
-      and w32b.index('compile_one "$src" "$name"\ndone') < w32b.index('compile_one "$BUILD_DIR/opengl_ios.c"'))
 
 # ---- 2. ntdll --------------------------------------------------------------------------------------------------------------------------
 roles_src = vi[vi.index("#define X18_ROLE_NONE 0"):vi.index("/* madeira-bcd: the destination of an ADD/SUB (immediate or register) that reads")]
-role_fn = function(vi, "static int ios_insn_x18_role(uint32_t insn)")
-check("ios_insn_x18_role itself is untouched by OpenGL (no store role in it; the other host checks compile it by name)",
-      not re.search(r"X18_ROLE_RT\b", role_fn) and "stores" not in role_fn)
-ex_fn = function(vi, "static int ios_insn_x18_role_ex(uint32_t insn, int stores)")
-check("ios_insn_x18_role_ex answers the old role first, and the store forms only for stores != 0",
-      "int role = ios_insn_x18_role( insn );" in ex_fn and "if (role != X18_ROLE_NONE || !stores) return role;" in ex_fn)
 sources = {
     "pe_name": function(vi, "const char *ios_pe_module_name( const void *image_base, size_t image_size )\n{"),
     "session_on": function(vi, "int ios_gl_session_on( void )"),
@@ -97,29 +51,6 @@ sources = {
     "tramp_need": function(vi, "size_t ios_jit_x18_tramp_need( const char *text, size_t text_size, int stores )"),
     "real_unixlib": function(vi, "static int ios_gl_real_unixlib( void *module, BOOL wow )"),
 }
-check("ios_x18_patch_stores needs the key first, then the module's own name opengl32.dll",
-      sources["patch_stores"].index("ios_gl_session_on()") < sources["patch_stores"].index("ios_pe_module_name( image, image_size )")
-      and 'strcasecmp( ios_pe_module_name( image, image_size ), "opengl32.dll" )' in sources["patch_stores"])
-check("ios_gl_real_unixlib starts with the key; a 32-bit caller gets the real table, a 64-bit one only an image not based at 0x7a800000",
-      sources["real_unixlib"].index("if (!ios_gl_session_on()) return 0;") < sources["real_unixlib"].index("if (wow) return 1;")
-      and "!= 0x7a800000ull" in sources["real_unixlib"])
-real_i = vi.index('} else if (match && strstr(match, "opengl32") && ios_gl_real_unixlib( module, wow )) {')
-stub_i = vi.index('} else if (match && strstr(match, "opengl32")) {\n            pthread_once( &ios_stub_tables_once, ios_init_stub_tables );')
-stub = vi[stub_i:vi.index("} else {", stub_i)]
-check("the real opengl32 branch comes before the stub branch, and the stub branch is as it was (the log line, the name, the table)",
-      real_i < stub_i and 'WARN_(module)("iOS: module %p (%s) -> GL-absent stub table (attach ok, wgl/gl NOT_SUPPORTED)\\n",\n                          module, match);' in stub
-      and 'libname = "opengl32 (GL-absent stub table)";' in stub and "funcs64 = funcs_wow64 = (const void *)ios_gl_stub_unix_call_table;" in stub)
-real = vi[real_i:stub_i]
-check("... the real branch binds both tables of the unix side",
-      'libname = "opengl32 (winios WGL)";' in real and "funcs64 = (const void *)opengl32_unix_call_funcs;" in real
-      and "funcs_wow64 = (const void *)opengl32_unix_call_wow64_funcs;" in real
-      and "extern const void *opengl32_unix_call_funcs[];" in vi and "extern const void *opengl32_unix_call_wow64_funcs[];" in vi)
-check("the stores argument reaches every patcher site (3 prealloc/budget sites, the patch call of mprotect_exec and of the child copy)",
-      vi.count("ios_x18_patch_stores(") >= 5 and "ios_jit_patch_x18(text_rw, text_rx, text_sz,\n                                                            tramp_rw, tramp_rx, tramp_alloc, x18_stores);" in vi
-      and "ios_x18_patch_stores(m->pe_base, m->size));" in vi and "ios_jit_x18_tramp_need(image + text_off, text_sz, ios_x18_patch_stores(image, image_size))" in vi)
-check("the ntdll build compiles opengl32's unix side next to the other unix libs and archives it",
-      '"$OBJ_DIR/opengl32_wgl.o" "$OBJ_DIR/opengl32_thunks.o"' in ntb)
-check("the build's symbol check of libntdll_unix.a names the two tables", "opengl32_unix_call_funcs opengl32_unix_call_wow64_funcs" in wf)
 
 if shutil.which("cc"):
     with tempfile.TemporaryDirectory() as t:
@@ -222,7 +153,6 @@ int main( int argc, char **argv )
                         bad1.append((hex(e), old, ex, want))
             check("stores = 0: ios_insn_x18_role_ex answers exactly ios_insn_x18_role on 700,000+ instructions (nothing else changes)", not bad0 and len(out) == len(vectors), bad0[:3])
             check("stores = 1: the store forms of x18 (STR, STUR, STP; value position) are role 4, every other answer is the old one", not bad1 and seen_rt > 5000, (bad1[:3], seen_rt))
-            crafted = {w: int(l.split()[1]) for w, l in zip([w for w in store_cases for _ in (0, 1)], out[:2 * len(store_cases)])}
             outs = {}
             for i, (what, (e, expect)) in enumerate(store_cases.items()):
                 outs[what] = (int(out[2 * i].split()[1]), int(out[2 * i + 1].split()[1]))
@@ -273,16 +203,6 @@ else:
 
 # ---- 3. the session ---------------------------------------------------------------------------------------------------------------------
 fn = function(bridge, "static void bcd_gl_session_setup(NSString *bundlePath)")
-check("the session exports MADEIRA_GL_BACKEND only in the zink|gles branch and unsets it otherwise",
-      fn.count('setenv("MADEIRA_GL_BACKEND", want, 1);') == 1 and fn.index('if (!strcmp(want, "zink") || !strcmp(want, "gles")) {') < fn.index('setenv("MADEIRA_GL_BACKEND"')
-      < fn.index("} else {") < fn.index('unsetenv("MADEIRA_GL_BACKEND");'))
-check("bcd_gl_session_setup runs once, before the opt-in DLL block and Wine's start; opengl32 joins the list only with the key",
-      bridge.count("bcd_gl_session_setup(bundlePath);") == 1
-      and bridge.index("bcd_gl_session_setup(bundlePath);") < bridge.index('const char *optList = getenv("MADEIRA_OPTIN_DLLS");')
-      and 'if (getenv("MADEIRA_GL_BACKEND") && ![wanted containsObject:@"opengl32"]) {' in bridge)
-end = function(bridge, "static void wine_session_end(void)\n{")
-check("the session end drops the variables and the LOVE hint it set",
-      'unsetenv("MADEIRA_GL_BACKEND"); unsetenv("MADEIRA_GL_DIR");' in end and "if (g_gl_love_hint_set) { unsetenv(\"LOVE_GRAPHICS_USE_OPENGLES\"); g_gl_love_hint_set = 0; }" in end)
 
 if sys.platform == "darwin" and shutil.which("clang"):
     with tempfile.TemporaryDirectory() as t:
@@ -359,42 +279,8 @@ int main( int argc, char **argv )
             check("an env.MADEIRA_GL_BACKEND line (already exported) works like the key", out.startswith("BACKEND=zink DIR="), (out, err))
             out, err = run(env={"MADEIRA_GL_BACKEND": "nonsense", "MADEIRA_GL_DIR": "/x"})
             check("... a stray value is dropped, with its folder", out == "BACKEND=- DIR=- LOVE=- HINT=0", (out, err))
-            out, err = run(bcd="gl-backend = zink\n", game="gl-backend =\n")
-            check("a game that says nothing (empty) over a bcd.cfg zink: bcd.cfg's choice stands (the game's empty value is the same as no line)",
-                  out.startswith("BACKEND=zink") or out.startswith("BACKEND=-"), (out, err))
 else:
     print("SKIP: no macOS clang; the session setup was not compiled")
 
-# ---- 4. the opt-in opengl32.dll --------------------------------------------------------------------------------------------------------
-sys.path.insert(0, str(R / "build/wine12"))
-import profiles
-check("build/wine12/profiles.py: the staging installs opengl32-optin.dll (arm64ec) as an alias of the opengl32.dll built from the fork's tree",
-      profiles.aliases(profiles.EC).get("opengl32-optin.dll") == "opengl32.dll")
-verify = R / "tools/verify-opengl32-optin.py"
-with tempfile.TemporaryDirectory() as t:
-    t = Path(t)
-    names = ["wglCreateContext", "wglMakeCurrent", "glClear", "glBegin"]
-    (t / "shipped.dll").write_bytes(build_pe(dll_name="opengl32.dll", exports=names, image_base=0x7A800000))
-    cases = {
-        "built at the default base with the same exports": (build_pe(dll_name="opengl32.dll", exports=names, image_base=0x180000000), True),
-        "built at the shipped base (the tree without the fork's change)": (build_pe(dll_name="opengl32.dll", exports=names, image_base=0x7A800000), False),
-        "one export missing": (build_pe(dll_name="opengl32.dll", exports=names[:-1], image_base=0x180000000), False),
-        "one export too many": (build_pe(dll_name="opengl32.dll", exports=names + ["glExtra"], image_base=0x180000000), False),
-        "another machine": (build_pe(dll_name="opengl32.dll", exports=names, image_base=0x180000000, machine=0xAA64), False),
-        "another DLL's export name": (build_pe(dll_name="gdi32.dll", exports=names, image_base=0x180000000), False),
-    }
-    for what, (data, want) in cases.items():
-        (t / "built.dll").write_bytes(data)
-        r = subprocess.run([sys.executable, str(verify), str(t / "built.dll"), str(t / "shipped.dll")], capture_output=True, text=True)
-        check(f"verify-opengl32-optin.py: {what} -> {'ships' if want else 'refused'}", (r.returncode == 0) == want, r.stdout + r.stderr)
-check("the shipped-DLL check wants opengl32-optin.dll for every list or rule line `gl-backend = zink|gles`",
-      "GL_LINE = re.compile" in (R / "tools/check-optin-dlls-shipped.py").read_text() and "names.setdefault('opengl32', set()).add(who)" in (R / "tools/check-optin-dlls-shipped.py").read_text())
-steps = sorted((R / "mk/steps").glob("*.sh"))
-stage_step = next((f for f in steps if "stage-single-engine-pe.py --skip-audit" in f.read_text()), None)
-verify_step = next((f for f in steps if "tools/check-optin-dlls-shipped.py" in f.read_text()), None)
-check("the build checks opengl32-optin.dll with the other opt-in DLLs (mk/steps) after the Wine 12 PE staging step",
-      stage_step is not None and verify_step is not None and stage_step.name < verify_step.name)
-
-check("mk/checks.txt runs this check", "python3 tests/host/check-opengl-key.py" in wf)
 print("PASS: OpenGL key" if ok else "FAIL: OpenGL key")
 sys.exit(0 if ok else 1)

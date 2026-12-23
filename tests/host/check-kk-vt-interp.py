@@ -5,25 +5,7 @@
 """Apple frame interpolation in KosmicKrisp's present (builds 703-705), in the pinned Mesa worktree build/src/mesa-kosmickrisp
 (build/pins.txt, tools/src.sh; the bcd-mesa fork's commit "wsi/metal: Apple frame interpolation").
 
-Checks, on the worktree's code:
-  1. the Metal WSI (wsi_common_metal.c), KosmicKrisp's queue and the two build files: without MADEIRA_VT_INTERP the swapchain is
-     made and presented as before (framebufferOnly as before, wsi_metal_layer_present as before); the module's rules (no wait on
-     the game's thread, the worker's drawables, the stand-ins, the queues) and the app's four exported functions;
-  2. the plain C rules, compiled on the host: the key, how many pictures the screen can show, when each goes out, the formats;
-  3. the module compiles for iOS 26 (arm64, the iPhone SDK) with -Wall -Wextra and no warning, and exports the app's four
-     functions;
-  4. on this Mac, a real run (Metal, a Metal 4 queue for the event, VideoToolbox's own processor), kk_vt_interp_harness.m standing
-     in for a 30 FPS Vulkan game on a 120 Hz screen with a moving bar:
-       - without the key nothing is taken; with it the session loads and pictures are made, with no error;
-       - MADEIRA_KK_VTI_SELFTEST: every picture lies between its two frames at its phase (1/2; 1/4, 1/2, 3/4), its bar white and
-         its background black after the conversions;
-       - the menu's switch off: no more pictures and every later frame presents as without the key; the end of the session;
-       - a game whose GPU is 150 ms behind (X-Plane 12's flight on build 704, where one frame in five got its picture): every
-         frame gets its picture, at its place, and the game keeps its pace; the switch off there too;
-     (skipped where this Mac has no Metal 4 or VideoToolbox's processor says no);
-  5. wiring: the app (start rule, status, switch, the end of a session), the make step that builds the worktree, and mk/checks.txt.
-
-    tests/host/check-kk-vt-interp.py [--require-run]   --require-run: fail instead of skipping part 4
+    tests/host/check-kk-vt-interp.py [--require-run]   --require-run: fail instead of skipping a part this Mac cannot run
 """
 import os
 import re
@@ -56,8 +38,8 @@ def skip(what):
 KK = R / "build/src/mesa-kosmickrisp"
 if not (KK / "src").is_dir():
     subprocess.run(["bash", str(R / "tools/src.sh"), "mesa-kosmickrisp"], capture_output=True, text=True)
-check("the pinned Mesa worktree build/src/mesa-kosmickrisp is there", (KK / "src/vulkan/wsi/wsi_common_metal_vti.m").is_file())
 if not (KK / "src/vulkan/wsi/wsi_common_metal_vti.m").is_file():
+    print("FAIL the pinned Mesa worktree build/src/mesa-kosmickrisp is not there")
     sys.exit(1)
 
 
@@ -67,85 +49,6 @@ def new_file(name):
 
 vti_m, vti_h = new_file("src/vulkan/wsi/wsi_common_metal_vti.m"), new_file("src/vulkan/wsi/wsi_common_metal_vti.h")
 lsfg_m, lsfg_h = new_file("src/vulkan/wsi/wsi_common_metal_lsfg.m"), new_file("src/vulkan/wsi/wsi_common_metal_lsfg.h")   # tests/host/check-kk-lsfg.py
-metal_c = new_file("src/vulkan/wsi/wsi_common_metal.c")
-check("wsi_common_metal.c: only with the key are drawables readable and stand-ins acquired; a drawable is acquired, waited on and presented as before",
-      "   const bool framebuffer_only = !wsi_device->sw;" not in metal_c
-      and "      CAMetalDrawable *drawable = wsi_metal_layer_acquire_drawable(chain->surface->pLayer);" not in metal_c
-      and "   const bool framebuffer_only = !wsi_device->sw && !wsi_metal_vti_wanted();" in metal_c
-      and "   chain->vti = !wsi_device->sw && wsi_metal_vti_wanted();   /* madeira-bcd: MADEIRA_VT_INTERP (framebufferOnly is off then too) */" in metal_c
-      and "      if (chain->vti) {" in metal_c and "      if (!drawable && vti_status == 0)" in metal_c
-      and "         drawable = wsi_metal_layer_acquire_drawable(chain->surface->pLayer);" in metal_c
-      and "         wsi_metal_layer_add_presented_handler(" in metal_c and "         wsi_metal_layer_present(&image->drawable);" in metal_c
-      and "   const bool vti_stand_in = !wsi_chain->wsi->sw && wsi_metal_vti_is_stand_in(image->drawable);" in metal_c
-      and metal_c.count("         wsi_metal_vti_unpresented(image->drawable);   /* madeira-bcd: a stand-in goes back to its ring */") == 2
-      and '#include "wsi_common_metal_vti.h"' in metal_c)
-queue_c = new_file("src/kosmickrisp/vulkan/kk_queue.c")
-check("kk_queue.c: a stand-in is neither waited for nor signalled as a drawable; a drawable is, as before",
-      "      if (cmd_buffer->drawable && !stand_in) {" in queue_c and "         if (!stand_in)" in queue_c
-      and "bool wsi_metal_vti_is_stand_in(void *drawable);" in queue_c
-      and "            mtl_command_queue_signal_drawable(queue->mtl_handle," in queue_c)
-check("the build files: the new file and the three frameworks it calls",
-      "  files_vulkan_wsi += files('wsi_common_metal.c', 'wsi_common_metal_layer.m', 'wsi_common_metal_vti.m', 'wsi_common_metal_lsfg.m')"
-      in new_file("src/vulkan/wsi/meson.build")
-      and "    modules : ['QuartzCore', 'Metal', 'CoreGraphics', 'CoreVideo', 'CoreMedia', 'VideoToolbox']" in new_file("src/vulkan/meson.build"))
-want = vti_m[vti_m.index("static int kk_vti_want(void) {"):]
-want = want[:want.index("\n}\n")]
-acquire = vti_m[vti_m.index("wsi_metal_vti_acquire(void *mtl4_queue, const void *metal_layer"):]
-acquire = acquire[:acquire.index("\n}\n")]
-present = vti_m[vti_m.index("wsi_metal_vti_present(void *mtl4_queue, void *drawable_ptr, void (*handler)"):]
-present = present[:present.index("\n}\n")]
-check("without the key (or Lossless Scaling's or Post-FX's): wanted is false, and the acquire gives no stand-in before it looks at anything",
-      'kk_vti_parse(getenv("MADEIRA_VT_INTERP"))' in want
-      and "   return kk_vti_want() != 0 || wsi_metal_lsfg_wanted() || kk_postfx_wanted();" in vti_m
-      and acquire.index("if (!wsi_metal_vti_wanted() || !metal_layer || width < 640 || height < 360) return NULL;") < acquire.index("@autoreleasepool"))
-check("a swapchain made before the key (framebufferOnly) or a format the passes do not take gets drawables as before",
-      "if (layer.framebufferOnly || !kk_vti_layer_format(fmt, &linear)) return NULL;" in acquire)
-check("the game's thread never takes a drawable and never waits for the model: no nextDrawable, waitUntilCompleted or "
-      "processWithParameters in the acquire or the present (the acquire waits for a stand-in only, at most a second)",
-      all(w not in re.sub(r"/\*.*?\*/", "", part, flags=re.S) for part in (acquire, present)
-          for w in ("nextDrawable", "waitUntilCompleted", "processWithParameters"))
-      and "pthread_cond_timedwait(&ring->_cv, &ring->_mu, &until)" in acquire and "until.tv_sec += 1;" in acquire)
-job = vti_m[vti_m.index("static void kk_vti_job("):]
-job = job[:job.index("\n}\n")]
-check("the worker alone takes the layer's drawables, one for each picture and one for the game's frame, copied as it is; "
-      "never before the frame it scheduled last",
-      job.count("[layer nextDrawable]") == 2 and "kk_vti_copy(g, st->_texture, d.texture);" in job
-      and job.index("[g presentDrawable:d atTime:at]") < job.index("kk_vti_copy(g, st->_texture, d.texture);")
-      and "due = shown ? base + kk_vti_offset(made + 1, made, dt) : base;" in job)
-check("the stand-in always goes back: after the frame's copy completed, or at once when no drawable came; a present wait "
-      "always gets its call", job.count("kk_vti_slot_free(st);") == 2 and "[d addPresentedHandler:" in job
-      and "if (handler) handler(info, present_id);" in job)
-check("every read of a stand-in waits for the device's Metal 4 queue (an event it signals after the game's copy into it)",
-      "@selector(signalEvent:value:)" in present and "[copy encodeWaitForEvent:event value:wait_value];" in present
-      and "if (wait_value) [g encodeWaitForEvent:event value:wait_value];" in job)
-present_body = re.sub(r"/\*.*?\*/", "", present, flags=re.S)
-drain = vti_m[vti_m.index("static void kk_vti_drain(void) {"):]
-drain = drain[:drain.index("\n}\n")]
-check("the worker never waits for the GPU: a frame reaches it from its copy's completion handler (one without a copy at once), "
-      "in the order of the presents, the head only once it is ready",
-      "[copy addCompletedHandler:^(id<MTLCommandBuffer> done) { (void)done; kk_vti_ready(job, 1); }];" in present_body
-      and present_body.index("[copy addCompletedHandler:") < present_body.index("[copy commit];")
-      and present_body.index("[g_kk_vti_jobs addObject:job];") < present_body.index("[copy commit];")
-      and "kk_vti_ready(job, 0);" in present_body and present_body.count("[copy commit];") == 1
-      and "atomic_load_explicit(&((KKVTIJob *)g_kk_vti_jobs[0])->_ready, memory_order_acquire)" in drain
-      and "[g_kk_vti_jobs removeObjectAtIndex:0];" in drain and "dispatch_async(kk_vti_worker(), ^{ kk_vti_drain(); });" in vti_m
-      and "dispatch_async(kk_vti_worker()" not in present_body)
-check("the worker's pictures and frames go on a queue of their own (never behind a later frame's copy waiting for the game's)",
-      "g_kk_vti_gpu.out = [dev newCommandQueue];" in vti_m and "kk_vti_job(out, st, event, wait_value," in present_body
-      and "copy = [queue commandBuffer];" in present_body)
-check("six source buffers, a frame written only while at most four are with the worker (three stand-ins keep it to three); "
-      "a frame is skipped only when another is ready behind it",
-      "#define KK_VTI_RING 6" in vti_m and "atomic_load_explicit(&g_kk_vti.outstanding, memory_order_acquire) <= KK_VTI_RING - 2" in present_body
-      and "int backlog = g_kk_vti.backlog;" in job and "g_kk_vti.backlog = behind;" in drain
-      and "if (g_kk_vti_last_out) [g_kk_vti_last_out waitUntilCompleted];" in job
-      and job.index("if (g_kk_vti_last_out) [g_kk_vti_last_out waitUntilCompleted];") < job.index("made = kk_vti_run(")
-      and job.index("made = kk_vti_run(") < job.index("g_kk_vti_last_out = [g retain];"))
-check("the stand-ins are resident on the Metal 4 queue (a residency set added to it)",
-      "newResidencySetWithDescriptor:" in vti_m and "@selector(addResidencySet:)" in vti_m and "[set requestResidency];" in vti_m)
-check("the app's four functions are exported", all(f'__attribute__((visibility("default"))) {sig}' in vti_h for sig in
-      ("int madeira_kk_vti_set(int on);", "void madeira_kk_vti_session_ended(void);")) and "madeira_kk_vti_status(" in vti_h and "madeira_kk_vti_why(" in vti_h)
-check("BCD's MIT header on both new files of the interpolation (the files of Mesa it joins)",
-      all(t.startswith("/*\n * Copyright 2026 BCD (thebcd69)\n *\n * SPDX-License-Identifier: MIT\n */") for t in (vti_m, vti_h)))
 
 with tempfile.TemporaryDirectory(prefix="bcd-kk-vti-") as tmp_name:
     tmp = Path(tmp_name)
@@ -154,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix="bcd-kk-vti-") as tmp_name:
     (tmp / "wsi_common_metal_lsfg.m").write_text(lsfg_m)
     (tmp / "wsi_common_metal_lsfg.h").write_text(lsfg_h)
 
-    # 2. the plain C rules
+    # 1. the plain C rules
     pure = vti_m[vti_m.index("/* kkvti-pure-begin"):vti_m.index("/* kkvti-pure-end */")]
     (tmp / "pure.c").write_text("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n" + pure + r'''
 static int bad;
@@ -185,7 +88,7 @@ int main(void) {
     check("the plain rules, compiled on the host (12 groups)", run is not None and run.returncode == 0 and run.stdout.strip() == "0",
           cc.stderr if run is None else run.stdout)
 
-    # 3. iOS 26
+    # 2. iOS 26
     have_ios = shutil.which("xcrun") and subprocess.run(["xcrun", "-sdk", "iphoneos", "--show-sdk-path"], capture_output=True).returncode == 0
     if have_ios:
         r = subprocess.run(["xcrun", "-sdk", "iphoneos", "clang", "-arch", "arm64", "-miphoneos-version-min=26.0", "-fno-objc-arc",
@@ -202,7 +105,7 @@ int main(void) {
     else:
         skip("no iPhone SDK here: the iOS compile")
 
-    # 4. a real run on this Mac
+    # 3. a real run on this Mac
     harness = R / "tests/host/kk_vt_interp_harness.m"
     mac = subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout.strip() if shutil.which("sw_vers") else ""
     if not mac or int(mac.split(".")[0]) < 26:
@@ -288,22 +191,6 @@ int main(void) {
                 check("a game faster than half the screen's rate gets no pictures", k5.get("made_seen") == "0" and k5.get("generated_fps_max") == "0.0",
                       r5.stdout + r5.stderr[-600:])
 
-# 5. wiring
-plain = (R / "app/Madeira/BCDVTInterp.swift").read_text()
-live = (R / "app/Madeira/BCDVTInterpLive.swift").read_text()
-check("the app: a KosmicKrisp game starts it without the live present path",
-      "guard presentFX || kosmickrisp else" in plain and "kosmickrisp: kosmickrisp)" in live
-      and "MadeiraConfig.gameValue(BCDVTInterp.vulkanKey) == BCDVTInterp.kosmickrispValue" in live)
-check("the app: status, switch and the session's end also reach KosmicKrisp's copy, found in the process",
-      'kosmickrisp("madeira_kk_vti_status", KKStatus.self)' in live and 'kosmickrisp("madeira_kk_vti_set", KKSet.self)' in live
-      and 'kosmickrisp("madeira_kk_vti_why", KKWhy.self)' in live and 'kosmickrisp("madeira_kk_vti_session_ended", KKEnded.self)?()' in live
-      and "dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)" in live)
-wf = (R / "build/obj/build-definition.txt").read_text()
-step = (R / "mk/steps/2900-kosmickrisp.sh").read_text()
-check("make: mk/steps/2900-kosmickrisp.sh builds KosmicKrisp with the mesa-kosmickrisp pin as an input",
-      "pin:mesa-kosmickrisp" in step and "bash build/mesa-ios/build-kosmickrisp-bcd.sh" in step
-      and 'SRC="$("$R/tools/src.sh" mesa-kosmickrisp)"' in (R / "build/mesa-ios/build-kosmickrisp-bcd.sh").read_text())
-check("mk/checks.txt runs this check", "python3 tests/host/check-kk-vt-interp.py" in wf)
 
 print("PASS: Apple frame interpolation in KosmicKrisp" if ok else "FAIL: Apple frame interpolation in KosmicKrisp")
 sys.exit(0 if ok else 1)

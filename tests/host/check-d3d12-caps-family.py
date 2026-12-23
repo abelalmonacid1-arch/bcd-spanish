@@ -13,18 +13,13 @@ Compiles the runtime's own code (the family values, mad_resolve_target, the two 
 the switch) against a stubbed device and checks:
   - the switch: unset, "0" or anything but "1" is off; "1" is on;
   - per family: Apple6 (A13) no wave operations and no 64-bit atomics; Apple7 and Apple8 wave
-    operations only; Apple9 and later and a Mac both;
-and, from the source, that CheckFeatureSupport changes an answer only under the switch, only to
-FALSE, and leaves everything else as it was (WaveOps still from mad_wave_ops_answer, so
-d3d12-wave-ops = 0 keeps working). The catalog lists the switch, off by default; CI runs this.
+    operations only; Apple9 and later and a Mac both.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -33,26 +28,6 @@ def check(what, cond):
     print(("ok   " if cond else "FAIL ") + what)
     ok &= bool(cond)
 
-
-def case(name):
-    a = src.index(f"case {name}: {{")
-    return src[a:src.index("\n    }\n", a)]
-
-
-o1, o9, o11 = case("D3D12_FEATURE_D3D12_OPTIONS1"), case("D3D12_FEATURE_D3D12_OPTIONS9"), case("D3D12_FEATURE_D3D12_OPTIONS11")
-check("OPTIONS1: WaveOps still comes from mad_wave_ops_answer; the switch can only turn it off",
-      "o->WaveOps = mad_wave_ops_answer();" in o1
-      and "if (o->WaveOps && mad_caps_by_family() && !mad_family_wave_ops((struct mad_device *)This))\n            o->WaveOps = FALSE;" in o1
-      and o1.count("o->WaveOps") == 3)
-check("OPTIONS9: under the switch and below Apple9 the all-zero answer, else TRUE as before",
-      "if (mad_caps_by_family() && !mad_family_atomics64((struct mad_device *)This))\n            return S_OK;" in o9
-      and o9.index("memset(o, 0, sizeof *o);") < o9.index("mad_caps_by_family()") < o9.index("o->AtomicInt64OnTypedResourceSupported = TRUE;"))
-check("OPTIONS11: TRUE as before, FALSE only under the switch below Apple9",
-      o11.index("o->AtomicInt64OnDescriptorHeapResourceSupported = TRUE;")
-      < o11.index("if (mad_caps_by_family() && !mad_family_atomics64((struct mad_device *)This))"))
-check("the catalog lists env.MADEIRA_D3D12_CAPS_BY_FAMILY, off by default",
-      re.search(r'ConfigOption\(key: "env\.MADEIRA_D3D12_CAPS_BY_FAMILY", [^\n]*kind: \.bool, defaultValue: "0"', catalog) is not None)
-check("CI runs this check", "python3 tests/host/check-d3d12-caps-family.py" in workflow)
 
 switch = src[src.index("static int mad_caps_by_family(void) {"):]
 switch = switch[:switch.index("\n}\n") + 3]

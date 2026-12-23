@@ -171,39 +171,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-paste-') as temp:
     subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-pthread', '-I', str(root / 'app/Madeira/Winios'), str(temp/'test.c'), '-o', str(temp/'c-test')],
                    check=True)
     subprocess.run([str(temp/'c-test')], check=True)
-
-# Modified by BCD (2026-10-25): what BCD changed in the port. The key bar's Paste button is always there; Command-V is opt-in
-# (env.MADEIRA_PASTE_SHORTCUT = 1); everything else in the input paths is as it was.
-assert 'if (winios_drain_text(&e) && e.data == atomic_load(&g_text_generation))' in bridge
-assert 'if pressed, !isCommand { cancelPaste() }' in hardware
-assert 'deferredCommands.removeAll(); cancelPaste() }' in hardware
-assert '!(fr is LibraryKeyInput)' in hardware
-assert 'guard canPaste, let text = UIPasteboard.general.string' in hardware
-library = (app/'Library.swift').read_text()
-session = (app/'BCDSession.swift').read_text()
-live = (app/'BCDSessionLive.swift').read_text()
-content = (app/'ContentView.swift').read_text()
-assert '.init(id: "paste", title: "Paste"),\n        .init(id: "esc", title: "Esc")' in session
-assert 'if key.id == "paste" { HardwareInput.shared.pasteClipboard(); return }' in live
-assert 'HardwareInput.shared.cancelPaste()' in library.split('static func hide() {', 1)[1]
-for source in [library, content]:
-    handler = source.split('override func paste(_ sender: Any?) {', 1)[1].split('}', 1)[0]
-    assert 'HardwareInput.shared.pasteClipboard()' in handler and 'handlesTyping' not in handler
-    assert 'command.wantsPriorityOverSystemBehavior = true' in source
-    # off by default: no key command, no paste action
-    assert 'guard HardwareInput.pasteShortcut else { return super.keyCommands }' in source
-    assert 'HardwareInput.pasteShortcut && HardwareInput.shared.canPaste && UIPasteboard.general.hasStrings' in source
-assert 'static var pasteShortcut: Bool { getenv("MADEIRA_PASTE_SHORTCUT").map { String(cString: $0) == "1" } ?? false }' in hardware
-assert 'if Self.pasteShortcut, pressed, keyboardFocused, isCommand, keys.physical.isSubset(of: [0x5B, 0x5C]) {' in hardware
-assert 'if Self.pasteShortcut, pressed, keyboardFocused, PasteText.isCommandV(vk, held: keys.physical) {' in hardware
-# the software keyboard's own mapping and the hardware focus rules are untouched
-assert 'if ch.isLetter, let up = ch.uppercased().first?.asciiValue' in content and 'PasteText.key(for: ch)' not in content
-assert 'if LibraryModel.shared.enabled && LibraryModel.shared.menu { return false }' not in hardware
-assert 'return fr !== MetalBackedView.keyboardTarget && fr is UIKeyInput' in hardware
-assert 'if HardwareInput.shared.handlesTyping { return }' not in library.split('final class LibraryKeyInput:', 1)[1].split('/// A desktop session', 1)[0]
-# the drain: pasted text only is taken one consumer at a time and paced; every other event takes the old path
-assert 'if (e.type == WINIOS_EV_TEXT) {' in bridge and 'if (pthread_mutex_trylock(&g_input_drain_lock)) {' in bridge
-assert bridge.index('if (e.type == WINIOS_EV_KEY)\n            winios_drv_post_key') > bridge.index('continue;   /* the clipboard')
-# no list and no auto-tune rule turns the shortcut on
-assert 'MADEIRA_PASTE_SHORTCUT' not in (root/'recommended/recommendations.json').read_text() + (root/'build/tools/autotune_rules.py').read_text()
-print('PASS: BCD wiring: the key bar button, the shortcut off by default, focus rules and the software keyboard untouched, text drained apart from other input')

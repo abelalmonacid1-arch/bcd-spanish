@@ -6,10 +6,10 @@
 
 get_unix_exit_code (build/ntdll-unix/thread_ios.c) turned every nonzero status whose low byte is zero into 1, so Wine's stub end
 0x80000100 ("unimplemented function ... aborting") reached the app as a plain 1 and the Dock watch kept the session open on a dead
-desktop. On iOS a status with the high bit set is now kept whole; the bridge keeps 0x80000100 for a library start's exit report.
+desktop. On iOS a status with the high bit set is kept whole.
 
 Compiles the function cut from thread_ios.c with and without WINE_IOS: 0x80000100 -> 0x80000100 (iOS) / 1 (not), 0x100 -> 1,
-0xC0000005 -> 0xC0000005, 0 -> 0, 0x4000 -> 1; and checks the bridge's filter and the Dock rule; CI runs this check.
+0xC0000005 -> 0xC0000005, 0 -> 0, 0x4000 -> 1.
 """
 from pathlib import Path
 import os, shutil, subprocess, sys, tempfile
@@ -27,12 +27,6 @@ def check(what, cond, detail=""):
 
 fn = src[src.index("static inline int get_unix_exit_code( NTSTATUS status )"):]
 fn = fn[:fn.index("\n}\n") + 3]
-bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-check("the bridge keeps 0x80000100 for a library start", "if ((uint32_t)status >= 0xC0000000u || (uint32_t)status == 0x80000100u)" in bridge)
-dock = (root / "app/Madeira/DockGameEnd.swift").read_text()
-check("the Dock watch reads it as a crash", "static let wineStubStatus: UInt32 = 0x8000_0100" in dock and "|| status == wineStubStatus" in dock)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-exit-status-whole.py" in wf)
 harness = "#include <stdio.h>\n#include <stdlib.h>\ntypedef int NTSTATUS;\n" + fn + r'''
 int main( void )
 {

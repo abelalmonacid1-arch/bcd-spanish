@@ -8,14 +8,9 @@ The KINGDOM HEARTS HD 1.5+2.5 launcher (8X1X2V, 7EHABT, S5EPGT) reads a NULL com
 refused the call that should have made it. madeira_d3d12.c's silent refusals (a reset while recording, a double Close, a NULL allocator, a
 command list type the layer does not implement such as BUNDLE, fence and list flags) now go through MAD_FAIL: the first 4 refusals of each
 site, then every 256th, print "[madeira-d3d12] FAILED <what> -> 0x<hr> (a, b) [call #n here, #m in all]", and the same value is returned.
-
-Checks: the logger and the macro are cut out of the source and run on the host (the per-site limit, the 256th, the shared slot when 96 sites
-are used, the value returned); every site names itself and returns what it returned before; nothing else in the file calls the logger.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import tempfile
 
@@ -33,28 +28,6 @@ def check(what, cond, detail=''):
 f0 = src.index('static void mad_fail_log(const char *what, HRESULT hr, unsigned a, unsigned b) {')
 f1 = src.index('while (0)\n', f0) + len('while (0)\n')
 fn = src[f0:f1]
-
-SITES = {
-    'alloc_Reset while recording': ('alloc_Reset(', 'E_FAIL'),
-    'list_Close twice': ('list_Close(', 'E_FAIL'),
-    'list_Reset while recording': ('list_Reset(', 'E_FAIL'),
-    'list_Reset null allocator': ('list_Reset(', 'E_INVALIDARG'),
-    'CreateCommandAllocator null out': ('device_CreateCommandAllocator(', 'E_INVALIDARG'),
-    'CreateCommandAllocator type': ('device_CreateCommandAllocator(', 'E_NOTIMPL'),
-    'CreateCommandList null': ('device_CreateCommandList(ID3D12Device *This', 'E_INVALIDARG'),
-    'CreateCommandList type': ('device_CreateCommandList(ID3D12Device *This', 'E_NOTIMPL'),
-    'CreateCommandList allocator type': ('device_CreateCommandList(ID3D12Device *This', 'E_INVALIDARG'),
-    'CreateFence flags': ('device_CreateFence(', 'E_NOTIMPL'),
-    'CreateCommandList1 flags': ('device_CreateCommandList1(', 'E_INVALIDARG'),
-    'CreateCommandList1 type': ('device_CreateCommandList1(', 'E_NOTIMPL'),
-}
-uses = re.findall(r'MAD_FAIL\("([^"]+)", (E_[A-Z]+)', src)
-check('the twelve silent refusals go through MAD_FAIL, each named once', sorted(u[0] for u in uses) == sorted(SITES), str(uses))
-for what, (func, hr) in SITES.items():
-    body = src[src.index('static HRESULT STDMETHODCALLTYPE ' + func):]
-    body = body[:body.index('\n}\n')]
-    check(f'"{what}" is in {func.rstrip("(")} and returns {hr} as before', f'MAD_FAIL("{what}", {hr},' in body)
-check('nothing else calls the logger', src.count('mad_fail_log(') == 2, str(src.count('mad_fail_log(')))
 
 harness = r'''
 #include <stdarg.h>

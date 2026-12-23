@@ -6,11 +6,6 @@ XInput call, when the JIT pool had no room left for the copy, so neither the
 controller nor the on-screen controls reached the game. The opt-in switch loads
 the named DLLs when the process creates (or probes) its first D3D12 device,
 while the pool still has room, and pins them so they are never copied again.
-
-Checks: both D3D12 entry points call it after the graphics pin and never from
-DllMain; it stays outside the graphics pin block; compiled with stubs, the list
-is split on ';' and trimmed, each name is loaded and pinned by address once per
-process, an unset or too long value loads nothing, and the last error survives.
 """
 from pathlib import Path
 import os
@@ -22,23 +17,7 @@ root = Path(__file__).resolve().parents[2]
 source = (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
 
 
-def function(text, signature):
-    start = text.index(signature)
-    return text[start:text.index('\n}', start) + 2] + '\n'
-
-
 block = source[source.index('/* madeira preload begin */'):source.index('/* madeira preload end */')]
-pin = source[source.index('/* madeira graphics pin begin */'):source.index('/* madeira graphics pin end */')]
-assert 'mad_preload_dlls' not in pin and 'LoadLibrary' not in pin, 'the graphics pin block stays as it was'
-direct = function(source, '__declspec(dllexport) HRESULT WINAPI MadeiraD3D12CreateDevice(')
-standard = function(source, 'HRESULT WINAPI D3D12CreateDevice(')
-main = function(source, 'BOOL WINAPI DllMain(')
-assert 'mad_preload_dlls' not in main, 'never from DllMain'
-assert direct.index('mad_pin_graphics_dlls();') < direct.index('mad_preload_dlls();') < direct.index('build_vtables();')
-assert 'if (!device) {\n        mad_pin_graphics_dlls();\n        mad_preload_dlls();' in standard, 'the probe path too'
-assert source.count('mad_preload_dlls();') == 2
-assert 'GetEnvironmentVariableA("MADEIRA_PRELOAD_DLLS"' in block
-print('PASS: both D3D12 entry points, after the graphics pin, never from DllMain')
 
 harness = r'''
 #include <stdarg.h>

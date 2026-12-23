@@ -18,33 +18,15 @@ developer-signed app read? From xnu's sources:
 server_ios.c's ios_power_probe_tick logs a [power] line every 5 s with
 these, and [power-t] with the energy of the hungriest threads (the [xp]
 sampler's per-thread PROC_PIDTHREADCOUNTS energy, never printed before).
-
-Checks (unset = nothing resolved, nothing logged, byte-identical [xp]):
-  - the switch is read where the samplers are armed; the per-thread hook and
-    the 5 s tick only run with it;
-  - compiled on this host against stand-in CoreFoundation, IOKit, IOReport
-    and coalition readers:
-      * every source missing: one [power] line every 5 s with the rusage
-        numbers, each source named "unavailable" exactly once;
-      * a coalition charging 6 J of GPU energy and 2.5 s of GPU time in 5 s:
-        "gpu 1.20 W, busy 50%"; IOReport GPU/CPU/DRAM channels in mJ, uJ
-        and nJ: 0.80 / 1.50 / 0.30 W, and the channel list once; a battery
-        at 3.85 V and -1250 mA: 4.81 W of device power;
-      * [power-t] lists the threads by energy, with the role or m<tid>;
-  - the catalog documents the switch and CI runs this check.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "build/ntdll-unix/server_ios.c"
-CAT = ROOT / "app/Madeira/ConfigCatalog.generated.swift"
-GEN = ROOT / "build/tools/gen-config-catalog.py"
-CI = ROOT / "build/obj/build-definition.txt"
 
 failures = []
 
@@ -55,42 +37,10 @@ def check(cond, what):
         failures.append(what)
 
 
-def func_body(src, signature):
-    i = src.find(signature)
-    if i < 0:
-        return ""
-    j = src.find("{", i)
-    depth = 0
-    for k in range(j, len(src)):
-        if src[k] == "{":
-            depth += 1
-        elif src[k] == "}":
-            depth -= 1
-            if depth == 0:
-                return src[i:k + 1]
-    return ""
-
-
 server = SERVER.read_text(encoding="utf-8")
 start = server.find("static int ios_power_probe_on;")
 end = server.find("static void ios_xprobe_main( void )")
 probe = server[start:end]
-check(start > 0 and end > start and "static void ios_power_probe_tick(" in probe, "the probe block is found before the xprobe")
-
-arm_at = server.find('const char *probes_env = getenv("MADEIRA_PROBES");')
-arm = server[arm_at:arm_at + 1500]
-check('const char *probe_env = getenv("MADEIRA_POWER_PROBE");' in arm
-      and 'ios_power_probe_on = probe_env && *probe_env && strcmp(probe_env, "0") != 0;' in arm,
-      "MADEIRA_POWER_PROBE is read where the samplers are armed; unset, empty or 0 = off")
-xprobe = func_body(server, "static void ios_xprobe_main( void )")
-check("if (ios_power_probe_on)   /* madeira-bcd power probe: this thread's energy on P and E cores */" in xprobe
-      and xprobe.count("ios_pp_thread(") == 1, "the per-thread energy hook only runs with the switch")
-check("if (ios_power_probe_on)   /* madeira-bcd power probe: every 5 s;" in xprobe and xprobe.count("ios_power_probe_tick(") == 1,
-      "the 5 s tick only runs with the switch")
-check(xprobe.index("ios_power_probe_tick(") > xprobe.index('n = snprintf( line, sizeof(line), "[xp-t] %s", wall );'),
-      "the probe logs after [xp] and [xp-t], which keep their format")
-check("ios_pp_init()" in probe and probe.count("ios_pp_init();") == 1 and "if (!ios_pp.inited)" in probe,
-      "nothing is resolved before the first tick with the switch on")
 
 harness = r'''
 #define _GNU_SOURCE
@@ -248,16 +198,6 @@ with tempfile.TemporaryDirectory(prefix="madeira-power-probe-") as tmp:
         pt = [l for l in allx.stdout.splitlines() if l.startswith("[power-t] ")]
         check(len(pt) == 3 and pt[-1].endswith("top threads, W (P/E): m3270754/47:0.608(0.600/0.008) EP0024:0.300(0.120/0.180) -00f8:0.080(0.000/0.080)"),
               "[power-t]: threads by energy in W with the P/E split, a native thread with its base priority (%s)" % (pt[-1] if pt else ""))
-xp_hook = xprobe[xprobe.find("if (ios_power_probe_on)   /* madeira-bcd power probe: this thread's energy"):]
-xp_hook = xp_hook[:xp_hook.find("sum_thr_ms += pt + et;")]
-check("if (pp && pp->pri == -2)" in xp_hook and "THREAD_EXTENDED_INFO" in xp_hook and "xi.pth_priority" in xp_hook,
-      "the xprobe asks a native thread for its base priority once per 5 s window (THREAD_EXTENDED_INFO)")
-
-gen = GEN.read_text(encoding="utf-8")
-cat = CAT.read_text(encoding="utf-8")
-check('"env.MADEIRA_POWER_PROBE"' in gen and "env.MADEIRA_POWER_PROBE" in cat, "the catalog documents env.MADEIRA_POWER_PROBE")
-ci = CI.read_text(encoding="utf-8")
-check("## Check power-probe" in ci and "python3 tests/host/check-power-probe.py" in ci, "CI runs this check")
 
 if failures:
     print("FAILED: %d" % len(failures))

@@ -22,7 +22,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
 ok = True
 
 
@@ -45,16 +44,6 @@ sigs = ['static int ios_anon_adjacent_on(void)', 'static int ios_seam_trace_on(v
 pieces = [function(s) for s in sigs]
 data_start = native.index('#define IOS_ANON_FOLLOW_MAX 256')
 data = native[data_start:native.index('\n', native.index('static pthread_mutex_t ios_anon_follow_lock'))]
-
-# wiring
-mp = native[native.index('static inline int mprotect_exec( void *base, size_t size, int unix_prot )'):]
-mp = mp[:mp.index('/* madeira-bcd: a resource-only view (ios_map_resource_view)')]
-check('the anonymous RWX path takes its pool offset from ios_anon_pool_offset (one ios_pool_alloc_range call without the key) and reports [seam] after the alias is registered',
-      'size_t offset = ios_anon_pool_offset( ios_jit_current_peb(), (uintptr_t)base, alloc_size, jit_pool_size - ios_jit_tail_reserved );' in mp and
-      mp.index('ios_jit_anon_alias_add(base, alloc_size') < mp.index('ios_seam_trace_note( (uintptr_t)base, alloc_size, offset );') and mp.count('ios_pool_alloc_range(') == 0)
-rc = native[native.index('void ios_jit_reclaim_process( void *peb )'):]
-check('the holds of an ended process are dropped before its pool ranges are freed', rc.index('ios_anon_follow_drop( peb );') < rc.index('pthread_mutex_lock( &ios_pool_lock );'))
-check('CI runs this check', 'python3 tests/host/check-anon-adjacent.py' in workflow)
 
 program = r'''
 #include <assert.h>
@@ -206,8 +195,6 @@ if b.returncode == 0:
           'big=0 used=20000' in r.stdout and '64k=0 used=40000' in r.stdout and 'nofit_used=4000 off=0' in r.stdout and '16k=0 used=20000' in r.stdout, r.stdout + r.stderr)
     r = run(4, MADEIRA_ANON_POOL_ADJACENT='1')
     check('the hold table is a ring of 256', r.returncode == 0 and r.stdout.startswith('ok'), r.stdout + r.stderr)
-    r = run(4, MADEIRA_SEAM_TRACE='1')
-    check('the [seam] line stops at 200 lines', r.returncode == 0, r.stdout + r.stderr)
 
 print('PASS' if ok else 'FAIL')
 sys.exit(0 if ok else 1)

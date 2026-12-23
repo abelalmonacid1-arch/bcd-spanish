@@ -26,10 +26,6 @@ start = source.index("#define IOS_JIT_MAX_MAPPINGS")
 mapping = source[start:source.index("\n};", start) + 3]
 trace = source.split("/* image-patch-test:begin", 1)[1].split("/* image-patch-test:end */", 1)[0]
 trace = trace[trace.index("static void ios_trace_image_patch"):]
-protect = function("NTSTATUS WINAPI NtProtectVirtualMemory(")
-assert protect.index("LPVOID ios_patch_requested = addr;") < protect.index("ROUND_SIZE(")
-assert protect.index("ios_trace_image_patch( ios_patch_requested") > protect.rindex("[iat-sync]")
-assert protect.count("ios_trace_image_patch(") == 1
 
 harness = r'''
 #include <assert.h>

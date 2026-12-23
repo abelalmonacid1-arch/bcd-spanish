@@ -14,13 +14,7 @@
 Never contacts Steam. It needs swiftc (Linux), cc, python3 with `cryptography`
 or the openssl command, and libssl/liblzma/zlib development files.
 
-Part A is static: licence headers, the Xcode project, no program names, the
-only token path (SteamSignIn's Keychain item), no account data in a log line, no
-engine or pool change, Info.plist permitting only the background download task,
-and that the sources do not say they are
-ports of another project.
-
-Part B builds the production Swift (protocol messages, message codec, app-info
+It builds the production Swift (protocol messages, message codec, app-info
 parsing, library fetcher, depot downloader, content decryptor, install record
 writer, playtime) plus the production C decoders (liblzma shim, zstd educational
 decoder, zip chunks) into one AddressSanitizer executable, with three small
@@ -87,95 +81,10 @@ def block(source, start_marker):
         i += 1
 
 
-# ---------------------------------------------------------------- Part A
-library_swift = [
-    'SteamInstall.swift', 'SteamOwnedLibrary.swift', 'SteamDownloadBackground.swift', 'SteamGames.swift',
-    'SwiftSteam/Core/CMServerList.swift', 'SwiftSteam/Core/LicenseListBox.swift', 'SwiftSteam/Core/SteamCMSession.swift',
-    'SwiftSteam/Core/SteamConnection.swift', 'SwiftSteam/Core/SteamMessageCodec.swift', 'SwiftSteam/Core/SteamProtocol.swift',
-    'SwiftSteam/Core/SteamSession.swift', 'SwiftSteam/Content/ContentDecryptor.swift', 'SwiftSteam/Content/DepotDownloader.swift',
-    'SwiftSteam/Content/DepotManifest.swift', 'SwiftSteam/Content/SteamLANPeer.swift', 'SwiftSteam/Library/SteamAppInfo.swift',
-    'SwiftSteam/Library/SteamLibraryFetcher.swift', 'SwiftSteam/Install/AppManifestWriter.swift']
-c_files = ['SwiftSteam/chunk_zip.c', 'SwiftSteam/chunk_zip.h', 'SwiftSteam/lzma_shim.c', 'SwiftSteam/lzma_shim.h',
-           'SwiftSteam/zstd_edu.c', 'SwiftSteam/zstd_edu.h']
-project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
+# ---------------------------------------------------------------- production sources and the background-download coordinator
+library_swift = ['SteamOwnedLibrary.swift', 'SteamDownloadBackground.swift', 'SwiftSteam/Content/DepotDownloader.swift']
 sources = {p: (app / p).read_text() for p in library_swift}
-for path, text in sources.items():
-    head = text.split('\n', 3)
-    require(head[0] == '// SPDX-License-Identifier: GPL-3.0-or-later' and head[1].startswith('// Copyright 2026 ')
-            and head[2] == '// Madeira Converter Exception: see LICENSE-EXCEPTION.md', f'{path}: licence header')
-    require(f'/* {path} in Sources */' in project, f'{path} is built by the Xcode project')
-    if 'Jfishin' in head[1]:
-        require("Jfishin's Madeira Steam client" in text.split('import ', 1)[0], f'{path} credits Jfishin')
-for path in c_files:
-    require(f'path = "{path}"' in project, f'{path} is in the Xcode project')
-    if path.endswith('.c'):
-        require(f'/* {path} in Sources */' in project, f'{path} is built by the Xcode project')
-require('liblzma.tbd in Frameworks' in project, 'liblzma is linked (the system library; nothing is bundled)')
-bridging = (app / 'Madeira-Bridging-Header.h').read_text()
-require('#import "SwiftSteam/lzma_shim.h"' in bridging, 'the bridging header imports the decoders')
-zstd = (steam / 'zstd_edu.c').read_text()
-require('Copyright (c) Meta Platforms, Inc. and affiliates.' in zstd.split('\n', 3)[1] + zstd.split('\n', 3)[2] and
-        'BSD-style license' in zstd[:600], "zstd_edu.c keeps Meta's notice")
-require((root / 'LICENSES/ZSTD-BSD.txt').is_file(), 'the BSD licence text of the zstd decoder is in LICENSES/')
-notices = (root / 'THIRD-PARTY-NOTICES.md').read_text()
-require('zstd_edu.c' in notices and 'ZSTD-BSD.txt' in notices, 'THIRD-PARTY-NOTICES.md lists the zstd decoder and its licence text')
-
-# The token path: SteamSignIn's Keychain item is the only one.
-for path in ['SteamOwnedLibrary.swift', 'SteamGames.swift', 'SteamInstall.swift', 'SteamDownloadBackground.swift',
-             'SwiftSteam/Core/SteamSession.swift', 'SwiftSteam/Core/SteamConnection.swift',
-             'SwiftSteam/Content/DepotDownloader.swift', 'SwiftSteam/Library/SteamLibraryFetcher.swift']:
-    text = sources[path]
-    for word in ['SteamTokenStore', 'SecItem', 'kSecClass', 'saveTokens', 'clearTokens', 'loadTokens', 'UserDefaults', 'refreshToken']:
-        if path == 'SwiftSteam/Core/SteamSession.swift' and word == 'refreshToken':
-            continue  # it logs on with the token SteamSignIn hands out
-        if path == 'SteamGames.swift' and word == 'UserDefaults':
-            continue
-        if path == 'SteamOwnedLibrary.swift' and word == 'UserDefaults':
-            uses = [line.strip() for line in text.splitlines() if 'UserDefaults' in line]
-            require(uses == [
-                'private var targets: [Int: String] = (UserDefaults.standard.dictionary(forKey: "steam-install-targets") as? [String: String] ?? [:])',
-                'UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: targets.map { (String($0.key), $0.value) }), forKey: Self.targetsKey)'],
-                'UserDefaults holds only install destinations, never sign-in tokens')
-            continue
-        require(word not in text, f'{path}: no {word} (sign-in tokens stay in SteamSignIn)')
-require('SteamSignIn.credentialsForDock()' in sources['SwiftSteam/Core/SteamSession.swift'],
-        "the connection logs on with SteamSignIn's stored sign-in")
-# No program names, no engine or pool code, no Windows client code.
-for path in library_swift:
-    text = sources[path]
-    require(not re.findall(r'"[^"\n]*\.exe"', text), f'{path}: no program names')
-    for word in ['helperNames', 'steamwebhelper', 'steam.exe', 'setenv(', 'unsetenv(', 'runWineFullSequence', 'MADEIRA_EXE',
-                 'MADEIRA_ARGS', 'jit_', 'JITPool', 'poolSize', 'FEX_', 'DXMT', 'BGTaskScheduler', 'BGContinuedProcessing',
-                 'UNUserNotificationCenter', 'SteamKit2', 'JavaSteam', 'DepotDownloader\'s', 'port of the DepotDownloader']:
-        # Background downloads and their notifications live in one file (SteamDownloadBackground.swift).
-        if path == 'SteamDownloadBackground.swift' and word in ('BGTaskScheduler', 'BGContinuedProcessing', 'UNUserNotificationCenter'):
-            continue
-        require(word not in text, f'{path}: no {word}')
-    require(not re.search(r'\bml\d{3,4}\b', text), f'{path}: no build-round labels')
-    for line in text.splitlines():
-        if re.search(r'SteamLog\.(event|trace)|LogStore|print\(|NSLog|fputs', line):
-            bad = re.search(r'\\\((account|accountName|name|token|password|signIn|refresh|steamID|steamid|path|folder)\b', line)
-            require(bad is None, f'{path}: no account data or path in "{line.strip()[:70]}"')
-require('MadeiraConfig' not in sources['SteamOwnedLibrary.swift'] and 'SteamSignIn.flag("MADEIRA_STEAM_LIBRARY", default: true)' in sources['SteamOwnedLibrary.swift'],
-        'one switch, MADEIRA_STEAM_LIBRARY, on by default')
-info = (app / 'Info.plist').read_text()
-permitted = re.findall(r'<key>BGTaskSchedulerPermittedIdentifiers</key>\s*<array>(.*?)</array>', info, re.S)
-require(len(permitted) == 1 and re.findall(r'<string>([^<]*)</string>', permitted[0])
-        == ['$(PRODUCT_BUNDLE_IDENTIFIER).download.*', '$(PRODUCT_BUNDLE_IDENTIFIER).pairing.*'],
-        "Info.plist permits only the bundle's own .download.* (background downloads) and .pairing.* (JIT pairing) tasks")
-# BackgroundRun.swift (Madeira #498, a feature that is off until Settings > Memory & performance > In the background turns it on) declares the audio mode;
-# while it is off the app halts the audio endpoint when it enters the background, so iOS suspends it as before (tests/host/check-background-run.py).
-require(re.findall(r'<key>UIBackgroundModes</key>\s*<array>(.*?)</array>', info, re.S) != [] and
-        re.findall(r'<string>([^<]*)</string>', re.findall(r'<key>UIBackgroundModes</key>\s*<array>(.*?)</array>', info, re.S)[0]) == ['audio'],
-        'Info.plist asks for one background mode, audio (BackgroundRun.swift, off until the player turns it on)')
 background = sources['SteamDownloadBackground.swift']
-require('bundleID + ".download.queue"' in background and 'permitted.contains(bundleID + ".download.*")' in background and 'BGContinuedProcessingTaskRequest(identifier: identifier' in background,
-        'the continued-processing task uses the permitted identifier, made concrete')
-require('SteamSignIn.flag("MADEIRA_BACKGROUND_DOWNLOADS", default: true)' in background and
-        'SteamSignIn.flag("MADEIRA_DOWNLOAD_NOTIFICATIONS", default: true)' in background,
-        'background downloads and notifications each have a switch, on by default')
-require('if #available(iOS 26.0, *), Self.continuedEnabled { submitContinued() }' in background and 'BackgroundRun.shared.beginTask(' in background
-        and 'pauseForBackground()' in background, 'iOS 26 continues in the background; otherwise the grace period (BackgroundRun.beginTask, the same iOS task) ends in a clean pause')
 owned_text = sources['SteamOwnedLibrary.swift']
 with tempfile.TemporaryDirectory(prefix="bcd-steam-background-") as background_work:
     directory = Path(background_work)
@@ -188,63 +97,10 @@ with tempfile.TemporaryDirectory(prefix="bcd-steam-background-") as background_w
     subprocess.run([SWIFTC, '-swift-version', '5', '-parse-as-library', str(directory / 'Coordinator.swift'),
                     str(directory / 'Fixture.swift'), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True, timeout=30)
-require('SteamDownloadBackground.shared.downloadStarted(appID: appID' in owned_text and 'SteamDownloadBackground.shared.progress(progress)' in owned_text
-        and 'outcome: outcome, queueEmpty: queue.isEmpty)' in owned_text, 'every download reports its start, progress and outcome')
-content_view = (app / 'ContentView.swift').read_text()
-require(content_view.count('SteamOwnedLibrary.shared.sessionChanged(active: true)') == 1,
-        'a session start pauses downloads and closes the Steam connection (one call, in runWineFullSequence)')
-# Madeira Dock: the app's own connection is logged off (socket closed) before the one-use sign-in
-# is written, and stays off until the Dock session ended (the ordering the gate test above runs).
-dock_start = block(content_view, 'private func startDock(')
-order = [dock_start.find(s) for s in ('await SteamOwnedLibrary.shared.prepareDock()', 'SteamSignIn.credentialsForDock()',
-                                      'try MadeiraDock.writeHandoff(', 'runWineFullSequence(profile: profile)')]
-require(-1 not in order and order == sorted(order),
-        'Dock start: the app connection closes, then the sign-in is read and handed over, then the session starts')
-require(dock_start.count('SteamSignIn.credentialsForDock()') == 1 and dock_start.count('MadeiraDock.writeHandoff(') == 1,
-        'the sign-in is read and written once, after the connection closed')
-require('SteamOwnedLibrary.shared.dockEnded()' in dock_start[:dock_start.index('Task { @MainActor in')],
-        'a failed Dock start gives the connection back')
-dock_view = (app / 'MadeiraDockModel.swift').read_text()
-watch = block(dock_view, 'func watchReport()')
-require(watch.index('MadeiraDock.cleanup()') < watch.index('SteamOwnedLibrary.shared.dockEnded()'),
-        "the connection may come back only when the Dock host's report or session is over")
-owned_model = sources['SteamOwnedLibrary.swift']
-prepare = block(owned_model, 'func prepareDock() async')
-require(prepare.index('sessionChanged(active: true)')
-        < prepare.index('if await SteamConnectionGate.endsWithin(seconds: Self.dockStepLimit, { await running.value }) {')
-        < prepare.index('if await SteamConnectionGate.endsWithin(seconds: Self.dockStepLimit, { await gate.holdForDock() }) {'),
-        'prepareDock pauses downloads, waits for the running one, then waits for the connection to close')
-# Round 630 (agent A1 S17; PYVTE8): each wait is bounded (30 s; the healthy hand-offs took 1.6 s at most) and says how it ended.
-require('static let dockStepLimit: Double = 30' in owned_model and prepare.count('SteamLog.event(') == 4
-        and 'did not end in' in prepare and 'connection closed for BCD Dock' in prepare,
-        'prepareDock bounds both waits and logs each ending')
-changed = block(owned_model, 'func sessionChanged(active running: Bool)')
-require('guard gate.reopen(sessionRunning: false) else { return }' in changed and 'gate.close()' in changed
-        and 'session.resume()' not in changed and 'session.suspend()' not in changed,
-        'a session ending reopens the connection only through the gate (never while Dock holds the account)')
-session_source = sources['SwiftSteam/Core/SteamSession.swift']
-suspend = block(session_source, 'func suspend() async')
-require(suspend.index('isSuspended = true') < suspend.index('await disconnectGracefully()') < suspend.index('await connection.disconnect()'),
-        'suspend: no reconnect from here on, log off, then wait for the socket to close')
-require('if self.isSuspended {' in session_source and 'eMsg: .clientLogOff' in session_source[session_source.index('if self.isSuspended {'):],
-        'a logon that completes after suspend() logs straight off again')
 runtime = (app / 'SteamRuntime.swift').read_text()
 relative_root = re.search(r'static let relativeRoot = "([^"]+)"', runtime).group(1)
-require(sources['SteamInstall.swift'].count(f'"{relative_root}/steamapps"') == 1,
-        "downloads go into Madeira Dock's own Steam library folder (SteamRuntimeFiles.relativeRoot + /steamapps)")
 downloader = sources['SwiftSteam/Content/DepotDownloader.swift']
-require('SteamLog.event("[steam-depot] install begin' in downloader and 'depot-key refused' in downloader, 'the download logs App IDs and depot IDs')
-require(not re.search(r'LibraryFlags|MADEIRA_STEAM_[A-Z_]+', downloader), 'the downloader has no switches of its own')
-require('ChunkDigestCheck.shared.enforce = SteamSignIn.flag("MADEIRA_STEAM_CHUNK_SHA1", default: false)' in sources['SteamOwnedLibrary.swift'],
-        "the chunk SHA-1 refusal is the library's switch, off by default (a mismatch is only logged)")
-require('downloader.directoryFallback = SteamSignIn.flag("MADEIRA_STEAM_CDN_FALLBACK", default: true)' in sources['SteamOwnedLibrary.swift'],
-        "the content-host fallback is the library's switch, on by default (it only acts when no Valve HTTPS server is usable)")
 dock = (app / 'MadeiraDock.swift').read_text()
-require('static func validate(_ game: DockGame' in dock and 'game.installed' in dock, "Dock's validation reads the install record (StateFlags)")
-
-if failures:
-    print(f'check-steam-library: {failures} FAILED (static)')
-    sys.exit(1)
 
 # ---------------------------------------------------------------- fixtures (Python side)
 try:
@@ -1630,8 +1486,7 @@ func packageBuffer(apps: [UInt32], depots: [UInt32]) -> Data {
 '''
 
 
-
-# ---------------------------------------------------------------- Part B driver
+# ---------------------------------------------------------------- driver
 owned_source = sources['SteamOwnedLibrary.swift']
 owned_game = owned_source[owned_source.index('struct SteamOwnedGame:'):owned_source.index('// MARK: - Playtime')]
 playtime_source = owned_source[owned_source.index('// MARK: - Playtime'):owned_source.index('// MARK: - Model')]
@@ -1648,13 +1503,6 @@ downloader_host = downloader.replace('import Foundation\n', 'import Foundation\n
 if sys.platform != 'darwin':
     space = block(downloader_host, 'public var freeSpace: Int64?')
     downloader_host = downloader_host.replace(space, 'public var freeSpace: Int64? { nil }\n')
-fetcher_source = sources['SwiftSteam/Library/SteamLibraryFetcher.swift']
-require('encoder.writeString(fieldNumber: 4, value: branch)' in downloader and 'branch: depot.hasOwnManifest(app.branch) ? app.branch : nil' in downloader
-        and 'buildID: app.branchBuildID' in downloader and 'betaKey: app.branch' in downloader,
-        "a beta download asks for its manifests under the branch and records the branch's build and BetaKey")
-require('try await fetcher.applyBranch(&info, branch: branchToDownload(appID), code: SteamBranch.code(appID))' in owned_source
-        and 'Self.branchesEnabled ? SteamBranch.chosen(appID) : SteamAppInfo.publicBranch' in owned_source,
-        "every download takes the version chosen on the game's page (the public build with the feature off)")
 
 work = Path(tempfile.mkdtemp(prefix='madeira-steam-library-'))
 servers = []

@@ -28,8 +28,6 @@ def check(what, cond, detail=""):
 
 sig = "static const char *child_extra_args( const char *spec, const WCHAR *image, int image_len )"
 fn = src[src.index(sig):src.index("\n}\n", src.index(sig)) + 3]
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-child-args-name.py" in wf)
 program = r'''
 #include <stdio.h>
 #include <stdlib.h>

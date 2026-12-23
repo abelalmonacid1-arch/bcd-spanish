@@ -8,20 +8,10 @@ GameController can hand a controller a new extendedGamepad object while the old 
 at rest (an upstream device log: buttons and triggers reached the game, the sticks never left zero). BCD's slot kept the
 profile it saw when the pad joined. Now every 2 s (and on each refresh) a slot whose controller's live profile is another
 object reads the live one. It acts only on a replaced object; MADEIRA_XINPUT_PROFILE_CHECK = 0 restores the old way.
-
-  1. The decision, GamepadInput.staleProfileSlots, cut out of the production file and compiled with stand-in classes: a slot
-     with the live object is left alone; a replaced one is named with the new object; a controller with no slot, an empty live
-     list and a slot beyond the profiles are not; several replaced slots come back in the live order.
-  2. The wiring, from the source: the switch is read like the file's other switches and defaults on; the 2 s timer runs on the main
-     actor and only compares (the players' card, system gestures and rumble slots are not run again); the slots are touched on the
-     queue only; the join and the replacement share attach(), which clears the old handler; the replacement log is capped; the
-     refresh runs the check before it admits new controllers; the stick diagnostic is log-only (it writes no part of the state).
-  3. The catalog lists the switch, on by default; CI runs this check.
-Linux hosts without Swift run the source checks (CI runs the compile with --require-swift)."""
+"""
 from pathlib import Path
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -31,8 +21,6 @@ parser.add_argument('--require-swift', action='store_true')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
 src = (root / 'app/Madeira/GamepadInput.swift').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
 failures = 0
 
 
@@ -49,39 +37,7 @@ def cut(text, start, end):
 
 
 decision = cut(src, '    static func staleProfileSlots(', '    /// A controller that already has a slot but a different extendedGamepad')
-start_fn = cut(src, '    @MainActor func start() {', '    /// Slot i reads `profile`')
-recheck = cut(src, '    @MainActor private func recheckProfiles() {', '    /// The slots whose controller is live')
-replace = cut(src, '    private func replaceStaleProfiles(', '    @MainActor private func refreshControllers() {')
-refresh = cut(src, '    @MainActor private func refreshControllers() {', '    private func setActive(_ value: Bool) {')
-attach = cut(src, '    private func attach(_ profile: GCExtendedGamepad, slot i: Int) {', '    /// madeira-bcd (Madeira #517): the 2 s look.')
 
-check('static let profileCheck: Bool = flag("MADEIRA_XINPUT_PROFILE_CHECK")' in src
-      and src.count('static func flag(_ name: String) -> Bool {\n        (MadeiraConfig.get("env.\\(name)") ?? ProcessInfo.processInfo.environment[name]) != "0"') == 1,
-      'the switch is read like the file\'s others and is on unless it says 0')
-check('if Self.profileCheck {\n            profileTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true)' in start_fn
-      and 'MainActor.assumeIsolated { self?.recheckProfiles() }' in start_fn, 'a 2 s timer on the main actor, only with the switch')
-check('GCController.controllers()' in recheck and 'queue.async { [self] in replaceStaleProfiles(live) }' in recheck
-      and 'refreshControllers' not in recheck.replace('the rest of refreshControllers', '').replace('as refreshControllers does', ''),
-      "the 2 s look captures the live profiles on main and hands them to the queue; it does not run the refresh again")
-check(recheck.count('controllers') == 1 and 'self.controllers' not in recheck and 'profiles[' not in recheck,
-      'the slots (controllers, profiles) are not read on the main thread')
-check(replace.startswith('    private func replaceStaleProfiles(') and 'guard Self.profileCheck else { return }' in replace
-      and 'attach(profile, slot: i)' in replace and 'profileLogsLeft[i] > 0' in replace and 'profileLogsLeft[i] -= 1' in replace,
-      'the replacement is off with the switch, goes through attach(), and logs at most eight times a slot')
-check('profiles[i]?.valueChangedHandler = nil' in attach and 'profiles[i] = profile' in attach and 'profile.valueChangedHandler = {' in attach
-      and attach.index('profiles[i]?.valueChangedHandler = nil') < attach.index('profiles[i] = profile'),
-      "attach() clears the old object's handler, then installs the new one")
-join = cut(refresh, 'controllers[i] = controller', 'fputs("[xinput] ml1920 slot=\\(i) connected')
-check('attach(profile, slot: i)' in join and 'profiles[i] = profile' not in join and 'profile.valueChangedHandler' not in join,
-      'a joining pad uses attach() too (the same two lines as before)')
-check(refresh.index('replaceStaleProfiles(live)') < refresh.index('for (controller, profile) in live {'),
-      'the refresh checks the profiles of controllers that already have a slot before it admits new ones')
-diag = cut(src, 'if stickDiagLeft[i] > 0 {', '// The library front end navigates')
-check('state.' not in re.sub(r'abs\(Int\(state\.\w+\)\)', '', diag) and 'LogStore.shared.log("[xinput] ml2190 app slot=' in diag
-      and 'stickDiagLeft[i] -= 1' in diag, 'the stick diagnostic reads the state and writes the log only, at most eight times a slot')
-check(re.search(r'ConfigOption\(key: "env\.MADEIRA_XINPUT_PROFILE_CHECK", [^\n]*kind: \.bool, defaultValue: "1"', catalog) is not None,
-      'the settings catalog lists env.MADEIRA_XINPUT_PROFILE_CHECK, on by default')
-check('python3 tests/host/check-gamepad-profile.py' in workflow, 'CI runs this check')
 
 main = r'''
 import Foundation

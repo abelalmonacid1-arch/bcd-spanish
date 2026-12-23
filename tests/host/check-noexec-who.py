@@ -13,10 +13,6 @@ whose range then held thread 0xd8's stack; the guest's own handler got each faul
     1 MB ring, then the small one) and what is there now: whose thread stack, a view, or nothing; virtual_mutex only tried;
   - build/ntdll-unix/thread_ios.c: NtCreateThreadEx records creator, start, parameter and stack of each thread (ring of 256);
     [x18-decline] prints the faulting thread's record once ([thread-origin]).
-
-Checks: the three pieces cut from the sources and compiled on the host with fake memory, rings, TEB list and lock, driven case by
-case; the wiring (the note right after the access violation record is filled, only for a null fault address; the record in
-NtCreateThreadEx after start and parameter are set; the report in both [x18-decline] sites; no blocking lock in [noexec-who]).
 """
 from pathlib import Path
 import re
@@ -42,25 +38,7 @@ def fn(text, start):
     return text[a:text.index("\n}\n", a) + 3]
 
 
-# ---------------------------------------------------------------- wiring
-deliver = sig[sig.index("static int ios_mach_deliver_guest_exception_inner( thread_t thread"):]
-deliver = deliver[:deliver.index("\n}\n")]
-check("the note runs in the delivery path right after the access violation record is filled, only for a null fault address",
-      sig.count("ios_noexec_note( state, thread_teb );") == 1
-      and "        rec.ExceptionInformation[1] = fault_addr;\n        if (!fault_addr) ios_noexec_note( state, thread_teb );" in deliver)
-calls = [m.start() for m in re.finditer(r"ios_thread_origin_report\( \(unsigned int\)", sig)]
-declines = [m.start() for m in re.finditer(r"\[x18-decline\] #%d insns pc-64\.\.pc\+16", sig)]
-check("both [x18-decline] reports print the thread's creation record",
-      len(calls) == 2 and len(declines) == 2 and all(0 < c - d < 900 for c, d in zip(calls, declines)), (calls, declines))
-create = thr[thr.index("NTSTATUS WINAPI NtCreateThreadEx( HANDLE *handle"):]
-create = create[:create.index("\n}\n")]
-check("NtCreateThreadEx records each thread after its start routine and parameter are set, before pthread_create",
-      "    thread_data->param = param;\n    ios_thread_origin_note( tid, start, param, teb );" in create
-      and create.index("ios_thread_origin_note(") < create.index("pthread_create( &pthread_id"))
 who_src = fn(vir, "void ios_noexec_who( uint64_t addr, uint64_t guest_rip, unsigned int tid )")
-check("[noexec-who] only tries the memory lock (it runs on the Mach exception thread)",
-      "pthread_mutex_trylock( &virtual_mutex )" in who_src and "mutex_lock(" not in who_src.replace("pthread_mutex_trylock", "")
-      .replace("pthread_mutex_unlock", ""))
 
 cc = shutil.which("cc")
 with tempfile.TemporaryDirectory() as tmp:
@@ -291,7 +269,5 @@ int main( void )
         check("after 300 more threads the oldest record is gone (one more 'no record' would be over the cap), the newest is there",
               "tid=00d4 created" not in outs[0] and re.search(r"tid=112b created by tid 00b8", outs[0]) is not None, outs[0])
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-noexec-who.py" in wf)
 print("PASS: noexec-who and thread-origin" if ok else "FAIL: noexec-who and thread-origin")
 raise SystemExit(0 if ok else 1)

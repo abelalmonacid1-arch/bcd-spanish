@@ -16,13 +16,12 @@ stays below the ceiling, where the unhinted pick would have put the same gigabyt
 touches a reserved area (a window or placeholder, the FEX arena, a holdback) or the free 4 GB slot an armed session keeps for its next
 32-bit program.
 
-Part A reads the sources (wiring, order, gates, the switch MADEIRA_JUMBO_ALIGNED=1 (BCD: off by default), map_fixed_area's refusal). Part B compiles the
-production walk block, the production refusal and the production switch parser against a model address space (kernel regions plus a
-reserved-area list) and runs FM66KY's geometry and its neighbours.
+Part A cuts the production walk block and the production switch parser (MADEIRA_JUMBO_ALIGNED=1; BCD: off by default) out of
+virtual_ios.c. Part B compiles them with the production refusal against a model address space (kernel regions plus a reserved-area list)
+and runs FM66KY's geometry and its neighbours.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import tempfile
 
@@ -42,35 +41,13 @@ def function(sig):
     return src[a:src.index('\n}\n', a) + 3]
 
 
-# ---------------------------------------------------------------- Part A: the sources
+# ---------------------------------------------------------------- Part A: extraction
 retry = src[src.index('/* task#29 CEF plan C: a HINTED jumbo reserve that fails placement'):]
 retry = retry[:retry.index('            sc_decided:')]
 b0 = retry.index('if (st2 && !((ULONG_PTR)hint & 0xffffffffULL) && *size_ptr <= 0x100000000ULL &&')
 b1 = retry.index('                if (st2)\n                {\n                    pick = NULL;', b0)
 block = retry[b0:b1]
-check('the walk sits right before the unhinted fall-back and after every other attempt',
-      all(retry.index(e) < b0 for e in ('if (sc2 && ios_sc2_route(', 'if (st2 && off)', 'ios_jumbo_holdback_take( *size_ptr )',
-                                         'st2 = ios_cage_grant(', 'cage4_slots', 'st2 = ios_sc2_align1g( type, protect, &pick, &sz );')) and
-      retry[b1:].lstrip().startswith('if (st2)'))
-check('it needs a failed ask, a hint on a 4 GB boundary, at most 4 GB, a ceiling above the size and the switch',
-      block.startswith('if (st2 && !((ULONG_PTR)hint & 0xffffffffULL) && *size_ptr <= 0x100000000ULL &&\n'
-                       '                    ios_furniture_ceiling > *size_ptr && ios_jumbo_aligned_enabled())'))
-check('every try is a plain allocate_virtual_memory at the base with the walk flag set around it',
-      block.count('allocate_virtual_memory(') == 1 and 'ios_jumbo_walk_active = 1;' in block and 'ios_jumbo_walk_active = 0;' in block and
-      block.index('ios_jumbo_walk_active = 1;') < block.index('allocate_virtual_memory(') < block.index('ios_jumbo_walk_active = 0;'))
-check('the bases run from the highest that fits below the ceiling down to the usable floor, 4 GB apart',
-      'a = (ios_furniture_ceiling - *size_ptr) & ~(ULONG_PTR)0xffffffffULL; a >= lo && st2; a -= 0x100000000ULL' in block and
-      'ULONG_PTR lo = (ios_usable_va_floor + 0xffffffffULL) & ~(ULONG_PTR)0xffffffffULL' in block)
-mf = function('static NTSTATUS map_fixed_area( void *base, size_t size, int unix_prot )')
-check('map_fixed_area applies the refusal right after the view-conflict test, for the walk only',
-      mf.index('if (find_view_range( base, size )) return STATUS_CONFLICTING_ADDRESSES;') <
-      mf.index('if (ios_jumbo_walk_active && ios_jumbo_walk_refused( start, end )) return STATUS_CONFLICTING_ADDRESSES;') <
-      mf.index('LIST_FOR_EACH_ENTRY( area, &reserved_areas'))
-check('the walk flag is a thread-local and nothing else sets it', 'static __thread int ios_jumbo_walk_active;' in src and
-      src.count('ios_jumbo_walk_active = 1;') == 1)
 sw = function('static int ios_jumbo_aligned_enabled(void)')
-check('the switch: MADEIRA_JUMBO_ALIGNED, "1" alone turns it on (default off), read once', 'getenv( "MADEIRA_JUMBO_ALIGNED" )' in sw and
-      "v = (e && e[0] == '1' && !e[1]);" in sw and src.count('MADEIRA_JUMBO_ALIGNED" )') == 1)
 
 # ---------------------------------------------------------------- Part B: compiled
 refused = function('static int ios_jumbo_walk_refused( const char *start, const char *end )')
@@ -241,7 +218,5 @@ with tempfile.TemporaryDirectory() as tmp:
             check('MADEIRA_JUMBO_ALIGNED=%r: the walk %s' % (value, 'runs' if expect_runs else 'is skipped (status c0000017 = still failing)'),
                   (out[0] == '0') == expect_runs, str(out))
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the workflow runs this check', 'python3 tests/host/check-jumbo-aligned.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

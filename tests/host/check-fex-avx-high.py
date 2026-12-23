@@ -6,9 +6,7 @@
 committed in build/src/fex-xtajit64, against an instrumented store sink: with
 the per-process opt-in (MADEIRA_WINE12_AVX_STATE=1 on a host with AVX and no
 SVE256) dirty AVX high halves are written back before a guest instruction that
-can fault. Also checks that the distributed module carries no [avx-high]
-probe and that the wow64 build does not get the change. This tests IR
-emission, not Wine or a device JIT.
+can fault.
 """
 import os
 from pathlib import Path
@@ -19,12 +17,6 @@ root = Path(__file__).resolve().parents[2]
 src = root / "build/src/fex-xtajit64"
 header = "FEXCore/Source/Interface/Core/OpcodeDispatcher.h"
 core = "FEXCore/Source/Interface/Core/Core.cpp"
-module = "Source/Windows/ARM64EC/Module.cpp"
-context = "FEXCore/Source/Interface/Context/Context.h"
-assert "python3 tests/host/check-fex-avx-high.py" in (root / "build/obj/build-definition.txt").read_text()
-wow64 = root / "build/src/fex-xtajit-wow64"
-assert "FlushAVXHighForException" not in (wow64 / header).read_text()
-assert "BcdSaveAvxForFaults" not in (wow64 / core).read_text()
 
 
 def between(text, start, end):
@@ -32,7 +24,7 @@ def between(text, start, end):
     return text[i:text.index(end, i)]
 
 
-# Compile the original and patched methods from this checkout. Intercept the
+# Compile the methods from this checkout. Intercept the
 # IR output rather than recreating FEX's write loop or its register masks.
 HARNESS = r"""
 #include <FEXCore/Core/CoreState.h>
@@ -157,7 +149,7 @@ void test() {
     assert(f.guest == issued);
     singles += f.stores;
     pairs += f.pairs;
-    // A subsequent full flush commits pending highs exactly once even in the control.
+    // A subsequent full flush commits pending highs exactly once.
     cache.Written &= ~Other;
     f.FlushRegisterCache();
     assert(f.touched == mask && !cache.Written && !cache.Cached && !cache.Partial);
@@ -221,33 +213,7 @@ def exercise(tmp, data, fix):
     subprocess.run([exe], check=True)
 
 
-data = {f: (src / f).read_text() for f in (header, core, module, context)}
-assert "[avx-high]" not in data[module]
-assert data[core].count("BcdSaveAvxForFaults") == 2 and "bool BcdSaveAvxForFaults {};" in data[context]
-assert 'Choice[0] == \'1\' && Choice[1] == 0' in data[core]
-assert 'getenv("MADEIRA_WINE12_AVX_STATE")' in data[core]
+data = {f: (src / f).read_text() for f in (header, core)}
 with tempfile.TemporaryDirectory() as td:
     exercise(Path(td), data, True)
     print("PASS: FEX ARM64EC split AVXHigh opt-in and writeback")
-
-# The workflow restores LLVM-MinGW later. When already available, verify the
-# exact adjacent x64 instructions and the two distinct restart addresses.
-mingw = Path(os.environ.get("MINGW") or root / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin")
-cc = mingw / "x86_64-w64-mingw32-clang"
-if cc.is_file():
-    with tempfile.TemporaryDirectory() as td:
-        pe = Path(td) / "probe.exe"
-        subprocess.run([cc, "-O2", "-Wall", "-Wextra", "-Werror", "-mno-avx",
-                        root / "tests/x64/fex-avx-high.c", "-o", pe], check=True)
-        image = pe.read_bytes()
-        load, fault, resume = bytes.fromhex("c5fe6f01"), bytes.fromhex("c5fe6f02"), bytes.fromhex("c4c17e7f00")
-        assert image.count(load + fault + resume) == 1
-        assert image.count(load + bytes.fromhex("c5fa6fc0") + fault + resume) == 1
-        assert image.count(bytes.fromhex("49ba31304d4d59444342")) == 2
-        print("PASS: x64 VEH diagnostic built, fault and resume sequences checked")
-        subprocess.run([cc, "-O2", "-Wall", "-Wextra", "-Werror", "-mno-avx",
-                        root / "tests/x64/fex-xmm-resume.c", "-o", pe], check=True)
-        assert b"[xmm-context]" in pe.read_bytes()
-        print("PASS: x64 SSE exception round trip built without AVX")
-else:
-    print("SKIP: optional x64 VEH cross-compile (LLVM-MinGW unavailable)")

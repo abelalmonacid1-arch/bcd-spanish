@@ -10,15 +10,6 @@ bootstrap exe (Denshattack_Proto.exe, FFRS.exe) is an x64 program on an ARM64 ma
 markers only. The switch writes the arm64 one for the session, volatile.
 
 Needs Wine's headers: WINE_SRC points at a checkout (default ./wine).
-
-1. The prefix template: x64 (both views) and x86 markers present, no arm64 key -- the gap.
-2. Wiring, read from the files: loader_ios.c calls it in start_main_thread right after the hardware
-   keys and before init_files; the one getenv; every key made by the volatile helper; the switch reads
-   as off unless set (the function returns before touching the registry).
-3. The function (server_ios.c between the vcrt-arm64-test marks, with ios_hidpad_key) compiled against a
-   fake registry with Wine 11's parent rule: unset/empty/0 write nothing and log nothing; 1 writes the
-   downloaded runtime's 14.44.35211.0 (issue #13; was the template's 14.42.34433.0) into both views, volatile; a version string writes that version; a bad
-   value writes nothing and says so; a key already there is left alone; a repeated run adds nothing.
 """
 from pathlib import Path
 import os, re, subprocess, sys, tarfile, tempfile
@@ -41,7 +32,6 @@ def func(src, sig):
     return body[:body.index("\n}\n") + 3]
 
 
-loader = (n_dir / "loader_ios.c").read_text()
 server = (n_dir / "server_ios.c").read_text()
 
 # ------------------------------------------------------------ 1. the prefix template
@@ -60,41 +50,8 @@ check("template x64 marker: Bld 0x8681, Installed 1, 14.42, Version 14.42.34433.
       all(s in tmpl_x64 for s in ('"Bld"=dword:00008681', '"Installed"=dword:00000001', '"Major"=dword:0000000e',
                                   '"Minor"=dword:0000002a', '"Rbld"=dword:00000000', '"Version"="14.42.34433.0"')))
 
-# ------------------------------------------------------------ 2. wiring
-smt = func(loader, "static void start_main_thread(void)")
-i_hw, i_vc, i_files = smt.find("ios_hw_registry_publish();"), smt.find("ios_vcrt_arm64_key_publish();"), smt.find("init_files();")
-check("start_main_thread: ios_hw_registry_publish -> ios_vcrt_arm64_key_publish -> init_files", 0 <= i_hw < i_vc < i_files)
-
-# bcd-games issue #13 (2026-10-23): "1" means 14.44.35211.0 in the engine, and the app replaces "1" with the session runtime's
-# version only when that is newer; both sides must name the same fixed version, and the app must leave other values alone.
-_bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-_srv = (root / "build/ntdll-unix/server_ios.c").read_text()
-check("engine: \"1\" writes 14.44.35211.0", "unsigned int v[4] = { 14, 44, 35211, 0 }" in _srv)
-_fn = _bridge[_bridge.find("static void madeira_vcrt_arm64_version("):]
-_fn = _fn[:_fn.find("\n}\n") + 3]
-check("app: madeira_vcrt_arm64_version acts only on \"1\", compares with the same 14.44.35211.0, reads VS_FIXEDFILEINFO",
-      'if (!sw || strcmp(sw, "1")) return;' in _fn and "fixed[4] = { 14, 44, 35211, 0 }" in _fn and "0xFEEF04BDu" in _fn
-      and _fn.count("setenv(") == 1 and "newer" in _fn)
-check("app: called in the session setup, after the MFC Dock link",
-      0 < _bridge.find("madeira_mfc_dock(fm,") < _bridge.find("madeira_vcrt_arm64_version(bundlePath,"))
-check("the call is iOS-only, declared next to it, and the only one",
-      re.search(r"#ifdef WINE_IOS\n(?:\s*/\*.*?\*/\n)?\s*\{\n\s*extern void ios_vcrt_arm64_key_publish\(void\);\n"
-                r"\s*ios_vcrt_arm64_key_publish\(\);\n\s*\}\n#endif", smt, re.S) is not None
-      and loader.count("ios_vcrt_arm64_key_publish();") == 1 and server.count("ios_vcrt_arm64_key_publish();") == 0)
+# ------------------------------------------------------------ 2. against a fake registry
 region = server[server.index("/* vcrt-arm64-test:begin"):server.index("/* vcrt-arm64-test:end */")]
-pub = func(server, "void ios_vcrt_arm64_key_publish(void)")
-check("one getenv of MADEIRA_VCRT_ARM64_KEY, and the function returns on unset/empty/0 before any registry call",
-      server.count('getenv( "MADEIRA_VCRT_ARM64_KEY" )') == 1
-      and pub.index("return;") < pub.index("NtOpenKey") and pub.index("return;") < pub.index("ios_hidpad_key"))
-check("keys are made by the volatile level-by-level helper only (no NtCreateKey of its own)",
-      "ios_hidpad_key( machine, keys[i] )" in pub and "NtCreateKey" not in region)
-check("with 1 an existing key is only opened for query; explicit version updates via ios_hidpad_key",
-      "!explicit_ver && !NtOpenKey( &key, KEY_QUERY_VALUE, &attr )" in pub and "KEY_SET_VALUE" not in pub)
-check("the region sits inside the WINE_IOS block that ends before server_ios.c's server_init_process",
-      server.rindex("#ifdef WINE_IOS", 0, server.index("void ios_vcrt_arm64_key_publish(void)"))
-      < server.index("void ios_vcrt_arm64_key_publish(void)") < server.index("size_t server_init_process(void)"))
-
-# ------------------------------------------------------------ 3. against a fake registry
 harness = r'''
 #include <assert.h>
 #include <stdarg.h>

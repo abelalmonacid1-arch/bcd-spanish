@@ -8,20 +8,14 @@ effect mapping (app/Madeira/Winios/WiniosPadEffects.h) and the transport
 report as Linux hid-playstation.c and SDL's SDL_hidapi_ps5.c write it, a
 Bluetooth 0x31 report with its CRC-32 (seed 0xA2), and trigger effect blocks
 produced by a C transcription of Nielk1's TriggerEffectGenerator (the encoder
-libScePad's modes are documented by). Then checks the wiring that cannot be
-compiled here: PadOutput.m's GameController/CoreHaptics calls, the Xcode
-project and bridging header, GamepadInput.swift, and XInput's rumble path in
-the wine submodule's dlls/xinput1_3/main.c (WINE_SRC overrides; skipped
-without it).
+libScePad's modes are documented by).
 
 No Wine build, SDK, controller or device. Run with python3; CC picks the
 compiler.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
-import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
@@ -297,67 +291,5 @@ with tempfile.TemporaryDirectory(prefix='madeira-pad-output-') as tmp:
                    check=True)
     subprocess.run([str(binary)], check=True)
 
-
-# ---- wiring that cannot be compiled on this host (no SDK): read it.
-def need(cond, what):
-    if not cond:
-        sys.exit('FAIL: ' + what)
-
-pad = (root / 'app/Madeira/PadOutput.m').read_text()
-for sel in ['setModeOff', 'setModeFeedbackWithStartPosition:', 'resistiveStrength:',
-            'setModeWeaponWithStartPosition:', 'endPosition:', 'setModeVibrationWithStartPosition:',
-            'amplitude:', 'frequency:', '@"setModeFeedbackWithResistiveStrengths:"',
-            '@"setModeVibrationWithAmplitudes:frequency:"', 'respondsToSelector:',
-            'createEngineWithLocality:', 'GCHapticsLocalityLeftHandle', 'GCHapticsLocalityRightHandle',
-            'CHHapticEventTypeHapticContinuous', 'CHHapticDynamicParameterIDHapticIntensityControl',
-            'createPlayerWithPattern:', 'stoppedHandler', 'resetHandler', 'light.color',
-            'playerIndex', 'winios_pad_output_set_notify', 'winios_gamepad_set_rumble_caps',
-            'winios_hidpad_get_output', 'winios_gamepad_get_vibration']:
-    need(sel in pad, f'PadOutput.m lacks {sel}')
-need(re.search(r'float values\[WINIOS_TRIGGER_ZONES\]', pad), 'positional struct must be float values[10]')
-# GoW log 2026-10-02 16:38:12: asking a DualSense for the advanced player broke
-# the engine for the plain one too; game controllers get plain players only,
-# and a failed set-up backs off and tries again instead of giving up.
-need('createAdvancedPlayerWithPattern' not in pad, 'PadOutput.m must not ask a game controller for the advanced player')
-need('_retryAt' in pad and 'RUMBLE_GIVE_UP' in pad, 'PadOutput.m must back off and retry a failed haptics set-up')
-need('dispatch_get_main_queue' in pad and 'atomic_flag_test_and_set' in pad,
-     'PadOutput.m must coalesce the notify into one main-thread pass')
-
-proj = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
-need(proj.count('PadOutput.m in Sources') == 2, 'PadOutput.m must be a build file and in the Sources phase')
-need('path = PadOutput.m;' in proj and 'path = PadOutput.h;' in proj, 'PadOutput file references missing')
-bridge = (root / 'app/Madeira/Madeira-Bridging-Header.h').read_text()
-need('#import "PadOutput.h"' in bridge, 'bridging header must import PadOutput.h')
-
-swift = (root / 'app/Madeira/GamepadInput.swift').read_text()
-need('madeira_pad_output_configure(' in swift and 'madeira_pad_output_set_slot(Int32(i), controllers[i])' in swift
-     and 'madeira_pad_output_set_active(' in swift, 'GamepadInput.swift must drive PadOutput')
-need(swift.count('beginPadOutput(') == 4, 'every beginPadSession exit configures the output once')
-need('MadeiraConfig.get("env.MADEIRA_PAD_OUTPUT")' in swift, 'the switch must be readable by the config catalog')
-
-driver = (root / 'build/win32u-unix/driver_ios.c').read_text()
-hidpad = (root / 'build/wineserver/hidpad_ios.c').read_text()
-need('last handle closed' in hidpad and 'hidpad_output_log' in hidpad,
-     'hidpad_ios.c must log [hidpad-out] and reset rumble/triggers when the game lets go')
-need('case 2:' in driver and 'winios_gamepad_set_vibration( index, motors[0], motors[1] )' in driver,
-     'driver_ios.c must store XInput vibration (op 2)')
-
-wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
-xi = wine / 'dlls/xinput1_3/main.c'
-wine_note = 'xinput rumble: skipped (no wine tree; set WINE_SRC)'
-if xi.exists():
-    src = xi.read_text()
-    vib, op = 'host_pad_vibrate(index)', 'NtUserGamepadOp_SetVibration'
-    need(src.count(vib) == 2, 'XInputSetState and XInputEnable must forward')
-    need('NtUserGetGamepadState(index, ' + op in src, 'the host path must use the win32u vibration op')
-    need('case DLL_PROCESS_DETACH:' in src and 'NtUserGetGamepadState(i, ' + op in src,
-         'motors must stop when the game process ends')
-    set_state = src[src.index('XInputSetState(DWORD index'):]
-    set_state = set_state[:set_state.index('\n}\n')]
-    need(set_state.index(vib.split('(')[0]) < set_state.index('start_update_thread'),
-         'the host pad path must return before the HID path starts')
-    wine_note = 'xinput rumble path in ' + str(xi.relative_to(wine.parent) if wine.parent in xi.parents else xi)
-
 print('PASS: DualSense output decoder (USB v1/v2 rumble, triggers-only, LEDs, power, Bluetooth 0x31 + CRC), '
-      'trigger effects -> GameController modes (Nielk1 encodings), levels and player LEDs, notify transport, '
-      'PadOutput/Xcode/bridging/GamepadInput/driver wiring; ' + wine_note)
+      'trigger effects -> GameController modes (Nielk1 encodings), levels and player LEDs, notify transport')

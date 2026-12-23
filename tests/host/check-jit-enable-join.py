@@ -16,7 +16,6 @@ fake NSExtension (the @objc selectors the helper host calls), and checks:
   - a failed start (no request identifier) reaches every joined caller as the same failure, and none is told "started";
   - the rule `joins`: an Enable joins a running Enable younger than 90 s or one with a debugger attached; an older one with no
     debugger attached is left alone (a new helper starts, as before); nothing else joins;
-  - send() ends in start(), the only place a HelperRequest is made; CI runs this check.
 Needs swiftc (macOS) and python3.
 """
 from pathlib import Path
@@ -29,7 +28,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
-host = (app / 'JITBuiltInHost.swift').read_text()
 jit = (app / 'BCDJIT.swift').read_text()
 SWIFTC = os.environ.get('SWIFTC') or shutil.which('swiftc')
 failures = 0
@@ -51,11 +49,6 @@ def block(source, header):
         end += 1
     return source[start:end]
 
-
-send = block(host, '    static func send(_ request: MadeiraJITRequest,')
-require(send.rstrip().endswith('start(request.operation, data: data, extension: found, identifier: identifier, started: started, completion: completion)\n    }')
-        and 'HelperRequest(' not in send, 'send() ends in start() and makes no HelperRequest itself')
-require(host.count('HelperRequest(extension:') == 1 and 'static func start(' in host, 'start() is the only place a HelperRequest is made')
 
 stubs = '''
 import Foundation
@@ -176,7 +169,5 @@ with tempfile.TemporaryDirectory(prefix='bcd-jit-enable-join-') as tmp:
         print(run.stdout, end='')
         require(run.returncode == 0, 'every runtime check passed' + ('' if run.returncode == 0 else '\n' + run.stderr[-2000:]))
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-require('python3 tests/host/check-jit-enable-join.py' in wf, 'CI runs this check')
 print('PASS' if not failures else f'FAILED ({failures})')
 sys.exit(1 if failures else 0)

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Check WINEDLLOVERRIDES enforcement in load_so_dll and apisetschema-fresh selection in loader_ios.c."""
+"""Check WINEDLLOVERRIDES enforcement in load_so_dll in loader_ios.c."""
 
 from pathlib import Path
 import subprocess
@@ -22,19 +22,7 @@ def check(what, cond, detail=""):
 
 load_so_idx = src.rindex("static NTSTATUS load_so_dll( void *args )")
 load_so = src[load_so_idx:src.index("static NTSTATUS unwind_builtin_dll", load_so_idx)]
-check("load_so_dll refuses bundle fallback for LO_DISABLED and LO_NATIVE",
-      "get_load_order( &params->nt_name )" in load_so
-      and "lo == LO_DISABLED || lo == LO_NATIVE" in load_so
-      and "return STATUS_DLL_NOT_FOUND;" in load_so
-      and load_so.index("LO_NATIVE") < load_so.index("find_builtin_dll("))
 
-map_idx = src.index("static unsigned int map_apiset_schema(")
-map_fn = src[map_idx:src.index("\n}\n", map_idx) + 3]
-check("map_apiset_schema prefers apisetschema-fresh.dll when MADEIRA_WIN64_FRESH=1 and falls back to apisetschema.dll",
-      "ios_win64_fresh_on()" in map_fn
-      and "apisetschema-fresh.dll" in map_fn
-      and "apisetschema.dll" in map_fn
-      and map_fn.index("apisetschema-fresh.dll") < map_fn.index("%s%s/apisetschema.dll"))
 
 with tempfile.TemporaryDirectory(prefix="bcd-loader-override-") as tmp:
     t = Path(tmp)
@@ -90,5 +78,5 @@ int main(void) {
         print(res.stdout, end="")
         check("load_so_dll host model passes", res.returncode == 0, res.stderr)
 
-print("PASS: loader override and apiset" if ok else "FAILED: loader override and apiset")
+print("PASS: loader override" if ok else "FAILED: loader override")
 sys.exit(0 if ok else 1)

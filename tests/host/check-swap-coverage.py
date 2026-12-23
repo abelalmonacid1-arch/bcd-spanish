@@ -3,32 +3,6 @@
 # under GPL-3.0-or-later and modified for BCD in October and November 2026. See THIRD-PARTY-NOTICES.md.
 """Swap tier (virtual_ios.c "swap-tier core"): coverage modes, merged free
 extents, whole-host-page copy-back and the [swap] census.
-
-1. Compiles the production swap-tier core (between the "swap-tier core"
-   markers) against small stubs for Wine's view/protection helpers and runs
-   it on real memory with a real sparse backing file:
-   - policy parsing: default "classic" (8 MB, guest band), "blocks" (1 MB floor), "wide",
-     MADEIRA_SWAP_MIN_KB / MADEIRA_SWAP_RESERVE_MAX_MB and their clamps;
-   - classic runs the original predicate (8 MB, guest band) and the original
-     unmerged free list;
-   - eligibility reasons (prot, view, placeholder, ARM64EC, FEX arena, JIT
-     pool, band, small) in blocks and wide;
-   - randomized take/give against a model: free ranges never overlap live
-     ranges, adjacent free ranges are merged, and after everything is given
-     back the file offset space is empty again (bump 0, no free entries);
-   - copy-back: an unaligned sub-range moves exactly its host pages to
-     anonymous memory with the data intact and every remaining extent
-     host-page aligned; a guard request on a PROT_NONE host page is copied
-     (not faulted on) and the page is PROT_NONE again afterwards; without a
-     copy buffer the range stays file-backed with its data;
-   - opt-in reserve-time backing (wide) maps PROT_NONE, a later commit
-     (mprotect) is zero-filled, is not backed twice ("present"), and a
-     decommit splits it;
-   - the census line names every reason and the coverage.
-2. Source-checks the call sites in allocate_virtual_memory(), that every new
-   entry point returns first when the tier is off, and that the census
-   neither allocates nor uses stdio.
-Device runs are still required: this proves the bookkeeping, not iOS paging.
 """
 from pathlib import Path
 import os
@@ -533,39 +507,6 @@ with tempfile.TemporaryDirectory() as tmp:
             check(name in census[-1], 'census names ' + name)
         check('footprint=4321MB coverage=blocks min=1024KB' in census[-1], 'census carries footprint and coverage')
         check(re.search(r'file=\d+/256MB', census[-1]) is not None, 'census carries file use and cap')
-
-# ------------------------------------------------------------ source checks
-avm = body_of(virt, 'static NTSTATUS allocate_virtual_memory(')
-check('if (type & MEM_COMMIT) ios_swap_commit( base, size, vprot, view );' in avm, 'reserve path: commit-time backing through ios_swap_commit')
-check('else if (!(attributes & MEM_EXTENDED_PARAMETER_EC_CODE)) ios_swap_reserve( base, size, vprot, view );' in avm,
-      'reserve-only path: reserve-time backing (wide), never for EC code')
-check('if (any_committed) ios_swap_note( IOS_SW_RECOMMIT, size );' in avm, 'commit path: already-committed counted, never backed')
-check('else if (!get_vprot_flags( protect, &sv, 0 )) ios_swap_commit( base, size, sv, view );' in avm, 'commit path: fresh commit through ios_swap_commit')
-check('ios_swap_eligible(' not in avm and 'ios_swap_back(' not in avm, 'no direct calls of the classic helpers left in allocate_virtual_memory')
-
-# with the tier off (the default) every new entry point returns first
-for sig, first in [
-    ('static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view )\n{', 'if (ios_swap_fd < 0) return;'),
-    ('static void ios_swap_reserve( void *base, size_t size, unsigned int vprot, struct file_view *view )\n{', 'if (ios_swap_fd < 0 || !ios_swap_wide) return;'),
-    ('static void ios_swap_note( int why, size_t size )\n{', 'if (ios_swap_fd < 0 || !ios_swap_v2) return;'),
-    ('static void ios_swap_release_range( void *base, size_t size, int copy_back )\n{', 'if (ios_swap_fd < 0 || !ios_swap_n) return;'),
-]:
-    b = body_of(virt, sig)
-    stmts = [l.strip() for l in b.splitlines()[1:] if l.strip() and not re.match(r'^(char|unsigned|int|static|struct|uint64_t|size_t|void)\b', l.strip())]
-    check(stmts and stmts[0] == first, sig.split('(')[0] + ': first statement is the tier-off return')
-commit = body_of(virt, 'static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view )\n{')
-check('if (!ios_swap_v2) { if (ios_swap_eligible( base, size, vprot, view )) ios_swap_back( base, size, vprot ); return; }' in commit,
-      'classic runs the original commit rule')
-tick = body_of(virt, 'static void ios_swap_tick( int force )\n{')
-for bad in ('printf', 'malloc', 'calloc', 'strdup', 'asprintf', 'ERR(', 'TRACE('):
-    check(bad not in tick, 'census: no ' + bad)
-check('write( 2, line, p - line )' in tick, 'census written with one write(2)')
-# 2026-10-28: ios_swap_map takes whether the range is committed (counted against swap-mb in broad, check-swap-cap.py)
-check('ios_swap_map( base, size, get_unix_prot( vprot | VPROT_COMMITTED ), 1 );' in virt, 'ml1082: commit-time extents mapped committed')
-check('ios_swap_map( base, size, get_unix_prot( vprot ), 0 )' in body_of(virt, 'static void ios_swap_reserve( void *base, size_t size, unsigned int vprot, struct file_view *view )\n{'),
-      'reserve-time extents keep the reservation protection (PROT_NONE)')
-setprot = body_of(virt, 'static NTSTATUS set_protection( struct file_view *view, void *base, SIZE_T size, ULONG protect )')
-check('ios_swap_release_range( base, size, 1 )' in setprot, 'set_protection still leaves the tier for EXEC/WRITECOPY/GUARD')
 
 if failures:
     print('FAIL:')

@@ -9,14 +9,14 @@ Hopkins, upstream Madeira's fork 89481d27baf, and BCD's follow-up 0a5f587e0d7); 
 
 On iOS anonymous PAGE_EXECUTE_READWRITE memory is an RX view with a separate RW alias. A store from user space reaches the alias through the
 fault handler, but the kernel cannot write the view: a system call that fills such a buffer fails with EFAULT.
-  - do_getsockopt and the IP_DONTFRAG / IPV6_DONTFRAG queries answered WSAEFAULT where Windows succeeds;
+  - do_getsockopt answered WSAEFAULT where Windows succeeds;
   - read_dev_urandom (NtQuerySystemInformation(SystemInterruptInformation) and others) reported success and left the buffer as it was.
 Madeira's commit fills a local copy on EVERY call and stores it. BCD's follow-up (drafted by its review of 2026-11-14) calls the kernel on
 the caller's buffer first, exactly as Wine 11.4 does, and takes the local copy only when that call failed with EFAULT. So a call that
 worked runs the code it ran before: the same number of system calls, the same bytes, no allocation, whatever length the caller passed
 (ws2_32 passes a garbage *optlen through, and the kernel ignores it). Only a call that failed with EFAULT changes. The copy is bounded:
-256 bytes for an option (the options that reach this function are integers, IP_OPTIONS at most 40 bytes), a DWORD for the DONTFRAG
-queries, 256-byte chunks for /dev/urandom.
+256 bytes for an option (the options that reach this function are integers, IP_OPTIONS at most 40 bytes),
+256-byte chunks for /dev/urandom.
 
 What the commit does NOT do in BCD: its third part makes NtReadFileScatter read through virtual_locked_pread / virtual_locked_read. In
 Madeira those fill RWX memory through the RW alias (ios_kw_*, Madeira 5d0be19 and 81cbd38, in its app repository). BCD has not taken that
@@ -29,19 +29,6 @@ does so for every other Nt function that writes a result into a guest buffer; if
 
 No BCD log shows one of these failures (the calls fail without a log line of their own, and no log of 2026-10-20 to 2026-11-10 has a
 "Bad address" line), so there is no auto-tune rule.
-
-Checks (the Wine source is wine/ of this checkout, $BCD_WINE_SRC or ~/madeira-bcd/wine; skipped when there is none, or when the one there
-lacks the change and is not this checkout's pin):
-  1. do_getsockopt and read_dev_urandom, cut from the Wine source, and Wine 11.4's originals (quoted below), compiled on the host against
-     the same stand-in kernel, which refuses (EFAULT) to write a marked buffer as iOS refuses RWX memory, and counts its calls. For an
-     ORDINARY buffer every scenario gives the same result, the same bytes and the same number of kernel calls from both: plain options, a
-     garbage length of 2 GB, a failing getsockopt, a bad handle, an option of 600 bytes, short reads, EINTR, a read error, a missing
-     device; nothing is allocated. For a MARKED buffer the originals fail and the new functions fill it with one extra kernel call; an
-     option larger than the 256-byte copy is cut to 256 bytes there; a read error in the middle keeps what was read.
-  2. The two DONTFRAG queries call the kernel on the caller's buffer first and use a local value only after EFAULT; NtReadFileScatter
-     reads through virtual_locked_pread / virtual_locked_read, and BCD's virtual_ios.c has no ios_kw_ helper (the statement above).
-  3. The build runs this check.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import os
@@ -255,7 +242,6 @@ def stream(n, start=0):
 if wine:
     print('Wine source: %s (%s)' % (wine, git('rev-parse', '--short=12', 'HEAD', cwd=wine)))
     system_c = (wine / 'dlls/ntdll/unix/system.c').read_text()
-    file_c = (wine / 'dlls/ntdll/unix/file.c').read_text()
     new_sockopt = function(socket_c, 'static NTSTATUS do_getsockopt( HANDLE handle, IO_STATUS_BLOCK *io, int level,')
     new_urandom = function(system_c, 'static void read_dev_urandom( void *buf, ULONG len )\n{')
     check('do_getsockopt and read_dev_urandom are in the Wine source', bool(new_sockopt) and bool(new_urandom))
@@ -313,23 +299,6 @@ if wine:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    for name in ('IP_DONTFRAG', 'IPV6_DONTFRAG'):
-        level = 'IPPROTO_IP' if name == 'IP_DONTFRAG' else 'IPPROTO_IPV6'
-        direct = 'ret = getsockopt( fd, %s, %s, out_buffer, &len );\n            if (ret && errno == EFAULT)' % (level, name)
-        local = 'ret = getsockopt( fd, %s, %s, value, &len );\n                if (!ret) memcpy( out_buffer, value, len );' % (level, name)
-        check('the %s query calls the kernel on the caller\'s buffer first and uses a local DWORD only after EFAULT' % name,
-              socket_c.count(direct) == 1 and socket_c.count(local) == 1 and socket_c.index(direct) < socket_c.index(local))
-    scatter = function(file_c, 'NTSTATUS WINAPI NtReadFileScatter( HANDLE file, HANDLE event, PIO_APC_ROUTINE apc, void *apc_user,')
-    check('NtReadFileScatter reads through virtual_locked_pread / virtual_locked_read, as NtReadFile does',
-          'result = virtual_locked_pread( unix_handle, (char *)segments->Buffer + pos,' in scatter
-          and 'result = virtual_locked_read( unix_handle, (char *)segments->Buffer + pos,' in scatter
-          and 'result = pread( unix_handle' not in scatter and 'result = read( unix_handle' not in scatter)
-    virtual_ios = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-    check('and in BCD those are Wine\'s stock functions: no RW-alias read (ios_kw_) exists, so a scatter read into RWX memory still fails',
-          'ios_kw_' not in virtual_ios and 'ssize_t virtual_locked_pread(' in virtual_ios and 'ssize_t virtual_locked_read(' in virtual_ios)
-
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('the build runs this check', 'python3 tests/host/check-kernel-writes-rwx.py' in ci)
 
 print('PASS: kernel writes into RWX buffers' if ok else 'FAILED: kernel writes into RWX buffers')
 sys.exit(0 if ok else 1)

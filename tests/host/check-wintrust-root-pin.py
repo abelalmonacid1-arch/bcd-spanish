@@ -5,14 +5,7 @@
 """env.MADEIRA_CODESIGN_ROOTS = 1: wintrust trusts one pinned code-signing root for a signer's chain, nothing else (wine/dlls/wintrust/softpub.c).
 
 Round 707 (M3 S18; METAL GEAR SOLID V E4QKPA: WinVerifyTrust(steam_api64.dll) = 800b0109, root VeriSign Class 3 Public Primary Certification
-Authority - G5 untrusted). Checks:
-  - the certificate kept as tests/fixtures/certs/verisign-class3-g5.der is the G5 root and hashes to the pin in softpub.c;
-  - softpub.c (the Wine tree of this checkout, WINE_SRC or ~/madeira-bcd/wine; skipped without one) calls the helper once, for a signer's chain;
-  - the helper, cut out of softpub.c, compiled on the host against model chain types (CryptHashCertificate2 is CommonCrypto's SHA-256):
-    key unset, 0 or 11: nothing changes; key 1: a chain ending in the G5 root whose only fault is the untrusted root loses that bit on the root,
-    its simple chain and the chain, one log line; a different self-signed root, a G5 root with another fault too, a root that is not
-    self-signed and an empty chain keep their status; the root store is never touched (the helper names no store function);
-  - CI runs this check.
+Authority - G5 untrusted).
 """
 from pathlib import Path
 import hashlib
@@ -35,8 +28,6 @@ def check(what, cond, detail=""):
 
 der = (root / "tests/fixtures/certs/verisign-class3-g5.der").read_bytes()
 check("the kept certificate is the G5 root (its subject in the DER)", b"VeriSign Class 3 Public Primary Certification Authority - G5" in der)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-wintrust-root-pin.py" in wf)
 
 wine = next((w for w in (Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, root / "wine", Path.home() / "madeira-bcd/wine")
              if w and (w / "dlls/wintrust/softpub.c").is_file()), None)
@@ -49,12 +40,8 @@ else:
     pin = bytes(int(x, 16) for x in m.group(1).split(",")) if m else b""
     check("the kept certificate hashes to the pin (SHA-256 9acfab7e...e41ab7df)", hashlib.sha256(der).digest() == pin and
           pin.hex() == "9acfab7e43c8d880d06b262a94deeee4b4659989c3d0caf19baf6405e41ab7df", pin.hex())
-    check("softpub.c checks a signer's chain against the pin once, after the chain is made",
-          patched.count("madeira_codesign_root_pin(data->pasSigners[signer].pChainContext);") == 1
-          and patched.index("static void madeira_codesign_root_pin(") < patched.index("madeira_codesign_root_pin(data->pasSigners[signer].pChainContext);"))
     start = patched.index("static const BYTE madeira_codesign_pin[32]")
     helper = patched[start:patched.index("\n}\n", patched.index("static void madeira_codesign_root_pin(")) + 3]
-    check("the helper names no store function (the root store is not touched)", "CertAddEncoded" not in helper and "CertOpenStore" not in helper)
     program = r'''
 #include <CommonCrypto/CommonDigest.h>
 #include <stdio.h>

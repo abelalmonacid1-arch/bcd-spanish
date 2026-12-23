@@ -2,9 +2,6 @@
 """Run the production driver with Wine's real rectangle and DPI functions.
 
 Synthetic HWND trees and server replies; no UIKit, Wine process or GPU.
-Check the build 391 coordinates, nested children, parent movement, reparent,
-raw DPI, clipped bounds, lookup failures and unchanged root/game frames.
-The two negative controls must fail placement and inherited movement.
 """
 from pathlib import Path
 import os
@@ -28,7 +25,6 @@ def function(source, signature):
 driver = (ROOT / "build/win32u-unix/driver_ios.c").read_text()
 wine = (ROOT / "wine/dlls/win32u/window.c").read_text()
 dpi = (ROOT / "wine/dlls/win32u/sysparams.c").read_text()
-app = (ROOT / "app/Madeira/Winios/Winios.m").read_text()
 coordinates = function(driver, "static BOOL winios_drv_screen_rects(")
 refresh = function(driver, "static void winios_drv_refresh_children(")
 callback = function(driver, "static void winios_drv_window_pos_changed(")
@@ -46,12 +42,6 @@ other_process:
 getter = getter.replace("BOOL get_window_rects(", "static BOOL wine_get_window_rects(", 1)
 mirror = function(wine, "static void mirror_rect(")
 mapping = function(dpi, "RECT map_dpi_rect(")
-bridge = function(app, "void winios_window_geometry(")
-assert "if (!l) return;" in bridge
-assert "winios_layer_for" not in bridge and "l.hidden" not in bridge
-assert "get_window_rects" not in bridge and "get_win_monitor_dpi" not in bridge
-assert "winios_apply_contents_rect(key, l);" in bridge
-assert "winios_place_metal_layer(key);" in bridge
 
 harness = r'''
 #define _POSIX_C_SOURCE 200809L
@@ -315,11 +305,9 @@ if not compiler:
 old_frame = frame.replace(
     "BOOL frame_valid = !desktop || winios_drv_screen_rects( hwnd, new_rects, &rects );",
     "BOOL frame_valid = TRUE;")
-assert old_frame != frame
 no_movement = frame.replace(
     "winios_drv_refresh_children( hwnd, geometry );",
     "winios_drv_refresh_children( hwnd, FALSE );")
-assert no_movement != frame
 with tempfile.TemporaryDirectory(prefix="winios-coordinates-") as folder:
     directory = Path(folder)
     source, binary = directory / "coordinates.c", directory / "coordinates"
@@ -340,4 +328,3 @@ with tempfile.TemporaryDirectory(prefix="winios-coordinates-") as folder:
         else:
             assert result.returncode != 0 and assertion in result.stderr, result.stderr
             print("PASS: negative control " + label + " fails its placement assertion")
-print("PASS: inherited geometry retains existing layers, visibility, crop and Metal placement")

@@ -9,38 +9,7 @@ winemetal (MadeiraCtl ops 20-22): openat/pread relative to an open descriptor
 of the build directory, and the same temporary file renamed over the entry,
 instead of Wine's file API (a create_file, get_handle_fd and close_handle
 request and a server realpath() per entry). The files, names and contents are
-the same either way. Checks:
-
-1. winemetal_unix.c: ops 20-22 are in _madeira_ctl, before its default, with
-   no case value twice; the helpers come before _madeira_ctl; the i386 entry
-   still forwards op 7 only.
-2. winemetal's native store (the helpers and the cases), compiled on this host (AddressSanitizer and
-   UndefinedBehaviorSanitizer; the concurrent parts again under
-   ThreadSanitizer): open (one handle per directory), put/get round trips in
-   the loose layout (bucket directories made on demand), a short buffer gets
-   the length, presence without reading, a missing entry is 0 and an
-   unreadable one 3; a file another writer (Wine) placed is read byte for
-   byte; 8 threads writing and reading the same entries never see a partial
-   file; a writer killed at random points (SIGKILL) leaves every entry absent
-   or whole.
-3. madeira_d3d12.c's whole shader-cache section (mad_sc_* through
-   mad_ir_convert_cached_impl), compiled against a POSIX stand-in for Wine's
-   file API (each call counted) and a deterministic stand-in converter,
-   linked with (2), run as separate launches over one cache directory:
-   switch off and on (and the default, which is on) give the same results
-   for every stage, cold and warm, in one-pass and size-then-fill mode,
-   including refused stages and metallibs longer than the first buffer; a
-   cold cache written natively is the same set of files, byte for byte, as
-   one written through Wine; each way reads the other's files; with the
-   switch on, a warm launch makes no Wine file call at all; without
-   wine_get_unix_file_name or without the ops everything goes through Wine as
-   before; 8 threads converting the same stages at once agree with one; the
-   pso-lazy-libs key is reused only for the same arguments and inputs, and an
-   entry just read or written is known to be there without a call.
-4. Source checks: the switch defaults to 1 and each native branch sits in
-   front of the unchanged Wine code; the build runs this check; the settings
-   catalog lists the key.
-Needs python3 and a C compiler (clang or gcc).
+the same either way.
 """
 from pathlib import Path
 import filecmp
@@ -54,8 +23,6 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 wm_src = root / 'dxmt/src/winemetal/unix/winemetal_unix.c'
 pe = (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 cc = os.environ.get('CC') or shutil.which('clang') or shutil.which('cc') or shutil.which('gcc')
 failures = []
 
@@ -66,19 +33,6 @@ def check(cond, what):
         failures.append(what)
 
 
-def body(text, signature):
-    i = text.index(signature)
-    while text.find(';', i) < text.index('{', i):   # a prototype: the definition comes later
-        i = text.index(signature, i + 1)
-    j = text.index('{', i)
-    depth = 0
-    for k in range(j, len(text)):
-        depth += {'{': 1, '}': -1}.get(text[k], 0)
-        if depth == 0:
-            return text[i:k + 1]
-    raise SystemExit('unbalanced ' + signature)
-
-
 # ---------------------------------------------------------------------------
 # 1. winemetal_unix.c
 # ---------------------------------------------------------------------------
@@ -87,16 +41,6 @@ _h = patched.index('/* madeira-bcd: native file access for the D3D12 shader cach
 HELPERS = patched[_h:patched.index('\n}\n', patched.index('static uint32_t madeira_scn_ctl(struct madeira_ctl_args *a) {', _h)) + 4]
 _c = patched.index('  case 20: case 21: case 22:   /* madeira-bcd: native file access for the D3D12 shader cache')
 CASES = patched[_c:patched.index('    break;\n', _c) + len('    break;\n')]
-ctl = body(patched, 'static NTSTATUS _madeira_ctl(void *args) {')
-cases = re.findall(r'case (\d+):', ctl)
-check(all(str(op) in cases for op in (20, 21, 22)) and 'a->ret = madeira_scn_ctl(a);' in ctl and CASES in ctl
-      and ctl.index('case 20:') < ctl.index('default: break;'),
-      'ops 20-22 are in _madeira_ctl, before its default')
-check(len(cases) == len(set(cases)), f'no case value twice in _madeira_ctl ({sorted(set(cases), key=int)})')
-wow = body(patched, 'static NTSTATUS _madeira_ctl_wow64(void *args) {')
-check('a->op == 7' in wow and 'madeira_scn' not in wow, 'the i386 entry still forwards op 7 only')
-check(patched.index(HELPERS) < patched.index('static NTSTATUS _madeira_ctl(void *args) {'),
-      'the helpers come before _madeira_ctl')
 
 # ---------------------------------------------------------------------------
 # 2 + 3. winemetal's native store and madeira_d3d12.c's shader cache, on this host
@@ -108,8 +52,6 @@ pe_slice = pe[pe.index('#define MAD_SC_MAGIC'):pe.index('/* madeira-bcd: SHARED 
 _arch_a, _arch_b = pe_slice.find('/* PIPELINE ARCHIVE (bcd.cfg'), pe_slice.find('static int mad_sc_init(void) {')
 if _arch_a >= 0 and _arch_b > _arch_a:
     pe_slice = pe_slice[:_arch_a] + 'static void mad_pso_archive_init(void) {}\n' + pe_slice[_arch_b:]
-check('static int mad_scn_has(const UINT64 key[2]);' in pe[:pe.index('#define MAD_SC_MAGIC')] or
-      'static int mad_scn_has(const UINT64 key[2]);' in pe_slice, 'the cut includes the native helpers')
 
 HARNESS = r'''
 #define _GNU_SOURCE
@@ -917,31 +859,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-sc-native-c-') as d:
           f'cold on {s2.get("wine-file-calls")}; warm off {s4.get("wine-file-calls")}, warm on {s3.get("wine-file-calls")} '
           f'({s3.get("ctl21")} native reads)')
 
-# ---------------------------------------------------------------------------
-# 4. the source
-# ---------------------------------------------------------------------------
-init = body(pe, 'static void mad_scn_init(void) {')
-check('mad_cfg_int_pe("shader-cache-native", 1)' in init, 'shader-cache-native is on by default (= 0 turns it off)')
-rd = body(pe, 'static int mad_sc_read_file(const UINT64 key[2], unsigned char **blob_out, SIZE_T *size_out) {')
-wr = body(pe, 'static void mad_sc_write_file(const UINT64 key[2], const unsigned char *blob, SIZE_T total) {')
-ex = body(pe, 'static int mad_sc_exists(const UINT64 key[2]) {')
-check(rd.index('if (g_scn) {') < rd.index('mad_sc_path(key, path, 0);') and
-      'f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);' in rd and
-      wr.index('if (g_scn && mad_scn_put(key, blob, total)) {') < wr.index('mad_sc_path(key, path, 1);') and
-      'if (w && MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING)) InterlockedIncrement(&g_sc_store);' in wr and
-      ex.index('if (g_scn) {') < ex.index('return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;'),
-      'each native branch sits in front of the unchanged Wine code, which takes over when it cannot')
-sc_init = body(pe, 'static int mad_sc_init(void) {')
-check(sc_init.index('if (on) { mad_scn_init(); mad_pso_archive_init(); MemoryBarrier(); }') < sc_init.index('g_sc_on = on;'),
-      'the store is opened before the cache is published')
-conv = body(pe, 'static obj_handle_t mad_convert_stage_opts(struct mad_device *d, struct mad_rootsig *rs,')
-check('if (!mad_scn_key_again(&a, o->lz->key)) mad_sc_key(&a, o->lz->key); o->lz->ok = mad_sc_exists(o->lz->key);' in conv,
-      'pso-lazy-libs takes the conversion\'s key when it is the same')
-check('python3 tests/host/check-sc-native.py' in workflow and
-      workflow.index('python3 tests/host/check-sc-native.py') > workflow.index('python3 tests/host/check-quiet-log.py'),
-      'the build runs this check after the quiet-log check')
-entry = catalog[catalog.index('key: "shader-cache-native"'):] if 'key: "shader-cache-native"' in catalog else ''
-check(entry != '' and 'defaultValue: "1"' in entry[:400], 'the settings catalog lists shader-cache-native, default 1')
 
 if failures:
     print('\n'.join('FAILED: ' + f for f in failures))

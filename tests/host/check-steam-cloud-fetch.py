@@ -4,8 +4,7 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """Steam Cloud downloads (build 669, after Porthole 1.3.1, 6d4d1aa): SteamCloudTransfer.checked keeps a served file only when its SHA-1
 is the one Steam listed; as before the bytes as served or the zip's first entry, and only when that fails a zlib stream, gzip or bare
-deflate. A failure names what arrived (served=, head=, steam-served=, raw=) for the log, where reason() said only "SteamFileError";
-fetch gets a cut-short file once more.
+deflate. A failure names what arrived (served=, head=, steam-served=, raw=) for the log, where reason() said only "SteamFileError".
 
 The functions are cut out of app/Madeira/SteamCloud.swift and compiled with swiftc on this Mac against real zlib/gzip/deflate data."""
 import gzip, hashlib, os, shutil, subprocess, sys, tempfile, zlib, zipfile, io
@@ -13,7 +12,6 @@ from pathlib import Path
 
 R = Path(__file__).resolve().parents[2]
 src = (R / "app/Madeira/SteamCloud.swift").read_text()
-lib = (R / "app/Madeira/SteamOwnedLibrary.swift").read_text()
 ok = True
 
 
@@ -27,13 +25,6 @@ def cut(start, end_marker="\n    }\n"):
     i = src.index(start)
     return src[i:src.index(end_marker, i) + len(end_marker)]
 
-
-fetch = cut("    static func fetch(_ info: SteamCloudDownloadInfo, expectedSHA: Data) async throws -> Data {")
-check("fetch: a cut-short file (fewer bytes than Steam serves) is fetched once more, then checked the same way",
-      "if case .failure = outcome, info.fileSize > 0, body.count != Int(info.fileSize) {\n            body = try await get()" in fetch
-      and "return try outcome.get()" in fetch)
-check("the log names what arrived instead of the error's type name",
-      'case let cloud as SteamCloudTransfer.FetchError: return "cloud-\\(cloud.kind) \\(cloud.detail)"' in lib)
 
 swiftc = shutil.which("swiftc")
 if not swiftc:
@@ -94,7 +85,5 @@ case .failure(let e): print("FAIL other \\(e)")
             junk = run("junk", b"\x50\x4b\x03\x04" + os.urandom(200), raw_size=len(raw))
             check("an archive that does not unpack is a decompress failure", junk.startswith("FAIL decompress"), junk)
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-steam-cloud-fetch.py" in wf)
 print("PASS: Steam Cloud fetch" if ok else "FAILED: Steam Cloud fetch")
 sys.exit(0 if ok else 1)

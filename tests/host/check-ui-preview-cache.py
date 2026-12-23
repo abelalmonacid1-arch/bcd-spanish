@@ -7,7 +7,7 @@
 
 Run the production cache with small stand-in compiler outputs. Real compilation
 is still exercised by every existing preview check (one successful build per
-source/toolchain key). This check does not need Xcode or download anything.
+source/toolchain key).
 """
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util

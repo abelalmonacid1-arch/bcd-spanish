@@ -19,8 +19,6 @@ pe=block(k);native=block(s)
 safety=fn(srv,'int ios_alert_exit_safe(void)')
 polls=fn(k,'BOOL WINAPI DECLSPEC_HOTPATCH GetOverlappedResult(')+fn(k,'BOOL WINAPI DECLSPEC_HOTPATCH GetOverlappedResultEx(')
 select=fn(srv,'unsigned int server_select( const union select_op *')
-yield_body=fn(s,'NTSTATUS WINAPI NtYieldExecution(void)')
-assert yield_body.index('ios_yield_system_apcs();')<yield_body.index('IOS_ECO_POLL();')
 pre=r'''
 #define _POSIX_C_SOURCE 200809L
 #define WINE_IOS 1

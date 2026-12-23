@@ -20,7 +20,7 @@ This does NOT touch the first region's placement loop (the BAD POOL re-rolls: Sl
 unheld 0x140000000 window); that is a different path.
 
 The production poolRunSize and takeSecondRegion (up to the pool-mid block) are cut out of StikJITHelper.swift and compiled with
-swiftc against fake address-space calls that simulate the races. Needs xcrun swiftc (macOS); other hosts check the source only.
+swiftc against fake address-space calls that simulate the races. Needs xcrun swiftc (macOS).
 """
 from pathlib import Path
 import shutil
@@ -29,8 +29,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / 'app/Madeira/StikJITHelper.swift').read_text()
-ci = (root / 'build/obj/build-definition.txt').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 ok = True
 
 
@@ -50,23 +48,6 @@ release = function('@discardableResult private static func releasePoolMapping(')
 take = function('private static func takeSecondRegion(')
 take = take[:take.index('        // madeira-bcd pool-mid:')]
 take += '        return (base: b, size: size)\n    }\n'
-
-# ---------------------------------------------------------------- source shape
-check('the retry is read from the game\'s file or bcd.cfg, once per call, and one attempt is the default',
-      take.count('MadeiraConfig.gameValue("pool-split-retry") ?? MadeiraConfig.get("pool-split-retry")') == 1
-      and 'contains(retryText) ? 3 : 1' in take)
-check('the last miss and a failed release keep the old message and end with nil (the pool stays one region)',
-      '"released (kr=%d); the pool stays one region", Int(b), Int(best.base), dkr), level: .error)\n                return nil' in take
-      and 'if dkr == KERN_SUCCESS && attempt + 1 < attempts {' in take)
-check('the old landing test is unchanged',
-      'b < aEnd || b + size > ceiling || (aEnd < exeWindow.base + exeWindow.size && b > exeWindow.base)' in take)
-check('the plugs are rebuilt and released inside every attempt', take.index('for attempt in 0..<attempts {') < take.index('var plugs:')
-      < take.index('requestRegion(Int(size), region: "B")') < take.index('for (a, sz) in plugs { releasePoolMapping(a, sz) }'))
-check('the first region\'s placement loop (BAD POOL re-rolls) was not touched', src.count('for attempt in 0..<3 {') == 1
-      and 'BAD POOL placement 0x%lx (%@) — re-rolling (attempt %d)' in src)
-check('mk/checks.txt runs this check', 'python3 tests/host/check-pool-split-retry.py' in ci)
-check('the key is in the settings catalog and the generator',
-      'ConfigOption(key: "pool-split-retry"' in catalog and '"pool-split-retry"' in (root / 'build/tools/gen-config-catalog.py').read_text())
 
 # ---------------------------------------------------------------- compiled run
 prefix = r'''
@@ -193,7 +174,7 @@ print("PASS")
 
 swiftc = shutil.which('xcrun')
 if swiftc is None:
-    print('skip the compiled run: no xcrun swiftc on this host')
+    check('xcrun swiftc is on this host', False)
 else:
     with tempfile.TemporaryDirectory(prefix='bcd-pool-split-retry-') as td:
         td = Path(td)

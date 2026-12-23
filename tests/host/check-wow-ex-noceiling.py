@@ -8,11 +8,6 @@ The Binding of Isaac: Repentance+ (WVTJ39, EYBPCX on build 712 with the row's MA
 ASYB2E): mimalloc asks VirtualAlloc2 for aligned memory with { Lowest 0, Highest 0, Alignment 4 MB }; wow64 passes a guest's own block on as
 it is, so limit_high reached the unix side as 0 and round 707's branches (which need a ceiling) never ran: no log of the archive has a
 [wow-inside] r708 or [jumbo-wow] r666 line. The 1 GB Lua reserve and the 4 MB segments were placed outside the window.
-
-Checks: ios_wow_ex_noceiling_shape and ios_wow_ex_noceiling_on, cut from virtual_ios.c and compiled on the host: the shape is a thread with
-a window, no address of its own, an address-requirements block, neither limit; FEX's requests (Lowest set, or a band), a request without a
-block, a hinted one and a thread without a window are not; the keys: ALLOC_INSIDE = 1 any size, JUMBO_INSIDE = 2 from 1 GB. The call sits in
-NtAllocateVirtualMemoryEx after the hinted-request rejection and before the placement, and sets the guest ceiling only with a key.
 """
 import os, subprocess, sys, tempfile
 from pathlib import Path
@@ -37,17 +32,6 @@ shape = body("static int ios_wow_ex_noceiling_shape( const MEM_EXTENDED_PARAMETE
 on = body("static int ios_wow_ex_noceiling_on( SIZE_T size )")
 ai = body("static int ios_wow_alloc_inside_on( void )")
 ji = body("static int ios_wow_jumbo_inside_on( void )")
-check("the helpers are there", shape and on and ai and ji)
-ex = SRC[SRC.index("ios_nt_impl_NtAllocateVirtualMemoryEx( HANDLE process"):]
-ex = ex[:ex.index("\n}\n")]
-rej = ex.find("if (*ret && (align || limit_low || limit_high)) return STATUS_INVALID_PARAMETER;")
-call = ex.find("if (ios_wow_ex_noceiling_shape( parameters, count, *ret, limit_low, limit_high ) && get_wow_user_space_limit())")
-place = ex.find("allocate_virtual_memory(")
-check("the call sits after the hinted-request rejection and before the placement", 0 < rej < call < place, (rej, call, place))
-blk = ex[call:ex.find("/* madeira-bcd (night round 2026-11-11, R1 S1)", call)]
-check("the guest ceiling is set only with a key, and both cases say so",
-      "if (ios_wow_ex_noceiling_on( *size_ptr ))\n        {\n            limit_high = get_wow_user_space_limit() - 1;" in blk
-      and "[wow-inside] r714" in blk and "[wow-ex] r714" in blk)
 
 prog = r'''
 #include <stdint.h>
@@ -94,7 +78,5 @@ if b.returncode == 0:
                       ({"MADEIRA_WOW_JUMBO_INSIDE": "1"}, "00"), ({"MADEIRA_WOW_ALLOC_INSIDE": "2"}, "00")):
         check("keys %s: 4 MB / 1 GB -> %s" % (env or "none", want), run("k", **env) == want, run("k", **env))
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-wow-ex-noceiling.py" in wf)
 print("PASS: VirtualAlloc2 with no ceiling from a 32-bit program" if ok else "FAILED: VirtualAlloc2 no ceiling")
 sys.exit(0 if ok else 1)

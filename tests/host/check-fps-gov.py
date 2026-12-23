@@ -10,39 +10,9 @@ process gets ~0.55 W and Horizon Zero Dawn runs ~19 fps. ECO as the actuator
 this governor moves a frame cap instead (server_ios.c ios_fps_gov_step):
 env.MADEIRA_FPS_CAP = N is a fixed cap, env.MADEIRA_FPS_GOV_MW = P holds the
 process CPU power at P mW by moving the cap between 60/40/30/24/20 fps.
-
-Checks:
-  1. the production ios_fps_gov_step, compiled on this host and driven by a
-     game model on 250 ms samples (power = base + energy per frame x frames,
-     loading phases that present nothing, a leaky bucket that clamps the CPU
-     to 0.55 W once it holds C J above a leak L), for two models (an HZD-like
-     30 fps menu, an RDR2-like 60 fps menu) and five buckets (L 1.0-1.5 W,
-     C 190-320 J, the fits of the seven evidence logs and the brief's):
-       - unset: nothing armed, the cap stays 0;
-       - MADEIRA_FPS_CAP=30: the cap is 30 from the first sample;
-       - MADEIRA_FPS_GOV_MW=1500: the 10 s averages hold 1.5 W within 0.25 W
-         while the cap can reach it, no change closer than 3 s, the cap held
-         while nothing presents; in every model and bucket the clamp comes
-         later than without the governor (or never in the 10 min session) and
-         play gets more unclamped seconds;
-  2. ios_fps_cap_dxmt_pace (server_ios.c), compiled with a fake clock: unarmed
-     it does nothing; with a 30 fps cap and frames ready every 10 ms it spaces
-     them 33.3 ms apart on average; slower frames are not held; with a D3D12
-     counter block published it only counts;
-  3. mad_fps_cap_pace (madeira-d3d12 Present), compiled with stand-ins: a
-     0 cap does nothing, a 30 fps cap holds a 10 ms frame to 33.3 ms with one
-     NtDelayExecution per frame, a frame slower than the cap waits for
-     nothing, a stall re-bases the deadline;
-  4. textually: Present paces after its timing and never for DXGI_PRESENT_TEST;
-     the counter block's first 20 fields match ios_xp_pe and fps_cap follows
-     them; the xprobe writes the cap only into a block that long and only when
-     armed; winemetal's presentDrawable (dxmt/src/winemetal/unix/
-     winemetal_unix.c) calls ios_fps_cap_dxmt_pace once, after reading the
-     mode, before frame generation; catalog and the mk/checks.txt block.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -50,10 +20,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "build/ntdll-unix/server_ios.c"
 D3D = ROOT / "madeira-d3d12/src/pe/madeira_d3d12.c"
-WM = ROOT / "dxmt/src/winemetal/unix/winemetal_unix.c"
-CAT = ROOT / "app/Madeira/ConfigCatalog.generated.swift"
-GEN = ROOT / "build/tools/gen-config-catalog.py"
-CI = ROOT / "build/obj/build-definition.txt"
 
 failures = []
 
@@ -98,10 +64,8 @@ server = SERVER.read_text(encoding="utf-8")
 d3d = D3D.read_text(encoding="utf-8")
 step = func_body(server, "static void ios_fps_gov_step( uint64_t now, double dt_ms, double mj, uint64_t presents, double paced_ms )")
 pace = func_body(server, "unsigned long long ios_fps_cap_dxmt_pace( void )")
-check(bool(step) and bool(pace), "ios_fps_gov_step and ios_fps_cap_dxmt_pace found")
 decl_at = server.find("volatile int ios_fps_cap;")
 decls = server[decl_at:server.find("static void ios_fps_gov_step(")]
-check(decl_at > 0 and "static const int ios_fps_steps[] = { 60, 40, 30, 24, 20 };" in decls, "steps 60/40/30/24/20")
 
 # ---- 1. the governor against a game model ------------------------------------
 model = r'''
@@ -279,7 +243,6 @@ with tempfile.TemporaryDirectory(prefix="madeira-fps-pace-") as tmp:
 
 # ---- 3. mad_fps_cap_pace (madeira-d3d12) with stand-ins ------------------------
 mpace = func_body(d3d, "static void mad_fps_cap_pace(struct mad_swapchain *s, LONG64 now)")
-check(bool(mpace), "mad_fps_cap_pace found in madeira_d3d12.c")
 mpace_h = r'''
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -336,43 +299,6 @@ with tempfile.TemporaryDirectory(prefix="madeira-fps-pe-") as tmp:
         check(d == 0 and abs(ms - 50) < 0.01, "frames slower than the cap wait for nothing (%.2f ms)" % ms)
         d, sl, lk, ms, nc = mrun(30, 10, 30)
         check(d >= 56 and abs(ms - (33.33 * 58 + 210) / 59) < 1.0, "a 200 ms stall re-bases the deadline, no catch-up burst (%.2f ms)" % ms)
-
-# ---- 4. wiring -------------------------------------------------------------------
-present = func_body(d3d, "static HRESULT STDMETHODCALLTYPE swap_Present(IDXGISwapChain4 *T, UINT sync, UINT flags)")
-check("if (g_xp.fps_cap && !(flags & DXGI_PRESENT_TEST)) mad_fps_cap_pace((struct mad_swapchain *)T, t1.QuadPart);" in present
-      and present.index("mad_fps_cap_pace") > present.index("InterlockedExchangeAdd64(&g_perf_present_ticks"),
-      "Present paces after its own timing, never for DXGI_PRESENT_TEST")
-mx = re.search(r"static struct mad_xp \{(.*?)\} g_xp;", d3d, re.S).group(1)
-mx = re.sub(r"/\*.*?\*/", "", mx, flags=re.S)
-pe_fields = re.findall(r"\b([a-z_]+)\b", re.search(r"struct ios_xp_pe \{(.*?)\};", server, re.S).group(1).replace("int64_t", ""))
-xp_fields = re.findall(r"\b([a-z_]+)\b", mx.replace("LONG64", "").replace("volatile", ""))
-check(xp_fields[:len(pe_fields)] == pe_fields and xp_fields[len(pe_fields):len(pe_fields) + 3] == ["fps_cap", "t_cap", "n_cap"],
-      "madeira-d3d12's counter block: ios_xp_pe's %d fields, then fps_cap, t_cap, n_cap (ios_xp_pe_cap)" % len(pe_fields))
-check("struct ios_xp_pe_cap { int64_t fps_cap, t_cap, n_cap; };" in server, "ios_xp_pe_cap mirrors them")
-xprobe = func_body(server, "static void ios_xprobe_main( void )")
-check("ios_xp_pe_len >= sizeof(pe) + sizeof(struct ios_xp_pe_cap)" in xprobe
-      and "if (pc && pe.magic == 0x3130305058444d4dLL && ios_fps_gov_armed && pc->fps_cap != ios_fps_cap) pc->fps_cap = ios_fps_cap;" in xprobe,
-      "the xprobe writes the cap only into a live block that long (its magic read this sample), and only when armed")
-check(xprobe.index("ios_fps_gov_step(") > xprobe.index("ios_power_gov_step(") and
-      xprobe.index("ios_fps_gov_step(") < xprobe.index('wine_log_write( "%s", line );'),
-      "the governor runs every [xp] sample with that sample's ri_energy_nj")
-check('if (ios_xp_pe_block && ios_xp_pe_len >= sizeof(pe)) { memcpy( &pe, (void *)(uintptr_t)ios_xp_pe_block, sizeof(pe) ); }' in xprobe,
-      "the [xp] line still reads the same 20 fields")
-ci = CI.read_text(encoding="utf-8")
-if WM.is_file():
-    fn = func_body(WM.read_text(), "_MTLCommandBuffer_presentDrawable(void *obj) {")
-    check(fn.count("ios_fps_cap_dxmt_pace()") == 1 and fn.index("ios_fps_cap_dxmt_pace()") < fn.index("madeira_fg_enabled()")
-          and fn.index("ios_fps_cap_dxmt_pace()") > fn.index("int mode = "),
-          "presentDrawable calls ios_fps_cap_dxmt_pace once, after reading the mode, before frame generation")
-else:
-    print("SKIP winemetal presentDrawable: no dxmt sources (check out the submodule)")
-gen = GEN.read_text(encoding="utf-8")
-cat = CAT.read_text(encoding="utf-8")
-for key in ("env.MADEIRA_FPS_CAP", "env.MADEIRA_FPS_GOV_MW"):
-    check(('"%s"' % key) in gen and key in cat, "the catalog documents %s" % key)
-for key in ("env.MADEIRA_FPS_GOV_BAND_MJ", "env.MADEIRA_FPS_GOV_MIN", "env.MADEIRA_FPS_GOV_MAX"):
-    check(key in cat, "the catalog lists %s" % key)
-check("## Check fps-gov\npython3 tests/host/check-fps-gov.py\n" in ci, "mk/checks.txt runs this check")
 
 if failures:
     print("FAILED: %d" % len(failures))

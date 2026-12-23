@@ -3,33 +3,6 @@
 # under GPL-3.0-or-later and modified for BCD in October 2026. See THIRD-PARTY-NOTICES.md.
 """Hardware keyboard and mouse: compile the production mapping on a POSIX host.
 
-Four parts:
-  1. The pure section of app/Madeira/HardwareInput.swift (key map, mouse button
-     edges, held-set diffing, motion carry, wheel notches, the AssistiveTouch
-     classifier, the desktop cursor clamp, the right-stick velocity, the
-     view-to-screen mapping, focus gating of held keys, click focus, the
-     pointer route and the automatic pointer lock) is compiled with swiftc and
-     exercised.
-  2. Every HID keyboard usage is taken through the production chain
-     HID usage -> virtual key (HardwareInput.swift) -> scan code (Wine's
-     NtUserMapVirtualKeyEx(MAPVK_VK_TO_VSC_EX) on its built-in US layout, which
-     is what the iOS driver uses) -> extended flag (winios_key_extended_flag,
-     compiled from build/win32u-unix/driver_ios.c) and compared with the scan
-     code a real PC keyboard sends for that key (USB HID to PS/2 set 1).
-     check-nav-keys.py covers the navigation-key flag itself.
-  3. app/Madeira/Winios/WiniosCursor.c, the direct-mode cursor state the driver
-     reports into, is compiled with cc and exercised, including from threads.
-  4. Source checks for the driver's reports, the app wiring and the switches.
-
-madeira-bcd (2026-10-18; a tester's Warcraft II on an iPad drifted away from
-the iPad pointer and grew in memory): part 1 also checks that the mouse's
-absolute mapping equals GameSurfaceLayout.map (where a finger's touch lands) for
-every display mode, monitor size and view, the clip clamp, MouseCapture (a
-hidden cursor that follows the pointer vs mouse-look), the follow route, the
-automatic lock's `wantsLock` and KeyRepeat; part 3 the clip, warp and reader
-reports; part 3b compiles the wineserver's reader report (queue_ios.c) against
-stub structures; part 4 the driver, server, overlay-window and log-rate wiring.
-
 Needs python3, swiftc (SWIFTC to override), a C compiler (CC, default cc) and
 the Wine source: the `wine` submodule, or WINE_SRC=<path to a Wine tree>.
 No iOS SDK, device, keyboard or mouse is needed.
@@ -46,8 +19,6 @@ wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
 app = root / 'app/Madeira'
 source = (app / 'HardwareInput.swift').read_text()
 pure = source.split('// MARK: - Pure input mapping', 1)[1].split('// MARK: - Device glue', 1)[0]
-for banned in ('UIKit', 'UITouch', 'winios_', 'GameController'):
-    assert banned not in pure.replace('UIKit or Wine', '').replace('through UIKit', ''), f'pure section uses {banned}'
 # The production layout a finger's touch goes through (GuestDisplay.swift), compiled with it.
 guest_display = (app / 'GuestDisplay.swift').read_text()
 layout = guest_display[guest_display.index('/// How the guest surface is mapped into the view'):
@@ -449,10 +420,6 @@ for table, base in (('vsc_to_vk_e0', 0x100), ('vsc_to_vk_e1', 0x200)):
         if vk != vk_values['_none_']:
             vsc2vk[base + int(vsc, 16)] = vk
 
-# NtUserMapVirtualKeyEx(code, MAPVK_VK_TO_VSC_EX): the generic modifiers and the
-# numpad virtual keys are first replaced, then the lowest scan-table index whose
-# virtual key matches wins; an E0/E1 position is returned as 0xe0xx/0xe1xx.
-assert 'case VK_NUMPAD8: code = VK_UP; break;' in text, "Wine's VK_TO_VSC remapping changed"
 remap = {'SHIFT': 'LSHIFT', 'CONTROL': 'LCONTROL', 'MENU': 'LMENU', 'NUMPAD0': 'INSERT', 'NUMPAD1': 'END',
          'NUMPAD2': 'DOWN', 'NUMPAD3': 'NEXT', 'NUMPAD4': 'LEFT', 'NUMPAD5': 'CLEAR', 'NUMPAD6': 'RIGHT',
          'NUMPAD7': 'HOME', 'NUMPAD8': 'UP', 'NUMPAD9': 'PRIOR', 'DECIMAL': 'DELETE'}
@@ -780,163 +747,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-hwinput-reader-') as tmp:
     subprocess.run([os.environ.get('CC', 'cc'), '-Wall', '-Werror', str(csrc), '-o', str(cexe)], check=True)
     out = subprocess.run([str(cexe)], check=True, capture_output=True, text=True).stdout
 check('READER-OK' in out, "the wineserver's mouse reader report")
-mouse_fn = queue[queue.index('static int queue_mouse_message( struct desktop *desktop, user_handle_t win, const union hw_input *input,'):]
-mouse_fn = mouse_fn[:mouse_fn.index('\n}\n')]
-check('madeira_report_mouse_reader( desktop, foreground );' in mouse_fn
-      and mouse_fn.index('madeira_report_mouse_reader( desktop, foreground );') < mouse_fn.index('release_object( foreground );', mouse_fn.index('dispatch_rawinput_message( desktop, &raw_msg );')),
-      'queue_mouse_message reports the reader while it holds the foreground thread')
-check(re.search(r'extern void winios_direct_cursor_reader\( unsigned int flags \) __attribute__\(\(weak\)\);', queue) is not None
-      and 'if (!winios_direct_cursor_reader) return;' in reader_fn,
-      'the server reports through a weak symbol and does nothing without it')
 print("PASS: the wineserver reports raw-input capture and low-level hooks of the foreground program, nothing else")
-
-# ------------------------------------------------------- 4. Source wiring ---
-# The driver: reports only in direct mode and only once the app asked; the
-# desktop compositor path is unchanged; what the program sees is unchanged.
-check('if (!winios_desktop_mode() || !winios_cursor_set) return;' not in driver
-      and 'cursor_set = winios_direct_cursor_set;' in driver
-      and 'if (!winios_direct_cursor_on()) return;' in driver,
-      'winios_drv_set_cursor sends direct-mode cursors to WiniosCursor.c, only when wanted')
-check('if (winios_desktop_mode())       winios_user_driver.pSetCursor           = winios_drv_set_cursor;' in driver
-      and 'else if (winios_direct_cursor_set) winios_user_driver.pSetCursor         = winios_drv_set_cursor;' in driver,
-      'pSetCursor: compositor in the desktop session, direct-mode report otherwise')
-check('winios_user_driver.pSetCursorPos = winios_drv_set_cursor_pos;' in driver
-      and re.search(r'static BOOL winios_drv_set_cursor_pos\( INT x, INT y \)\s*\{\s*'
-                    r'if \(!winios_direct_cursor_on\(\)\) return TRUE;\s*'
-                    r'if \(winios_direct_cursor_warp\) winios_direct_cursor_warp\( x, y \);\s*'
-                    r'else winios_direct_cursor_pos\( x, y \);\s*return TRUE;\s*\}',
-                    driver) is not None,
-      'pSetCursorPos reports a warp (the position without the app hook) and succeeds, as nulldrv does')
-report = driver[driver.index('static void winios_report_cursor_pos(void)'):driver.index('static BOOL winios_drv_set_cursor_pos(')]
-check('clip = desktop_shm->cursor.clip;' in report
-      and 'if (winios_direct_cursor_clip) winios_direct_cursor_clip( clip.left, clip.top, clip.right, clip.bottom );' in report
-      and report.index('winios_direct_cursor_clip( clip.left') < report.index('winios_direct_cursor_pos( x, y );'),
-      'each position report carries the clip rectangle read in the same snapshot, clip first')
-check('if ((flags & MOUSEEVENTF_MOVE) && winios_direct_cursor_on()) winios_report_cursor_pos();' in driver,
-      'every posted move reports where the server put the cursor')
-check(re.search(r'static int winios_direct_cursor_on\(void\)\s*\{\s*return !winios_desktop_mode\(\) && '
-                r'winios_direct_cursor_wanted && winios_direct_cursor_wanted\(\);', driver) is not None,
-      'the reports are gated on direct mode and the app')
-for sym in ('winios_direct_cursor_wanted', 'winios_direct_cursor_set', 'winios_direct_cursor_show',
-            'winios_direct_cursor_pos', 'winios_direct_cursor_clip', 'winios_direct_cursor_warp'):
-    check(re.search(sym + r'\([^;]*\)\s*__attribute__\(\(weak\)\);', driver) is not None, f'{sym} is a weak import')
-bridging = (app / 'Madeira-Bridging-Header.h').read_text()
-check('#import "Winios/WiniosCursor.h"' in bridging, 'the bridging header imports WiniosCursor.h')
-
-cv = (app / 'ContentView.swift').read_text()
-for phase in ('began', 'moved', 'ended', 'cancelled'):
-    check(f'HardwareInput.shared.interceptTouches(touches, event, .{phase})' in cv,
-          f'MetalBackedView touches{phase.capitalize()} must ask HardwareInput first')
-check(cv.count('PointerFallback.install(on: self)') == 2, 'both MetalBackedView initialisers install the pointer fallback')
-check(cv.count('if HardwareInput.shared.handlesTyping { return }') == 2, 'text bridge stands aside for a hardware keyboard')
-# Wave 3 (2026-10-19): the developer interface's pointer panel and its HardwareInputSettings row are deleted; mouse speed, the
-# right stick as a mouse, the pointer-lock button and the AssistiveTouch note are BCD's Settings › Controls (the same
-# HardwareInput calls; check-bcd-settings.py lists each).
-bcd_live = (app / 'BCDSettingsLive.swift').read_text()
-check('HardwareInputSettings' not in cv + (app / 'HardwareInput.swift').read_text()
-      and 'mouse.togglePointerLock(why:' in bcd_live and 'mouse.dismissAssistiveTouchHint()' in bcd_live
-      and 'input.sensMouse =' in bcd_live and 'input.padRightStickMouse = on' in bcd_live,
-      "settings for the mouse (speed, right stick, pointer lock, AssistiveTouch note) are in BCD's Settings › Controls")
-for key, default in (('sensMouse', '1.0'), ('ignoreTouchesWithMouse', 'true'), ('padRightStickMouse', 'false')):
-    check(f'"{key}": {key}' in cv and f'{key} = j["{key}"]' in cv and f'?? {default}' in cv,
-          f'InputSettings persists {key}')
-check('HardwareInput.shared.start()' in (app / 'MadeiraApp.swift').read_text(), 'MadeiraApp starts HardwareInput')
-plist = (app / 'Info.plist').read_text()
-check(re.search(r'<key>UIApplicationSupportsIndirectInputEvents</key>\s*<true/>', plist) is not None,
-      'Info.plist opts into indirect input events')
-pbx = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
-check('HardwareInput.swift in Sources */,' in pbx and 'path = HardwareInput.swift;' in pbx, 'HardwareInput.swift is built')
-check('WiniosCursor.c in Sources */,' in pbx and re.search(r'path = "?Winios/WiniosCursor\.c"?;', pbx) is not None,
-      'WiniosCursor.c is built')
-switches = ('MADEIRA_HWINPUT', 'MADEIRA_INPUT_FOCUS', 'MADEIRA_DIRECT_CURSOR', 'MADEIRA_POINTER_ABSOLUTE',
-            'MADEIRA_POINTER_LOCK', 'MADEIRA_POINTER_AUTOLOCK')
-for switch in switches:
-    check(f'flag("{switch}", defaultOn: true)' in source, f'{switch} switch, default on')
-glue = source.split('// MARK: - Device glue', 1)[1]
-# Every path to the program goes through the focus decision.
-check('keys.wanted(focused: keyboardFocused)' in glue and 'keys.press(vk, focused: keyboardFocused)' in glue,
-      'keys reach the program only with keyboard focus')
-check('if r == .relative { postMotion(dx, -dy) }' in glue, 'GCMouse motion is posted only on the relative route')
-check('let blocked = route == .blocked' in glue, 'the wheel is gated on focus')
-check('let allowed = baseFocused ? want : []' in glue, 'UIKit pointer buttons are gated on focus')
-check('guard let p = profile, HardwareInput.shared.baseFocused, !GamepadInput.shared.keyboardMouseOn else { return }' in glue,
-      'the right-stick mouse is gated on focus, and stands down in keyboard-and-mouse controller mode')
-check('presentedViewController != nil' in glue and 'fr is UIKeyInput' in glue
-      and 'UIApplication.shared.applicationState == .active' in glue,
-      'focus accounts for presented controllers, other text inputs and the app state')
-check('GCController' not in source.split('final class PadStickMouse', 1)[0].split('// MARK: - Device glue', 1)[1]
-      .replace('GCControllerButtonInput', '').replace('GCControllerDirectionPad', ''),
-      'only PadStickMouse may touch controllers; GamepadInput owns them')
-check(re.search(r'm\.scroll\.valueChangedHandler = \{ \[weak self\] _, x, y in\s*'
-                r'let wheel = GCMouseWheel\.axes\(Double\(x\), Double\(y\)\)\s*'
-                r'self\?\.scrolled\(wheel\.dx, wheel\.dy\)', glue) is not None,
-      'the GCMouse wheel goes through GCMouseWheel.axes')
-docs_path = root / 'docs/KEYBOARD_MOUSE.md'
-if docs_path.is_file():
-    docs = docs_path.read_text()
-    for name in switches + ('MADEIRA_NAV_KEYS_E0', 'sensMouse', 'padRightStickMouse', 'ignoreTouchesWithMouse',
-                            'Ctrl+Alt+P', 'MADEIRA_POINTER_FOLLOW', 'MADEIRA_POINTER_LOCK_ON_START',
-                            'MADEIRA_KEY_REPEAT', 'UIPointerLockState', 'UIRequiresFullScreen'):
-        check(name in docs, f'docs/KEYBOARD_MOUSE.md mentions {name}')
-else:
-    print('SKIP: docs/KEYBOARD_MOUSE.md is absent (the public export has no docs/)')
-
-# madeira-bcd 2026-10-18: the absolute route maps like a touch, the drawn cursor scales
-# by the live monitor, the lock is checked with iPadOS, the overlay window lets the
-# held pointer through, and the per-event logs are rate-limited.
-check('let s = guestPoint(p, in: view)' in glue and 'DirectCursorOverlay.screenW' not in source
-      and 'static let screenW = 1024' not in source,
-      'the absolute route maps through the presented rect and the live monitor, never a fixed 1024x768')
-check('winios_desktop_point_from_window(Double(w.x), Double(w.y), &px, &py)' in glue
-      and 'ScreenMap.toGuest(x: Double(q.x), y: Double(q.y)' in glue,
-      'desktop sessions use the compositor mapping, game sessions the presented rect')
-check('let kx = host.width / CGFloat(max(guestW, 1)), ky = host.height / CGFloat(max(guestH, 1))' in source,
-      'the drawn cursor scales by the live monitor, x and y separately')
-# build 646 ([ptr-map]): the point is moved into a windowed game's window (screen pixels, as Wine clips) before the clamp
-check('var sx = last.x, sy = last.y\n            _ = winios_pointer_map_apply(&sx, &sy)\n'
-      '            pos = ScreenMap.clamp(x: sx, y: sy, clipLeft: cursorState.clip_left' in glue,
-      'the drawn cursor on the absolute route honours ClipCursor')
-check('scene?.pointerLockState?.isLocked' in glue and 'UIPointerLockState.didChangeNotification' in glue,
-      "the lock is read back from iPadOS, and its changes observed")
-check('let mouse = base && (!Self.focusEnabled || routeLocked || over || !gameButtons.isEmpty)' in glue,
-      'a refused lock holds the mouse only for a program that reads motion')
-check('wantsLock: wantsLock)' in glue and 'let wantsLock = followMode != .always' in glue,
-      'MADEIRA_POINTER_FOLLOW=1 keeps the automatic lock off the game\'s hidden cursor')
-check('case .auto: return capture.reading == .position && Self.pointerLockAvailable' in glue
-      and 'case .always: return true' in glue and 'case .off: return false' in glue,
-      'automatic following needs a position reader on an iPad; 1 always follows; 0 never')
-check('Self.sessionValue("MADEIRA_POINTER_FOLLOW")' in glue and 'Self.sessionValue("MADEIRA_KEY_REPEAT") == "1"' in glue,
-      'the two switches are read per session, the game\'s own lines first; key repeat is opt-in')
-check('Self.sessionValue("MADEIRA_POINTER_LOCK_ON_START") == "1"' in glue
-      and 'if Self.lockOnStart { return false }' in glue
-      and 'let relOptIn = InputSettings.shared.relative || Self.lockOnStart' in glue,
-      'MADEIRA_POINTER_LOCK_ON_START is opt-in per session and activates relative route + auto-lock without waiting for a hidden cursor')
-check('else if keysPosted.down.contains(vk), keyRepeatEnabled {' in glue
-      and 'guard let vk = keyRepeat.key, keyboardFocused, keysPosted.down.contains(vk) else {' in glue,
-      'key repeat only repeats a key the program holds, with keyboard focus')
-cv_controls = cv[cv.index('final class ControlsWindow: UIWindow {'):cv.index('enum TouchControlsHost {')]
-check('if HardwareInput.isPointerEvent(event), HardwareInput.shared.pointerHeldByProgram,' in cv_controls
-      and cv_controls.index('HardwareInput.isPointerEvent(event)') < cv_controls.index('library.menuButtonRect.contains(point)')
-      and '!(library.current != nil && (library.menu || library.launching)) { return nil }' in cv_controls,
-      "the overlay window lets the held pointer through, never with the menu or starting screen up")
-winios_m = (app / 'Winios/Winios.m').read_text()
-check('if (total <= 40) {' in winios_m and '} else if (total % 5000 == 0) {' in winios_m
-      and 'fprintf(stderr, "[winios] drain type=%u x=%d y=%d flags=0x%x\\n", e.type, e.x, e.y, e.flags); fflush(stderr);\n        if (e.type' not in winios_m,
-      'the drain logs its first 40 events, then a count, not a flushed line per mouse move')
-check('if (n <= 60) {' in winios_m and '} else if (n % 1000 == 0) {' in winios_m,
-      'post_key logs its first 60 keys, then a count')
-# 2026-10-28 (privacy; upstream 448391e logged none): a key that types text is logged as "char", never its code, in the three places
-# that log keys (the first keys of a session may be a sign-in name or password, and logs are sent).
-drv = (root / 'build/win32u-unix/driver_ios.c').read_text()
-check('static int winios_vk_types_text(int vk) {' in winios_m
-      and 'return vk == 0x20 || (vk >= 0x30 && vk <= 0x5A) || (vk >= 0x60 && vk <= 0x6F) || (vk >= 0xBA && vk <= 0xE2);' in winios_m
-      and 'if (winios_vk_types_text(vk)) fprintf(stderr, "[winios] post_key vk=char down=%d\\n", down);' in winios_m
-      and 'if (e.type == WINIOS_EV_KEY && (e.x == 0x20 || (e.x >= 0x30 && e.x <= 0x5A) || (e.x >= 0x60 && e.x <= 0x6F) || (e.x >= 0xBA && e.x <= 0xE2)))' in winios_m
-      and 'int text = vk == 0x20 || (vk >= 0x30 && vk <= 0x5A) || (vk >= 0x60 && vk <= 0x6F) || (vk >= 0xBA && vk <= 0xE2);' in drv
-      and 'drv_post_key #%u vk=char flags=0x%x' in drv,
-      'a text key is logged as "char" (no code) by post_key, the drain and the driver')
-print('PASS: driver reports, touch interception, focus gating, text-bridge guard, settings, Info.plist, '
-      'project, switches and docs wired')
 
 if failures:
     for f in failures:

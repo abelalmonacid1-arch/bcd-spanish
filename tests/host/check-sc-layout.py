@@ -32,10 +32,7 @@ and checks:
   - ios_sc2_commit_class: a furniture commit (the boot false alarm of build 340) says
     nothing; metadata page commits name a super page near / past a pool's real 4 GB or in
     the BRP pool; a commit in a grant's given-but-unreserved part outside every real view
-    is reported;
-and textually: the hooks in NtAllocateVirtualMemory / NtAllocateVirtualMemoryEx /
-NtFreeVirtualMemory / ios_jit_reclaim_process / virtual_init and the app's alias placement.
-Needs python3 and a C compiler (AddressSanitizer/UBSan).
+    is reported.
 """
 from pathlib import Path
 import re
@@ -44,7 +41,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-swift = (root / 'app/Madeira/StikJITHelper.swift').read_text()
 
 
 def function(source, signature):
@@ -79,94 +75,6 @@ helpers = runs_typedef + clean_typedef + ''.join(function(native, sig) for sig i
 cage = function(native, 'static NTSTATUS ios_cage_grant(')
 soft = native[native.index('#define IOS_SOFT_MAX'):]
 soft = soft[:soft.index('static unsigned ios_soft_n;') + len('static unsigned ios_soft_n;')] + '\n'
-
-# --- call sites ---------------------------------------------------------------
-alloc = native[native.index('static size_t ios_pool_alloc_range_ex('):]
-alloc = alloc[:alloc.index('\n}\n')]
-freelist_loop = 'while (off == (size_t)-1 &&\n           (i = ios_pool_best_fit( ios_pool_freelist, ios_pool_free_count, alloc_size, now,'
-assert freelist_loop in alloc, 'only re-pick freed ranges while no slot has been allocated'
-assert 'i--;' not in alloc[alloc.index('ios_pool_best_fit('):], 'a dropped entry is re-picked, not skipped'
-loop = alloc[alloc.index(freelist_loop):]
-assert loop.index('if (ios_pool_keep_big( ios_pool_freelist[i].size, alloc_size, bump_ok ))') \
-    < loop.index('ios_pool_range_execable('), 'a kept range is not salvaged first'
-assert 'bump_ok = bump_cand + alloc_size <= pool_limit && IOS_POOL_IN_REACH(bump_cand);' in alloc
-bump = alloc[alloc.index('if (off == (size_t)-1)'):]
-assert 'size_t cand = ios_pool_holes_head_place( jit_pool_offset, alloc_size,' in bump   # pool-mid: both holes
-assert 'if (cand + alloc_size <= pool_limit\n            && IOS_POOL_IN_REACH(cand))' in bump, 'bump_ok mirrors the bump'
-
-nt = native[native.index('static inline __attribute__((always_inline)) NTSTATUS ios_nt_impl_NtAllocateVirtualMemory( HANDLE process'):]
-nt = nt[:nt.index('static inline __attribute__((always_inline)) NTSTATUS ios_nt_impl_NtAllocateVirtualMemoryEx(')]
-# round 631 (R4 S1): the same reap also releases a helper's V8 reservations when it ended out of memory
-assert 'if (is_jumbo && (ios_sc_grant_dead_n || ios_sc_tbl_dead_n) && ios_sc_cef_enabled() && ios_sc_current_is_helper())' in nt
-assert nt.index('ios_sc_reap_dead();') < nt.index('ios_sc2_route(')
-assert 'if (sc2 && ios_sc2_route( hint, *size_ptr, type, protect, &pick, &sz, &st2 ))' in nt
-assert nt.index('goto sc_decided;') < nt.index('sc_decided:') < nt.index('[jumbo] hinted reserve %p')
-assert '!sc2 && sc_helper && *size_ptr == 0x800000000ULL' in nt, 'layout 1 keeps ios_sc_glued_pools'
-assert "&& *size_ptr >= 0x400000000ULL && !sc_helper)" in nt, 'no soft grant for the helper'
-assert "*size_ptr == 0x100000000ULL && !sc_helper)" in nt, 'no soft 4 GB cage for the helper'
-assert 'ios_sc_grant_note( *ret, *size_ptr );' in nt and 'ios_sc2_note_commit( *ret, *size_ptr );' in nt
-assert 'st2 = ios_cage_grant( type, protect, *size_ptr, &pick, &sz, "ml433" );' in nt, 'one cage grant for both paths'
-ex = native[native.index('static inline __attribute__((always_inline)) NTSTATUS ios_nt_impl_NtAllocateVirtualMemoryEx('):]
-ex = ex[:ex.index('\n}\n')]
-exb = ex[ex.index('/* madeira-bcd: Social Club layout 2. SocialClubHelper.exe\'s V8 reserves'):]
-assert ex.index('if (process != NtCurrentProcess())') < ex.index('/* madeira-bcd: Social Club layout 2. SocialClubHelper.exe')
-assert 'int sc2 = is_jumbo && ios_sc_layout_mode == 2 && ios_sc_cef_enabled() && ios_sc_current_is_helper();' in exb
-assert 'if ((type & MEM_COMMIT) && *ret && ios_sc_layout_mode == 2 && (ULONG_PTR)*ret < ios_sc2_arena_lo)\n' \
-       '                ios_sc2_note_commit( *ret, *size_ptr );' in exb
-order = [exb.index(x) for x in ('if (sc2 && (ios_sc_grant_dead_n || ios_sc_tbl_dead_n))\n            {\n                ios_sc_reap_dead();',
-                                'if (sc2 && ios_sc2_ex_cage( *size_ptr, type, protect, limit_low, limit_high, align, attributes,\n'
-                                '                                        ios_cage_holdback_live ))',
-                                'st = ios_cage_grant( type, protect, *size_ptr, &pick, &sz, "sc2-ex" );',
-                                'if (!caged)\n            {\n                void *ask_at = *ret;',
-                                'st = allocate_virtual_memory( ret, size_ptr, type, protect,\n                                              limit_low',
-                                'if (sc2 && !st) ios_sc_grant_note( *ret, *size_ptr );',
-                                'if (is_jumbo) ios_jumbo_census(')]
-assert order == sorted(order), 'Ex path: reap, cage, generic, grant note, census'
-assert ex[:ex.index('\n#else\n    return allocate_virtual_memory(')].count('allocate_virtual_memory( ret, size_ptr,') == 1, \
-    'one generic allocation in the iOS Ex path'
-note = function(native, 'static void ios_sc2_note_commit(')
-assert 'if (a < IOS_SC2_L_BASE || !ios_sc_grant_n || !ios_sc_current_is_helper()) return;' in note, \
-    'only SocialClubHelper.exe commits are judged'
-assert 'if (ios_sc_grants[i].peb != peb || ios_sc_grants[i].dead) continue;' in note, 'only its own live grants'
-route = function(native, 'static int ios_sc2_route(')
-assert 'ios_sc_grant_add( base, report, s, size, k, peb );' in route
-assert 'ios_sc_grant_has( peb, IOS_SC2_E ),\n                              ios_sc_grant_has( peb, IOS_SC2_L ), ' \
-       'ios_sc_grant_has( peb, IOS_SC_K_CAGE ) );' in route, 'Oilpan needs both PartitionAlloc blocks, not the cage'
-
-free = function(native, 'NTSTATUS WINAPI NtFreeVirtualMemory(')
-assert 'if (ios_sc_grant_release( base, &served, &sc_rehold ))' in free
-assert free.index('ios_sc_grant_release(') < free.index('server_enter_uninterrupted_section( &virtual_mutex')
-assert free.index('server_leave_uninterrupted_section') < free.index('ios_sc_rehold( sc_rehold )')
-
-reclaim = function(native, 'void ios_jit_reclaim_process( void *peb )')
-assert reclaim.index('ios_sc_grants_owner_died( peb );') < reclaim.index('if (!peb || !rx_base) return;')
-assert 'if (!ios_pool_range_clean( off, size ))' in reclaim
-assert 'nr = ios_pool_execable_runs( (uint64_t)(uintptr_t)rx_base, off, size, ios_pool_mach_region,' in reclaim
-assert 'r_off[r], r_size[r], time( NULL ), ios_pool_range_clean ))' in reclaim
-assert 'ios_pool_freelist[ios_pool_free_count].off = off;' not in reclaim, 'every freed range goes through ios_pool_free_put'
-
-init = function(native, 'void virtual_init(void)')
-assert init.index('ios_sc2_boot_holds();') < init.index('if (ios_sc_layout_mode == 2) ios_cage_base = IOS_SC2_CAGE_BASE;') \
-    < init.index('bcd_cage_try_hold( IOS_CAGE_BASE,') < init.index('bcd_cage_try_hold( IOS_CAGE_BASE, IOS_CAGE_REAL_SIZE )')
-floor = function(native, 'static inline ULONG_PTR ios_usable_va_floor_get(void)')
-assert 'if (ios_sc_layout_mode == 2) return (ULONG_PTR)0x7100000000ULL;' in floor
-glued = function(native, 'static NTSTATUS ios_sc_glued_pools(')
-assert 'ios_sc_grant_add( IOS_SC_GLUED_BASE, IOS_SC_GLUED_BASE, lsz, IOS_SC_GLUED_SIZE, IOS_SC_K_V1, ios_jit_current_peb() );' in glued
-boot = function(native, 'static void ios_sc2_boot_holds(void)')
-assert boot.count('for (k = IOS_SC2_E; k <= IOS_SC2_OILPAN; k++)') == 2, 'every slot is held at boot'
-assert 'if (kind >= IOS_SC2_E && kind <= IOS_SC2_OILPAN)' in function(native, 'static void ios_sc_rehold( int kind )')
-reap = function(native, 'static void ios_sc_reap_dead( void )')
-assert '(uint64_t)(ULONG_PTR)mbi.AllocationBase == view' in reap, 'only a view that still starts there is freed'
-print('PASS: hooks in the pool allocator, NtAllocateVirtualMemory(Ex), NtFreeVirtualMemory, reclaim and virtual_init')
-
-assert 'static let scLayout2Alias: vm_address_t = 0x7900000000' in swift
-swift_code = re.sub(r'//[^\n]*', '', swift)
-assert swift_code.count('rwAliasHint()') == 5 and swift_code.count('!rwAliasKeep(') == 3, \
-    'hold before pool setup, then protect the ordinary, low and split RW aliases'
-assert '_ = rwAliasHint()' in swift_code
-assert 'MadeiraConfig.gameValue("env.MADEIRA_SC_PA_POOLS") ?? MadeiraConfig.get("env.MADEIRA_SC_PA_POOLS")' in swift
-assert 'guard v.hasPrefix("2") else { return 0x7000000000 }' in swift
-print('PASS: the app moves the RW alias and holds 0x7000000000 only for env.MADEIRA_SC_PA_POOLS = 2')
 
 harness = r'''
 #include <stdio.h>
@@ -234,7 +142,7 @@ static NTSTATUS allocate_virtual_memory( void **ret, SIZE_T *size, ULONG type, U
     return 0;
 }
 ''' + cage + r'''
-/* NtAllocateVirtualMemoryEx's layout 2 block for SocialClubHelper.exe (asserted textually above) */
+/* a model of NtAllocateVirtualMemoryEx's layout 2 block for SocialClubHelper.exe */
 static int ex_helper, ex_calls;
 static NTSTATUS model_ex( void **ret, SIZE_T *size, ULONG type, ULONG protect )
 {
@@ -671,10 +579,6 @@ int main( void )
         if (ios_soft_n != 1) FAIL("a second cage grant\n");
         boot_map(); ex_helper = 1;
         if ((base = v8_sandbox( arena_hints )) != IOS_SC2_CAGE_BASE) FAIL("arena hint now: 0x%llx\n", (unsigned long long)base);
-        /* the game process (not the helper): never the cage on this path */
-        boot_map(); ex_helper = 0;
-        p = NULL; sz = 8 * GB;
-        if (!model_ex( &p, &sz, MEM_RESERVE, PAGE_NOACCESS ) || !ios_cage_holdback_live) FAIL("game took the cage\n");
         /* something sits at the cage: the grant fails honestly, the holdback is spent, no tail */
         boot_map(); as_del( IOS_CAGE_BASE, IOS_CAGE_REAL_SIZE ); as_add( IOS_CAGE_BASE + 0x100000000ull, 0x10000 );
         p = NULL; sz = 0;

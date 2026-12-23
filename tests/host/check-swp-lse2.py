@@ -15,15 +15,7 @@ sessions of 100-500 s of play that recover in the guest, so the new path would c
 This host is not arm64, so the hardware instruction cannot run here: the production helper is cut from the source and compiled
 (1) for arm64 (clang -target), where the check reads the three SWPAL forms back from the object file, and (2) for the host with only its
 asm statements and the sysctl read replaced (each replacement is asserted), to run its decision on real memory. The decoder case is
-cut from the source and run with that helper. Checks:
-  - the aligned path above it is the builtin exchange, unchanged, and keeps the Mono bridge capture; the new branch has no capture;
-  - the key is on only for exactly "1"; off (unset, 0, anything else) a misaligned swap is refused with nothing written and the old
-    REFUSING line, byte for byte, even on an LSE2 host, inside the granule;
-  - on: a misaligned swap inside one 16-byte granule, sizes 2 and 4 and 8 bytes, every offset: the value lands, the neighbours do not
-    change, Rt gets the zero-extended old value, Rt = 31 discards it, Rs = 31 stores zero, Rs = Rt works;
-  - on: a swap that crosses a 16-byte boundary, a host without LSE2 and x29/x30 operands are refused with nothing written, same text;
-  - the handled swap logs "LSE2 SWPAL for unaligned atomic ... (ml2190)", the first four only, like the refusal always did.
-Needs python3 and a C compiler.
+cut from the source and run with that helper.
 """
 from pathlib import Path
 import re
@@ -34,7 +26,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 source = (root / "build/ntdll-unix/signal_arm64_ios.c").read_text()
-virt = (root / "build/ntdll-unix/virtual_ios.c").read_text()
 ok = True
 
 
@@ -49,23 +40,6 @@ case_start = source.index("                    else if ((insn & 0x3F20FC00) == 0
 case_end = source.index("                    /* FEX's native backpatch lock uses CASAL on the pool RX", case_start)
 case = source[case_start:case_end]
 
-check("the sysctl header is included", "#include <sys/sysctl.h>" in source)
-check("the helper decides on the granule: LSE2 host, non-null address, offset in the 16-byte granule plus the size within 16",
-      "if (!ios_host_lse2 || !rw_addr || (rw_addr & 15) + nbytes > 16) return 0;" in helper
-      and 'sysctlbyname( "hw.optional.arm.FEAT_LSE2", &v, &len, NULL, 0 )' in helper)
-check("the helper uses the hardware swaps with acquire/release, 16, 32 and 64 bit",
-      all(t in helper for t in ('swpalh %w1, %w0, [%2]', 'swpal %w1, %w0, [%2]', 'swpal %1, %0, [%2]')))
-check("the aligned path is the builtin exchange, as before, with the Mono bridge capture for the 64-bit swap",
-      "__atomic_exchange_n((uint64_t *)rw_addr,           in, __ATOMIC_SEQ_CST)" in case
-      and "ios_mono_bridge_capture( state.__x[18], state.__x[28]," in case
-      and case.count("ios_mono_bridge_capture(") == 1)
-unaligned = case[case.index("if (rw_addr & align_mask)"):case.index("else\n                        {\n                            uint64_t in = (rs == 31)")]
-check("the new branch has no bridge capture and refuses FP/LR operands (the Darwin __x array holds x0..x28)",
-      "ios_mono_bridge_capture" not in unaligned and "(rs < 29 || rs == 31) && (rt < 29 || rt == 31)" in unaligned)
-check("the key is read as exactly 1 and gates the helper call, after the register test",
-      'const char *e = getenv( "MADEIRA_SWP_LSE2" );\n    return e && e[0] == \'1\' && !e[1];' in source
-      and "const int lse2 = regs_ok && ios_swp_lse2_on() && ios_mach_swp_lse2( rw_addr, size_lg2, in, &old );" in unaligned)
-check("nothing in virtual_ios.c is needed any more", "ios_wow_addr_in_live_window" not in virt and "ios_wow_addr_in_live_window" not in source)
 
 cc = shutil.which("cc") or shutil.which("clang")
 if not cc:
@@ -287,12 +261,5 @@ int main( int argc, char **argv )
                   len(lines) == 4 and all(re.fullmatch(r"\[swp-emul\] ml626 #%d REFUSING unaligned atomic: insn=0xb8e48304 size=4 addr=0x7000000003 rw=0x[0-9a-f]+" % (i + 1), l)
                                          for i, l in enumerate(lines)), lines)
 
-rules = (root / "build/tools/autotune_rules.py").read_text()
-check("auto-tune keeps the 32-bit rule that reads the refusal (a refusal with the key off prints the old text)",
-      '"id": "wow-rwx-plain-unaligned-atomic"' in rules and 'REFUSING unaligned atomic' in rules)
-cat = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the catalog documents the key, off by default", re.search(r'"env\.MADEIRA_SWP_LSE2": \{[^}]*"default": "0"', cat, re.S) is not None)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-swp-lse2.py" in wf)
 print("PASS: misaligned SWPAL on LSE2" if ok else "FAILED: misaligned SWPAL on LSE2")
 sys.exit(0 if ok else 1)

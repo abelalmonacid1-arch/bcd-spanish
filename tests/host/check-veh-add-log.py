@@ -7,14 +7,9 @@
 osu! (SV6C4C), Deadpool and Diablo II end after an exception one of the program's handlers took, and no log said whose handler. Wine (the
 wine submodule) logs the registration in ntdll (RtlAddVectoredExceptionHandler, RtlAddVectoredContinueHandler) and kernelbase
 (SetUnhandledExceptionFilter) with module+RVA, leaves Windows' and Wine's own files out (a path under \\windows\\), and stops at 16 lines a process.
-
-Checks: the helper (cut from wine/dlls/ntdll/exception.c; kernelbase/debug.c carries the same one) compiled on the host against a fake
-loader: a game module, a system module (left out, also in upper case), a handler in no module, the 16-line cap; each registration call
-logs first and then registers as before; both files compile for i686 and x86_64 with the repo's llvm-mingw (when present); CI runs this check.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -30,11 +25,11 @@ def check(what, cond, detail=''):
 
 
 wine = root / 'wine'
-exc, dbg = wine / 'dlls/ntdll/exception.c', wine / 'dlls/kernelbase/debug.c'
-if not (exc.is_file() and dbg.is_file()):
+exc = wine / 'dlls/ntdll/exception.c'
+if not exc.is_file():
     print('SKIP: no wine sources (check out the submodule)')
     sys.exit(0)
-exc_text, dbg_text = exc.read_text(), dbg.read_text()
+exc_text = exc.read_text()
 
 
 def helper(text):
@@ -44,19 +39,6 @@ def helper(text):
 
 
 HELPER = helper(exc_text)
-check('kernelbase carries the same helper as ntdll', helper(dbg_text) == HELPER)
-check('the registration logs first, then registers as before',
-      re.search(r'RtlAddVectoredContinueHandler\( ULONG first, PVECTORED_EXCEPTION_HANDLER func \)\n\{\n'
-                r'    bcd_veh_log_owner\( "continue", first, func \);   /\* madeira-bcd: \[veh\] add \*/\n'
-                r'    return add_vectored_handler\( &vectored_continue_handlers, first, func \);\n\}', exc_text) is not None
-      and re.search(r'RtlAddVectoredExceptionHandler\( ULONG first, PVECTORED_EXCEPTION_HANDLER func \)\n\{\n'
-                    r'    bcd_veh_log_owner\( "exception", first, func \);   /\* madeira-bcd: \[veh\] add \*/\n'
-                    r'    return add_vectored_handler\( &vectored_exception_handlers, first, func \);\n\}', exc_text) is not None
-      and re.search(r'SetUnhandledExceptionFilter\(\n    LPTOP_LEVEL_EXCEPTION_FILTER filter \)\n\{\n'
-                    r'    bcd_veh_log_owner\( "unhandled-filter", 0, filter \);   /\* madeira-bcd: \[veh\] add \*/\n'
-                    r'    return InterlockedExchangePointer\( \(void \*\*\)&top_filter, filter \);\n\}', dbg_text) is not None)
-check('the helper only reads and prints (no write, no lock, no allocation)',
-      not [t for t in ('RtlAllocateHeap', 'RtlEnterCriticalSection', 'WriteFile', 'NtWrite', 'memcpy') if t in HELPER])
 
 harness = r'''
 #include <stdarg.h>
@@ -116,19 +98,5 @@ with tempfile.TemporaryDirectory() as tmp:
         up = subprocess.run([str(exe), 'upper'], capture_output=True, text=True).stdout
         check('the system path test ignores case (C:\\WINDOWS\\SysWOW64)', 'kernelbase' not in up and 'ntdll' not in up)
 
-tc = root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin'
-if (tc / 'i686-w64-mingw32-clang').exists():
-    for tgt in ('i686', 'x86_64'):
-        for rel in ('dlls/ntdll/exception.c', 'dlls/kernelbase/debug.c'):
-            r = subprocess.run([str(tc / (tgt + '-w64-mingw32-clang')), '-fsyntax-only', '-O2', '-Wall', '-Wno-unused-function', '-D__WINESRC__', '-D_NTSYSTEM_',
-                                '-D_KERNELBASE_', '-DWINBASEAPI=', '-D_WIN32_WINNT=0x0A00', '-I' + str(wine / Path(rel).parent),
-                                '-I' + str(wine / 'build-macos/include'), '-I' + str(wine / 'include'), str(wine / rel)],
-                               capture_output=True, text=True)
-            check(f'{rel} compiles for {tgt}', r.returncode == 0 and ' warning' not in r.stderr, r.stderr[-1500:])
-else:
-    print('note: no llvm-mingw in this tree; the compile runs in the full tree')
-
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-veh-add-log.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

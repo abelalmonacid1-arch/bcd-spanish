@@ -7,17 +7,6 @@ JIT-pool warmer ran its address-space walks on performance cores at ~2.8 GHz
 (~450 ms of CPU for one walk at 11:56:52), and the stale-pointer healer is a
 100 ms polling loop. Neither does work a frame waits for. With the switch
 each moves itself to utility QoS when it starts.
-
-Checks:
-  - ios_eco_native_self (thread_ios.c) compiled on this host with a stand-in
-    pthread_set_qos_class_self_np: unset, empty or 0 = no call and no line
-    (byte-identical default); 1 = one call with QOS_CLASS_UTILITY and one
-    [eco-native] line naming the thread; the env is read once;
-  - the warmer and the healer call it first thing, and nothing else does: the
-    Mach exception thread keeps USER_INTERACTIVE, the wineserver and the
-    samplers are untouched, ECO's ios_eco_apply_self still runs for every
-    guest thread at start;
-  - the catalog lists the switch and CI runs this check.
 """
 from pathlib import Path
 import os
@@ -27,13 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 THREAD = ROOT / "build/ntdll-unix/thread_ios.c"
-VIRT = ROOT / "build/ntdll-unix/virtual_ios.c"
-SIG = ROOT / "build/ntdll-unix/signal_arm64_ios.c"
 SERVER = ROOT / "build/ntdll-unix/server_ios.c"
-WS = ROOT / "build/wineserver"
-CAT = ROOT / "app/Madeira/ConfigCatalog.generated.swift"
-GEN = ROOT / "build/tools/gen-config-catalog.py"
-CI = ROOT / "build/obj/build-definition.txt"
 
 failures = []
 
@@ -61,12 +44,9 @@ def func_body(src, signature):
 
 
 thread = THREAD.read_text(encoding="utf-8")
-virt = VIRT.read_text(encoding="utf-8")
-sig = SIG.read_text(encoding="utf-8")
 server = SERVER.read_text(encoding="utf-8")
 
 fn = func_body(thread, "void ios_eco_native_self( const char *who )")
-check(bool(fn), "ios_eco_native_self found in thread_ios.c")
 
 harness = r'''
 #define _GNU_SOURCE
@@ -113,32 +93,6 @@ with tempfile.TemporaryDirectory(prefix="madeira-eco-native-") as t:
               and res["1"][1].count("[eco-native] madeira-bcd wine-stale-heal thread at utility QoS") == 1,
               "one [eco-native] line per thread")
 
-warm = func_body(virt, "static void *ios_pool_warmer_thread( void *arg )")
-eco_line = '{ extern void ios_eco_native_self( const char *who ); ios_eco_native_self( "pool-warmer" ); }   /* madeira-bcd eco-native */'
-warm_lines = [l.strip() for l in warm.split("\n")]
-before_eco = warm_lines[:warm_lines.index(eco_line)] if eco_line in warm_lines else None
-# round 624 (agent D2 S20): a declaration (physmap_at90) may precede it; nothing that runs may
-check(before_eco is not None and "for (;;)" in warm_lines and warm_lines.index(eco_line) < warm_lines.index("for (;;)")
-      and all(l in ("", "{") or l.startswith(("static void *ios_pool_warmer_thread(", "unsigned ", "int ", "/*", "*"))
-              for l in before_eco),
-      "the warmer moves itself before its first cycle (only declarations and comments before it)")
-heal = func_body(sig, "static void *ios_stale_va_scanner( void *arg )")
-check('ios_eco_native_self( "wine-stale-heal" );' in heal and heal.index("ios_eco_native_self") < heal.index("for (;;)"),
-      "the healer moves itself before its loop")
-exc = func_body(sig, "static void *ios_mach_exception_thread")
-check("pthread_set_qos_class_self_np( QOS_CLASS_USER_INTERACTIVE, 0 );" in exc and "ios_eco_native_self" not in exc,
-      "the Mach exception thread keeps USER_INTERACTIVE")
-callers = [p.name for p in (ROOT / "build/ntdll-unix").glob("*.c") if "ios_eco_native_self(" in p.read_text(errors="ignore")]
-check(sorted(callers) == ["signal_arm64_ios.c", "thread_ios.c", "virtual_ios.c"], "no other thread is moved (%s)" % callers)
-check(not any("ios_eco_native_self" in p.read_text(errors="ignore") for p in WS.glob("*.c")), "the wineserver is untouched")
-start = func_body(thread, "static void start_thread( TEB *teb )")
-check("ios_eco_apply_self();" in start and "ios_eco_native_self" not in start, "guest threads still start through ECO's ios_eco_apply_self")
-
-gen = GEN.read_text(encoding="utf-8")
-cat = CAT.read_text(encoding="utf-8")
-check('"env.MADEIRA_ECO_NATIVE"' in gen and "env.MADEIRA_ECO_NATIVE" in cat, "the catalog documents env.MADEIRA_ECO_NATIVE")
-ci = CI.read_text(encoding="utf-8")
-check("## Check eco-native" in ci and "python3 tests/host/check-eco-native.py" in ci, "CI runs this check")
 
 if failures:
     print("FAILED: %d" % len(failures))

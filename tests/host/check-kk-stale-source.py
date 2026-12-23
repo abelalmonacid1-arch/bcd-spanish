@@ -6,11 +6,6 @@
 
 The Mesa source is the worktree build/src/mesa-kosmickrisp at the commit build/pins.txt names (tools/src.sh); a change to it is a new
 commit on the bcd-mesa fork and a new pin.
-
-  1. mk/run.py reads step 2900-kosmickrisp's inputs, among them pin:mesa-kosmickrisp, and the step's key changes when the pinned
-     commit changes (the key computed with two different commits), so the step runs again;
-  2. tools/src.sh checks out the pinned commit in a worktree that is at another one, and refuses a worktree with local changes;
-  3. build-kosmickrisp-bcd.sh builds the tree tools/src.sh gives, and mk/checks.txt runs this check.
 """
 import importlib.util
 import sys
@@ -44,16 +39,6 @@ if meta is not None:
     run.pin = real_pin
     check(keys[0] != keys[1], "the step's key changes with the pinned commit of mesa-kosmickrisp", keys)
 
-src = (R / "tools/src.sh").read_text()
-check('elif [ "$(git -C "$wt" rev-parse HEAD)" != "$commit" ]; then' in src and 'git -C "$wt" checkout -q --detach "$commit"' in src,
-      "tools/src.sh checks out the pinned commit in a worktree that is at another one")
-check(src.count("has local changes; commit them to the fork and update build/pins.txt") == 2,
-      "...and refuses a worktree with local changes, before and after")
-wrap = (R / "build/mesa-ios/build-kosmickrisp-bcd.sh").read_text()
-check('SRC="$("$R/tools/src.sh" mesa-kosmickrisp)"' in wrap and 'export KK_MESA_SRC="$SRC"' in wrap,
-      "build-kosmickrisp-bcd.sh builds the tree tools/src.sh gives")
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("python3 tests/host/check-kk-stale-source.py" in wf, "mk/checks.txt runs this check")
 
 print(("PASS" if not failures else "FAILED") + ": a changed KosmicKrisp source is built again")
 sys.exit(1 if failures else 0)

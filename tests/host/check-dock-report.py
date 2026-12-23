@@ -16,7 +16,6 @@ root = Path(__file__).resolve().parents[2]
 SWIFTC = os.environ.get('SWIFTC') or shutil.which('swiftc') or str(Path.home() / '.local/share/swiftly/bin/swiftc')
 text = (root / 'app/Madeira/MadeiraDock.swift').read_text()
 parser = text[text.index('    struct Report {'):text.index('    @MainActor private static var lastReport =')]
-host = (root / 'madeira-dock/src/main.c')
 checks = r'''
 func parse(_ text: String) -> MadeiraDock.Report { MadeiraDock.parseReport(Data(text.utf8)) }
 let fingerprint = String(repeating: "a", count: 64)
@@ -111,37 +110,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-dock-report-') as directory:
                       'enum MadeiraDock {\n' + parser + '\n}\n' + checks)
     subprocess.run([SWIFTC, str(source), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
-
-# Round 620: the Dock's expired-sign-in results are SteamError.signInExpiredCodes, as text.
-import re as _re
-_err = (root / "app/Madeira/SwiftSteam/Core/SteamError.swift").read_text()
-_codes = set(_re.search(r"signInExpiredCodes: Set<UInt32> = \[([0-9, ]+)\]", _err).group(1).replace(" ", "").split(","))
-_dock = set(_re.search(r"expiredSignInResults: Set<String> = \[([^\]]*)\]", text).group(1).replace('"', "").replace(" ", "").split(","))
-assert _codes == _dock, (_codes, _dock)
-
-# The rounds the parser accepts are the ones the pinned host writes.
-if host.exists():
-    import re
-    written = set(re.findall(r'"(ml\d{4})"', host.read_text())) | set(re.findall(r'\[steam-host\] (ml\d{4})', host.read_text()))
-    for path in (root / 'madeira-dock/src').glob('*.c'):
-        written |= set(re.findall(r'"(ml\d{4})"', path.read_text()))
-    accepted = set(re.findall(r'"(ml\d{4})"', text[text.index('static let reportRounds'):text.index('static func parseReport')]))
-    # ml2014 tags only install-scm, emitted by the host's `--start-services` CLI mode before any
-    # report file is opened (stderr only). Madeira runs that mode only as its own process in the
-    # one-time-install batch (DockInstallers.swift), before the host run, so it never reaches the report.
-    main_c = host.read_text()
-    assert re.search(r'!strncmp\(stage, "install-scm", 11\) \? "ml2014"', main_c) and main_c.count('"ml2014"') == 1
-    assert main_c.index('"--start-services"') < main_c.index('report = _wfopen(')
-    uses = sorted(p.name for p in (root / 'app/Madeira').glob('*.swift') if '--start-services' in p.read_text())
-    assert uses in ([], ['DockInstallers.swift']), uses
-    written -= {'ml2014'}
-    assert written <= accepted, f'host rounds not accepted: {sorted(written - accepted)}'
-    print(f'PASS: every report round the pinned host writes is accepted ({len(written)})')
-else:
-    print('SKIP: madeira-dock not checked out; round cross-check not run')
-
-# The live Dock status names the session wait only while the host reports it for refusal 35.
-view = (root / 'app/Madeira/MadeiraDockModel.swift').read_text()
-assert 'report.fields["launch-session-wait"] != nil, report.fields["launch-client-error"] == "35"' in view
-assert 'Waiting up to 3 minutes for Steam to end it' in view
-print('PASS: live Dock status shows the session wait')

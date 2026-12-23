@@ -14439,7 +14439,7 @@ static int mad_raw_typed_sibling(struct mad_device *d, struct mad_resource *r, U
 /* MAD_SWZ_IDENTITY (the identity swizzle) is defined at the top (madeira-bcd: the capture walker uses it too). */
 /* mip0-view-test:begin */
 /* True when a view that starts at lvl0 cannot fit in a texture of tex_mips levels, whatever its length: the one case the clamp below
- * leaves invalid (it only shortens the length). tests/host/check-mip0-view-diag.py runs this against the clamp. */
+ * leaves invalid (it only shortens the length). */
 static int mad_view_level_beyond(UINT lvl0, UINT tex_mips) { return tex_mips && lvl0 >= tex_mips; }
 /* mip0-view-test:end */
 static UINT64 mad_texture_view_id(struct mad_device *d, struct mad_resource *r, enum WMTTextureType want,

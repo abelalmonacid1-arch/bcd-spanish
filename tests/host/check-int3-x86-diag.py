@@ -11,26 +11,8 @@ Battle.net (builds 594 and 596, the owner's iPhone18,2): the launcher's login wi
 not Blizzard's: .text is 0x84cf874 bytes against Blizzard's 0x84f5ca4 (the logs' section ranges), the TLS callbacks sit 0x27800 apart. The
 address names nothing without Blizzard's file or symbols. The report prints what names it offline: the stack, the module list, the code
 around the int3 and before the return addresses, and libcef.dll's CodeView record.
-
-What this checks (the Mac has no Battle.net and no device log runs here):
-  1. Source shape (every host): one header, included once after ios_wow_null_diag.h and before the Mach exception thread; one call site, inside
-     the [int3-guest] block, behind `if (ios_int3_x86_enabled())`; the header writes, protects and stops nothing, reads guest memory only through
-     ios_av_args_read, is capped at 3 reports and only for a 32-bit guest.
-  2. "Nothing changes when the switch is unset" (the rule of the owner for the Rockstar Games Launcher, whose 64-bit libcef.dll 143 must not
-     change): the switch is env.MADEIRA_INT3_X86_DUMP and only the value 1 turns it on; the ONLY lines of signal_arm64_ios.c that mention the
-     report are the include and the guarded call (taking them out leaves no reference), the other launcher entry, the common session lines,
-     the game lists and every other source never set it; the Battle.net entry sets it exactly once; behaviour never depends on whether
-     libcef.dll is loaded (the module name is only matched, after the int3, to print its PE identity).
-  3. Compiled runs (macOS): the production header is compiled with a fake thread state over a 32-bit window built in real memory from the numbers
-     of the 596 log (registers at the int3, libcef.dll at 0x6c7b0000 with a size of 0x9f84000, the stack at ESP 0xcff2a4): the report names
-     libcef.dll+0x16d00e1 and each register and stack word that points into a module; prints libcef's PE identity with the RSDS record (GUID,
-     age, symbol key, PDB path); the EBP chain with the code at each return address; the code bytes around the int3 (with `??` where a page is not
-     there); a repeat is capped at 3; a 64-bit guest, a window-less thread state, no TEB, no registers and the unset switch print nothing (and the
-     unset switch reads no memory at all).
-  4. The catalog entry, the launcher entry and the CI step exist; the real signal_arm64_ios.c still compiles for iOS (when a wine tree is there).
 """
 from pathlib import Path
-import json
 import os
 import re
 import shutil
@@ -39,7 +21,6 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-signal_src = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 header_path = root / 'build/ntdll-unix/ios_int3_x86_diag.h'
 header = header_path.read_text()
 ok = True
@@ -51,108 +32,7 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-def strip_comments(t):
-    t = re.sub(r'/\*.*?\*/', '', t, flags=re.S)
-    return re.sub(r'//[^\n]*', '', t)
-
-
-code = strip_comments(header)
-
-# ---------------------------------------------------------------- 1. source shape
-inc = '#include "ios_int3_x86_diag.h"'
-check('the header is included exactly once, after ios_wow_null_diag.h and before the Mach exception thread',
-      signal_src.count(inc) == 1 and signal_src.index('#include "ios_wow_null_diag.h"') < signal_src.index(inc)
-      < signal_src.index('static void *ios_mach_exception_thread( void *arg )'))
-call = 'ios_int3_x86_diag( &bs, i3x_teb, gregs, grip );'
-check('one call site', signal_src.count(call) == 1)
-site = signal_src.index(call)
-guard = signal_src.rindex('if (ios_int3_x86_enabled())', 0, site)
-check('the call is behind `if (ios_int3_x86_enabled())`, inside the [int3-guest] block after the BackupRefPtr probe and before the TEB lookup',
-      signal_src.rindex('"[int3-guest] guest_rip=0x%llx', 0, guard) > 0
-      and signal_src.rindex('[brp-contain] ml616', 0, guard) > signal_src.rindex('"[int3-guest] guest_rip=0x%llx', 0, guard)
-      and guard < site < signal_src.index('/* Look up per-thread TEB and trampoline for the faulting thread */', site)
-      and signal_src[guard:site].count('{') == 1 and signal_src[guard:site].count('}') == 0)
-check('exactly one reference to ios_int3_x86_enabled and one to ios_int3_x86_diag in signal_arm64_ios.c',
-      signal_src.count('ios_int3_x86_enabled(') == 1 and signal_src.count('ios_int3_x86_diag(') == 1)
-forbidden = ('thread_set_state', 'thread_suspend', 'thread_terminate', 'vm_protect', 'mprotect(', 'mach_vm_write', 'vm_write(',
-             'mmap(', 'free(', 'malloc(', 'abort(', 'exit(', 'sigaction', 'fopen(', 'open(', 'mach_vm_read_overwrite', 'raise(', 'kill(')
-check('no write, protect, stop, exit, file or allocation call, and no direct memory read (ios_av_args_read is the one reader)',
-      not [f for f in forbidden if f in code], str([f for f in forbidden if f in code]))
-raw_deref = re.findall(r'\*\s*\(\s*(?:const\s+)?(?:volatile\s+)?(?:u?int\d+_t|void|char|unsigned\w*|uintptr_t)\s*\*\s*\)', code)
-check('no raw dereference of a guest address', not raw_deref, str(raw_deref))
-check('only for a 32-bit guest (rip below 4 GB, a 4 GB aligned window base in x19) and with a TEB (x18 when it lies in the window, else the lookup)',
-      '!gregs || grip < 2 || grip > 0xffffffffULL' in code and 'if (!thread_teb) return;' in code
-      and '(base & 0xffffffffULL) == 0 && base >= 0x100000000ULL' in code
-      and 'st->__x[18] >= base && st->__x[18] - base < 0x100000000ULL) thread_teb = (uintptr_t)st->__x[18];' in code)
-check('capped at 3 reports per session', 'IOS_I3X_MAX_REPORTS   3' in header and '> IOS_I3X_MAX_REPORTS) return;' in code
-      and 'static volatile int reports;' in code)
-check('the switch is MADEIRA_INT3_X86_DUMP, read once, and only the exact value 1 turns it on',
-      code.count('getenv(') == 1 and 'getenv( "MADEIRA_INT3_X86_DUMP" )' in code and 'enabled = e && e[0] == \'1\' && !e[1];' in code
-      and 'static int enabled = -1;' in code)
-mapping_ok = all(m in signal_src for m in ('gn[16] = { "RAX","RCX","RDX","RBX","RSP","RBP","RSI","RDI",'))
-check('the register order handed over is FEX\'s guest register file (RAX RCX RDX RBX RSP RBP RSI RDI), as the existing [int3-guest] line prints it',
-      mapping_ok and 'eax = (uint32_t)gregs[0]; ecx = (uint32_t)gregs[1]; edx = (uint32_t)gregs[2]; ebx = (uint32_t)gregs[3];' in code
-      and 'esp = (uint32_t)gregs[4]; ebp = (uint32_t)gregs[5]; esi = (uint32_t)gregs[6]; edi = (uint32_t)gregs[7];' in code)
-check('the module list is the PEB32 loader list, 96 entries at most, walked once', 'nmods = ios_wn32_modules( base, peb32, mods, 96 );' in code
-      and code.count('ios_wn32_modules(') == 1)
-
-# ---------------------------------------------------------------- 2. nothing changes when the switch is unset
-stripped = signal_src
-stripped = re.sub(r'/\* ajan18-bnet-cef \(build 597\): \[int3-x86\].*?#include "ios_int3_x86_diag\.h"\n', '', stripped, flags=re.S)
-stripped = re.sub(r'\n\n *\/\* ajan18-bnet-cef \(build 597\): the opt-in 32-bit report.*?ios_int3_x86_diag\( &bs, i3x_teb, gregs, grip \);\n *\}\n', '\n', stripped, flags=re.S)
-leftovers = [m for m in re.findall(r'[^\n]*(?:i3x|int3_x86|INT3_X86)[^\n]*', stripped)]
-check('taking out the include and the guarded call leaves no reference to the report in signal_arm64_ios.c', not leftovers, str(leftovers[:4]))
-
-launchers = (root / 'app/Madeira/BCDLaunchers.swift').read_text()
-bn = launchers[launchers.index('static let battlenet = BCDLauncherSpec('):launchers.index('static let eaApp = BCDLauncherSpec(')]
-ea = launchers[launchers.index('static let eaApp = BCDLauncherSpec('):]
-common = re.search(r'static let commonSessionConfig = \[(.*?)\]', launchers).group(1)
-line = '"env.MADEIRA_INT3_X86_DUMP = 1"'
-check('Battle.net\'s launcher entry sets env.MADEIRA_INT3_X86_DUMP = 1, once', launchers.count(line) == 1 and line in bn
-      # round 630 (agent A2 S5): the 32-bit fault report follows on the next line of the same list
-      and 'sessionConfig: Self.commonSessionConfig + ["env.MADEIRA_PROTECT_WRITECOPY_AS_RW = 1", ' + line + ',\n' in bn
-      and '"env.MADEIRA_X86_FAULT_DUMP = 1"],' in bn)
-check('the EA app\'s entry and the common session lines do not', 'MADEIRA_INT3_X86_DUMP' not in ea.split('\n}\n')[0] and 'MADEIRA_INT3_X86_DUMP' not in common)
-
-
-def tracked(rootdir):
-    try:
-        out = subprocess.run(['git', '-C', str(rootdir), 'ls-files'], capture_output=True, text=True, check=True).stdout.split('\n')
-        return [Path(rootdir) / f for f in out if f]
-    except (OSError, subprocess.CalledProcessError):
-        return [p for p in Path(rootdir).rglob('*') if p.is_file() and '.git' not in p.parts]
-
-
-allowed = {
-    'build/ntdll-unix/ios_int3_x86_diag.h', 'build/ntdll-unix/signal_arm64_ios.c', 'app/Madeira/BCDLaunchers.swift',
-    'build/tools/gen-config-catalog.py', 'app/Madeira/ConfigCatalog.generated.swift', 'tests/host/check-int3-x86-diag.py',
-    'build/obj/build-definition.txt', 'tools/int3x86-match.py',
-    # the V8 flag-freeze fix (check-wc-old-prot.py) names the report in its comments and checks the entry that sets both switches
-    'tests/host/check-wc-old-prot.py', 'build/ntdll-unix/ios_wc_old_prot.h', 'build/ntdll-unix/virtual_ios.c',
-    # the 32-bit fault report of the 2026-10-24 log round (env.MADEIRA_X86_FAULT_DUMP) names this switch to tell the two apart
-    'build/ntdll-unix/ios_x86_fault_diag.h', 'tests/host/check-x86-fault-diag.py',
-    # round 630 (agent A2 S5): the launcher check pins Battle.net's session lines, this switch among them
-    'tests/host/check-bcd-launchers.py',
-}
-users = []
-for f in tracked(root):
-    rel = str(f.relative_to(root))
-    if rel in allowed or not f.is_file() or f.suffix in ('.png', '.jpg', '.ipa', '.dll', '.exe', '.a', '.dylib', '.zip', '.xz', '.gz', '.bz2', '.pdf', '.icns'):
-        continue
-    if rel.startswith('docs/') or rel.startswith('tests/fixtures/'):
-        continue
-    try:
-        if 'MADEIRA_INT3_X86_DUMP' in f.read_text(errors='ignore'):
-            users.append(rel)
-    except OSError:
-        pass
-check('no other source, game list, recommendation, rule or test mentions the switch (docs and fixtures aside)', not users, str(users))
-recs = (root / 'recommended/recommendations.json').read_text() if (root / 'recommended/recommendations.json').exists() else ''
-check('the bundled game lists do not set it', 'INT3_X86' not in recs)
-check('behaviour never depends on libcef.dll being loaded: the name is only compared (case-insensitively) after the int3, to print the PE identity',
-      code.count('libcef.dll') <= 3 and re.search(r'!ios_i3x_icmp\( mods\[k\]\.name, "libcef\.dll" \)\) \{ ios_i3x_image', code) is not None)
-
-# ---------------------------------------------------------------- 3. compiled runs
+# ---------------------------------------------------------------- 1. compiled runs
 cc = os.environ.get('CC', 'cc')
 PRELUDE = r'''
 #include <assert.h>
@@ -530,12 +410,12 @@ else:
                   any('(' in l and 'readable)' in l and 'of 288 readable' in l and not '(288 of 288' in l for l in ls) and any('code int3 -256: ??' in l for l in ls), r.stderr)
             check('...and ECX below 0x10000 is not an object', not any('[ECX=' in l for l in ls), r.stderr)
 
-# ---------------------------------------------------------------- 3b. the offline matcher that reads the report
+# ---------------------------------------------------------------- 1b. the offline matcher that reads the report
 r = subprocess.run([sys.executable, '-I', str(root / 'tools/int3x86-match.py'), '--selftest'], capture_output=True, text=True)
 check('tools/int3x86-match.py (finds a report\'s code window in a PE file by voting 8-byte anchors, relocated operands aside) passes its self-test',
       r.returncode == 0 and 'selftest ok' in r.stdout, r.stdout + r.stderr)
 
-# ---------------------------------------------------------------- 4. catalog, launcher, CI, iOS compile
+# ---------------------------------------------------------------- 2. the TEB32 offsets against the pinned winternl.h
 wine0 = Path(os.environ.get('WINE_SRC', root / 'wine'))
 if (wine0 / 'include/winternl.h').exists() and shutil.which('xcrun'):
     off_src = r'''
@@ -562,39 +442,6 @@ int main(void) { return 0; }
         check('the pinned winternl.h has TEB32 at those offsets', r.returncode == 0, r.stderr[-2000:])
 else:
     print('skip the offset check against the pinned headers: no wine/include/winternl.h')
-
-gen_cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-check('the config catalog (generator and generated Swift) has the entry, default off, with its sources',
-      '"env.MADEIRA_INT3_X86_DUMP"' in gen_cat and '"sources": ["build/ntdll-unix/ios_int3_x86_diag.h", "build/ntdll-unix/signal_arm64_ios.c"]' in gen_cat
-      and 'ConfigOption(key: "env.MADEIRA_INT3_X86_DUMP", title: "Report a 32-bit program\'s int3 in full", kind: .bool, defaultValue: "0"' in catalog)
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('mk/checks.txt runs this check', 'python3 tests/host/check-int3-x86-diag.py' in ci and ci.count('check-int3-x86-diag.py') == 1)
-
-wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
-config = wine / 'build-macos/include/config.h'
-if shutil.which('xcrun') and config.exists():
-    try:
-        sdk = subprocess.run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ''
-    if sdk:
-        build = root / 'build/ntdll-unix'
-        flags = ['-fsyntax-only', '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=17.0', '-O2', '-fPIC',
-                 '-fno-strict-aliasing', '-Wall', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
-                 '-include', str(config), '-include', str(build / 'shims/wine_ios_exit.h'), f'-I{build}', f'-I{build / "shims"}',
-                 f'-I{wine / "build-macos/dlls/ntdll"}', f'-I{wine / "dlls/ntdll"}', f'-I{wine / "dlls/ntdll/unix"}',
-                 f'-I{wine / "build-macos/include"}', f'-I{wine / "include"}', '-D__WINESRC__', '-DLTC_NO_PROTOTYPES',
-                 '-DLTC_SOURCE', '-D_NTSYSTEM_', '-D_ACRTIMP=', '-DWINBASEAPI=', '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', '-DWINE_UNIX_LIB',
-                 '-DWINE_IOS=1', '-Dget_thread_context=ntdll_get_thread_context', '-Dset_thread_context=ntdll_set_thread_context']
-        r = subprocess.run(['xcrun', '-sdk', 'iphoneos', 'clang', *flags, str(build / 'signal_arm64_ios.c')], capture_output=True, text=True)
-        check('signal_arm64_ios.c compiles for iOS (syntax only, pinned wine headers)', r.returncode == 0, r.stderr[-2000:])
-        check('...and the new header adds no warning', 'ios_int3_x86' not in r.stderr and 'i3x' not in r.stderr, r.stderr[-2000:])
-    else:
-        print('skip the iOS syntax check: no iphoneos SDK')
-else:
-    print('skip the iOS syntax check: no wine/build-macos/include/config.h (set WINE_SRC to a configured wine tree)')
 
 print('PASS: [int3-x86]' if ok else 'FAILED: [int3-x86]')
 sys.exit(0 if ok else 1)

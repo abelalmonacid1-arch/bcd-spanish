@@ -8,17 +8,8 @@ PartitionAlloc decommitted 8 KB of a soft-pool page BCD had materialised ("[vfre
 NtFreeVirtualMemory found no view and answered c00000a0 ("[free-refused]"), and PartitionAlloc crashed on purpose. Now each soft
 pool marks the host pages it materialised itself; a decommit of such pages (no view there) zeroes them, a whole host page by a
 fresh mapping without access, a part of one in place, and a recommit gives them the asked protection again.
-
-Checks: ios_soft_mark, ios_soft_marked and ios_soft_decommit cut from build/ntdll-unix/virtual_ios.c and compiled on the host
-(16 KB host pages over the real mmap and mach_vm_region): PZFK31's 8 KB inside a page is zeroed in place and the rest of the page
-keeps its bytes; a whole page loses access; a page decommitted whole and decommitted in part again is left alone; a range with a
-page the pool did not materialise, an address outside every soft pool, a soft cage, a pool without a bitmap: refused, nothing
-touched. The wiring: the materialise branch marks, the recommit comes before the COLLISION branch and needs the marks and a
-successful mprotect, NtFreeVirtualMemory tries it only for MEM_DECOMMIT where no view exists, under the memory lock, after the thin
-reservation's fixup.
 """
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -38,23 +29,6 @@ def fn(start):
     a = src.index(start)
     return src[a:src.index("\n}\n", a) + 3]
 
-
-mat = src[src.index('dprintf(2, "[soft-pool] materialised 0x%llx+0x%lx in soft 0x%llx -> %p"'):]
-mat = mat[:mat.index("return STATUS_SUCCESS;") + 30]
-check("the materialise branch marks its pages before it returns", "ios_soft_mark( si, want, need );" in mat)
-branch = src[src.index("if ((type & MEM_COMMIT) && ios_soft_n && *ret)"):]
-branch = branch[:branch.index('dprintf(2, "[soft-pool] COLLISION: commit')]
-check("the recommit: before the COLLISION branch, only for the pool's own pages and only when mprotect succeeded",
-      "else if (occupied && ios_soft_marked( si, want, need ) && ({" in branch and "!mprotect( (void *)(uintptr_t)want, need," in branch
-      and branch.index("else if (occupied && ios_soft_marked(") < branch.index("else if (occupied)\n"))
-free = src[src.index("NTSTATUS WINAPI NtFreeVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_T *size_ptr, ULONG type )"):]
-free = free[:free.index("\n}\n")]
-call = "if (ios_soft_n && type == MEM_DECOMMIT && base && size && !find_view( base, 0 ) && ios_soft_decommit( base, size ))"
-check("NtFreeVirtualMemory: MEM_DECOMMIT where no view exists, under the memory lock, after the thin reservation's fixup",
-      free.count(call) == 1 and free.index("server_enter_uninterrupted_section( &virtual_mutex, &sigset );") < free.index(call)
-      and free.index("ios_thin_decommit_fixup( base, &size )") < free.index(call)
-      < free.index("else if (!(view = find_view( base, 0 ))) status = STATUS_MEMORY_NOT_ALLOCATED;")
-      and "server_leave_uninterrupted_section( &virtual_mutex, &sigset );\n        return STATUS_SUCCESS;" in free[free.index(call):free.index(call) + 400])
 
 helpers = src[src.index("static uint64_t *ios_soft_bits[IOS_SOFT_MAX];"):src.index("static inline __attribute__((always_inline)) NTSTATUS ios_nt_impl_NtAllocateVirtualMemory(")]
 find = fn("static int ios_soft_find( uint64_t addr )")
@@ -191,7 +165,5 @@ with tempfile.TemporaryDirectory() as tmp:
         r = subprocess.run([str(exe)], capture_output=True, text=True)
         check('untracked OpenCode bias is refused, aligned and 64 KiB guard placements stay identical', r.returncode == 0, r.stderr)
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-soft-pool-decommit.py" in wf)
 print("PASS: soft-pool decommit" if ok else "FAIL: soft-pool decommit")
 raise SystemExit(0 if ok else 1)

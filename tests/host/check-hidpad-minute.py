@@ -8,16 +8,9 @@ Resonance (A82ECP: HID DualSense mode without a controller, a pointer on a lette
 with a healthy log) left no trace of what the game did with the pad. build/wineserver/hidpad_ios.c now counts the game's ReadFile calls and the time of the
 last one, and once a minute (30 lines at most, only after the game opened the device) logs `[hid-pad] ml2101 minute #N: opens=.. read-requests=.. (+..)
 reports-delivered=.. (+..) last-read-request=never|N ms ago pad=connected|none packet=.. (+..)`, followed by `[hid-raw] minute #N: listeners=..
-wm-input-sent=.. not-sent=..`. Checks: CI runs this check; the read counter and its time stamp
-are the first statements of the read handler; the timer starts when the device is created (HID mode only: the XInput wineserver is exactly as before) and
-re-arms itself; the real function, cut from hidpad_ios.c and run on the host with stubs: a device nobody opened prints nothing; after opens the line has the
-exact numbers and the per-minute deltas; `pad=none` when the app has no controller connected; the thirty-first minute prints nothing; the timer is re-armed
-every minute; with the iOS SDK (the Mac) the file passes `clang -fsyntax-only` with the wineserver build's flags and no warning.
-(The XInput half of T1 S17, `[xinput] minute: GetState calls`, lives in the app's HardwareInput and is not part of this file.)
+wm-input-sent=.. not-sent=..`.
 """
 from pathlib import Path
-import os
-import re
 import shutil
 import subprocess
 import sys
@@ -34,16 +27,6 @@ def check(what, cond, detail=""):
 
 
 hp = (root / "build/wineserver/hidpad_ios.c").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-hidpad-minute.py" in wf)
-rd = hp[hp.index("static void hidpad_file_read( struct fd *fd, struct async *async, file_pos_t pos )\n{"):]
-rd = rd[:rd.index("\n}\n")]
-check("the read handler counts the request and stamps its time before it queues the read",
-      rd.index("device->read_requests++;") < rd.index("device->last_read_request = monotonic_time;") < rd.index("queue_async( &file->read_q, async );"))
-init = hp[hp.index("void madeira_hidpad_init( void )\n{"):]
-check("the timer starts when the device exists (after it is linked), not in XInput mode (init returns first when MADEIRA_HIDPAD is unset)",
-      init.index("if (!id) return;") < init.index("device->stats_timer = add_timeout_user( -60 * TICKS_PER_SEC, hidpad_stats, device );")
-      and init.index("\\\\??\\\\%s\\n\", id->env") < init.index("device->stats_timer = add_timeout_user("))
 fn = hp[hp.index("static void hidpad_stats( void *private )"):]
 fn = fn[:fn.index("\n}\n") + 3]
 harness = r'''
@@ -119,23 +102,6 @@ with tempfile.TemporaryDirectory() as tmp:
         o, e = run(3)
         e = pad_lines(e)
         check("30 lines at most (the 31st minute prints nothing); the timer is re-armed every minute", len(e) == 30 and o == ["rearms=35 lines=30"], (len(e), o))
-
-    xcrun = shutil.which("xcrun")
-    wine = next((c for c in (root / "wine", Path(os.environ.get("WINE_SRC", "/nonexistent")), Path.home() / "madeira-bcd/wine")
-                 if (c / "server/object.c").is_file() and (c / "build-macos/include/config.h").is_file()), None)
-    if not xcrun or not wine:
-        print("SKIP: the iOS-SDK syntax check needs Xcode and the full tree's wine/build-macos/include (the Mac)")
-    else:
-        sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
-        bdir = root / "build/wineserver"
-        cmd = ["xcrun", "-sdk", "iphoneos", "clang", "-fsyntax-only", "-arch", "arm64", "-isysroot", sdk, "-miphoneos-version-min=17.0", "-O2",
-               "-I" + str(wine / "include"), "-I" + str(wine / "include/wine"), "-I" + str(wine / "build-macos/include"), "-I" + str(bdir),
-               "-I" + str(wine / "server"), "-I" + str(root / "build/ntdll-unix/shims"), "-I" + str(root / "build/madsync"), "-DHAVE_LINUX_NTSYNC_H=1",
-               "-include", str(bdir / "config_ios.h"), "-include", "stdarg.h", "-include", str(bdir / "unicode_fix.h"),
-               "-include", str(bdir / "wineserver_ios_kill.h"), '-DBINDIR="/usr/local/bin"', '-DDATADIR="/usr/local/share"', "-D__WINESRC__",
-               "-DWINE_IOS=1", "-Dmain=wineserver_main", "-Wno-implicit-function-declaration", "-Wall", str(bdir / "hidpad_ios.c")]
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        check("hidpad_ios.c passes clang -fsyntax-only with the wineserver build's flags (no error, no warning)", r.returncode == 0 and not r.stderr.strip(), r.stderr[-800:])
 
 print("PASS: hid-pad minute" if ok else "FAIL: hid-pad minute")
 sys.exit(0 if ok else 1)

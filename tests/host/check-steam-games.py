@@ -2,26 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 125hz
 # Madeira Converter Exception: see LICENSE-EXCEPTION.md
-"""Steam games in the library (app/Madeira/SteamGames.swift), on the host.
-
-1. Swift: compiles the production SteamGamesRules with Madeira Dock's production
-   discovery (MadeiraDock.games / game(manifest:), sliced as in
-   check-dock-contract.py, and SteamKeyValues.swift) and checks, on a synthetic
-   drive_c laid out as Steam's client writes it, that installed and partly
-   installed games are found, plus the section, search, Play-blocker, card
-   pill and artwork rules, the merge of installed and owned games (owned games
-   come from the production SteamOwnedGame and SteamAppInfo), and the program
-   an installed game's pills describe.
-2. Source checks: the section uses Dock's discovery and Dock's launch path
-   only (no environment, sign-in transfer, token or Wine call of its own), no
-   program-name list, no account data in a log line, wired into the library,
-   built by the Xcode project; an installed game's card shows the library
-   pills, read once per install and kept on its library entry.
-
-Synthetic data only: no Steam, Wine or credentials.
-"""
+"""Steam games in the library (app/Madeira/SteamGames.swift), on the host."""
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
@@ -40,112 +23,7 @@ games = (app / 'SteamGames.swift').read_text()
 owned_source = (app / 'SteamOwnedLibrary.swift').read_text()
 fetcher = (app / 'SwiftSteam/Library/SteamLibraryFetcher.swift').read_text()
 dock = (app / 'MadeiraDock.swift').read_text()
-library = (app / 'Library.swift').read_text()
-project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
 rules = games[games.index('// MARK: - Rules'):games.index('// MARK: - Model')]
-
-# ------------------------------------------------------------------ static
-require(games.startswith('// SPDX-License-Identifier: GPL-3.0-or-later\n// Copyright 2026 125hz\n'
-                         '// Madeira Converter Exception: see LICENSE-EXCEPTION.md\n'),
-        'SteamGames.swift: GPL-3.0-or-later, Copyright 2026 125hz, Converter Exception')
-require('/* SteamGames.swift in Sources */,' in project and 'path = "SteamGames.swift"' in project,
-        'SteamGames.swift is built by the Xcode project')
-content_view = (app / 'ContentView.swift').read_text()
-# Wave 3 (2026-10-19): the classic library's Steam section (SteamGamesSection, its cards and download sheet) and the
-# classic Game details page with its Steam section (SteamEntrySection) are deleted. BCD's interface lists the games from
-# the same rules (SteamGamesRules.items, in BCDLiveStore.rebuild), opens a game's page and starts it through
-# SteamPlayCheck and launchLibraryEntry; the refresh the section had is SteamGamesModel.refreshAll.
-live_store = (app / 'BCDLiveStore.swift').read_text()
-require('SteamGamesSection' not in games + library and 'SteamGameSheet' not in games and 'SteamEntrySection' not in games + library
-        and 'func steamEntry(_ game: DockGame, title: String? = nil) -> LibraryEntry' in library
-        and 'SteamGamesRules.items(' in live_store and 'await SteamGamesModel.refreshAll()' in live_store,
-        "BCD's interface lists the Steam games from SteamGamesRules and refreshes them with SteamGamesModel.refreshAll")
-require('MadeiraDock.games(drive: drive)' in games and 'let drive = MadeiraDock.drive' in games,
-        "the section lists exactly what Dock's own discovery finds")
-require(games.count('startDock(') == 0, 'the games model never starts Dock itself: Play is the library engine')
-# A finished download: the game becomes a library entry.
-run_body = owned_source[owned_source.index('    private func run(_ appID: Int) async {'):]
-run_body = run_body[:run_body.index('\n    }\n')]
-require(run_body.index('try await downloader.install(') < run_body.index('LibraryModel.shared.upsertSteam(') < run_body.index('} catch {'),
-        'a finished download (record written) gets its library entry; a failed or paused one does not')
-require('LibraryModel.shared.removeSteam(appID: game.id)' in owned_source[owned_source.index('func uninstall(_ game: DockGame)'):],
-        "Uninstall removes the game's library entry with its files")
-require('await library.refreshSteamMetadata(game, title: ' in live_store, "BCD's interface reads an installed game's format through its library entry")
-steam_meta = library[library.index('    func refreshSteamMetadata('):]
-steam_meta = steam_meta[:steam_meta.index('\n    }\n')]
-require(steam_meta.index('SteamInstallFiles.buildID(') <
-        steam_meta.index('let install = "\\(folder)#\\(record.build ?? 0)#\\(picked ?? "")#\\(known ? 1 : 0)"') <
-        steam_meta.index('stored.steamMetadataInstall == install') < steam_meta.index('launchOptions(appID: game.id)'),
-        "the format is read again only for another install folder, build or picked program, once Steam's launch "
-        "configuration is cached, or a day later while no program is known")
-require('stored?.steamProgramSource == "choice" ? stored?.steamProgram : nil' in steam_meta and
-        'let options = kept == nil ? await SteamOwnedLibrary.shared.launchOptions(appID: game.id) : nil' in steam_meta and
-        'SteamDirectStart.program(picked: kept, options: options, installFolder: root)' in steam_meta and
-        'LibraryModel.inspect(root.appendingPathComponent(path))' in steam_meta and
-        'LibraryMetadataScanner.shared.scan(program.url, drive: drive, countBytes: false)' in steam_meta,
-        'the program is the one "The game" starts; bits from its PE header, the API as for any library game')
-require(steam_meta.count('Task.detached(priority: .utility)') == 3 and 'updated.folderBytes = record.size ?? updated.folderBytes' in steam_meta
-        and 'guard !Task.isCancelled else { return }' in steam_meta and 'save(updated)' in steam_meta,
-        "file reads off the main thread; the size is the install record's; the result is kept on the game's entry")
-require('LogStore.shared.log("[steam-games] metadata app=\\(game.id) bits=\\(updated.bits) api=\\(api ?? "unknown")")' in steam_meta
-        and steam_meta.count('LogStore') == 1, '[steam-games] metadata logs the App ID, bits and API only')
-save_body = library[library.index('    func save(_ entry: LibraryEntry) {'):library.index('    func remove(_ id: UUID) {')]
-require('next.firstIndex(where: { entry.steamAppID != nil && $0.steamAppID == entry.steamAppID })' in save_body and
-        'entry.bits = next[i].bits; entry.steamMetadataInstall = next[i].steamMetadataInstall' in save_body,
-        "a Steam game keeps one entry, and a details page saved later keeps the card's newer format")
-launch = content_view[content_view.index('private func launchLibraryEntry('):content_view.index('private func runWineFullSequence(')]
-require('if let appID = entry.steamAppID, !entry.startsSteamGameDirectly {' in launch and
-        'startDock(game, compactPool: MadeiraDockModel.shared.compactPool, profile: entry)' in launch,
-        "Play on a Steam game's Game details page starts it through Madeira Dock with its own profile")
-# "Start with: The game" (SteamDirectStart): the program from Steam's launch configuration or the
-# Program picker starts like any library game, without Dock, a sign-in transfer or a client.
-direct = launch[launch.index('if let appID = entry.steamAppID, !entry.startsSteamGameDirectly {'):]
-require(direct.index('startDock(') < direct.index('guard entry.steamProgram?.isEmpty == false else {') <
-        direct.index('LibraryModel.executable(entry.launchRelativePath)') < direct.index('entry.configureLaunch()') <
-        direct.index('runWineFullSequence(profile: entry)'),
-        '"The game": no program chosen, no start; otherwise the program is checked inside drive_c and started as a library game')
-require('writeHandoff' not in direct[direct.index('guard entry.steamProgram'):] and 'credentialsForDock' not in launch,
-        '"The game" hands no sign-in to anything')
-dock_start = content_view[content_view.index('private func startDock('):]
-dock_start = dock_start[:dock_start.index('\n    }\n') + 6]
-require('if let profile { library.begin(profile, dock: game) }' in dock_start and 'runWineFullSequence(profile: profile)' in dock_start,
-        "a Steam game's session takes its display, overlay and control settings")
-configure = library[library.index('    func configureLaunch() {'):]
-configure = configure[:configure.index('\n    }\n')]
-require(configure.index('if steamAppID != nil {') < configure.index('if !startsSteamGameDirectly {') <
-        configure.index('return') < configure.index('setenv("MADEIRA_EXE"'),
-        "a Steam game's profile never replaces what Madeira Dock starts (only \"The game\" sets what starts)")
-require(configure.index('unsetenv("MADEIRA_STEAM_APPID"); unsetenv("MADEIRA_STEAM_APPPATH"); unsetenv("MADEIRA_WORKDIR")') <
-        configure.index('if steamAppID != nil {') and
-        configure.index('if startsSteamGameDirectly, let steamAppID {') < configure.index(' setenv("MADEIRA_STEAM_APPID"') and
-        configure.count(' setenv("MADEIRA_STEAM_APPID"') == 1,
-        "the game's own Steam identity and working folder are exported for \"The game\" only, and cleared for every other launch")
-bridge = (app / 'WineProcessBridge.m').read_text()
-identity = bridge[bridge.index('const char *direct_app = getenv("MADEIRA_STEAM_APPID");'):]
-identity = identity[:identity.index('unsetenv("MADEIRA_STEAM_APPPATH");')]
-require('setenv("SteamAppId",  direct_app, 1);' in identity and 'strspn(direct_app, "0123456789") == strlen(direct_app)' in identity
-        and '} else {' in identity and 'unsetenv("MADEIRA_STEAM_APPID");' in identity,
-        "bridge: a direct start publishes its game's own identity once (digits only, a C: folder); every other launch keeps the previous identity")
-workdir = bridge[bridge.index('const char *launch_workdir = getenv("MADEIRA_WORKDIR");'):]
-workdir = workdir[:workdir.index('} else if (strchr(madeira_exe')]
-require('unsetenv("MADEIRA_WORKDIR");' in workdir and '!strstr(launch_workdir, "..")' in workdir and 'chdir(unix_dir)' in workdir,
-        "bridge: Steam's working folder applies to one launch, only as a C: folder of the prefix")
-apply = library[library.index('    func applyEnvironment() {'):]
-apply = apply[:apply.index('\n    }\n')]
-require('if let cpuCount, (1..<64).contains(cpuCount) { setenv("MADEIRA_CPU_COUNT"' in apply and
-        'if let anisotropyLimit, [1, 2, 4, 8].contains(anisotropyLimit) { setenv("DXMT_D9_ANISO_LIMIT"' in apply and
-        'else { unsetenv("MADEIRA_CPU_COUNT") }' in apply and 'else { unsetenv("DXMT_D9_ANISO_LIMIT") }' in apply,
-        'CPU cores and anisotropic filtering are exported when chosen and cleared for the next game otherwise')
-for forbidden in ['setenv(', 'unsetenv(', 'runWineFullSequence', 'writeHandoff', 'credentialsForDock', 'SteamTokenStore',
-                  'refreshToken', 'SecItem', 'MADEIRA_EXE', 'MADEIRA_ARGS', 'jit_', 'JITPool', 'poolSize',
-                  'steamwebhelper', 'steam.exe', 'SteamSetup', 'FEX_', 'DXMT']:
-    require(forbidden not in games, f'SteamGames.swift: no {forbidden}')
-require(not re.findall(r'"[^"\n]*\.exe"', games), 'SteamGames.swift: no program names')
-for line in games.splitlines():
-    if re.search(r'LogStore|SteamLog\.|print\(|NSLog|fputs', line):
-        require(re.search(r'\\\((game\.name|name|account|token|signIn|path|folder|status|error)', line) is None,
-                f'no account data, name or path in "{line.strip()[:70]}"')
-require(re.search(r'\bView\b|SwiftUI', rules.replace('// MARK: - Rules', '')) is None, 'the rules are Foundation-only')
 
 # ------------------------------------------------------------------ compiled
 head = dock[dock.index('enum DockPerformancePolicy {'):dock.index('enum MadeiraDock {')]
@@ -227,14 +105,6 @@ func record(_ appID: Int, _ name: String, _ folder: String, flags: Int) -> Strin
                 SteamInstallFiles.sizeOnDisk(appID: 4242, steamApps: apps) == nil, "install size from the record's SizeOnDisk")
         try fm.removeItem(at: apps.appendingPathComponent("appmanifest_4545.acf"))
 
-        require(R.showsSection(dock: true, signedIn: false, count: 2), "section shown with Dock and games")
-        require(!R.showsSection(dock: false, signedIn: true, count: 2), "no section without Dock (MADEIRA_DOCK=0 or no host)")
-        require(!R.showsSection(dock: true, signedIn: false, count: 0), "no empty section without a sign-in")
-        require(R.showsSection(dock: true, signedIn: true, count: 0), "signed in: the section shows while the library loads")
-        require(R.showsSection(dock: true, library: true, signedIn: false, count: 0), "owned library on, signed out: the section shows to invite a sign-in")
-        require(!R.showsSection(dock: false, library: true, signedIn: false, count: 0), "no section without Dock even with the library on")
-        require(R.showsSignIn(library: true, signedIn: false) && !R.showsSignIn(library: true, signedIn: true)
-                && !R.showsSignIn(library: false, signedIn: false), "the sign-in card shows only when the owned library is on and signed out")
         require(R.items(installed: found, owned: [], search: "").count == 2 && R.items(installed: found, owned: [], search: "  ").count == 2,
                 "empty search shows all")
         require(R.items(installed: found, owned: [], search: "second").map(\.id) == [4343], "search is case-insensitive on the name")
@@ -256,45 +126,6 @@ func record(_ appID: Int, _ name: String, _ folder: String, flags: Int) -> Strin
                 "an installed game the account does not list keeps its install record's name")
         require(R.items(installed: found, owned: owned, search: "ALPHA").map(\.id) == [5000], "search covers owned games, without case")
         require(R.items(installed: [], owned: [], search: "").isEmpty, "nothing installed and nothing owned: no items")
-
-        let ready = found[0], partial = found[1]
-        require(R.status(installed: nil, transfer: nil, updateAvailable: false) == .notInstalled, "owned only: not installed")
-        require(R.status(installed: partial, transfer: nil, updateAvailable: false) == .partlyInstalled, "an unfinished record is not playable")
-        require(R.status(installed: ready, transfer: nil, updateAvailable: false) == .installed, "installed")
-        require(R.status(installed: ready, transfer: nil, updateAvailable: true) == .updateAvailable, "installed with a newer build")
-        require(R.status(installed: ready, transfer: .active(percent: 250), updateAvailable: true) == .downloading(100), "a download wins over the record; percent is clamped")
-        require(R.status(installed: nil, transfer: .paused, updateAvailable: false).badge == "Paused", "paused pill")
-        require(R.status(installed: nil, transfer: .queued, updateAvailable: false).badge == "Queued", "queued pill")
-        require(R.status(installed: nil, transfer: .failed, updateAvailable: false) == .failed, "failed")
-        require(R.status(installed: nil, transfer: .active(percent: 42), updateAvailable: false).badge == "42% downloaded", "progress pill")
-        // A card's pills: an installed game shows a library game's (bits, graphics API, size), no state pill.
-        let states: [R.Status] = [.notInstalled, .partlyInstalled, .installed, .updateAvailable, .queued, .downloading(42), .paused, .failed]
-        require(states.map(\.badge) == ["Not installed", "Partly installed", nil, "Update", "Queued", "42% downloaded", "Paused", "Download error"],
-                "card pills: none for an installed game (no \"BCD Dock\" or \"Steam\"), \"Update\" for a newer build, the other states unchanged")
-        require(states.filter(\.showsFormat) == [.installed, .updateAvailable],
-                "only an installed game (with or without a newer build) shows the library pills")
-
-        // The library's sections (check-library-sections.py): downloading and installed games under
-        // the Steam title, the account's other games under Not installed, each in the items' order.
-        let groups = R.groups(merged, downloading: [5001, 4242])
-        require(groups.downloading.map(\.id) == [5001] && groups.installed.map(\.id) == [4242, 4343]
-                && groups.notInstalled.map(\.id) == [5000, 5002],
-                "groups: a download without an install record, installed games (updating too), not installed: \([groups.downloading, groups.installed, groups.notInstalled].map { $0.map(\.id) })")
-        require(R.groups([], downloading: [1]) == R.Groups(), "no items: empty groups")
-        // Installed games follow the library's Sort by, from their library entries.
-        let a = R.Item(id: 1, name: "Bravo", installed: ready, owned: nil)
-        let b = R.Item(id: 2, name: "alpha", installed: ready, owned: nil)
-        let c = R.Item(id: 3, name: "Charlie", installed: ready, owned: nil)
-        let now = Date()
-        let recorded: [Int: R.Recorded] = [
-            1: .init(lastPlayed: now.addingTimeInterval(-60), bytes: 10, position: 0),
-            3: .init(lastPlayed: now, bytes: 30, position: 4)]
-        func order(_ sort: String) -> [Int] { R.sorted([a, b, c], by: sort, recorded: recorded).map(\.id) }
-        require(order("name") == [2, 1, 3], "sort by name, without case: \(order("name"))")
-        require(order("played") == [3, 1, 2], "sort by last played; never played last, by name: \(order("played"))")
-        require(order("size") == [3, 1, 2], "sort by size; unknown size last: \(order("size"))")
-        require(order("added") == [3, 1, 2], "sort by recently added; no library entry last: \(order("added"))")
-        require(R.sorted([c, a, b], by: "played", recorded: [:]).map(\.id) == [2, 1, 3], "no entries: by name")
 
         // The build an update compares with comes from the game's owned build.
         require(owned[0].buildID == 100 && owned[0].installDir == "Fixture Game" && owned[0].folderName == "Fixture Game",

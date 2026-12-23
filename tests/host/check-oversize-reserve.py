@@ -15,7 +15,7 @@ Two opt-in keys (off, per game): oversize-reserve = 1 serves an unhinted reserve
 (only with oversize-reserve) also sets the one immediate of the game's allocator (a 64 GB arena) to that real part, in the mapped image, for an
 image named FFT_classic.exe / FFT_enhanced.exe whose 96-byte allocator init matches exactly once, and only when the 256 GB reserve does not fit.
 
-Part A reads the sources (hooks, keys, the 96-byte pattern, the places the patch does and does not run). Part B compiles the production code
+Part A takes the production functions and the 96-byte pattern out of virtual_ios.c. Part B compiles them
 on the host (ASAN/UBSAN): the key parser against the production bcd.cfg reader; ios_oversize_reserve against a model allocator; the commit log;
 and ios_fft_arena_patch against a synthetic image (patched exactly where the conditions hold, nothing else touched).
 """
@@ -41,7 +41,7 @@ def function(sig):
     return src[a:src.index('\n}\n', a) + 3]
 
 
-# ---------------------------------------------------------------- Part A: sources
+# ---------------------------------------------------------------- Part A: extraction
 real_mb = function('static long long ios_oversize_real_mb( void )')
 min_fn = function('static unsigned long long ios_oversize_min( void )')
 eager_fn = function('static int ios_oversize_eager( void )')
@@ -50,42 +50,6 @@ failed = function('static void ios_oversize_commit_failed( const void *addr, SIZ
 image_is = function('static int ios_image_file_is( const UNICODE_STRING *nt_name, const char *want )')
 patch = function('static void ios_fft_arena_patch( char *base, const IMAGE_NT_HEADERS *nt, const IMAGE_SECTION_HEADER *sec,')
 pat_src = re.search(r'static const short ios_fft_arena_pat\[\] =\n\{(.*?)\n\};', src, re.S)[1]
-pat = []
-for tok in re.findall(r'-1|0x[0-9a-fA-F]{2}', re.sub(r'/\*.*?\*/', '', pat_src)):
-    pat.append(int(tok, 16) if tok.startswith('0x') else -1)
-check('the allocator pattern is 96 bytes, ten of them wildcards (the two rel32 operands), with the 8-byte immediate 0x1000000000 at 0x33 '
-      'right after the movabs rax opcode', len(pat) == 96 and pat.count(-1) == 8 and pat[0x31:0x33] == [0x48, 0xb8] and
-      pat[0x33:0x3b] == [0, 0, 0, 0, 0x10, 0, 0, 0] and '#define IOS_FFT_ARENA_IMM 0x33' in src, 'len=%d wild=%d' % (len(pat), pat.count(-1)))
-check('the two keys are plain bcd.cfg keys read once; the real part is 0 unless oversize-reserve is on',
-      'madeira_cfg_bool( "oversize-reserve", 0 )' in real_mb and 'madeira_cfg_int( "oversize-reserve-mb", 16384 )' in real_mb and ': 0;' in real_mb)
-check('night round 2026-11-11 (G3 S3): the 64 GB floor is ios_oversize_min() (bcd.cfg oversize-reserve-min-mb, default 65536, at least 1024) and the guard of '
-      'ios_oversize_reserve uses it; the constant is no longer in the guard',
-      'madeira_cfg_int( "oversize-reserve-min-mb", 65536 )' in min_fn and 'if (mb < 1024) mb = 1024;' in min_fn and
-      'want < ios_oversize_min()' in reserve and 'want < IOS_OVERSIZE_MIN' not in reserve)
-big = src[src.index('if (!*ret && *size_ptr >= 0x40000000 && (type & MEM_RESERVE) && !limit)'):]
-big = big[:big.index('st = allocate_virtual_memory( ret, size_ptr, type, protect, 0, limit, 0, 0 );') + 100]
-check('oversize-reserve-eager: the hook is the first thing of the big-reserve branch, before the window is asked for the full size, and needs oversize-reserve on',
-      'if (ios_oversize_eager() && !ios_oversize_reserve( ret, size_ptr, type, protect )) return STATUS_SUCCESS;' in big and
-      big.index('ios_oversize_eager()') < big.index('st = allocate_virtual_memory( ret, size_ptr, type, protect, 0, limit, 0, 0 );') and
-      'ios_oversize_real_mb() > 0 && madeira_cfg_bool( "oversize-reserve-eager", 0 )' in eager_fn)
-check('the unhinted reserve hooks: NtAllocateVirtualMemory after the jumbo failure census, NtAllocateVirtualMemoryEx for an unconstrained request',
-      src.count('ios_oversize_reserve( ret, size_ptr, type, protect )') == 3 and
-      src.index('ios_band_census( "jumbo reserve failed" );') < src.index('if (!ios_oversize_reserve( ret, size_ptr, type, protect )) return STATUS_SUCCESS;') and
-      'if (st && !jumbo_hint && !limit_low && !limit_high && !align && !attributes\n            && !ios_oversize_reserve( ret, size_ptr, type, protect ))\n            st = STATUS_SUCCESS;' in src)
-check('the commit-failure log is called from both entry points, only for a failed commit with a hint', src.count('ios_oversize_commit_failed( jumbo_hint, jumbo_size, st );') == 2 and
-      src.count('if (st && (type & MEM_COMMIT) && jumbo_hint) ios_oversize_commit_failed(') == 2)
-check('the arena patch runs from map_image_into_view after the x64 image mark, before the protections and the pool copy',
-      src.count('ios_fft_arena_patch( ptr, nt, sec, total_size, nt_name );') == 1 and
-      src.index('ios_ignore_volatile_metadata( ptr, total_size, nt, (ULONG_PTR)image_info->base, nt_name );') <
-      src.index('ios_fft_arena_patch( ptr, nt, sec, total_size, nt_name );') < src.index('    /* set the image protections */\n\n#ifdef WINE_IOS\n    /* madeira-bcd [wow-cpu-pool]'))
-check('the patch needs: the key, the two image names, a 64-bit image, oversize-reserve-mb >= 1024, the 256 GB reserve failing, exactly one match, no pool copy yet',
-      all(t in patch for t in ('madeira_cfg_bool( "fft-arena-patch", 0 )', '"fft_classic.exe"', '"fft_enhanced.exe"', 'IMAGE_NT_OPTIONAL_HDR64_MAGIC', 'if (mb < 1024)',
-                               'IOS_FFT_RESERVE', 'if (hits != 1)', 'ios_jit_mappings[i].pe_base == base && !ios_jit_mappings[i].unmapped')) and
-      patch.index('"fft_classic.exe"') < patch.index('madeira_cfg_bool( "fft-arena-patch", 0 )') < patch.index('if (mb < 1024)') < patch.index('mmap( NULL, IOS_FFT_RESERVE') <
-      patch.index('if (hits != 1)') < patch.index('ios_jit_mappings[i].pe_base == base') < patch.index('memcpy( hit + IOS_FFT_ARENA_IMM'))
-check('it scans executable sections only and stays inside the image', 'IMAGE_SCN_MEM_EXECUTE' in patch and 'sec[i].VirtualAddress >= total_size' in patch and
-      'if (size > total_size - sec[i].VirtualAddress) size = total_size - sec[i].VirtualAddress;' in patch)
-check('it writes eight bytes at one place only', patch.count('memcpy(') == 1 and patch.count('mprotect(') == 1)
 
 # ---------------------------------------------------------------- Part B: compiled
 harness = r'''
@@ -406,7 +370,6 @@ with tempfile.TemporaryDirectory() as tmp:
             check('ios_image_file_is(%r, %r) = %s' % (path, want, exp), r.stdout.strip() == exp, r.stdout + r.stderr[-200:])
         # the patch
         both = 'oversize-reserve = 1\noversize-reserve-mb = 16384\nfft-arena-patch = 1\n'
-        pristine = '0'
         r = run(['patch', 'enhanced'], both)
         check('all conditions: the immediate becomes 16 GB (0x400000000), the eight bytes of the immediate are written (one of them changes value), nothing else in the image, one log line',
               'imm=400000000 arena=400000000' in r.stdout and 'changed=1' in r.stdout, r.stdout + r.stderr[-400:])
@@ -429,7 +392,5 @@ with tempfile.TemporaryDirectory() as tmp:
         r = run(['patch', 'poolcopygone'], both)
         check('a pool copy whose view is gone does not block the patch', 'imm=400000000' in r.stdout and 'changed=1' in r.stdout, r.stdout + r.stderr[-300:])
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the workflow runs this check', 'python3 tests/host/check-oversize-reserve.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

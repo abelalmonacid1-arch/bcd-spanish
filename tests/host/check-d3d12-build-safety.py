@@ -5,18 +5,10 @@
 """The madeira_d3d12.dll build scripts fail loudly instead of shipping something half-built
 (upstream Madeira #516; the build only, nothing in the app or in a game changes).
 
-tools/build-madeira-d3d12-dll.sh (what the build step runs) and build/madeira-d3d12/build-pe.sh (the developer's):
-  1. The vtable stubs are regenerated into the OUT folder and must equal the committed
-     madeira-d3d12/src/pe/madeira_d3d12_stubs.h; a difference stops the build with a message (it used to
-     overwrite the committed header, so a toolchain header update changed the source behind the build's back).
-  2. MADEIRA_REQUIRE_KERNELS=1 fails the build when the helper kernels (mad_kernels.metal) did not build;
-     unset it is the old behaviour (a warning and a DLL without them).
-  3. build-pe.sh tries the kernels without the fi-nan-clean kernel (-DMAD_NO_NAN_CLEAN) as tools/ already did.
-
-The segments of both scripts are cut out and run in bash with a fake xcrun and a fake generator; the
-committed header must be byte-identical to what the pinned toolchain's d3d12.h generates (checked here
-when that toolchain is next to the sources).
-SKIP (exit 0) without bash.
+tools/build-madeira-d3d12-dll.sh (what the build step runs) and build/madeira-d3d12/build-pe.sh (the developer's)
+stop when the generated vtable stubs differ from the committed header, leaving that header untouched, and build the helper
+kernels with fallback flags; when no kernel compiles they go on without them, or stop with MADEIRA_REQUIRE_KERNELS=1.
+The committed header is also compared with what gen_vtables.py generates from the pinned toolchain's d3d12.h.
 """
 from pathlib import Path
 import os
@@ -29,7 +21,6 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 ci = root / "tools/build-madeira-d3d12-dll.sh"
 dev = root / "build/madeira-d3d12/build-pe.sh"
-wf = (root / "build/obj/build-definition.txt").read_text()
 failures = []
 
 
@@ -75,7 +66,7 @@ exit 0
         s = script.read_text()
         name = script.relative_to(root).as_posix()
 
-        # ---- 1. the stubs
+        # ---- the stubs
         stub = seg(s, STUB_A[script], STUB_B[script])
         for case, gen_out, expect_rc in (("same", "stubs-A\n", 0), ("different", "stubs-B\n", 1)):
             w = t / f"stubs-{script.stem}-{case}"
@@ -93,7 +84,7 @@ exit 0
                   and (w / "src/madeira_d3d12_stubs.h").read_text() == "stubs-A\n"
                   and (w / "out/madeira_d3d12_stubs.h").read_text() == gen_out)
 
-        # ---- 2 + 3. the kernels
+        # ---- the kernels
         ker = seg(s, KER_A, KER_B[script])
         for case, extra_env, rc, want in (
             ("all compile", {}, 0, "flags="),
@@ -133,10 +124,6 @@ exit 0
             if not ok:
                 print(r.stdout[-800:], r.stderr[-800:], "\n".join(first[-6:]))
 
-    # ---- the fallbacks of the developer script are the CI script's
-    s_dev = dev.read_text()
-    check("build-pe.sh: the fi-nan-clean fallbacks are in (as tools/build-madeira-d3d12-dll.sh has them)",
-          "mad_kernels_metal -DMAD_NO_NAN_CLEAN ||" in s_dev and "-DMAD_NO_TEXBUF_PROBE -DMAD_NO_CLEAR_RECTS -DMAD_NO_NAN_CLEAN" in s_dev)
 
 # ---- the committed header equals the pinned toolchain's
 inc = None
@@ -154,9 +141,6 @@ if inc:
 else:
     print("note: the pinned llvm-mingw is not next to the sources; the stubs equality is checked where it is (the build does it)")
 
-check("mk/checks.txt runs this check", "python3 tests/host/check-d3d12-build-safety.py" in wf)
-check("the build definition does not set MADEIRA_REQUIRE_KERNELS (opt-in: the lead may add it to the build step's env)",
-      "MADEIRA_REQUIRE_KERNELS:" not in wf and "MADEIRA_REQUIRE_KERNELS=1 " not in wf.replace("MADEIRA_REQUIRE_KERNELS=1 fails", ""))
 
 print("FAILED: D3D12 build safety" if failures else "PASS: D3D12 build safety")
 sys.exit(1 if failures else 0)

@@ -6,39 +6,24 @@
 
 In Wine 12 dispatch_emulation() initializes get_arm64ec_cpu_area()->ContextAmd64 as a full
 struct xcontext (ARM64EC_NT_CONTEXT + CONTEXT_EX + 64-byte-aligned XSTATE, 0x670 bytes).
-When ec_state() only skipped sizeof(ARM64EC_NT_CONTEXT) (0x4d0), KiUserEmulationDispatcher
-overwrote ec_win.lo/hi/emu_lo with CONTEXT_EX (0x00000630fffffb30 / 0x000004d0fffffb30 /
-0x0000014000000020) and ec_stack_window_begin() clobbered ContextAmd64's CONTEXT_EX/XSTATE.
+If the two overlap, KiUserEmulationDispatcher overwrites ec_win with CONTEXT_EX and
+ec_stack_window_begin() clobbers ContextAmd64's CONTEXT_EX/XSTATE.
 """
 
 import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
 wine = Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else (
     root / "wine" if (root / "wine/dlls/ntdll/signal_arm64ec.c").is_file() else Path.home() / "madeira-bcd/wine"
 )
-workflow = (root / "build/obj/build-definition.txt").read_text()
-assert "python3 tests/host/check-ec-state-xcontext.py" in workflow
-
-rules = (root / "build/tools/autotune_rules.py").read_text()
-assert '"id": "ec-state-xcontext-overlap"' in rules
-assert '"fixedIn": 1021' in rules
-fixture = root / "tests/fixtures/autotune/got-ec-state-xcontext-overlap-2026-12-17.log"
-assert fixture.is_file(), f"missing fixture {fixture}"
 
 sig_path = wine / "dlls/ntdll/signal_arm64ec.c"
-if not sig_path.is_file():
-    print("Source wiring PASS. Wine tree checks require WINE_SRC or ~/madeira-bcd/wine.")
-    sys.exit(0)
-
+assert sig_path.is_file(), f"missing {sig_path}"
 sig = sig_path.read_text()
-assert "C_ASSERT( sizeof(struct xcontext) == 0x670 );" in sig
-assert "struct xcontext *context = (void *)get_arm64ec_cpu_area()->ContextAmd64;" in sig
 
 m = re.search(
     r"static inline struct ec_thread_state \*ec_state\(\s*void\s*\)\s*\{(?P<body>.*?)\n\}",
@@ -47,13 +32,6 @@ m = re.search(
 )
 assert m, "ec_state() not found in signal_arm64ec.c"
 body = m.group("body")
-assert "sizeof(struct xcontext)" in body, f"ec_state() must skip sizeof(struct xcontext): {body}"
-assert "sizeof(ARM64EC_NT_CONTEXT)" not in body, f"ec_state() still uses ARM64EC_NT_CONTEXT: {body}"
-assert re.search(
-    r"C_ASSERT\s*\(\s*FIELD_OFFSET\(\s*CHPE_V2_CPU_AREA_INFO,\s*EmulatorDataInline\s*\)\s*"
-    r"\+\s*sizeof\(struct xcontext\)\s*\+\s*16\s*\+\s*sizeof\(struct ec_thread_state\)\s*<=\s*0x1000\s*\)",
-    sig,
-), "missing compile-time page bound C_ASSERT for ec_thread_state"
 
 HARNESS = r'''
 #include <assert.h>
@@ -169,16 +147,7 @@ int main(void)
     assert(st_start >= xctx_end);
     assert(st_end <= 0x1000);
 
-    /* Confirm the old +sizeof(ARM64EC_NT_CONTEXT) offset reproduces C8RT0Z's exact hex corruption. */
-    struct ec_thread_state *old_buggy = (struct ec_thread_state *)(page + 0x50 + sizeof(ARM64EC_NT_CONTEXT));
-    old_buggy->win.emu_hi = 0x00000071FE270000ull;
-    sim_init_xcontext(xctx);
-    assert(old_buggy->win.lo == 0x00000630FFFFFB30ull);
-    assert(old_buggy->win.hi == 0x000004D0FFFFFB30ull);
-    assert(old_buggy->win.emu_lo == 0x0000014000000020ull);
-    assert(old_buggy->win.emu_hi == 0x00000071FE270000ull);
-
-    /* Now verify the fixed ec_state() is 100% isolated in both directions. */
+    /* ec_state() and the xcontext do not touch each other, in both directions. */
     st->win.lo = 0x0000007027210000ull;
     st->win.hi = 0x0000007027A10000ull;
     st->win.emu_lo = 0x00000071FE230000ull;

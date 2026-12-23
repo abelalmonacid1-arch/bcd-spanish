@@ -5,22 +5,12 @@
 
 The loader stores a module's TLS slot in the image it sees (alloc_tls_slot: *AddressOfIndex = slot); an ARM64EC module runs from
 its pool copy and read the file's 0 there. The protect-time sync copies those 4 bytes from the image into the copy it syncs.
-
-Checks:
-  1. the two production functions cut from virtual_ios.c, compiled with -Wall -Wextra -Werror and ASan/UBSan against a stub
-     section test and a synthetic PE32+ image (the image and its copy as two buffers): a differing index is copied with one
-     log line and nothing else in the copy changes; an equal index, a PE32 image, no TLS directory, a directory too small, an
-     AddressOfIndex outside the image or in an executable section, and headers cut at every length leave the copy as it was;
-  2. the protect-time sync calls it once for the image it syncs, after the anon-alias skip and before the ntdll data-range
-     branch that may end the sync; CI runs this check.
-NOT covered: the loader order (alloc_tls_slot, then the import protects, then DllMain), which only a device shows.
 """
 from pathlib import Path
 import os, shutil, struct, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "build/ntdll-unix/virtual_ios.c").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
 cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 ok = True
 
@@ -174,16 +164,5 @@ else:
             rc, out, err = run(live, copy, "off", str(INDEX_RVA + 4))
             check("headers cut at every length up to the end of AddressOfIndex are refused without a read past them (ASan)",
                   not bad and out == "1 %x" % INDEX_RVA, (bad[:3], out))
-
-# ---------------------------------------------------------------- 2. the wiring
-call = "ios_tls_index_sync( pe_start, pe_end - pe_start, (char *)ios_jit_rw_base_global + pool_offset );"
-check("the protect-time sync calls it once, for the image it syncs", src.count(call) == 1)
-at = src.find(call)
-nt = src.rfind("NTSTATUS WINAPI NtProtectVirtualMemory(", 0, at)
-alias = src.rfind("ios_jit_anon_alias_overlaps( base, size, &ov_b, &ov_e )", 0, at)
-rng = src.find("if (ios_ntdll_data_sync_range_enabled())", at)
-check("inside NtProtectVirtualMemory, after the anon-alias skip and before the ntdll data-range branch",
-      nt > 0 and alias > nt and 0 < rng - at < 400 and src.find("\n}\n", nt) > at)
-check("CI runs this check", "python3 tests/host/check-tls-index-sync.py" in wf)
 
 sys.exit(0 if ok else 1)

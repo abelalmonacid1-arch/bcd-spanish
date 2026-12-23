@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""fence-poll-backoff (opt-in, default 0) in madeira_d3d12.c: source checks plus
-a host build of the real fence code with threads.
+"""fence-poll-backoff (opt-in, default 0) in madeira_d3d12.c: a host build of the
+real fence code with threads.
 
 Horizon Forbidden West with FSR 3 frame generation (build 531, 2026-10-14)
 made 34,000-137,000 GetCompletedValue calls per present, ~2.5 million a second,
@@ -11,29 +11,12 @@ already waited for a core. With fence-poll-backoff = N a call reads without
 the lock and counts in batches, and a thread that sees the same value N times
 in a row (each call within 50 us of the last) sleeps on the fence's condition
 variable until the value moves, at most fence-poll-backoff-us.
-
-Checks:
-  - off by default (0) and 200 us by default; N = 1 is taken as 2, negative as
-    off; the sleep is clamped to 20..2000 us;
-  - off: the locked read and one ml1109 / ml1142 count per call, as before;
-  - fence_set_locked stores the value with release order and still wakes
-    every sleeper;
-  - on, with a real spinning thread and a signalling thread: every value the
-    spinner sees is one the fence had, in order; the spinner backs off, most
-    back-offs end because the fence moved, it sees each new value promptly,
-    and it makes far fewer calls than the same spin without the switch;
-  - a caller that polls an unchanged fence more slowly than every 50 us never
-    sleeps;
-  - polls are still counted (in batches of 256);
-  - the [perf] line, the catalog entries and the CI step.
 """
 from pathlib import Path
 import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-ci = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -54,23 +37,6 @@ fpb = src[src.index("static volatile int g_fpb = -1;"):]
 fpb = fpb[:fpb.index("\n}\n", fpb.index("static UINT64 STDMETHODCALLTYPE fence_GetCompletedValue(ID3D12Fence *This) {")) + 3]
 gcv = block("static UINT64 STDMETHODCALLTYPE fence_GetCompletedValue(ID3D12Fence *This) {")
 
-check("fence_set_locked: release store, then the broadcast",
-      "__atomic_store_n(&f->value, v, __ATOMIC_RELEASE);\n    WakeAllConditionVariable(&f->cv);" in setl and "f->value = v;" not in setl)
-check("off path unchanged: one count per call and the locked read",
-      "    InterlockedIncrement(&g_perf_polls);   /* ml1109 */\n"
-      "    if ((InterlockedIncrement(&g_gcv_calls) & 0x3ffff) == 0) mad_gcv_sample(f, f->value);   /* ml1142 */\n"
-      "    EnterCriticalSection(&f->lock);\n    UINT64 v = f->value;\n    LeaveCriticalSection(&f->lock);\n    return v;\n}" in gcv)
-check("on path: lock-free acquire read, ahead of the off path",
-      gcv.index("if (g_fpb > 0) {") < gcv.index("EnterCriticalSection(&f->lock);") and
-      "__atomic_load_n(&f->value, __ATOMIC_ACQUIRE)" in gcv)
-check("keys: fence-poll-backoff (0) and fence-poll-backoff-us (200)",
-      'mad_cfg_int_pe("fence-poll-backoff", 0)' in fpb and 'mad_cfg_int_pe("fence-poll-backoff-us", 200)' in fpb)
-check("the [perf] line next to ml1109",
-      src.index("[perf] ml1109 sync per frame") < src.index("[perf] fence-poll-backoff per frame"))
-for key, dflt in (("fence-poll-backoff", "0"), ("fence-poll-backoff-us", "200")):
-    check("settings catalog: %s (default %s)" % (key, dflt),
-          'ConfigOption(key: "%s", title: "", kind: .int, defaultValue: "%s", category: "Direct3D 12"' % (key, dflt) in catalog)
-check("CI runs this check", "python3 tests/host/check-fence-poll-backoff.py" in ci)
 
 harness = r'''
 #define _GNU_SOURCE

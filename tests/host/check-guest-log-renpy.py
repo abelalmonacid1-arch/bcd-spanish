@@ -8,11 +8,6 @@ Doki Doki Literature Club (48B1X4, NTR3Y8, 6AHQMM: builds 600, 611, 622, three d
 end the same way: the Python 2.7 child process of a Ren'Py game calls NtTerminateProcess(exit_code=0xffffffff) right after
 pyexpat.pyd with no message and no window. The reason can only be in the files Ren'Py writes its Python errors to, so the
 [guest-log] mirror in wine's dlls/ntdll/unix/file.c (the wine submodule, or $WINE_SRC) takes those besides *.log and output_log.txt.
-
-1. file.c has the Ren'Py helper once, and the mirror's file gate calls it once.
-2. Compiles the helper region of file.c and writes real files: a traceback.txt, log.txt, errors.txt and stderr.txt line that
-   mentions an error is mirrored (and the file announced once), a line of them without a keyword is not, a settings.txt or
-   notes.txt is still refused, *.log and output_log.txt are mirrored too, MADEIRA_GUEST_LOG=0 turns it all off.
 """
 from pathlib import Path
 import os, re, subprocess, tempfile
@@ -24,8 +19,6 @@ real = wine / "dlls/ntdll/unix/file.c"
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     patched = real.read_text()
-    assert patched.count("madeira-bcd: [guest-log] renpy") == 1 and patched.count("ios_guest_log_renpy_file( name )") == 1
-    print("ok   file.c has the Ren'Py helper once and the gate calls it once")
 
     region = patched[patched.index("/* guest-log-test:begin"):patched.index("/* guest-log-test:end */")]
     harness = r"""

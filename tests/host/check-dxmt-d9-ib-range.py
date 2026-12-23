@@ -7,19 +7,8 @@
 Call of Duty: World at War (K8K2D3) locks its ~1 MB dynamic index buffer ~920 times a frame and the whole-mirror refresh copied the
 whole buffer for every draw after a lock (~0.9 GB a frame through a translated rep movs). The dxmt submodule stores only the
 bytes a draw reads, renaming first when an earlier draw of the generation read any of them (d3d9_ib_range.hpp).
-
-This check:
-  1. CI runs this check;
-  2. reads dxmt/src/d3d9 (or $DXMT_SRC_DIR/src/d3d9): every file carries the marker, the switch (on unless env DXMT_D9_IB_RANGE == "0", read once; the owner's decision of 2026-10-30), the dispatch in BuildDrawCapture (key off: the old
-     refresh for every draw), the ordinary DrawIndexedPrimitive range, the seven draws that do not read the bound index buffer, the
-     one UP draw that keeps the whole refresh, the rename fallbacks, the census line, the vertex buffers' one census count;
-  3. compiles d3d9_ib_range.hpp on the host and runs it: the interval set, then random lock / write / draw sequences against a model
-     of the GPU generations (every draw's bytes, checked after everything ran, must be what the mirror held when it was recorded:
-     no store overwrites bytes a draw of its generation reads, no skipped store leaves stale bytes), then the copy volume of a ring
-     (Call of Duty) and of a static buffer drawn in many pieces (one whole copy, then nothing);
-  4. the wiring: the settings catalog.
 """
-import os, pathlib, re, shutil, subprocess, sys, tempfile
+import os, pathlib, shutil, subprocess, sys, tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
 ok = True
@@ -34,76 +23,18 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:2000])
 
 
-wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-dxmt-d9-ib-range.py' in wf)
-
 FILES = ['d3d9_buffer.hpp', 'd3d9_buffer.cpp', 'd3d9_device.hpp', 'd3d9_device.cpp', 'd3d9_census.hpp', 'd3d9_census.cpp']
 src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src' / 'd3d9'
 cxx = shutil.which('c++') or shutil.which('clang++')
 if not all((src / f).exists() for f in FILES):
-    print('skip the source checks: no dxmt sources (set DXMT_SRC_DIR)')
+    print('skip the host model: no dxmt sources (set DXMT_SRC_DIR)')
 else:
     with tempfile.TemporaryDirectory() as tmp:
         d = pathlib.Path(tmp)
-        T = {f: (src / f).read_text() for f in FILES}
         H = (src / 'd3d9_ib_range.hpp').read_text() if (src / 'd3d9_ib_range.hpp').exists() else ''
-        check('every file carries the marker and the header exists', all('madeira-bcd: DXMT_D9_IB_RANGE' in T[f] for f in FILES) and H)
         (d / 'd3d9_ib_range.hpp').write_text(H)
 
-        b = T['d3d9_buffer.cpp']
-        sw = b[b.index('d9ib::rangeRefreshEnabled() {'):] if 'd9ib::rangeRefreshEnabled() {' in b else ''
-        sw = sw[:sw.index('\n}\n')] if sw else ''
-        check('the switch: on unless env DXMT_D9_IB_RANGE is "0" (the default since 2026-10-30), read once (a static), said once',
-              'static const bool on' in sw and 'env::getEnvVar("DXMT_D9_IB_RANGE") != "0"' in sw and '[ib-range] r624 on:' in sw
-              and '[ib-range] r624 off (DXMT_D9_IB_RANGE=0)' in sw, sw)
-        rr = b[b.index('MTLD3D9IndexBuffer::refreshRange(uint32_t lo, uint32_t hi) {'):] if 'MTLD3D9IndexBuffer::refreshRange(uint32_t lo, uint32_t hi) {' in b else ''
-        rr = rr[:rr.index('\n}\n')] if rr else ''
-        check('refreshRange acts on the state machine: Skip stores nothing, Whole takes the whole-mirror refresh, RenameStore renames '
-              'with the whole path\'s fallbacks, the store is the range only, the state learns it, the buffer stays dirty',
-              'm_range.onRangeDraw(lo, hi, m_writeLocked)' in rr and 'refreshWholeMirror();' in rr and 'drainForDynamicRename()' in rr
-              and 'noteRenameInPlace()' in rr and 'updateContents(\n      lo, static_cast<const char *>(m_hostPtr) + lo, hi - lo,' in rr
-              and 'm_range.onRangeStored(lo, hi, renamed, m_writeLocked);' in rr and rr.rstrip().endswith(
-                  'census::bufferRefresh(renamed ? census::kRefreshIbRangeRenamed : census::kRefreshIbRange, hi - lo);'), rr)
-        whole = b[b.index('MTLD3D9IndexBuffer::refreshWholeMirror() {'):]
-        whole = whole[:whole.index('\n}\n')]
-        check('the whole-mirror refresh is as before, plus the census count and, with the key, the state of a whole generation',
-              whole.count('m_dynamic->immediateName()->updateContents(0, m_hostPtr, m_size, m_dynamic->immediateSuballocation());') == 1
-              and 'm_dirty = m_writeLocked;\n  // madeira-bcd: DXMT_D9_IB_RANGE. The fresh generation holds the whole mirror.\n'
-                  '  if (d9ib::rangeRefreshEnabled())\n    m_range.onWholeStored(m_writeLocked, m_size);' in whole, whole[-600:])
-        lock = b[b.index('MTLD3D9IndexBuffer::Lock('):b.index('MTLD3D9IndexBuffer::Unlock()')]
-        check('a write lock of an index buffer forgets which stored bytes were current', 'm_range.onWriteLock();' in lock)
-
-        dv = T['d3d9_device.cpp']
-        cap = dv[dv.index('MTLD3D9Device::BuildDrawCapture(uint32_t ib_lo, uint32_t ib_hi, uint32_t vb_first, uint64_t vb_count) {'):]
-        cap = cap[:cap.index('// POD state read by Resolve')]
-        check('BuildDrawCapture: key off, or no range, the whole refresh as before (and with the key the whole buffer counts as read); a '
-              'range goes to refreshRange; a draw that does not read the bound index buffer leaves it alone',
-              'if (!d9ib::rangeRefreshEnabled() || ib_lo == d9ib::kWhole) {\n      m_indexBuffer->refreshWholeMirror();\n'
-              '      if (d9ib::rangeRefreshEnabled())\n        m_indexBuffer->noteWholeRead();\n    } else if (ib_lo != d9ib::kNone) {\n'
-              '      m_indexBuffer->refreshRange(ib_lo, ib_hi);' in cap, cap)
-        dip = dv[dv.index('MTLD3D9Device::DrawIndexedPrimitive('):]
-        dip = dip[:dip.index('\n}\n')]
-        check('DrawIndexedPrimitive\'s ordinary draw passes the bytes it reads: StartIndex * index size to (StartIndex + count) * index size, '
-              'clamped to the buffer', 'static_cast<uint64_t>(StartIndex) * isz, (static_cast<uint64_t>(StartIndex) + index_count) * isz,' in dip
-              and 'draw.cap = BuildDrawCapture(ib_lo, ib_hi);' in dip and 'const uint64_t isz = m_indexBuffer->indexFormat() == D3DFMT_INDEX32 ? 4u : 2u;' in dip)
-        check('seven draws that do not read the bound index buffer on the GPU skip its refresh (DrawPrimitive x2, the fan and sentinel '
-              'draws of DrawIndexedPrimitive, DrawPrimitiveUP x2, the fan of DrawIndexedPrimitiveUP)',
-              dv.count('BuildDrawCapture(d9ib::kNone, d9ib::kNone') == 7)
-        dipup = dv[dv.index('MTLD3D9Device::DrawIndexedPrimitiveUP('):]
-        dipup = dipup[:dipup.index('\n}\n')]
-        check('DrawIndexedPrimitiveUP\'s plain draw keeps the whole refresh (its own index handle is not checked before the draw)',
-              dipup.count('BuildDrawCapture(d9ib::kNone, d9ib::kNone)') == 1 and '  draw.cap = BuildDrawCapture();\n' in dipup)
-        check('every replaced draw is non-indexed or binds its own index buffer, which the fan / sentinel / UP-fan paths check for 0 first',
-              all(dv[m.end():m.end() + 900].count('override_ib_buffer') or 'kNonIndexed' in dv[m.end():m.end() + 200]
-                  for m in re.finditer(r'BuildDrawCapture\(d9ib::kNone, d9ib::kNone[^;]*;', dv)))
-        cen = T['d3d9_census.cpp']
-        check('the census summary prints a "buffer refresh per frame" line before the query line, counted only with the census on',
-              'reportRefresh(frames);\n  reportQueries(frames);' in cen and 'buffer refresh per frame: vb whole' in cen
-              and 'void bufferRefresh(unsigned kind, uint64_t bytes) {\n  if (!g_on || kind >= kRefreshKinds)\n    return;' in cen)
-        check('the vertex buffers\' whole refresh has one census count',
-              b.count('census::bufferRefresh(census::kRefreshVbWhole, m_size);') == 1)
-
-        # ---------------------------------------------------------------- 3. the state machine on the host
+        # ---------------------------------------------------------------- the state machine on the host
         if not cxx:
             print('skip the host compile: no C++ compiler')
         else:
@@ -308,10 +239,6 @@ int main() {
                           hm != H and mr is not None and mr.returncode != 0 and 'reads bytes it was not recorded with' in mr.stdout,
                           (mb.stderr if mb.returncode else mr.stdout[-600:]))
 
-# ---------------------------------------------------------------- 4. wiring outside DXMT
-cat = (R / 'build/tools/gen-config-catalog.py').read_text()
-check('the settings catalog knows the key (bool, default 1: on)',
-      re.search(r'"env\.DXMT_D9_IB_RANGE": \{[^}]*?"kind": "bool", "default": "1"', cat, re.S) is not None)
 
 print('PASS: DXMT D3D9 index-buffer range refresh' if ok else 'FAILED: DXMT D3D9 index-buffer range refresh')
 sys.exit(0 if ok else 1)

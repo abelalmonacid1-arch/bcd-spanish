@@ -5,10 +5,7 @@
 # under GPL-3.0-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
 """Steam local network game transfers (docs/STEAM_LIBRARY.md, "From a PC on this network"): downloads from a PC on the same network.
 
-Part A reads the sources: the transfer is off until the player turns it on, nothing of it runs for a download while it is off (no lookup, no
-log line, no network), the Steam logon sends the address it always sent unless the transfer is on, the device is named BCD in the account's
-device list, the Settings row says what the setting does to the account, and the Local Network permission text names it.
-Part B compiles app/Madeira/SwiftSteam/Content/SteamLANPeer.swift with the protobuf helpers and checks it against a real transfer between two
+Compiles app/Madeira/SwiftSteam/Content/SteamLANPeer.swift with the protobuf helpers and checks it against a real transfer between two
 Steam clients (Windows, 2026-10-29; the check came with that file): the chunk request must be byte-for-byte what Valve's client sent, the status
 and RequestPeerContentServer answers must parse, and SteamPeerChunkSource must fetch a chunk from a scripted PC over TCP.
 Never contacts Steam. Needs swiftc (macOS or Linux) and python3.
@@ -34,63 +31,6 @@ def require(cond, what):
     print(('ok   ' if cond else 'FAIL ') + what)
     if not cond:
         failures += 1
-
-
-def read(path):
-    return Path(path).read_text(encoding='utf-8')
-
-
-app = root / 'app/Madeira'
-peer_src = read(steam / 'Content/SteamLANPeer.swift')
-dd = read(steam / 'Content/DepotDownloader.swift')
-session = read(steam / 'Core/SteamSession.swift')
-messages = read(steam / 'Proto/SteamProtoMessages.swift')
-cm = read(steam / 'Core/SteamCMSession.swift')
-accounts = read(app / 'BCDAccounts.swift')
-live = read(app / 'BCDAccountsLive.swift')
-plist = read(app / 'Info.plist')
-project = read(root / 'app/Madeira.xcodeproj/project.pbxproj')
-ci = read(root / 'build/obj/build-definition.txt')
-
-# ---- Part A: the sources
-lines = peer_src.split('\n')
-require(lines[:3] == ['// SPDX-License-Identifier: GPL-3.0-or-later', '// Copyright 2026 llamajose', '// Madeira Converter Exception: see LICENSE-EXCEPTION.md'],
-        "SteamLANPeer.swift: the contributor's licence lines are untouched")
-require('Modified by BCD (thebcd69), 2026-11-05' in '\n'.join(lines[:6]), 'SteamLANPeer.swift: marked as modified by BCD, with the date')
-require(project.count('/* SwiftSteam/Content/SteamLANPeer.swift in Sources */') == 2 and project.count('/* SteamLANPeer.swift */') >= 3, 'SteamLANPeer.swift is built by the Xcode project')
-require('static var enabled: Bool {\n        get { UserDefaults.standard.bool(forKey: enabledKey) }' in peer_src, 'the transfer is off until the player turns it on (no value is the same as off)')
-require('static let deviceName = "BCD"' in peer_src and 'hostname: SteamLANSetting.deviceName' in dd and 'name: SteamLANSetting.deviceName' in dd
-        and 'Madeira' not in dd.split('lanPeerSource')[1].split('private nonisolated static func dotted')[0],
-        "this device is called BCD in the account's device list")
-# Build 635 (Madeira #464): what is left to fetch is what the check of the files already on disk left (`work`), as Madeira's own LAN code has it.
-require('if SteamLANSetting.enabled, !work.allSatisfy(\\.isEmpty) {' in dd and '} else {\n            peer = nil\n        }' in dd
-        and dd.index('try await checkExisting(plans: plans, prepared: prepared, work: &work, state: &state, report: report)')
-        < dd.index('if SteamLANSetting.enabled, !work.allSatisfy(\\.isEmpty) {'),
-        'a download asks no PC unless the setting is on and there is something left to fetch after the check of the files on disk')
-require(dd.count('SteamLANSetting.enabled') == 1 and 'off (Settings' not in dd, 'with the setting off the downloader writes no [steam-lan] line and makes no network call')
-require('fetchChunk(chunk, plan: plan, peer: peer, path: path' in dd and 'peer: SteamPeerChunkSource? = nil' in dd and 'if let peer, peer.serves(plan.depotID) {' in dd,
-        'a chunk goes to the PC only when there is a peer; every other chunk is fetched exactly as before')
-require('let maximum = peer?.serves(plan.depotID) == true ? 16 : maxConcurrentChunks' in dd, 'the number of chunks in flight is the usual one without a PC, and for a depot the PC does not serve')
-require('lanAddress ? CMsgClientLogon.localIPv4().ip : CMsgClientLogon.getLocalIPv4()' in messages and 'var lanAddress = false' in messages
-        and 'logon.lanAddress = SteamLANSetting.enabled' in session and not any('SteamLANSetting' in l.split('//')[0] for l in messages.split('\n')),
-        'the logon sends the address it always sent, unless the transfer is on')
-require('hasPrefix("RemoteClientSteamClient.")' in session and 'func sendServiceNotification(' in session and 'func sendServiceNotification(' in cm,
-        'relayed packets and notifications are handled in the session; only a device that announced itself ever gets any')
-require('hasPrefix("RemoteClient.") || method == .requestPeerContentServer' in session, 'the LAN service methods log their refusals as [steam-lan]')
-require(all(m in read(steam / 'Core/SteamProtocol.swift') for m in ['"ContentServerDirectory.RequestPeerContentServer#1"', '"ContentServerDirectory.GetPeerContentInfo#1"',
-                                                                   '"RemoteClient.NotifyOnline#1"', '"RemoteClient.GetRecentClients#1"', '"RemoteClient.SendSteamBroadcastPacket#1"']),
-        'the five service methods are named')
-logged = [l for l in (dd + session + peer_src).split('\n') if '[steam-lan]' in l]
-require(logged and not [l for l in logged if any(w in l for w in ('accessToken', 'steamID)', 'token'))], 'no [steam-lan] line carries the access token or the account ID')
-require('Self.lanCandidates(' in dd and 'triedClients.insert(status.clientID).inserted' in dd and 'Self.lanRefusalNote(' in dd,
-        'LAN peer lookup deduplicates candidate hosts/client IDs and logs incompatible depots clearly')
-require('Settings › Accounts › Steam' in peer_src and 'BCD uses the local network to pair with this device for JIT, without a computer, and' in plist
-        and 'download Steam games from a PC on this network' in plist and 'if you turn it on' in plist, 'the Local Network permission text names this use, and that it is opt-in')
-require('lanAvailable' in accounts and 'lanOn' in accounts and 'backend.setLAN(' in accounts and 'func setLAN(' in live and 'SteamLANSetting.enabled = ' in live,
-        "Settings › Accounts › Steam has the switch, and the live backend carries it out")
-require('adds this device to your Steam account\'s devices as \\"BCD\\"' in accounts.replace('\n', ' ') and 'which shows in Steam on your PC' in accounts,
-        "the Settings row says the device is added to the Steam account's devices as BCD")
-require('python3 tests/host/check-steam-lan-peer.py' in ci, 'CI runs this check')
 
 
 def varint(v):

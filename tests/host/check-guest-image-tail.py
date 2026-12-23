@@ -38,14 +38,6 @@ def check(what, cond, detail=''):
 a = src.index('static int ios_guest_image_is_host_data( const void *base, size_t size )')
 fn = src[a:src.index('\n}\n', a) + 3]
 round_size = re.search(r'#define ROUND_SIZE\(addr,size,mask\) [^\n]*', src)[0]
-check('the rounded retry sits after the exact lookup failed, and only widens the end of the range by the view\'s last host page',
-      'if (!(view = find_view( base, 0 ))) return 0;' in fn and
-      '(char *)base + size > (char *)view->base + ROUND_SIZE( view->base, view->size, host_page_mask )) return 0;' in fn and
-      fn.index('find_view( base, size )') < fn.index('find_view( base, 0 )') < fn.index('return (view->protect & SEC_IMAGE) != 0;'))
-check('the window and switch gates are before it, unchanged',
-      fn.index('ios_guest_image_write_enabled()') < fn.index('ios_wow_in_window( base )') < fn.index('find_view( base, size )'))
-check('mprotect_exec\'s ml348 check keeps the same rounding (16 KB) for the other call site',
-      '(((uintptr_t)image_base + image_size + 0x3fffULL) & ~0x3fffULL)' in src)
 
 harness = r'''
 #include <stdint.h>
@@ -120,7 +112,5 @@ with tempfile.TemporaryDirectory() as tmp:
             check(line[5:], line.startswith('ok'))
         check('every case passes and the run is clean', r.returncode == 0, r.stderr[-800:])
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the workflow runs this check', 'python3 tests/host/check-guest-image-tail.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

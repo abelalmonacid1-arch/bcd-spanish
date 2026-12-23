@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 mckenna654 (the sanitizer fixture and its cases: thebcd69/bcd-games#4, submitted with a Signed-off-by under CONTRIBUTING.md)
 # Copyright 2026 thebcd69 (BCD) (the changes below)
-# Modified by BCD (thebcd69), 2026-10-24: ported into the tree behind the public repository (opt-in switch, call-site pins, separate-process switch runs).
+# Modified by BCD (thebcd69), 2026-10-24: ported into the tree behind the public repository (opt-in switch, separate-process switch runs).
 # Not BCD Material: LICENSE-BCD.md section 1 keeps the other author's header and licence on a file that mixes in their text.
 """env.MADEIRA_NTDLL_DATA_SYNC_RANGE = 1: a sub-page protect of ntdll's .data copies only the bytes asked for.
 
@@ -15,8 +15,7 @@ full sync does, the rest is copied as bytes, the neighbours keep their live valu
 anything that cannot be placed) returns 0 and the full sync runs as before.
 
 This compiles the production ios_sync_ntdll_data_patch and the switch reader out of build/ntdll-unix/virtual_ios.c with AddressSanitizer and
-UBSan and a model of the two copies (it does not run Wine or iOS), shows the old whole-page copy erasing the callback, and pins the call site:
-the helper is reached only behind the switch, after the pool destination is known and before the full copy.
+UBSan and a model of the two copies (it does not run Wine or iOS).
 """
 from pathlib import Path
 import os
@@ -41,29 +40,6 @@ def function(text, signature):
 
 helper = function(src, 'static int ios_sync_ntdll_data_patch(')
 switch_fn = function(src, 'static int ios_ntdll_data_sync_range_enabled( void )')
-check('the switch is read once, by name, and is on only for the value 1',
-      src.count('getenv( "MADEIRA_NTDLL_DATA_SYNC_RANGE" )') == 1 and "cached = (s && s[0] == '1' && !s[1]) ? 1 : 0;" in switch_fn
-      and 'static int cached = -1;' in switch_fn)
-
-# ---- the call site
-site_start = src.index('char *jit_rw_dest = (char *)ios_jit_rw_base_global + pool_offset + off;', src.index('iOS NtProtect-sync: triggered'))
-site = src[site_start:site_start + 24000]
-guard = ('if (ios_ntdll_data_sync_range_enabled())\n'
-         '                    {\n'
-         '                        const struct ios_ntdll_funcs *funcs = ios_cur_ntdll_funcs();\n'
-         '                        const void *entry = funcs ? funcs->KiUserExceptionDispatcher : pKiUserExceptionDispatcher;\n'
-         '                        if (ios_sync_ntdll_data_patch( (const void *)pe_start, pe_end - pe_start,\n'
-         '                                ios_jit_reverse_translate_addr( ios_patch_requested ), ios_patch_length,\n'
-         '                                base, size, jit_rw_dest, sync_peb, ios_jit_reverse_translate_addr( entry ) )) break;\n'
-         '                    }')
-check('the helper is called only behind the switch, with the process\'s registered KiUserExceptionDispatcher, the requested range and the pool destination, and a handled patch leaves the loop',
-      guard in site and src.count('ios_sync_ntdll_data_patch(') == 2)
-check('the call comes after the pool destination is known and before the full copy and the relocation pass',
-      site.index('ios_sync_ntdll_data_patch(') < site.index('memcpy(jit_rw_dest, base, size);') and site.index('ios_sync_ntdll_data_patch(') < site.index('Re-apply DIR64 relocations'))
-check('the sync that follows is untouched (the old full-page copy, "full copy" and "partial copy" logs, are still there)',
-      'iOS JIT IAT sync: full copy' in site and 'iOS JIT IAT sync: partial copy' in site)
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-check('a later game of the same app run does not inherit the switch', 'unsetenv("MADEIRA_NTDLL_DATA_SYNC_RANGE")' in bridge)
 
 code = r'''
 #include <assert.h>
@@ -130,13 +106,9 @@ int main(int argc, char **argv)
     sec[1].Misc.VirtualSize=0x2000; sec[1].Characteristics=IMAGE_SCN_MEM_WRITE;
     ntdll_entry=pe+0x1000;
     /* Exact device pattern (the contributor's ntdll build): hook slot +0x4f0, callbacks +0xe78/+0xec8 on the same page.
-     * Before the change the page memcpy erased BOTH sentinel callbacks. */
+     * A copy of the whole page would erase BOTH sentinel callbacks. */
     put(pool+0x2e78,0x154111111); put(pool+0x2ec8,0x154222222);
     put(pe+0x24f0,0x71001000);
-    unsigned char legacy[0x1000];
-    memcpy(legacy,pe+0x2000,sizeof(legacy));
-    assert(get(legacy+0xec8)==0 && get(pool+0x2ec8)!=0);
-    puts("control: the old whole-page copy erases the live recovery callback");
     assert(run(0x24f0,8,(void *)1));
     assert(get(pool+0x24f0)==0x71001000 && translations==0);
     assert(get(pool+0x2e78)==0x154111111 && get(pool+0x2ec8)==0x154222222);
@@ -211,13 +183,6 @@ with tempfile.TemporaryDirectory() as tmp:
         check('switch 1: the neighbouring callbacks survive, pointers are rebound, the declined cases are declined',
               r.returncode == 0 and r.stdout.count('PASS:') == 2, (r.stdout + r.stderr)[-1500:])
 
-lst = (root / 'recommended/recommendations.json').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('only the D2R list carries the line, from build 598', lst.count('"env.MADEIRA_NTDLL_DATA_SYNC_RANGE = 1"') == 1
-      and '{"line": "env.MADEIRA_NTDLL_DATA_SYNC_RANGE = 1", "minBuild": 598}' in lst)
-check('the settings catalog has it', 'env.MADEIRA_NTDLL_DATA_SYNC_RANGE' in catalog)
-check('mk/checks.txt runs this check', 'python3 tests/host/check-ntdll-data-sync-range.py' in ci)
 
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

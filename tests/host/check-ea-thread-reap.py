@@ -42,10 +42,6 @@ legacy_631 = """if ((teb = InterlockedExchangePointer( &prev_teb, NtCurrentTeb()
         }
     }
 """
-assert 'if (teb == NtCurrentTeb())' in legacy and 'if (teb == NtCurrentTeb())' not in legacy_631
-assert 'getenv( "MADEIRA_THREAD_REAP_CHECKED" )' in dispatch and '(checked && !strcmp( checked, "1" ))' in dispatch
-assert thread.count('ios_ea_reap_exited_thread( NtCurrentTeb() );') == 1
-assert virtual.count('PTHREAD_MUTEX_RECURSIVE') >= 1
 
 harness = r'''
 #include <assert.h>

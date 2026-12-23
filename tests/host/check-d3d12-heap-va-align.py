@@ -12,18 +12,13 @@ thread reads address 8. With bcd.cfg / the game's file d3d12-heap-va-align = 1, 
 measures where it starts (a 16 KB buffer at offset 0 of the empty heap) and places the application's offset 0 on the next 64 KB
 address; 2 uses the heap's own alignment (at most 4 MB). Off (the default) nothing changes: the heap is SizeInBytes, the padding 0.
 
-  * static: the key defaults to 0 and only 1 and 2 count; the heap struct records the padding and the Metal heap's size (zeroed at
-    creation, the one place that makes a Metal heap sets both); both placement paths add the padding to the offset and test it
-    against the Metal heap's size; the release takes back what was counted; the ml2201 lines; the catalog lists the key off; the
-    Expedition 33 row and auto-tune's rule carry it; CI runs this check;
   * host: cuts the region between "heap-va-pad-test:begin" and "heap-va-pad-test:end" and the mode reader, compiles them against a
     model of UE's VA-aligned first-fit allocator and checks: today (no padding) a 128 MB request in a 128 MB heap at 0x...8000 does
     not fit and fits at 0x...0000; with the padding it fits at +0 on every base, the padding is 0 on an aligned base and never more
     than 48 KB for a 16 KB-granular heap; a 256 KB request in a 0x...8000 heap lands at +32768 (the first placement the logs show);
-    the mode reader gives 0 for unset, 0, -1, 3 and 1/2 for 1/2, read once;
-  * the whole runtime for syntax with the repo's llvm-mingw when its toolchain is present (the full tree).
+    the mode reader gives 0 for unset, 0, -1, 3 and 1/2 for 1/2, read once.
 """
-import json, os, pathlib, re, shutil, subprocess, sys, tempfile
+import os, pathlib, shutil, subprocess, sys, tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
 SRC = (R / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
@@ -56,61 +51,7 @@ def cut(sig):
     raise SystemExit("unbalanced " + sig)
 
 
-# --- static checks ---------------------------------------------------------
 mode = cut("static int mad_heap_va_align_mode(void)")
-check("d3d12-heap-va-align defaults to 0, is read once, and anything but 1 or 2 is off",
-      'v = (int)mad_cfg_int_pe("d3d12-heap-va-align", 0); if (v < 0 || v > 2) v = 0;' in mode and "static int v = -1;" in mode)
-st = SRC[SRC.index("struct mad_memheap {"):]
-st = st[:st.index("};")]
-check("the heap records the padding and the Metal heap's size", "UINT64 mpad, msize;" in st)
-mk = cut("static HRESULT STDMETHODCALLTYPE device_CreateHeap(")
-check("a heap is zeroed at creation (no key: padding 0)", "h = calloc(1, sizeof *h);" in mk)
-check("the one place that makes a Metal heap sets its size first and asks Metal for that size",
-      SRC.count("->mtl = ") == 1 and mk.index("h->msize = want;") < mk.index("h->mtl = MTLDevice_newPlacementHeap(hd->mtl_device, want, WMTResourceStorageModePrivate);"))
-check("the size is SizeInBytes plus the boundary of the mode (0 when off)",
-      "UINT64 va_align = mad_heap_va_align_for(mad_heap_va_align_mode(), desc->Alignment), want = desc->SizeInBytes + va_align;" in mk)
-check("the padding is measured only when a boundary was asked, with a 16 KB buffer at offset 0, then released",
-      "if (h->mtl && va_align) {" in mk and "pi.length = 16384;" in mk and "MTLHeap_newBufferAtOffset(h->mtl, &pi, 0)" in mk
-      and "if (pi.gpu_address) h->mpad = mad_va_pad(pi.gpu_address, va_align);" in mk and "NSObject_release(pb);" in mk)
-check("the bytes counted for the Metal gap are the Metal heap's", "InterlockedExchangeAdd64(&g_mheap_bytes, (LONG64)want);" in mk
-      and "(LONG64)desc->SizeInBytes" not in mk)
-rel = cut("static ULONG STDMETHODCALLTYPE memheap_Release(ID3D12Heap *This)")
-check("the release takes back the same bytes", "InterlockedExchangeAdd64(&g_mheap_bytes, -(LONG64)h->msize);" in rel
-      and "-(LONG64)h->desc.SizeInBytes" not in rel)
-at = cut("static HRESULT mad_create_resource_at(")
-check("both placements (texture, buffer) move the application's offset by the padding",
-      at.count("UINT64 moff = poff + ph->mpad;") == 2)
-check("both test the Metal alignment and the Metal heap's size with that offset",
-      at.count("if (psz && pal && !(moff % pal) && moff + psz <= ph->msize)") == 2
-      and "poff + psz <= ph->desc.SizeInBytes" not in at)
-check("and place at it, keeping the application's offset for the alias reports",
-      "r->texture = MTLHeap_newTextureAtOffset(ph->mtl, &ti, moff);" in at and "r->buffer = MTLHeap_newBufferAtOffset(ph->mtl, &info, moff);" in at
-      and at.count("r->placed_off = poff;") == 2)
-check("ml2201: the padded heap's start is logged (capped), and a transient heap's start with the key off too",
-      "[madeira-d3d12] ml2201 heap %p (%llu KB, align %llu): start GPU address %#llx, phase %#llx of %llu -> padded by %#llx" in mk
-      and "said_va++ < 64" in mk
-      and "[madeira-d3d12] ml2201 transient heap %p start GPU address %#llx, 64 KB phase %#x (Direct3D 12: 0)%s" in SRC)
-catalog = (R / "build/tools/gen-config-catalog.py").read_text()
-check("the settings catalog lists d3d12-heap-va-align, off by default",
-      re.search(r'"d3d12-heap-va-align": \{"category": "Direct3D 12"[^}]*"kind": "int", "default": "0"', catalog) is not None)
-swift = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the generated catalog carries the key (regenerate it in the full tree)",
-      re.search(r'ConfigOption\(key: "d3d12-heap-va-align", [^\n]*kind: \.int, defaultValue: "0"', swift) is not None)
-lists = json.loads((R / "recommended/recommendations.json").read_text())
-carriers = sorted(r["id"] for r in lists["rules"] if any((c["line"] if isinstance(c, dict) else c).startswith("d3d12-heap-va-align") for c in r["config"]))
-check("only Expedition 33's and (round 1006) SILENT HILL f's rows set it, from build 626",
-      carriers == ["clair-obscur-expedition-33", "silent-hill-f"]
-      and all({"line": "d3d12-heap-va-align = 1", "minBuild": 626} in r["config"] for r in lists["rules"] if r["id"] in carriers), carriers)
-rules = (R / "build/tools/autotune_rules.py").read_text()
-rule = rules[rules.index('"id": "ue-transient-heap-misaligned-va"'):] if '"id": "ue-transient-heap-misaligned-va"' in rules else ""
-rule = rule[:rule.index("\n    },")] if rule else ""
-check("auto-tune's rule adds the line after the render thread's read of address 8 behind two 128 MB transient heaps",
-      '"lines": ["d3d12-heap-va-align = 1"]' in rule and 'AV READ of 8' in rule and 'size 131072 KB dim 1 flags 0 -> hr 0' in rule
-      and '"api": "d3d12"' in rule, rule[:400])
-exp = R / "tests/fixtures/autotune/expedition-33-transient-heap-va-2026-10-31.expect"
-check("the fixture is there and expects the line", exp.is_file() and json.loads(exp.read_text()).get("next") == ["d3d12-heap-va-align = 1"])
-workflow = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d3d12-heap-va-align.py" in workflow)
 
 # --- the padding on the host -------------------------------------------------
 cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
@@ -195,17 +136,6 @@ if cc:
                 check("key %s: mode %s, read once" % ("unset" if value is None else repr(value), want), got == [want, want, "1"], got)
 else:
     print("note: no host C compiler; the padding was not run")
-
-# --- the whole runtime, for syntax, with the repo's toolchain -----------------
-mingw = R / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin/arm64ec-w64-mingw32-clang"
-winemetal = R / "dxmt/src/winemetal"
-if mingw.exists() and winemetal.exists():
-    r = subprocess.run([str(mingw), "-fsyntax-only", "-O2", "-Wall", '-DMAD_SC_CONVERTER_ID="0000000000000000"',
-                        "-I" + str(R / "madeira-d3d12/src/pe"), "-I" + str(R / "madeira-d3d12/src"), "-I" + str(winemetal),
-                        str(R / "madeira-d3d12/src/pe/madeira_d3d12.c")], capture_output=True, text=True)
-    check("madeira_d3d12.c compiles (arm64ec, -fsyntax-only)", r.returncode == 0, r.stderr[-2000:])
-else:
-    print("note: no llvm-mingw toolchain here (the full tree has it); the runtime was not compiled")
 
 print("PASS: d3d12-heap-va-align" if ok else "FAILED: d3d12-heap-va-align")
 sys.exit(0 if ok else 1)

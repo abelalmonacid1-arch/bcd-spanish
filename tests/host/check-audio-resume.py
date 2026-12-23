@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""env.MADEIRA_AUDIO_RESUME: game audio after an interruption (audio_null_ios.c, WineProcessBridge.m).
+"""env.MADEIRA_AUDIO_RESUME: game audio after an interruption (audio_null_ios.c).
 
 iOS stops the audio output for a phone call, Siri, an alarm, another app's sound or when it
 suspends the app, and nothing started it again (docs/research/ios18-2026-10-18/gameplay.md
@@ -22,19 +22,13 @@ AudioToolbox calls and a fake clock, and checks:
   - an output stopped behind the driver's back, or running with no render pass, starts again;
   - media services reset: a new unit in the same format, started;
   - with the switch, a start that fails at a client's start runs the clock as well.
-And, from the sources: the timer loop drains only while the output is held; the bridge registers
-its observers only when a switch is on, after stderr goes to the log, each checking its switch; the
-log lines; the catalog entry (off by default); CI runs this check.
 """
 from pathlib import Path
-import re, shutil, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "build/ntdll-unix/audio_null_ios.c").read_text()
 clock_guard = (root / "build/ntdll-unix/audio_clock_guard.h").read_text()
-bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -60,53 +54,6 @@ create = cut("static int ios_dev_create_locked(const struct ios_stream *s)", "/*
 resume = cut("/* madeira-bcd MADEIRA_AUDIO_RESUME (opt-in, off by default; 2026-10-18,", "static void ios_dev_stop_if_idle(void)")
 live = cut("static int ios_stream_is_live(", "/* ---------------------------------------------------------------- */\n\n/* Render-buffer ownership")
 clock = body("static uint64_t mach_to_ns(uint64_t mach) {") + body("static uint64_t ns_to_mach(uint64_t ns) {")
-loop = body("static NTSTATUS ios_timer_loop(void *args) {")
-
-# ---- sources ---------------------------------------------------------------------------------
-check("the switch is read from the environment, and only \"1\" turns it on",
-      'const char *e = getenv("MADEIRA_AUDIO_RESUME");' in resume and "return e && e[0] == '1' && !e[1];" in resume)
-check("the output is held only by the event function and by a failed start with the switch",
-      src.count("ios_dev_suspend_locked();") == 3
-      and src.count("atomic_store_explicit(&g_dev_suspended, 1,") == 1
-      and src.count("atomic_store_explicit(&g_dev_suspended, 0,") == 1
-      and re.search(r"if \(err\) \{\n.*null-mode.*\n\s*if \(ios_audio_resume_on\(\)\) \{[^\n]*\n\s*ios_dev_suspend_locked\(\);", resume) is not None)
-check("a client's start starts nothing while iOS holds the output",
-      "if (g_dev.au && !g_dev.running && !g_bg_halt\n        && !atomic_load_explicit(&g_dev_suspended, memory_order_acquire)) {" in resume)   # BackgroundRun's halt (check-background-run.py) is the only other thing that holds a start
-first = loop[loop.index("while (s->valid) {"):]
-check("the timer loop drains only while the output is held, before its other branches",
-      "if (atomic_load_explicit(&g_dev_suspended, memory_order_acquire))\n            ios_stream_drain(s);" in first
-      and first.index("ios_stream_drain(s);") < first.index("if (!s->event || !s->started"))
-check("the event function is exported (the app calls it) and does nothing without the switch",
-      "\nint madeira_audio_session_event(int what)\n" in live and "if (!ios_audio_resume_on()) return -1;" in live)
-check("a drain anchor is set at each start (ios_start)", "s->drain_mach = s->start_mach;" in src)
-
-inst = bridge[bridge.index("static void madeira_engine_observers_install(void)"):]
-inst = inst[:inst.index("\n}\n")]
-check("the bridge registers nothing unless a switch is on, then once per app run",
-      inst.index("if (!audio && !pause) return;") < inst.index("dispatch_once(&once, ^{"))
-blocks = re.findall(r"addObserverForName:AVAudioSession\w+Notification object:session queue:q\s+usingBlock:\^\(NSNotification \*n\) \{\n(.*\n.*)\n", inst)
-
-
-def first_statement(block):
-    return next(l.strip() for l in block.split("\n") if l.strip() != "(void)n;")
-
-
-check("every audio session observer checks the switch first (interruption, route, media reset)",
-      len(blocks) == 3 and all(first_statement(b) == "if (!madeira_audio_resume_switch()) return;" for b in blocks))
-check("an interruption that began stops the output, its end and the app's return restart it",
-      "madeira_audio_session_event(0);" in inst and 'madeira_audio_resume("interruption ended", 1);' in inst
-      and 'madeira_audio_resume("app active again", 0);' in inst and "madeira_audio_session_event(3)" in inst
-      and "madeira_audio_session_event(2);" in inst)
-check("the log says [audio] interruption began / ended, resumed=",
-      '"[audio] interruption began (reason %lu)\\n"' in inst and '"[audio] %s, resumed=%d (%s%s)\\n"' in bridge)
-thread = bridge[bridge.index("static void *wine_process_thread(void *arg) {"):]
-check("the observers are installed after stderr goes to the session log",
-      thread.index("dup2(logfd, STDERR_FILENO);") < thread.index("madeira_engine_observers_install();"))
-check("the switch's own reads: the bridge's matches the driver's",
-      'const char *v = getenv("MADEIRA_AUDIO_RESUME");' in bridge and "return v && v[0] == '1' && !v[1];" in bridge)
-m = re.search(r'ConfigOption\(key: "env\.MADEIRA_AUDIO_RESUME", [^\n]*kind: \.bool, defaultValue: "0", category: "Audio"', catalog)
-check("the settings catalog lists env.MADEIRA_AUDIO_RESUME, off by default", m is not None)
-check("CI runs this check", "python3 tests/host/check-audio-resume.py" in workflow)
 
 # ---- the driver's code against stubs --------------------------------------------------------
 harness = r"""

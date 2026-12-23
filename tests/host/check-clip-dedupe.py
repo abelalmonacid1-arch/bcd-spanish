@@ -10,9 +10,7 @@ for the foreground thread and posts to the desktop thread:
     queues nothing (counted in ios_clip_repeats_skipped);
   - a rectangle that clamps to the current one counts as the same;
   - NOCLIP after NOCLIP stays silent, as upstream;
-  - MADEIRA_CLIP_NOTIFY_ALWAYS=1 notifies every clip again;
-and textually that the set_cursor census reports the flags and the skip count.
-Needs python3 and a C compiler (CC, default cc).
+  - MADEIRA_CLIP_NOTIFY_ALWAYS=1 notifies every clip again.
 """
 from pathlib import Path
 import os
@@ -21,7 +19,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 queue = (root / 'build/wineserver/queue_ios.c').read_text()
-request = (root / 'build/wineserver/request_ios.c').read_text()
 
 start = queue.index('/* madeira-bcd: a ClipCursor that changes nothing')
 end = queue.index('\n}\n', queue.index('void set_clip_rectangle(')) + 3
@@ -105,17 +102,3 @@ with tempfile.TemporaryDirectory() as tmp:
                          env=dict(os.environ, MADEIRA_CLIP_NOTIFY_ALWAYS='1'))
     print(out.stdout.strip() or out.stderr.strip())
     assert out.returncode == 0
-
-census = request[request.index('static unsigned long cursor_flags[6];'):]
-assert 'thread->req.set_cursor_request.flags' in census
-assert 'unchanged ClipCursor notifications skipped so far: %lu' in census
-print('PASS: the [srv-req] census reports set_cursor by flag and the skipped repeats')
-
-# the select census (which waits fastsync could answer in the client)
-sel = request[request.index('static unsigned long sel_shape[7], sel_obj[8], sel_multi_sem;'):]
-sel = sel[:sel.index('if (req == REQ_set_cursor)')]
-assert 'if (!obj) clear_error();' in sel and 'release_object( obj );' in sel, 'the lookup leaves no error or reference behind'
-assert 'shape = (thread->req.select_request.flags & SELECT_ALERTABLE) ? 1 : 0;' in sel
-assert 'type == &semaphore_type ? 0' in sel
-assert '[srv-req] select by shape: single %lu, single alertable %lu, any of many %lu' in request
-print('PASS: the [srv-req] census reports select by shape and by the first object waited on')

@@ -14,23 +14,15 @@ the player why (desktop sessions are never auto-tuned). Steam with Rockstar's la
 A first design read the session's log in order (the last "NtCreateUserProcess: image=" before a "[Wine child thread] child exited")
 and was dropped: replayed over the 85 desktop-shell logs of the archive it named the wrong program (RockstarService.exe and
 RockstarErrorHandler.exe "needed OpenGL" because another process had loaded opengl32; Watch Dogs, RDR2 and Resident Evil 6 crashes
-followed a stub line of some process), and the app's log reader is paused during a session unless live logs are on. Now:
+followed a stub line of some process), and the app's log reader is paused during a session unless live logs are on.
 
-1. C, virtual_ios.c: the OpenGL stub table answers calls 0-2 (opengl32's DllMain) with success and every real wgl/gl call
-   (code 3 and up) with STATUS_NOT_SUPPORTED, as before; the first such call on a thread marks the calling process
-   (ios_child_slot_gl_call). The generic stub table never marks. Compiled on the host and driven from two threads.
-2. C, process_ios.c: the child table keeps the mark with the process and with its end; madeira_child_ends_since(after) lists
-   the ends after `after` (number, status, lived, gl, helper, path), continues where a full buffer stopped, gives the count
-   alone for (unsigned)-1, drops what left the ring; a reused slot starts unmarked; madeira_child_report is unchanged.
-   Compiled with AddressSanitizer and UndefinedBehaviorSanitizer.
-3. Swift, Library.swift DesktopExitRules: the engine's text read, the [desktop-exit] line (a nonzero status within 60 s) and the
-   OpenGL notice only for a program that made a real OpenGL call and ended with its own error code (not a crash status, not a
-   helper, not Steam's gldriverquery probe); the C table's own text end to end.
-4. Source: the pool's refusal counter in the EXHAUSTED branch, the bridge declarations, the library's wiring (Windows desktop
-   sessions only, the session line only when it is empty and cleared only if unchanged), CI runs this check.
+The checks compile and run the shipped code:
+1. virtual_ios.c's OpenGL stub table marks a process at a thread's first real call, not when opengl32.dll loads.
+2. process_ios.c's child table keeps the mark, and madeira_child_ends_since reports each new end once.
+3. Library.swift's DesktopExitRules parses that text and decides the OpenGL notice and the [desktop-exit] line.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
@@ -59,10 +51,8 @@ def block(text, header_text):
 process = (root / 'build/ntdll-unix/process_ios.c').read_text(encoding='utf-8')
 virtual = (root / 'build/ntdll-unix/virtual_ios.c').read_text(encoding='utf-8')
 library = (app / 'Library.swift').read_text(encoding='utf-8')
-header = (app / 'WineProcessBridge.h').read_text(encoding='utf-8')
 dock_rules = (app / 'DockGameEnd.swift').read_text(encoding='utf-8')
 screen = (app / 'DockStartScreen.swift').read_text(encoding='utf-8')
-workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 screen_rules = screen[screen.index('// MARK: - Rules'):screen.index('// MARK: - Model')]
 table = process[process.index('#define IOS_CHILD_SLOTS 32'):process.index("/* the machine of the child's main image, published to")]
 stubs = virtual[virtual.index('static NTSTATUS ios_stub_unix_call(void *args) {'):virtual.index("/* DXMT's unix call table, statically linked")]
@@ -351,9 +341,6 @@ let gd = "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Geometry Dash\\Geom
                 "a helper is named so")
         require(D.logLine(end(gd, 0, lived: 2, gl: true)) == nil && D.logLine(end(gd, 1, lived: 60, gl: true)) == nil,
                 "ended with 0, or after 60 s or more: no line")
-        require(D.maxLines == 32 && D.quickSeconds == 60 && D.noticeSeconds == 12, "32 lines a session, 60 s, 12 s on the session line")
-        require(D.poolWords == "The Windows desktop is out of room for programs: what runs on it now is too big for this device. Close a program, or start the game from BCD's library.",
-                "the pool's words")
 
         // ---- night round 2026-11-11 (A4 S2): a program with a list row that failed on the desktop
         let rec = "BCD has recommended settings for Red Dead Redemption 2. The Windows desktop does not use them. Close the desktop, choose Add a game (the + button) and pick this program, then start it from the library."
@@ -410,83 +397,6 @@ with tempfile.TemporaryDirectory() as tmp:
         if r.returncode:
             sys.stdout.write(r.stderr[-2000:])
             failures += 1
-
-# ------------------------------------------------------------------ 4. source: the counter, the bridge, the wiring
-refusal = virtual[virtual.index('if (offset == (size_t)-1)\n            {\n                /* madeira-bcd (round 624, Mechabellum J1QBHE'):]
-refusal = refusal[:refusal.index('return -1;')]
-require(refusal.count('__atomic_add_fetch( &ios_jit_pool_refusals, 1, __ATOMIC_RELAXED );') == 1
-        and refusal.index('unsigned long exhausted_seq =') < refusal.index('&ios_jit_pool_refusals') < refusal.index('[jit-pool] EXHAUSTED (image'),
-        'every refused image copy counts, in the EXHAUSTED branch, also those the log no longer prints')
-require(virtual.count('&ios_jit_pool_refusals') == 2 and 'unsigned long madeira_jit_pool_refusals( void ) { return __atomic_load_n( &ios_jit_pool_refusals, __ATOMIC_RELAXED ); }' in virtual,
-        'the counter has one writer and one reader')
-gl_branch = virtual[virtual.index('} else if (match && strstr(match, "opengl32")) {'):]
-gl_branch = gl_branch[:gl_branch.index('} else {')]
-require('funcs64 = funcs_wow64 = (const void *)ios_gl_stub_unix_call_table;' in gl_branch, 'opengl32 still gets the OpenGL stub table for both bitnesses')
-require('unsigned int madeira_child_ends_since(unsigned int after, char *buf, int len);' in header
-        and 'unsigned long madeira_jit_pool_refusals(void);' in header, 'the bridge declares both functions as the engine defines them')
-require('unsigned int madeira_child_ends_since( unsigned int after, char *buf, int len )' in process, 'process_ios.c defines the reader')
-crash_test = 'status & 0xC000_0000 == 0xC000_0000 || status == 0x8000_0003'
-require(crash_test in block(rules, 'static func isCrash(_ status: UInt32) -> Bool') and crash_test in block(dock_rules, 'static func isCrash(_ status: UInt32) -> Bool'),
-        "the rules' crash test is BCD Dock's, word for word")
-session_rules = library[library.index('// MARK: - Rules (session end)'):library.index('enum LibraryError: LocalizedError {')]
-require('enum DesktopExitRules {' in session_rules and 'DockGameEndRules' not in rules.replace('DockGameEndRules.isCrash, the same test', ''),
-        'the rules sit in the session-end rules region and need nothing outside it (check-session-end.py compiles that region alone)')
-
-begin = block(library, 'func begin(_ entry: LibraryEntry, remember: Bool = true, dock: DockGame? = nil)')
-require('desktopEndsAfter = entry.desktop == true ? madeira_child_ends_since(UInt32.max, nil, 0) : nil' in begin
-        and 'desktopPoolBase = madeira_jit_pool_refusals(); desktopPoolNoticed = false' in begin
-        and 'desktopNamed = []; desktopExitLines = 0; desktopNotices = []' in begin,
-        'a session begins: the watch starts after the ends so far, only for the Windows desktop; the pool counted from here')
-poll = block(library, 'private func poll()')
-running = poll[poll.index('if wine_process_is_running() != 0 {'):poll.index('} else if sawProcess && wineserver_is_running() == 0 { finish() }')]
-require(running.index('watchNoInputHint()') < running.index('watchDesktopExits()'), 'the watch runs in the session poll while the program runs')
-watch = block(library, 'private func watchDesktopExits()')
-require(watch.startswith('private func watchDesktopExits() {\n        guard let after = desktopEndsAfter, activeEntry?.desktop == true else { return }'),
-        'only a Windows desktop session')
-require('desktopExitLines < DesktopExitRules.maxLines, let line = DesktopExitRules.logLine(end)' in watch
-        and 'if DesktopExitRules.needsOpenGL(end), desktopNamed.insert(end.fileName.lowercased()).inserted' in watch,
-        'a line for each end worth one (32 at most), the OpenGL notice once per program')
-require('if !desktopPoolNoticed, refusals > desktopPoolBase {' in watch and watch.count('desktopNotices.append(') == 3,
-        'the pool notice once a session, at the first refusal after the start (and the two other notices: OpenGL, a list row)')
-require('if !end.helper, DesktopExitRules.logLine(end) != nil,\n                   let rec = GameRecommendations.match(windowsPath: end.path, steamAppID: nil, fileExists: GameRecommendations.driveFileExists),\n'
-        '                   rec.id != GameRecommendations.standardID, desktopRecsNamed.insert(rec.id).inserted {' in watch
-        and 'desktopNotices.append(DesktopExitRules.recommendedWords(rec.title))' in watch
-        and '[desktop-exit] exe=\\(end.fileName) recs=\\(rec.id) v\\(rec.version) notice=library' in watch,
-        'A4 S2: a failed program with a list row (not the standard one) gets the notice once per rule, and one log line')
-require('desktopNamed = []; desktopExitLines = 0; desktopNotices = []; desktopRecsNamed = []' in begin, 'A4 S2: a session begins with no rule named')
-
-require('guard !desktopNotices.isEmpty, sessionMessage.isEmpty else { return }' in watch
-        and 'if self?.sessionMessage == words { self?.sessionMessage = "" }' in watch,
-        'the session line only when it is empty, cleared only if it still says the notice')
-require(not re.search(r'library\.error|\.alert\(|setDisplayActive|wine_session_|finish\(\)', watch), 'the watch ends nothing and opens no alert')
-fin = block(library, 'func finish()') if 'func finish()' in library else ''
-require('desktopEndsAfter = nil; desktopNotices = []' in library[library.index('current = nil; activeEntry = nil; menu = false; sessionMessage = ""'):][:200],
-        'the session ends: nothing more to watch, no notice left')
-preview = (root / 'app/BCDPreview/BCDPreviewSession.swift').read_text(encoding='utf-8')
-
-
-def swift_words(src, marker):
-    rest = src[src.index(marker) + len(marker):]
-    out, first = [], True
-    for line in rest.splitlines():
-        t = line.strip()
-        if not first and not t.startswith('+'):
-            break
-        out += re.findall(r'"((?:[^"\\]|\\.)*)"', t)
-        first = False
-    return ''.join(out)
-
-
-gl_words = swift_words(rules, 'static func openGLWords(_ exe: String) -> String {\n        ').replace('\\(exe)', 'GeometryDash.exe')
-require(swift_words(preview, 'static let desktopRecommendedWords = ') == "BCD has recommended settings for Red Dead Redemption 2. The Windows desktop does not use them. "
-        "Close the desktop, choose Add a game (the + button) and pick this program, then start it from the library."
-        and 'case "message-recommended": hud.message = BCDPreviewSessionSamples.desktopRecommendedWords' in preview,
-        "the preview app's copy of the list-row notice (message-recommended) says what DesktopExitRules.recommendedWords says")
-require(swift_words(preview, 'static let desktopOpenGLWords = ') == gl_words
-        and swift_words(preview, 'static let desktopPoolWords = ') == swift_words(rules, 'static let poolWords = ')
-        and 'tab.hasPrefix("message-")' in preview,
-        "the preview app's copies of the two notices (message-opengl, message-pool) say exactly what DesktopExitRules says")
-require('ASAN_OPTIONS=symbolize=0 python3 tests/host/check-desktop-exit.py' in workflow, 'CI runs this check')
 
 print(f'\n{"PASS" if failures == 0 else "FAIL"}: desktop exit watch ({failures} failure(s))')
 sys.exit(1 if failures else 0)

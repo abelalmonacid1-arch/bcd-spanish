@@ -5,7 +5,7 @@ Wine's conhost.exe is aarch64; in an ARM64EC session its threads get no CPU
 area for the emulator the session's ntdll loads into it, so its first
 executable allocation faults and the app dies. Compiles the production
 ios_image_name_is / ec_conhost_refuse from build/ntdll-unix/process_ios.c and
-checks the NtCreateUserProcess call site textually.
+checks which image paths they refuse.
 Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
 """
 from pathlib import Path
@@ -21,14 +21,6 @@ def function(text, signature):
     start = text.index(signature)
     return text[start:text.index('\n}', start) + 2] + '\n'
 
-
-create = function(source, 'NTSTATUS WINAPI NtCreateUserProcess(')
-call = 'if (ec_conhost_refuse( is_arm64ec(), getenv( "MADEIRA_EC_CONHOST" ), params->ImagePathName.Buffer,'
-assert call in create
-gate = create[create.index(call):][:600]
-assert 'return STATUS_ACCESS_DENIED;' in gate
-# refused before anything is set up for the child
-assert create.index(call) < create.index('create_startup_info( attr.ObjectName')
 
 code = r'''
 #include <stdio.h>

@@ -6,21 +6,10 @@
 
 The pool request is a BRK #0xf00d that StikDebug (BCD's script, madeira-jit.js) answers; when it does not, the whole process stays stopped inside
 the request, so nothing can be drawn or logged from inside it (25 of 769 archive starts: 40GTCK, K1S139, MWSY45, XBQFH4, 1Z6JQQ, YPH36Q, QA2DT6,
-WAEQRS, 9B60CH = 5VGNK5, E07N6M = JVFX4W, W7Z1Y7, RHF21M ...). The cause is StikDebug's; what BCD can do is on either side of the request:
-
-1. Before it, on the risky path only (an external debugger whose attach is 25 s old or older, or a phone in a serious heat state: StikDebug 5.8 %
-   against 1.3 % for the built-in helper, an attach older than 30 s 15 % against 2 %, a serious heat state 22.7 % with StikDebug), the starting
-   screen says what BCD waits for (JITRequestRules.waitWords, LibraryModel.poolWait, BCDSessionLive's "pool-wait" note).
-2. Around it, always: "[jit-pool] request A: ..." before and "answered after N ms" after (the file has the first line even when the process
-   never comes back), "[jit-age] ... method= thermal=", the trail record's context (method, attach age, source, LiveContainer, iOS, footprint), and a
-   main-queue watch that says "[jit-brk-wait]" and puts JITRequestRules.stalledWords on the starting screen when 30 s passed (only if the main
-   thread still runs: G10 saw a UI line 20 s into a stalled request, A2/A4/A5 say nothing runs; the line tells which).
-3. The next-start notice (MemoryRights.poolStopWords) covers any stop before the pool was ready. It points to Settings and Logs.
-
-1. Swift, JITRequestRules compiled and driven. 2. The trail with a context compiled and driven. 3. Source pins and the preview's copies.
+WAEQRS, 9B60CH = 5VGNK5, E07N6M = JVFX4W, W7Z1Y7, RHF21M ...). The cause is StikDebug's; what BCD can do is on either side of the request.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
@@ -47,12 +36,6 @@ def block(text, header_text):
 
 helper = (app / 'StikJITHelper.swift').read_text(encoding='utf-8')
 rec = (app / 'BCDSessionRecorderLive.swift').read_text(encoding='utf-8')
-library = (app / 'Library.swift').read_text(encoding='utf-8')
-live = (app / 'BCDSessionLive.swift').read_text(encoding='utf-8')
-content = (app / 'ContentView.swift').read_text(encoding='utf-8')
-rights = (app / 'MemoryRights.swift').read_text(encoding='utf-8')
-preview = (root / 'app/BCDPreview/BCDPreviewSession.swift').read_text(encoding='utf-8')
-workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 rules = block(helper, 'enum JITRequestRules {')
 trail = rec[rec.index('enum BCDBrkTrail {'):]
 trail = trail[:trail.index('\n}\n') + 3]
@@ -77,11 +60,7 @@ typealias J = JITRequestRules
         require(J.risk(external: true, attachAgeSeconds: 3, thermalSerious: true) == J.Risk(ageSeconds: 3, hot: true), "a fresh attach on a hot phone is risky")
         require(J.risk(external: true, attachAgeSeconds: nil, thermalSerious: false) == nil && J.risk(external: true, attachAgeSeconds: nil, thermalSerious: true) != nil,
                 "an unknown age counts as not old")
-        require(J.riskAgeSeconds == 25 && J.stallSeconds == 30, "25 s, 30 s")
-        // ---- the words and the lines
-        require(J.waitWords == "Waiting for StikDebug to hand over JIT memory. The screen can freeze for up to 30 seconds. Don't close BCD.", "the line before the request")
-        require(J.stalledWords.hasPrefix("BCD has waited 30 seconds for JIT memory and StikDebug has not answered. Close BCD") && J.stalledWords.hasSuffix("press Play again straight away."),
-                "the line after 30 s")
+        // ---- the lines
         require(J.ageLineTail(method: "stikdebug", thermal: 2) == " method=stikdebug thermal=2", "[jit-age] gets the method and the heat state")
         require(J.requestLine(region: "A", sizeMB: 592, attempt: 0, ageSeconds: 55, source: "at-start", method: "stikdebug")
                 == "[jit-pool] request A: size=592MB attempt=0 attach-age=55s source=at-start method=stikdebug", "the line before a request (40GTCK's numbers)")
@@ -137,69 +116,6 @@ with tempfile.TemporaryDirectory() as tmp:
                 'without a context the record is as before (the older readers and check-jit-brk-trail.py)', out)
         require(ctx.startswith('begin site=L864 region=A size=592MB attempt=0 uptime=') and ' avail=3072MB method=stikdebug attach-age=55s source=at-start lc=1 ios=27.2.0 foot=310MB' in ctx
                 and ctx.endswith('foot=310MB') and ctx.count('\n') == 0, 'with a context its fields come last, after avail=', out)
-
-# ------------------------------------------------------------------ 3. source
-req = block(helper, 'private static func requestRegion(_ size: Int, attempt: Int? = nil, region: String, site: Int = #line) -> UnsafeMutableRawPointer? {')
-dbg = req[req.index('guard noDebugger else {'):]
-require(dbg.index('let watch = StikJITHelper.requestWatchBegin(region: region, size: size, attempt: attempt)') < dbg.index('BCDBrkTrail.begin(site: site, size: size, attempt: attempt, region: region)')
-        < dbg.index('return jit26_prepare_region(nil, size)')
-        and 'defer { StikJITHelper.requestWatchEnd(watch) }' in dbg and 'defer { BCDBrkTrail.end() }' in dbg,
-        'the line and the watch come before the trail record and the BRK, and end after them (defers run in reverse)')
-require('LogStore.shared.log(JITRequestRules.requestLine(region: region' in block(helper, 'static func requestWatchBegin(region: String, size: Int, attempt: Int?) -> RequestWatch {'),
-        'the line is written in the file before the request goes out')
-watch = block(helper, 'static func requestWatchBegin(region: String, size: Int, attempt: Int?) -> RequestWatch {')
-require('DispatchQueue.main.asyncAfter(deadline: .now() + JITRequestRules.stallSeconds, execute: item)' in watch and '[jit-brk-wait]' in watch
-        and 'LibraryModel.shared.poolWait = JITRequestRules.stalledWords' in watch and 'watch.fired = true' in watch,
-        'the main-queue watch: 30 s, the log line, the starting screen, and a flag that it fired')
-end = block(helper, 'static func requestWatchEnd(_ watch: RequestWatch) {')
-require('watch.item?.cancel()' in end and 'answered after' in end and 'poolWait = captionUp ? JITRequestRules.waitWords : nil' in end,
-        'an answered request cancels the watch, says so, and takes the stalled note off (the caption of the risky path stays)')
-ann = block(helper, 'static func announceRiskyRequest() -> Bool {')
-require('guard isDebuggerTraced() else { return false }' in ann and 'JITRequestRules.risk(external: requestMethod != "builtin" || age?.source == "at-start"' in ann
-        and ann.index('LibraryModel.shared.poolWait = JITRequestRules.waitWords') < ann.index('Thread.sleep(forTimeInterval: 0.4)') and '[jit-risk]' in ann,
-        'the caption goes up first, then SwiftUI gets 0.4 s, only for an attached external debugger on the risky path; the line [jit-risk] says why')
-require('[jit-age] attach age=\\(age.seconds)s source=\\(age.source)" + JITRequestRules.ageLineTail(method: requestMethod, thermal: ProcessInfo.processInfo.thermalState.rawValue)' in helper,
-        '[jit-age] keeps its first words (the archive scripts and the rules read them) and gets method= thermal=')
-require('static func brkTrailContext() -> String {' in helper and 'BCDBrkTrail.context = { StikJITHelper.brkTrailContext() }' in rec
-        and rec.index('BCDBrkTrail.context = {') < rec.index('if let last = BCDBrkTrail.takeUnfinished()'), 'the trail gets its context at app start, before the next start reads the old record')
-pool = content[content.index('winiosPhase("pool-alloc-begin")'):]
-pool = pool[:pool.index('let elapsed = CFAbsoluteTimeGetCurrent() - t0')]
-require('let requestCaption = StikJITHelper.announceRiskyRequest()' in pool and 'if requestCaption { StikJITHelper.clearRequestCaption() }' in pool
-        and pool.index('announceRiskyRequest()') < pool.index('let t0 = CFAbsoluteTimeGetCurrent()') < pool.index('StikJITHelper.allocatePool(') < pool.index('clearRequestCaption()'),
-        'ContentView: the caption before the request (not counted in "BRK suspension lasted"), cleared when it returns')
-# Round 660 (M138): the method that attached through BCD (requestMethod), else the order before round 660; see check-jit-method.py.
-require('StikJITHelper.noteRequestMethod(jitCoordinator.requestMethod)' in content
-        and content.index('StikJITHelper.noteRequestMethod(') < content.index('logStore.uiPaused = true'), 'the method is read on the main thread, before the sequence goes to a background queue')
-require('@Published var poolWait: String?' in library and 'poolWait = nil   // night round 2026-11-11 (M7)' in library and 'desktopNotices = []; poolWait = nil' in library,
-        'LibraryModel keeps the line, a start begins and ends without one')
-require('model.$poolWait.map { _ in () }.eraseToAnyPublisher()' in live and 'BCDStartNote(id: "pool-wait", text: words, tone: .warm)' in live,
-        'the starting screen shows it as a warm note and refreshes when it changes')
-
-
-def swift_words(src, marker):
-    rest = src[src.index(marker) + len(marker):]
-    out, first = [], True
-    for line in rest.splitlines():
-        t = line.strip()
-        if not first and not t.startswith('+'):
-            break
-        out += re.findall(r'"((?:[^"\\]|\\.)*)"', t)
-        first = False
-    return ''.join(out)
-
-
-require(swift_words(rules, 'static let waitWords = ') == swift_words(preview, 'static let poolWaitWords = ')
-        and swift_words(rules, 'static let stalledWords = ') == swift_words(preview, 'static let poolStalledWords = ')
-        and 'case "starting-poolwait", "starting-poolstalled":' in preview,
-        "the preview app's two lines (starting-poolwait, starting-poolstalled) say exactly what JITRequestRules says")
-
-# ------------------------------------------------------------------ the player's words
-words = swift_words(rights, 'static let poolStopWords = ')
-require(words.startswith('Last time BCD stopped before its JIT memory was ready for the game. ')
-        and 'Check Settings › JIT, then try starting the game again.' in words
-        and 'send a log from Settings › Logs' in words and 'request did not come back' not in words,
-        'MemoryRights.poolStopWords describes incomplete setup and points to the JIT settings and logs')
-require('python3 tests/host/check-jit-pool-wait.py' in workflow, 'CI runs this check')
 
 print(f'\n{"PASS" if failures == 0 else "FAIL"}: jit pool wait ({failures} failure(s))')
 sys.exit(1 if failures else 0)

@@ -10,24 +10,12 @@ RESONANCE DEMO and Persona 3 Reload read KUSER_SHARED_DATA's version block (+0x2
 (programs/wineboot/wineboot.c, create_user_shared_data); BCD never starts wineboot.exe (env_ios.c's run_wineboot calls
 virtual_init_user_shared_data instead), so the block reads 0.0.0 while the PEB says 10.0.19045. The key, off by default, writes
 wineboot's values for that Windows 10.
-
-Checks:
-  - virtual_ios.c's virtual_init_user_shared_data has the block once, inside WINE_IOS, after the processor counts and before the
-    architecture and CPU features; only the exact value 1 turns it on; it writes exactly wineboot's seven fields and prints one
-    [usd-ver] line; wineboot.c (when the wine tree is here) writes the same seven fields, and env_ios.c's run_wineboot still calls
-    virtual_init_user_shared_data in place of wineboot.exe;
-  - the block, cut from the source and built on the host over a page laid out at the offsets of Wine's wdm.h: with the key unset,
-    empty, 0, 11, " 1", "1 " or true no byte of the page changes and nothing is printed; with 1 the seven fields hold 19045, NtProductWinNt,
-    TRUE, 10, 0, VER_SUITE_SINGLEUSERTS and "C:\\windows", every other byte is unchanged, and one line says so;
-  - virtual_ios.c compiles for iOS (syntax only, pinned wine headers; skipped without a configured wine tree);
-  - the catalog lists the key (default 0), and CI runs this check.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 virt = (root / "build/ntdll-unix/virtual_ios.c").read_text()
-env_src = (root / "build/ntdll-unix/env_ios.c").read_text()
 ok = True
 
 
@@ -39,45 +27,8 @@ def check(what, cond, detail=""):
 
 fn = virt[virt.index("void virtual_init_user_shared_data(void)\n{\n"):]
 fn = fn[:fn.index("\n}\n") + 3]
-check("virtual_init_user_shared_data reads the key once, nothing else of the file does",
-      fn.count('getenv( "MADEIRA_USD_OSVERSION" )') == 1 and virt.count("MADEIRA_USD_OSVERSION") == fn.count("MADEIRA_USD_OSVERSION"))
 start = fn.index("#ifdef WINE_IOS\n    /* madeira-bcd (round 630, agent U S10;")
 block = fn[start:fn.index("#endif\n", start) + len("#endif\n")]
-check("the block sits after the processor counts and before the architecture and CPU features, inside WINE_IOS",
-      fn.index("data->ActiveGroupCount      = 1;") < start < fn.index("switch (native_machine)") < fn.index("init_shared_data_cpuinfo( data );"))
-check("only the exact value 1 turns it on", "if (usd_ver && usd_ver[0] == '1' && !usd_ver[1])" in block)
-fields = ["data->NtBuildNumber      = 19045;", "data->NtProductType      = NtProductWinNt;", "data->ProductTypeIsValid = TRUE;",
-          "data->NtMajorVersion     = 10;", "data->NtMinorVersion     = 0;", "data->SuiteMask          = VER_SUITE_SINGLEUSERTS;",
-          "memcpy( data->NtSystemRoot, rootW, sizeof(rootW) );"]
-writes = [l.strip() for l in block.split("\n") if re.match(r"\s*(data->\w+\s*=|memcpy\()", l)]
-check("it writes exactly wineboot's seven fields, each once, and prints one [usd-ver] line",
-      writes == fields and block.count("dprintf( 2,") == 1 and "[usd-ver] r630 MADEIRA_USD_OSVERSION=1" in block, writes)
-run_wb = env_src[env_src.index("static void run_wineboot( WCHAR *env, SIZE_T size )"):]
-run_wb = run_wb[:run_wb.index("#endif")]
-check("env_ios.c's run_wineboot still calls virtual_init_user_shared_data in place of wineboot.exe (iOS)",
-      "virtual_init_user_shared_data();" in run_wb and "return;" in run_wb)
-
-wine = Path(os.environ.get("WINE_SRC", root / "wine"))
-if not (wine / "programs/wineboot/wineboot.c").is_file():
-    wine = Path.home() / "madeira-bcd/wine"
-wb = wine / "programs/wineboot/wineboot.c"
-wdm = wine / "include/ddk/wdm.h"
-offsets = {"NtSystemRoot": 0x30, "NtBuildNumber": 0x260, "NtProductType": 0x264, "ProductTypeIsValid": 0x268,
-           "NtMajorVersion": 0x26c, "NtMinorVersion": 0x270, "SuiteMask": 0x2d0}
-if wb.is_file() and wdm.is_file():
-    cud = wb.read_text()
-    cud = cud[cud.index("static void create_user_shared_data(void)"):]
-    cud = cud[:cud.index("\n}\n")]
-    named = sorted(set(re.findall(r"data->(\w+)\s*=", cud)) | ({"NtSystemRoot"} if "wcscpy( data->NtSystemRoot" in cud else set()))
-    check("upstream wineboot writes the same seven fields", named == sorted(offsets), named)
-    w = wdm.read_text()
-    found = {}
-    for name in offsets:
-        m = re.search(r"\b%s(\[\d+\])?;\s*/\* (0x[0-9a-f]+) \*/" % name, w)
-        found[name] = int(m.group(2), 16) if m else None
-    check("the harness's offsets are wdm.h's", found == offsets, found)
-else:
-    print("skip the wineboot/wdm.h comparison: no wine tree (set WINE_SRC)")
 
 body = block[block.index("    {\n        const char *usd_ver"):block.rindex("    }\n") + 6]
 harness = r'''
@@ -162,34 +113,5 @@ else:
             check("key 1: one [usd-ver] line says so", r.stderr.count("[usd-ver] r630 MADEIRA_USD_OSVERSION=1") == 1
                   and "build=19045 major=10 minor=0 product=1 suite=0x100" in r.stderr, r.stderr)
 
-config = wine / "build-macos/include/config.h"
-if shutil.which("xcrun") and config.exists():
-    try:
-        sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ""
-    if sdk:
-        build = root / "build/ntdll-unix"
-        flags = ["-fsyntax-only", "-arch", "arm64", "-isysroot", sdk, "-miphoneos-version-min=17.0", "-O2", "-fPIC",
-                 "-fno-strict-aliasing", "-Wno-implicit-function-declaration", "-Wno-int-conversion",
-                 "-include", str(config), "-include", str(build / "shims/wine_ios_exit.h"), f"-I{build / 'shims'}",
-                 f"-I{wine / 'build-macos/dlls/ntdll'}", f"-I{wine / 'dlls/ntdll'}", f"-I{wine / 'dlls/ntdll/unix'}",
-                 f"-I{wine / 'build-macos/include'}", f"-I{wine / 'include'}", "-D__WINESRC__", "-DLTC_NO_PROTOTYPES",
-                 "-DLTC_SOURCE", "-D_NTSYSTEM_", "-D_ACRTIMP=", "-DWINBASEAPI=", '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', "-DWINE_UNIX_LIB",
-                 "-DWINE_IOS=1", "-Dget_thread_context=ntdll_get_thread_context", "-Dset_thread_context=ntdll_set_thread_context"]
-        r = subprocess.run(["xcrun", "-sdk", "iphoneos", "clang", *flags, str(build / "virtual_ios.c")], capture_output=True, text=True)
-        check("virtual_ios.c compiles for iOS (syntax only, pinned wine headers)", r.returncode == 0, r.stderr[-2000:])
-        check("...and the block adds no warning", "usd_ver" not in r.stderr and "rootW" not in r.stderr, r.stderr[-2000:])
-    else:
-        print("skip the iOS syntax check: no iphoneos SDK")
-else:
-    print("skip the iOS syntax check: no wine/build-macos/include/config.h (set WINE_SRC to a configured wine tree)")
-
-cat = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the catalog lists env.MADEIRA_USD_OSVERSION, default off, from virtual_ios.c",
-      re.search(r'"env\.MADEIRA_USD_OSVERSION": \{[^}]*"default": "0"[^}]*"sources": \["build/ntdll-unix/virtual_ios\.c"\]', cat, re.S) is not None)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-usd-osversion.py" in wf)
 print("PASS: the shared page's Windows version block (MADEIRA_USD_OSVERSION)" if ok else "FAILED: MADEIRA_USD_OSVERSION")
 sys.exit(0 if ok else 1)

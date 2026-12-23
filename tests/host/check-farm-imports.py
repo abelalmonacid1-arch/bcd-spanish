@@ -11,7 +11,7 @@ guard passes a complete farm, and fails on a missing required file, a farm with 
 no file resolves, and a baseline that does not know the farm; it accepts the static gaps the baseline lists; a new delay gap is a warning
 with its importer, never a failure; a stale baseline line is a warning; --warn-only never fails; an api-set import resolves when the farm
 ships apisetschema.dll. Then the real farms of the build clone (~/madeira-bcd/app/Madeira, or this tree's), where they are at hand: they must
-pass the committed tools/farm-baseline.json. CI runs the guard on the three farms before packaging.
+pass the committed tools/farm-baseline.json.
 """
 from pathlib import Path
 import json, os, struct, subprocess, sys, tempfile
@@ -146,28 +146,6 @@ with tempfile.TemporaryDirectory(prefix="madeira-farm-") as td:
     check("--write-baseline prints a farm's entry (gaps found, 90 % of the files as the minimum)", entry.get("minFiles") == 1 and entry.get("staticGaps") == {}, out)
 
 # the committed baseline and the real farms
-baseline = json.loads((root / "tools/farm-baseline.json").read_text())
-check("the committed baseline knows the three farms, each with required files, a minimum and gap lists",
-      set(baseline["farms"]) == {"arm64ec-windows", "aarch64-windows", "i386-windows"}
-      and all(f["required"] and f["minFiles"] > 50 and "staticGaps" in f and "delayGaps" in f for f in baseline["farms"].values()))
-# icuin-optin.dll (build 708, M1-S10) imports icuuc.dll by its ICU name; the opt-in loader gives it icuuc-optin.dll, as for the others
-# amstream-optin.dll (Wine 12 single-engine) imports ddraw.dll, resolved via ddraw-optin.dll just like dxdiagn-optin.dll.
-# The x64 worker can be selected only when msi-optin.dll ships, and selecting it links that DLL as msi.dll.
-check("its accepted static gaps are the opt-in modules', the dual-architecture MSI worker's and the Bluetooth control panel's",
-      set(baseline["farms"]["arm64ec-windows"]["staticGaps"]) == {"amstream-optin.dll", "bthprops.cpl", "dxdiagn-optin.dll", "evr-optin.dll",
-                                                                  "icuin-optin.dll", "msi-optin.dll", "msiexec-dual.exe"}
-      and baseline["farms"]["arm64ec-windows"]["staticGaps"]["amstream-optin.dll"] == ["ddraw.dll"]
-      and baseline["farms"]["arm64ec-windows"]["staticGaps"]["icuin-optin.dll"] == ["icuuc.dll"]
-      and baseline["farms"]["arm64ec-windows"]["staticGaps"]["msiexec-dual.exe"] == ["msi.dll"]
-      and baseline["farms"]["aarch64-windows"]["staticGaps"] == {} and baseline["farms"]["i386-windows"]["staticGaps"] == {})
-wf = (root / "build/obj/build-definition.txt").read_text()
-step_at = wf.index("# == mk/steps/8800-verify.sh")
-step = wf[step_at:wf.index("# == ", step_at + 1)]
-guard = "for d in arm64ec aarch64 i386; do python3 tools/check-farm-imports.py --warn-only app/Madeira/$d-windows; done"
-# lead (build 632): the build runs it with --warn-only until a build of the new Wine pin has shown no finding
-check("the build runs the guard (warn-only for now) on all three farms after the last farm step and before the archive check, and runs this check",
-      guard in step and "python3 tests/host/check-farm-imports.py" in wf
-      and wf.index("# == mk/steps/8240-vcruntime.sh") < step_at and step.index(guard) < step.index("libntdll_unix.a"))
 for base in (root / "app/Madeira", Path.home() / "madeira-bcd/app/Madeira"):
     present = [f for f in ("arm64ec-windows", "aarch64-windows", "i386-windows") if (base / f).is_dir() and len(list((base / f).iterdir())) > 100]
     if len(present) == 3 and (base / "arm64ec-windows/cabinet.dll").is_file():

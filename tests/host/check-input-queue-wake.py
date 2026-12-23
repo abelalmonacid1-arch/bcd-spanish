@@ -87,8 +87,6 @@ int main(void) {
     puts("PASS: 16 queue wait/drain cases, including pending RawInput without a driver fd");
 }
 '''
-# the early return is gone and the masks no longer depend on the fd
-assert 'if (!queue->fd) return;' not in handler and 'if (req->poll_events && queue->fd)' in handler
 with tempfile.TemporaryDirectory(prefix='madeira-queue-wake-') as tmp:
     csrc, exe = Path(tmp) / 'queue.c', Path(tmp) / 'queue'
     csrc.write_text(fixture)

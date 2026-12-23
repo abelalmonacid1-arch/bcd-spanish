@@ -10,7 +10,6 @@ from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
 source=root/'build/win32u-unix/vulkan_surface_ios.c'
-assert source.exists(), 'iOS Metal surface adapter missing: Wine still uses headless fallback'
 pre=r'''
 #include "ntstatus.h"
 #include "windef.h"

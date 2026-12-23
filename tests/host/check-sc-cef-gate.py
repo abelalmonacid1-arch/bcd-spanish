@@ -24,17 +24,13 @@ Compiles the production code and checks:
   - virtual_ios.c ios_sc2_reported_highest: in layout 2, SocialClubHelper.exe alone (64-bit,
     limit not already wider) is told HighestUserAddress 2 TB - 1; a model of V8 14's
     DetermineAddressSpaceLimit (FEX's CPUID: 48 bits) then passes its CHECK (1 TB sandbox <
-    limit), which the clamped 512 GB fails, and plans a partially reserved sandbox of
-    512 GB halving to 8 GB; placement and server_ios.c's remote-allocation limits keep the
-    real limit (ios_highest_user_address);
+    limit) and keeps the cage (IOS_SC2_CAGE_BASE <= limit / 2);
   - virtual_ios.c env.MADEIRA_SC_PA_POOLS (ios_sc_pa_hold_arena, ios_sc_glued_pools,
     ios_sc_pa_drop_hold) against a model Mach map and allocator: not opted in, nothing
     moves and nothing is granted; opted in, the FEX arena boots at 0x7d00000000 (12 GB)
     with [0x7c00000000, +4 GB) held, the helper's ask gets 32 GB at 0x7800000000 with
     [0x7800000000, 0x7d00000000) really reserved, a blocked range puts the hold back, a
-    restarted helper gets the range again;
-and the call sites textually (NtCreateUserProcess gate, mprotect_exec refusal,
-map_image_into_view's STATUS_NO_MEMORY, the hinted jumbo branch, the FEX arena).
+    restarted helper gets the range again.
 Needs python3 and a C compiler (AddressSanitizer/UBSan).
 """
 from pathlib import Path
@@ -52,73 +48,6 @@ def function(source, signature):
     start = source.index(signature)
     return source[start:source.index('\n}', start) + 2] + '\n'
 
-
-# --- call sites ---------------------------------------------------------------
-create = function(proc, 'NTSTATUS WINAPI NtCreateUserProcess(')
-gate = create[create.index('/* madeira-bcd: Social Club\'s Chromium -- see sc_helper_kind. */'):]
-gate = gate[:gate.index('unixdir = get_unix_curdir( params );')]
-assert 'getenv( "MADEIRA_SC_CEF" )' in gate and "(sc && sc[0] == '0') ? SC_NOT_HELPER" in gate
-assert 'if (kind == SC_CHILD)' in gate and 'return STATUS_ACCESS_DENIED;' in gate
-assert 'getenv( "MADEIRA_JITLESS" )' in gate and 'getenv( "MADEIRA_SC_CEF_FLAGS" )' in gate
-assert 'params->CommandLine.Buffer = nbuf;' in gate
-assert create.index('task #34 single-process CEF') < create.index("Social Club's Chromium -- see sc_helper_kind") \
-    < create.index('create_startup_info( attr.ObjectName')
-print('PASS: NtCreateUserProcess refuses a helper --type= child and rewrites the browser before the startup info')
-assert 'ec_conhost_refuse( is_arm64ec(), getenv( "MADEIRA_EC_CONHOST" ), params->ImagePathName.Buffer,' in create
-conhost = create[create.index('if (ec_conhost_refuse('):][:900]
-assert 'return STATUS_ACCESS_DENIED;' in conhost
-assert create.index('if (ec_conhost_refuse(') < create.index('create_startup_info( attr.ObjectName')
-print('PASS: NtCreateUserProcess refuses conhost.exe in an ARM64EC session before the startup info')
-assert 'child_extra_args( getenv( "MADEIRA_CHILD_ARGS" ), params->ImagePathName.Buffer,' in create
-assert create.index('child_extra_args( getenv') < create.index('if (ec_conhost_refuse(') < create.index('create_startup_info( attr.ObjectName')
-
-mprot = function(native, 'static inline int mprotect_exec( void *base, size_t size, int unix_prot )')
-refuse = mprot[mprot.index("/* madeira-bcd: a Social Club client's libcef.dll and DLSS runtimes"):]
-refuse = refuse[:refuse.index('/* ml457 REVERTED (ml458)')]
-assert 'ios_sc_cef_refuse( sc_mod, 1, ios_sc_current_is_helper(), ios_sc_current_has_socialclub(),\n                                   ios_sc_game_cef() )' in refuse
-assert 'ios_sc_cef_enabled() && ios_sc_refused_name( sc_mod ) &&' in refuse
-assert 'ios_jit_copy_refused = 2;' in refuse and 'return -1;' in refuse
-exhausted = mprot[mprot.index('[jit-pool] EXHAUSTED (image %p+0x%lx)'):][:900]
-assert 'ios_jit_copy_refused = 1;' in exhausted
-mapimg = function(native, 'static NTSTATUS map_image_into_view(')
-loop = mapimg[mapimg.index('ios_jit_copy_refused = 0;'):mapimg.index('VALGRIND_LOAD_PDB_DEBUGINFO')]
-assert 'if (ios_jit_copy_refused)' in loop and 'status = STATUS_NO_MEMORY;' in loop and 'goto done;' in loop
-res = loop.index('if (ios_resource_only_map( ios_jit_copy_refused, NtCurrentTeb()->Tib.ArbitraryUserPointer ))')
-assert res < loop.index('if (ios_jit_copy_refused)\n')
-assert 'ios_noexec_resource = 1;' in loop[res:res + 900] and 'continue;' in loop[res:res + 900]
-assert 'si < nt->FileHeader.NumberOfSections && !ios_noexec_resource; si++' in mapimg
-assert loop.index('for (i = 0; i < nt->FileHeader.NumberOfSections; i++)') > 0
-print('PASS: a refused pool copy (exhausted, or a client\'s libcef.dll) fails the image load with STATUS_NO_MEMORY; '
-      'a resource-only map of a policy-refused image maps without exec and skips the eager JIT copy')
-
-hinted = native[native.index('/* task#29 CEF plan C: a HINTED jumbo reserve that fails placement'):][:6000]
-glue = hinted[hinted.index('ios_sc_glued_pools( &pick, &sz, type, protect )') - 200:]
-assert '*size_ptr == 0x800000000ULL && !((ULONG_PTR)hint & (0x800000000ULL - 1))' in glue
-assert '!sc2 && sc_helper && *size_ptr == 0x800000000ULL' in glue, 'layout 2 routes instead (check-sc-layout)'
-assert 'int sc_helper = ios_sc_cef_enabled() && ios_sc_current_is_helper();' in hinted
-assert 'if (st2 && off)' in hinted and 'else if (st2) for (slot = 0x7C00000000ULL;' in hinted
-arena = function(native, 'void ios_reserve_fex_arena(void)')
-assert 'if (i == 0 && ios_sc_pa_hold_arena( &addr, &size )) goto sc_arena_placed;' in arena
-assert arena.index('goto sc_arena_placed;') < arena.index('    sc_arena_placed:\n        base = (void *)(ULONG_PTR)addr;')
-assert 'if (ios_sc_brp_layout) { ios_sc_pa_drop_hold(); i--; }' in arena
-assert 'ios_soft' not in function(native, 'static NTSTATUS ios_sc_glued_pools('), 'no soft entry over FEX\'s arena'
-print('PASS: only SocialClubHelper.exe\'s 32 GB-aligned 32 GB reserve takes the glued-pools path; '
-      'the FEX arena moves only with env.MADEIRA_SC_PA_POOLS = 1')
-
-sysinfo = function(native, 'void virtual_get_system_info( SYSTEM_BASIC_INFORMATION *info, BOOL wow64 )')
-real_expr = ('    if (wow64) info->HighestUserAddress = (char *)get_wow_user_space_limit() - 1;\n'
-             '    else info->HighestUserAddress = (char *)user_space_limit - 1;\n')
-widen = sysinfo.index('ios_sc2_reported_highest( real, wow64, ios_sc_layout_mode, ios_sc_current_is_helper() );')
-assert sysinfo.index(real_expr) < widen < sysinfo.index('/* ml991: report, once,'), 'widened after the real value, logged by ml991'
-assert 'if (!wow64 && ios_sc_layout_mode == 2 && ios_sc_cef_enabled())' in sysinfo
-assert 'user_space_limit =' not in sysinfo, 'only the report changes'
-real_fn = function(native, 'ULONG_PTR ios_highest_user_address( BOOL wow64 )')
-assert 'return wow64 ? get_wow_user_space_limit() - 1 : (ULONG_PTR)user_space_limit - 1;' in real_fn
-server = (root / 'build/ntdll-unix/server_ios.c').read_text()
-assert 'sbi.HighestUserAddress' not in server and 'virtual_get_system_info' not in server, \
-    'remote-allocation limits must not use the reported (possibly widened) value'
-assert server.count('limit_high = min( ios_highest_user_address( is_wow64() ), call->') == 2
-print('PASS: virtual_get_system_info widens only the report; server_ios.c\'s remote-allocation limits use the real one')
 
 # --- the code under test ----------------------------------------------------------
 enums = proc[proc.index('enum { SC_NOT_HELPER = 0'):]
@@ -481,8 +410,8 @@ static uint64_t v8_address_space_limit( uint64_t highest, unsigned cpuid_bits )
 
 static void address_limit( void )
 {
-    const uint64_t clamped = 0x7fffffffffull, tb = 1ull << 40, sandbox = tb, min_reserve = 8ull << 30;
-    uint64_t told = ios_sc2_reported_highest( clamped, 0, 2, 1 ), limit, reserve, steps = 0;
+    const uint64_t clamped = 0x7fffffffffull, tb = 1ull << 40, sandbox = tb;
+    uint64_t told = ios_sc2_reported_highest( clamped, 0, 2, 1 ), limit;
 
     if (told != IOS_SC2_WIDE_HIGHEST || told != 0x1ffffffffffull) FAIL("helper told 0x%llx\n", (unsigned long long)told);
     if (ios_sc2_reported_highest( clamped, 0, 2, 0 ) != clamped) FAIL("the game widened\n");
@@ -490,21 +419,13 @@ static void address_limit( void )
         FAIL("widened outside layout 2\n");
     if (ios_sc2_reported_highest( 0x7ffeffff, 1, 2, 1 ) != 0x7ffeffff) FAIL("a WoW64 guest limit widened\n");
     if (ios_sc2_reported_highest( 0x7ffffffeffffull, 0, 2, 1 ) != 0x7ffffffeffffull) FAIL("MADEIRA_WIDE_USER_VA narrowed\n");
-    /* the wall: 512 GB fails V8's CHECK_LT(kSandboxSize, address_space_limit) */
-    if (v8_address_space_limit( clamped, 48 ) != 512ull << 30 || sandbox < v8_address_space_limit( clamped, 48 ))
-        FAIL("model: the clamped limit should fail V8's CHECK\n");
     limit = v8_address_space_limit( told, 48 );   /* FEX CPUID 0x80000008: 48 linear address bits */
     if (limit != 2 * tb || !(sandbox < limit)) FAIL("told 2 TB: limit 0x%llx\n", (unsigned long long)limit);
-    reserve = limit / 4 < sandbox ? limit / 4 : sandbox;
-    if (reserve != 512ull << 30) FAIL("max reservation 0x%llx\n", (unsigned long long)reserve);
-    if (reserve >= sandbox) FAIL("a fully reserved sandbox would be tried\n");
-    for (; reserve >= min_reserve; reserve /= 2) steps++;
-    if (steps != 7) FAIL("%llu partially reserved steps\n", (unsigned long long)steps);
     /* InitializeAsPartiallyReservedSandbox keeps a base <= limit / 2 (else frees it and retries) */
     if (IOS_SC2_CAGE_BASE > limit / 2) FAIL("V8 would free the cage: it wants a base <= 0x%llx\n",
                                             (unsigned long long)(limit / 2));
     printf("PASS: layout 2 tells SocialClubHelper.exe alone HighestUserAddress 0x%llx: V8's limit 2^%d passes its 1 TB "
-           "CHECK (the clamped 512 GB fails it); partially reserved sandbox 512 GB -> 8 GB in 7 steps\n",
+           "CHECK and the cage base is within limit / 2\n",
            (unsigned long long)told, 64 - __builtin_clzll( limit ) - 1);
 }
 

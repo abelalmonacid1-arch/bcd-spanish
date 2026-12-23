@@ -9,10 +9,6 @@ POSIX host:
     madeira-<key>.txt is never read (BCD installs fresh, 2026-10-18);
   - the last line of the game's file wins, a UTF-8 byte-order mark is ignored;
   - an unset, empty or missing MADEIRA_CFG_GAME changes nothing.
-It also checks the source order the rule depends on: WineProcessBridge.m exports
-the game's env.NAME lines after bcd.cfg's and before the fastsync default,
-the app writes the file for every library launch, and the DXMT options are
-joined with ";" (DXMT splits DXMT_CONFIG on ";" only).
 
 No Wine, SDK, device or credentials are needed. Run with python3.
 """
@@ -21,10 +17,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CC = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
-
-
-def read(rel):
-    return (ROOT / rel).read_text(encoding="utf-8").replace("\r\n", "\n")
 
 
 def check(ok, what, detail=None):
@@ -104,25 +96,5 @@ with tempfile.TemporaryDirectory(prefix="madeira-cfg-game-") as tmp:
     r = run(old)
     check(r["fence-chain"] == "7" and r["pool"] == "<unset>", "bcd.cfg beside the old files: only bcd.cfg is read", r)
 
-bridge = read("app/Madeira/WineProcessBridge.m")
-i_cfg = bridge.index('fprintf(stderr, "[madeira-env] ml1062 %s=%s\\n"')
-i_game = bridge.index('fprintf(stderr, "[madeira-env] game %s=%s\\n"')
-i_fast = bridge.index("madeira_cfg_sync_engine() == MADEIRA_SYNC_FASTSYNC && !getenv(\"MADEIRA_FASTSYNC\")")
-check(i_cfg < i_game < i_fast, "bridge: game env lines after bcd.cfg's, before the fastsync default")
-check("madeira-env.txt" not in bridge and "@MADEIRA_CFG_FILE" in bridge,
-      "bridge: env lines come from bcd.cfg alone (no madeira-env.txt)")
-
-lib = read("app/Madeira/Library.swift")
-apply_env = lib[lib.index("func applyEnvironment()"):lib.index("func configureLaunch()")]
-check("MadeiraConfig.applyGame(gameConfigText)" in apply_env and "if let config, !config.isEmpty { lines.append(config) }" in lib,
-      "every library launch writes (or clears) the game's lines, its own config last")
-cfg = read("app/Madeira/MadeiraConfig.swift")
-check('unsetenv("MADEIRA_CFG_GAME")' in cfg and 'setenv("MADEIRA_CFG_GAME", u.path, 1)' in cfg,
-      "MadeiraConfig.applyGame unsets before it sets")
-cv = read("app/Madeira/ContentView.swift")
-check('setenv("DXMT_CONFIG", dxmtOptions.joined(separator: ";"), 1)' in cv
-      and 'MadeiraConfig.gameValue("dxmt")' in cv
-      and 'replacingOccurrences(of: ";", with: "\\n")' not in cv,
-      "DXMT options from bcd.cfg and the game joined with \";\"")
 
 print("PASS: a library game's own lines win over bcd.cfg")

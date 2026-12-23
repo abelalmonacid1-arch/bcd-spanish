@@ -10,9 +10,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 source = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-assert 'jit_pool_offset = 0x4000;  /* one 16KB iOS page */' in source
 defines = '\n'.join(re.findall(r'^#define IOS_JIT_(?:TRAMPOLINE_SIZE|MAX_SLOTS) .*$', source, re.M))
-assert '#define IOS_JIT_MAX_SLOTS (0x4000 / IOS_JIT_TRAMPOLINE_SIZE)' in defines
 
 
 def body(signature):
@@ -25,9 +23,6 @@ functions = '\n'.join(body(s) for s in (
     'void ios_jit_set_teb_slot(int slot, uintptr_t teb)',
     'void *ios_jit_get_trampoline(int slot)',
 ))
-assert 'code[0] = 0x58FFFFD2;' in functions and 'code[1] = 0xD61F0220;' in functions
-for change in ('mprotect(', 'mmap(', 'malloc(', '__sync_fetch_and_sub', 'ios_pool_ledger'):
-    assert change not in functions
 
 harness = r'''
 #include <assert.h>

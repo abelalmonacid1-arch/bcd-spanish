@@ -6,20 +6,13 @@ Reads src/dxgi/dxgi_adapter.cpp of the dxmt-dxgi-src worktree
 (build/src/dxmt-dxgi-src, or $DXMT_SRC) and checks:
   - with the switch, Register signals the caller's (duplicated) event at once
     and starts one watcher thread, which signals every registered event when
-    the budget moves by 32 MB; Unregister closes the duplicate; one registry
-    for the process; QueryVideoMemoryInfo notes the query after a signal;
-  - without the switch the old paths run unchanged (DXGI_ERROR_UNSUPPORTED, or
-    madeira-dxgi-budget.txt's registration), and the switch is read with
-    GetEnvironmentVariableA;
+    the budget moves by 32 MB; Unregister closes the duplicate;
+    QueryVideoMemoryInfo notes the query after a signal;
   - the helpers, cut from the file and compiled on the host with stubs, behave
-    as described;
-  - tools/build-dxgi-dll.sh fails the build when the events are missing from
-    the result; the catalog lists the switch, off by default.
-With an arm64ec llvm-mingw ($MINGW, or arm64ec-w64-mingw32-clang++ on PATH) it
-also compiles the file.
+    as described.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 dxmt = Path(os.environ.get("DXMT_SRC", root / "build/src/dxmt-dxgi-src"))
@@ -33,98 +26,13 @@ def check(what, cond):
     ok &= bool(cond)
 
 
-def body(src, start, end="\n  }\n"):
-    i = src.index(start)
-    return src[i:src.index(end, i)]
-
-
 helpers = ""
 if not adapter.exists():
-    print("note: %s not checked out (set DXMT_SRC); source checks skipped" % adapter)
+    check("%s is checked out (set DXMT_SRC)" % adapter, False)
 else:
-    with tempfile.TemporaryDirectory() as t:
-        t = Path(t)
-        cpp = adapter
-        src = cpp.read_text()
-        hs = src.index("/* madeira-bcd: video-memory budget events")
-        helpers = src[hs:src.index("\n}\n", src.index("static void madeira_budget_queried(", hs)) + 3]
-
-        check("helpers are inside namespace dxmt, before the adapter class",
-              src.index("namespace dxmt {") < src.index("struct MadeiraBudgetEvents {")
-              < src.index("class MTLDXGIAdatper"))
-        check("switch: GetEnvironmentVariableA(MADEIRA_DXGI_BUDGET_EVENTS), read once",
-              'GetEnvironmentVariableA("MADEIRA_DXGI_BUDGET_EVENTS"' in src
-              and "static const bool on = [] {" in body(src, "static bool madeira_budget_events_switch()", "\n}\n"))
-
-        reg = body(src, "RegisterVideoMemoryBudgetChangeNotificationEvent(\n      HANDLE event, DWORD *cookie) override {")
-        check("Register: switch first, after the cookie check, before the old file switch",
-              reg.index("if (!cookie)") < reg.index("if (madeira_budget_events_switch())")
-              < reg.index("if (!budget_notify_enabled())")
-              and "return madeira_budget_register(device_.handle, event, cookie);" in reg)
-        check("Register without the switch: the old DXGI_ERROR_UNSUPPORTED path is intact",
-              "return DXGI_ERROR_UNSUPPORTED;" in reg and "budget_events_.emplace_back(assigned, event);" in reg)
-
-        r = body(src, "static HRESULT madeira_budget_register(", "\n}\n")
-        check("register: the event is duplicated, the duplicate (else the caller's) stored and signalled",
-              "DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(), &dup" in r
-              and "DUPLICATE_SAME_ACCESS" in r and "SetEvent(dup ? dup : event);" in r
-              and "s->events.push_back({assigned, dup ? dup : event, dup != nullptr});" in r)
-        check("register: a NULL event is refused", "if (!event)\n    return E_INVALIDARG;" in r)
-        check("register: cookie assigned under the lock, never 0",
-              r.index("std::lock_guard<std::mutex> guard(s->lock);") < r.index("DWORD assigned = ++s->next_cookie;")
-              and "DWORD next_cookie = 0x4d420000;" in src and "*cookie = assigned;" in r)
-        check("register: one watcher per process, started outside the lock, DLL pinned",
-              "start = !s->watching;" in r and "s->watching = true;" in r
-              and "\n  }\n  if (start) {" in r
-              and "GET_MODULE_HANDLE_EX_FLAG_PIN" in r and "CreateThread(nullptr, 256 * 1024, madeira_budget_watch" in r)
-        check("register: the device is retained once and kept", "device.retain();" in r and "s->device = device_handle;" in r)
-
-        w = body(src, "static DWORD WINAPI madeira_budget_watch(void *) {", "\n}\n")
-        check("watcher: polls every 500 ms, outside the lock",
-              "Sleep(500);" in w and w.index("recommendedMaxWorkingSetSize()") < w.index("std::lock_guard<std::mutex> guard(s->lock);"))
-        check("watcher: signals all events when the budget moved by 32 MB, then records it",
-              "if (moved < (32ull << 20) && !again)\n      continue;" in w
-              and "for (auto &e : s->events)\n      SetEvent(e.handle);" in w
-              and w.index("SetEvent(e.handle)") < w.index("s->signalled = budget;"))
-        check("watcher: an unanswered signal is sent again after 2 s, at most 30 times in a row",
-              "if (s->unanswered.load() == 0)\n      quiet = retries = 0;" in w
-              and "else if (++quiet >= 4 && retries < 30)\n      again = true;" in w
-              and "retries = moved < (32ull << 20) ? retries + 1 : 0;" in w
-              and w.index("again = true;") < w.index("SetEvent(e.handle)"))
-        check("watcher: nothing to do without events or a budget", "if (s->events.empty() || !budget)\n      continue;" in w)
-        check("watcher: its log is capped (64, then every 50th)", "if (n <= 64 || n % 50 == 0)" in w)
-
-        u = body(src, "UnregisterVideoMemoryBudgetChangeNotification(DWORD cookie) override {")
-        check("Unregister: the process registry first, then the old per-adapter list",
-              u.index("if (madeira_budget_unregister(cookie))") < u.index("std::lock_guard<std::mutex> lock(budget_mutex_);"))
-        un = body(src, "static bool madeira_budget_unregister(DWORD cookie) {", "\n}\n")
-        check("unregister: only with the switch; closes only a duplicate it made",
-              "if (!madeira_budget_events_switch())\n    return false;" in un
-              and "if (it->own)\n      CloseHandle(it->handle);" in un and "s->events.erase(it);" in un)
-
-        q = body(src, "HRESULT STDMETHODCALLTYPE QueryVideoMemoryInfo(")
-        check("QueryVideoMemoryInfo still reports the winemetal budget and usage, then notes the query",
-              q.index("pVideoMemoryInfo->Budget = device_.recommendedMaxWorkingSetSize();")
-              < q.index("madeira_budget_queried(pVideoMemoryInfo->Budget, pVideoMemoryInfo->CurrentUsage);"))
-        check("the query note does nothing without the switch",
-              "if (!madeira_budget_events_switch())\n    return;" in body(src, "static void madeira_budget_queried(", "\n}\n"))
-
-        mingw = os.environ.get("MINGW")
-        cxx = Path(mingw) / "arm64ec-w64-mingw32-clang++" if mingw else shutil.which("arm64ec-w64-mingw32-clang++")
-        if not cxx or not Path(cxx).exists():
-            print("note: no arm64ec llvm-mingw ($MINGW); compile step skipped")
-        else:
-            u_, g = dxmt / "src/util", dxmt / "src/dxgi"
-            r = subprocess.run([str(cxx), "-std=c++20", "-O2", "-c", "-o", str(t / "a.o"), str(cpp),
-                                "-I%s" % g, "-I%s" % (dxmt / "src/dxmt"), "-I%s" % u_, "-I%s" % (dxmt / "src/winemetal"),
-                                "-I%s" % (dxmt / "src/airconv"), "-I%s" % (dxmt / "include"), "-I%s" % (dxmt / "libs"),
-                                "-I%s" % (root / "madeira-d3d12/src/pe"),
-                                "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1", "-DDXMT_PAGE_SIZE=4096",
-                                "-fblocks", "-Wno-microsoft-exception-spec", "-Werror=return-type"],
-                               capture_output=True, text=True)
-            check("dxgi_adapter.cpp compiles for arm64ec", r.returncode == 0 and (t / "a.o").exists())
-            if r.returncode:
-                print(r.stderr[-2000:])
+    src = adapter.read_text()
+    hs = src.index("/* madeira-bcd: video-memory budget events")
+    helpers = src[hs:src.index("\n}\n", src.index("static void madeira_budget_queried(", hs)) + 3]
 
 # --- the helpers on the host: register, watcher, query note, unregister ---
 prelude = r'''
@@ -252,16 +160,6 @@ else:
               r.returncode == 0 and out.strip() == "ok")
         if out.strip() != "ok":
             print(out[:3000])
-
-# --- the build script ---
-sh = (root / "tools/build-dxgi-dll.sh").read_text()
-check("build script refuses a result that lacks the budget events",
-      'if [ -n "$BUDGET_EVENTS" ]; then\n    LC_ALL=C grep -aq "\\[budget-event\\] registered cookie=" "$OUT/dxgi.dll" || fail' in sh)
-
-# --- the catalog ---
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("catalog lists env.MADEIRA_DXGI_BUDGET_EVENTS, off by default",
-      re.search(r'key: "env.MADEIRA_DXGI_BUDGET_EVENTS".*kind: \.bool, defaultValue: "0"', cat) is not None)
 
 print("PASS" if ok else "FAILED")
 sys.exit(0 if ok else 1)

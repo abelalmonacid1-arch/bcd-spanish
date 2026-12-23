@@ -2,29 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Send logs to BCD (madeira-bcd FORK-ONLY: never in a pull request to upstream).
-
-Checks:
-  - LogUploadCore.swift, compiled alone on the host, scrubs exactly as
-    tools/autotune-fixture.py's SCRUB does, line for line, on a corpus that hits every
-    rule (container paths, Windows and macOS user names, e-mail, IPv4, IPv6 and MAC
-    addresses, UUIDs, 40-hex ids, Steam account folders and SteamID64s, a person's device
-    name) and on lines the byte prefilter passes untouched; LOG_UPLOAD_SAMPLE=<log>
-    adds a real log;
-  - its output is one valid gzip stream holding those lines (a source without a final
-    newline keeps it that way), and an empty log packs too;
-  - structure: the app sends to the deployed intake with its header, deletes the
-    compressed copy when the upload ends, sends by hand only (no automatic sending, no
-    session hooks: owner, 2026-10-17) and only one of the 20 newest logs, which is all
-    the list shows; the Xcode project builds both files; every file is marked FORK-ONLY;
-    CI runs this check.
-The Swift part is skipped when swiftc is missing (--require-swift makes that a failure).
-"""
+"""Send logs to BCD (madeira-bcd FORK-ONLY: never in a pull request to upstream)."""
 import argparse
 import gzip
 import importlib.util
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -44,52 +26,9 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-core = (R / "app/Madeira/LogUploadCore.swift").read_text()
-app = (R / "app/Madeira/LogUpload.swift").read_text()
-
 spec = importlib.util.spec_from_file_location("fixture", R / "tools/autotune-fixture.py")
 fx = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fx)
-
-# ---- structure ----------------------------------------------------------------------
-swift_rules = re.findall(r'\(#"(.*?)"#, "(.*?)"\)', core)
-check("LogUploadCore's rules are SCRUB's, in its order",
-      # \" in a Python raw string is the regex's escaped quote; Swift's raw string writes it plain.
-      [(p, r.replace("$1", "\\1")) for p, r in swift_rules] == [(p.pattern.replace('\\"', '"'), r) for p, r in fx.SCRUB],
-      swift_rules)
-check("the app sends to the deployed intake with the intake header",
-      'URL(string: "https://bcd.bcd-logs.workers.dev/v1/logs")' in app
-      and 'static let intake = "madeira-bcd/2"' in app)
-up = app[app.index("session.uploadTask(with: req, fromFile: gz)"):]
-check("the compressed copy is deleted as soon as the upload ends, sent or not",
-      up.index("try? FileManager.default.removeItem(at: gz)") < up.index("if let error"))
-check("a log that does not pack, or packs too large, leaves no compressed copy either",
-      app.count("try? FileManager.default.removeItem(at: gz)") == 3)
-lib = (R / "app/Madeira/Library.swift").read_text()
-# Wave 3 (2026-10-19): the classic Send Log list (LogUploadSettingsSection) and the shell's Send Log sheet are deleted;
-# Send Log is BCD's Settings › Logs (BCDSettingsLive.swift) and the game page's, over the same LogUpload engine.
-bcd_logs = (R / "app/Madeira/BCDSettingsLive.swift").read_text()
-code = "\n".join(l for l in app.split("\n") if not l.strip().startswith("//"))
-check("by hand only: no toggle, no automatic path, no session hooks in the library",
-      "Toggle(" not in app and "autoSend" not in code and "wifiOnly" not in code and "sessionBegan" not in code
-      and "LogUpload.session" not in lib and "LogUpload.recover" not in lib and "LogUploadSettingsSection" not in lib + app)
-check("only the 20 newest logs are listed, and send refuses any other",
-      "static let listed = 20" in app and "(runs + own).sorted { modified($0) > modified($1) }.prefix(listed)" in app
-      and "let urls = LogUpload.recentLogs()" in bcd_logs and "guard !sending, let url = files[log.id] else { return }" in bcd_logs
-      # Porthole port, item 11: the thinned log's head and per-line decision follow the trailer (nothing without the switch).
-      and app.index("guard recentLogs().contains(") < app.index("LogUploadCore.pack(log, to: gz, comment: comment, trailer: trace,")
-      and "return finish(.failure(UploadError.notRecent))" in app)
-check("build 562's automatic setting and session marker are cleared",
-      'UserDefaults.standard.removeObject(forKey: "madeira.bcd.logs.autosend")' in app and '"bcd-log-session.json"' in app
-      and "static func forgetAutomatic()" in app and "LogUpload.forgetAutomatic()" in bcd_logs)
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-for f in ("LogUpload.swift", "LogUploadCore.swift"):
-    check(f"the Xcode project builds {f}", pbx.count(f"/* {f} in Sources */") == 2 and pbx.count(f"path = {f};") == 1)
-for f in ("app/Madeira/LogUpload.swift", "app/Madeira/LogUploadCore.swift"):
-    check(f"{f} is marked FORK-ONLY", "FORK-ONLY" in (R / f).read_text()[:800])
-CI = R / "build/obj/build-definition.txt"
-if CI.exists():
-    check("CI runs this check", "python3 tests/host/check-log-upload.py --require-swift" in CI.read_text())
 
 # ---- scrub and gzip, Swift against Python ---------------------------------------------
 corpus = [
@@ -132,31 +71,6 @@ sample = os.environ.get("LOG_UPLOAD_SAMPLE")
 if sample and Path(sample).exists():
     with open(sample, "rb") as f:
         corpus += [l.decode("utf-8", "replace").rstrip("\r\n") for _, l in zip(range(200000), f)]
-
-# Send Log's comment box (the owner, 2026-10-24: "her yere ekle"): every place a person sends a log by hand asks for a comment
-# first (BCDLogComment, a system alert over whatever is on screen) and sends it with the log; the feedback form has its own
-# message and sends its log with none.
-APPDIR = R / "app/Madeira"
-comp_src = (APPDIR / "BCDComponents.swift").read_text()
-check("BCDLogComment asks with one text field, Send and Cancel, over the topmost screen",
-      "enum BCDLogComment" in comp_src and "alert.addTextField" in comp_src and 'UIAlertAction(title: "Cancel", style: .cancel)' in comp_src
-      and 'UIAlertAction(title: "Send", style: .default)' in comp_src and "while let presented = top?.presentedViewController" in comp_src)
-sites = {"AutoTuneViews.swift": "BCDLogComment.ask(for: log) { LogUpload.send(log, game: offer.title, comment: $0) }",
-         "BCDSettingsSections.swift": "BCDLogComment.ask(for: URL(fileURLWithPath: log.id)) { backend.send(log, comment: $0) }",
-         "BCDGamePage.swift": "guard let comment = await backend.logComment(for: log) else { return }",
-         "BCDGamePageLive.swift": "BCDLogComment.ask(for: file, { continuation.resume(returning: $0) }, cancelled: { continuation.resume(returning: nil) })"}
-for name, want in sites.items():
-    check(f"{name}: Send Log asks for the comment first", want in (APPDIR / name).read_text())
-calls = {}
-for f in sorted(APPDIR.glob("*.swift")):
-    for line in f.read_text().splitlines():
-        if "LogUpload.send(" in line and "static func send" not in line:
-            calls.setdefault(f.name, []).append(line.strip())
-# the two feedback forms (Settings > Feedback, and the game page's "How did it run?", round 604) send the attached log without the comment box: the message is the comment
-missing = {k: v for k, v in calls.items() for l in v if "comment:" not in l and k not in ("BCDSettingsLive.swift", "BCDGamePageLiveHelp.swift")}
-live = (APPDIR / "BCDSettingsLive.swift").read_text()
-check("every hand-sent log carries the comment (Settings, the game page, auto-tune); only the feedback form's log goes without",
-      not missing and live.count("LogUpload.send(") == 2 and "comment: comment, progress:" in live, (missing, calls))
 
 swiftc = shutil.which("swiftc")
 if not swiftc:
@@ -226,12 +140,6 @@ else:
             check("a line that needs no scrub passes byte for byte, and the prefilter misses nothing a rule changes",
                   all(fx.scrub(l) == l for l in corpus if "Handled self" in l or l.startswith("[xp]") or l.startswith("self-")))
 
-# Round 677 (agent R1 S5): the upload's build is the log's own "[build] v0.1.N (N)" line (ES44C0, J5BBE4, RC31BA, G43MB9: build-633 runs sent
-# from 665 were filed as 665); a line at the top says so when the sender's differs; a log without the line keeps the sender's build.
-up = (R / "app/Madeira/LogUpload.swift").read_text()
-check("the log's own build goes into the header, with a note line when it differs from the sender's",
-      "let build = LogUploadCore.ownBuild(of: log) ?? sender" in up and '"[bcd-logs] sent from build \\(sender); this log is of build \\(build)"' in up
-      and "head: (thin.map { [$0.note] } ?? []) + buildNote" in up)
 if swiftc:
     with tempfile.TemporaryDirectory() as tmp2:
         t2 = Path(tmp2)

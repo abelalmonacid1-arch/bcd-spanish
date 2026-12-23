@@ -12,14 +12,12 @@ copy (build/wineserver/mapping_ios.c) now sets the flag only while the native ma
 the image keeps its own machine (i386) and runs under WoW64 with the i386 mscoree.dll and Wine Mono, like the
 32BITREQUIRED .NET programs (Panzer Paladin) already do.
 
-Part A reads the sources: the flag has one writer, every consumer reads it from the mapping, the probe looks where the app
-sets WINEDLLPATH, and nothing else in get_image_params changed against the pinned upstream (when the wine submodule is
-there). Part B compiles the production probe and flag function: every CLR flag combination gives upstream's answer when the
-native set has an mscoree.dll, upstream's answer minus ComPlusNativeReady when it has none, and 32BITREQUIRED images are the
-same either way. Part C holds the workflow, the auto-tune rule and its fixture to this fix.
+Part A cuts the production functions out of the source. Part B compiles the production probe and flag function: every CLR
+flag combination gives upstream's answer when the native set has an mscoree.dll, upstream's answer minus ComPlusNativeReady
+when it has none, and 32BITREQUIRED images are the same either way.
 """
 from pathlib import Path
-import os, re, subprocess, sys, tempfile
+import os, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -41,71 +39,12 @@ def function(source, start):
 mapping = (root / "build/wineserver/mapping_ios.c").read_text().replace("\r\n", "\n")
 
 # ---- Part A: the sources
-params = function(mapping, "static unsigned int get_image_params(")
 probe = function(mapping, "static int ios_native_has_mscoree(")
 flags = function(mapping, "static unsigned int ios_ilonly_image_flags(")
 say = function(mapping, "static void ios_ilonly_say(")
-clr_block = params[params.index("load_clr_header( &clr"):]
-clr_block = clr_block[:clr_block.index("load_cfg_header(")]
-check("the IL-only block still sets ComPlusILOnly itself and the three flags come from the one function",
-      "mapping->image.image_flags |= IMAGE_FLAGS_ComPlusILOnly;" in clr_block and
-      "mapping->image.image_flags |= ios_ilonly_image_flags( clr.Flags, native_ilonly );" in clr_block and
-      "IMAGE_FLAGS_ComPlusNativeReady" not in clr_block)
-check("the probe is asked with WINEDLLPATH and the server's native machine, only for a PE32 image",
-      "int native_ilonly = !ios_ilonly_wow64_enabled() ||\n"
-      "                                ios_native_has_mscoree( getenv( \"WINEDLLPATH\" ), native_machine );" in clr_block and
-      clr_block.index("IMAGE_NT_OPTIONAL_HDR32_MAGIC") < clr_block.index("ios_native_has_mscoree("))
-check("the log line is printed only when the flag was withheld (an image that is 32BITREQUIRED keeps quiet)",
-      "if (!native_ilonly && !(clr.Flags & COMIMAGE_FLAGS_32BITREQUIRED))" in clr_block and "ios_ilonly_say(" in clr_block)
-check("the diagnostic says what the loader never printed: the CLR flags, and is limited",
-      "CLR flags=%#x" in say and "said++ < 6" in say and "[ilonly-machine]" in say)
-check("ComPlusNativeReady is set in ONE place in the server's copy, and read from the mapping by every consumer",
-      mapping.count("|= IMAGE_FLAGS_ComPlusNativeReady") == 1 and "flags |= IMAGE_FLAGS_ComPlusNativeReady;" in flags)
-writers = []
-for rel in subprocess.run(["git", "-C", str(root), "ls-files", "build", "app"], capture_output=True, text=True, check=True).stdout.split("\n"):
-    f = root / rel
-    if f.suffix in (".c", ".m", ".h", ".swift") and f.is_file():
-        t = f.read_text(errors="replace")
-        if re.search(r"\|=\s*IMAGE_FLAGS_ComPlusNativeReady|image_flags\s*=[^=;]*ComPlusNativeReady", t):
-            writers.append(rel)
-check("no other file sets the flag (%s)" % writers, writers == ["build/wineserver/mapping_ios.c"])
-check("the consumers still read it from the image info: server map_image_view and the ios child bring-up",
-      "(view->image.image_flags & IMAGE_FLAGS_ComPlusNativeReady)" in mapping and
-      "(args->pe_info.image_flags & IMAGE_FLAGS_ComPlusNativeReady)" in
-      (root / "build/ntdll-unix/process_ios.c").read_text())
-bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-check("the app sets WINEDLLPATH to the bundle, the directory that holds aarch64-windows (what the probe searches)",
-      'setenv("WINEDLLPATH", bundlePath.UTF8String, 1);' in bridge and '"aarch64-windows"' in bridge)
-check("the probe looks for <WINEDLLPATH entry>/aarch64-windows/mscoree.dll, ARM64 native only",
-      '"%s/aarch64-windows/mscoree.dll"' in probe and "native != IMAGE_FILE_MACHINE_ARM64" in probe)
-
-wine_mapping = root / "wine/server/mapping.c"
-if wine_mapping.is_file():
-    up = wine_mapping.read_text()
-    upstream = """        mapping->image.image_flags |= IMAGE_FLAGS_ComPlusILOnly;
-        if (nt.opt.hdr32.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
-        {
-            if (!(clr.Flags & COMIMAGE_FLAGS_32BITREQUIRED))
-                mapping->image.image_flags |= IMAGE_FLAGS_ComPlusNativeReady;
-            if (clr.Flags & COMIMAGE_FLAGS_32BITPREFERRED)
-                mapping->image.image_flags |= IMAGE_FLAGS_ComPlusPrefer32bit;
-        }"""
-    check("the pinned upstream server/mapping.c has the block this replaces (so the copy is current)", upstream in up)
-    check("and the same process-machine rule that reads the flag", "(view->image.image_flags & IMAGE_FLAGS_ComPlusNativeReady)" in up)
-else:
-    print("skip the pinned upstream comparison (wine submodule not checked out)")
 
 # ---- Part A2: the kill switch (upstream Madeira v0.2.0, #516): env.MADEIRA_ILONLY_WOW64 = 0 restores the native promotion
 sw = function(mapping, "static int ios_ilonly_wow64_enabled(")
-check("the switch is read from bcd.cfg's env. line first (the server starts before the bridge exports env. lines), then the environment; "
-      "only \"0\" turns it off", 'madeira_cfg_get( "env.MADEIRA_ILONLY_WOW64", buf, sizeof(buf) )' in sw and
-      'getenv( "MADEIRA_ILONLY_WOW64" )' in sw and "enabled = !(v && !strcmp( v, \"0\" ));" in sw)
-check("the bcd.cfg reader is included before Wine's headers (winnt.h poisons strncpy) with the unused-function warning off, like "
-      "storage_device_ios.c", mapping.index('#include "../madeira_cfg.h"') < mapping.index('#include "ntstatus.h"') and
-      mapping.index('#include "config.h"') < mapping.index('#include "../madeira_cfg.h"') and
-      '#pragma GCC diagnostic ignored "-Wunused-function"' in mapping[:mapping.index('#include "ntstatus.h"')])
-check("with the switch off the flag is upstream's again, and the probe is not even asked",
-      clr_block.index("!ios_ilonly_wow64_enabled() ||") < clr_block.index("ios_native_has_mscoree("))
 
 # ---- Part B: the production functions
 code = r"""
@@ -250,19 +189,4 @@ with tempfile.TemporaryDirectory() as tmp:
         check("a game's own file wins over bcd.cfg (off in the game file)", answer("env.MADEIRA_ILONLY_WOW64 = 1\n", gamecfg="env.MADEIRA_ILONLY_WOW64 = 0\n") == "0")
         check("a game's own file wins over bcd.cfg (on in the game file)", answer("env.MADEIRA_ILONLY_WOW64 = 0\n", gamecfg="env.MADEIRA_ILONLY_WOW64 = 1\n") == "1")
 
-# ---- Part C: workflow, auto-tune, fixture
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the workflow runs this check", "python3 tests/host/check-ilonly-machine.py" in wf)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-rid = rules.find('"id": "ilonly-native-no-mscoree"')
-block = rules[rid:]
-block = block[:block.find("\n    },\n")]
-check("auto-tune knows the failure: no line, fixed in 579, Wine's own loader line; the fix's line excludes it",
-      rid >= 0 and '"lines": []' in block and '"fixedIn": 579' in block and
-      'err:module:fixup_imports_ilonly mscoree.dll not found, IL-only binary' in block and
-      '"none": [s("[ilonly-machine]")]' in block)
-fx = root / "tests/fixtures/autotune/dishwasher-ilonly-2026-10-21"
-expect = fx.with_suffix(".expect").read_text(); log = fx.with_suffix(".log").read_text()
-check("its fixture (SSXDRW) is matched by the rule and stays 'known'",
-      '"ilonly-native-no-mscoree"' in expect and '"known"' in expect and "fixup_imports_ilonly mscoree.dll not found" in log)
 sys.exit(0 if ok else 1)

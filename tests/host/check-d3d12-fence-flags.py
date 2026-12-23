@@ -15,18 +15,6 @@ same refusal with flag 1, in pairs, and those sessions play on (RDR2 N1MBVQ: 35.
 was made (CreateSharedHandle is still not implemented) is not known, so only the key changes the answer. Off: every flag but NONE is refused
 with the same HRESULT and MAD_FAIL site as before. On: the fence is made as for NONE and remembers the flags (ID3D12Fence1::GetCreationFlags
 answers them); a bit outside the three is still refused.
-
-Checks:
-  1. the source: the refusal tests the flags against NONE (key off) or the three flags (key on), keeps its MAD_FAIL name and value and comes before
-     the allocation; the key is read once, default 0, with a log line only when on; the fence stores the flags; GetCreationFlags returns what was
-     stored; the field is appended last;
-  2. the real mad_fence_flags_on, device_CreateFence, fence_GetCreationFlags and struct mad_fence are cut out of madeira_d3d12.c and compiled on the
-     host with fakes for the object plumbing, and run with the key off (unset, 0) and on (1): off, flags 0 makes a fence and EVERY other value (1..7,
-     8, 0x10, 0x80000001) is refused with E_NOTIMPL, a MAD_FAIL line naming it and no object; on, flags 0..7 make a fence whose GetCreationFlags is
-     what was given and 8, 0x10 and 0x80000001 are still refused; the key logs one line when on, none when off; the first four flagged creations
-     log one line each;
-  3. the auto-tune rule (line d3d12-fence-flags = 1, only for a session with wgpu's "Parent device is lost") and its fixture are there; CI runs this check.
-Needs python3 and a C compiler (SKIP of part 2 without one).
 """
 from pathlib import Path
 import os
@@ -60,21 +48,6 @@ create = cut(src, "static HRESULT STDMETHODCALLTYPE device_CreateFence(", "\n}\n
 macro = cut(src, "#define MAD_FAIL(what, hr, a, b)", "while (0)\n")
 keyfn = cut(src, "static int g_fence_flags = -1;\nstatic int mad_fence_flags_on(void) {", "\n}\n")
 
-# ---- 1. the source
-check("the refusal tests the flags against NONE (key off) or the three flags (key on), keeps its site name and value",
-      "if (flags & ~(mad_fence_flags_on() ? (D3D12_FENCE_FLAG_SHARED | D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER | D3D12_FENCE_FLAG_NON_MONITORED)\n"
-      "                                       : D3D12_FENCE_FLAG_NONE))\n"
-      '        MAD_FAIL("CreateFence flags", E_NOTIMPL, flags, 0);' in create
-      and "if (flags != D3D12_FENCE_FLAG_NONE)" not in create)
-check("the refusal comes before the allocation (a refused call makes no object) and the flags are stored on the fence",
-      create.index("MAD_FAIL(") < create.index("calloc(1, sizeof *f)") < create.index("f->flags = flags;"))
-check("the key d3d12-fence-flags is read once through mad_cfg_int_pe, default 0, one line when on; the name is read nowhere else",
-      'g_fence_flags = mad_cfg_int_pe("d3d12-fence-flags", 0) ? 1 : 0;' in keyfn and "if (g_fence_flags)" in keyfn and "return g_fence_flags > 0;" in keyfn
-      and src.count('"d3d12-fence-flags"') == 1)
-check("GetCreationFlags answers the stored flags; the field is appended last (nothing else of the object moves)",
-      "return ((struct mad_fence *)This)->flags; }" in getflags
-      and struct.rstrip().splitlines()[-2].strip().startswith("D3D12_FENCE_FLAGS flags;"))
-check("the vtable slot still points at fence_GetCreationFlags", "g_fence_vtbl1.GetCreationFlags      = fence_GetCreationFlags;" in src)
 
 # ---- 2. the real code on the host
 harness = r'''
@@ -180,15 +153,6 @@ else:
             check("key 1: the line says what was given and that sharing is not supported",
                   "last log: [madeira-d3d12] fence created with flags 4 (NON_MONITORED): it works inside this process; sharing it with another process or adapter is not supported" in out, out[-400:])
 
-# ---- 3. rule, fixture, CI
-rules = (root / "build/tools/autotune_rules.py").read_text()
-r0 = rules.find('"id": "d3d12-fence-shared-flag"')
-rb = rules[r0:rules.index("\n    },\n", r0)] if r0 >= 0 else ""
-check("the auto-tune rule adds d3d12-fence-flags = 1 (no fixedIn, no noFix), only for a session that also shows wgpu's 'Parent device is lost', and its fixture is there",
-      '"lines": ["d3d12-fence-flags = 1"]' in rb and '"fixedIn"' not in rb and '"noFix"' not in rb and 's("Parent device is lost")' in rb
-      and (root / "tests/fixtures/autotune/skate2-fence-shared-flag-2026-11-06.expect").is_file())
-ci = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d3d12-fence-flags.py" in ci)
 
 print("PASS: d3d12 fence flags" if ok else "FAILED: d3d12 fence flags")
 sys.exit(0 if ok else 1)

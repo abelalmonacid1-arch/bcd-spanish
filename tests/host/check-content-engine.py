@@ -6,35 +6,6 @@
 
 Never contacts a store: the content is synthetic, served by a local HTTP server built here.
 
-Source checks (every host):
-  - BCD's licence header, exactly, on every engine file; each is built by the Xcode project
-    with an ID from the content range (A1000C00-A1000C3F / A2000C00-A2000C3F);
-  - the engine files are Foundation-only, except the background task and the sign-in sheet;
-  - background continuation: its own "<bundle>.download.stores" task under Info.plist's
-    ".download.*" entry, Steam's ".download.queue" left as it is, Steam's two switches read
-    through SteamDownloadBackground (no new read site), one download at a time with Steam;
-  - log lines carry no address, path, token, code or secret.
-Behaviour (swiftc on the host; --require-swift makes its absence a failure): the production
-engine files compiled with a harness and run against a local server with a dead host, a host
-that corrupts each chunk's first answer, one that drops a connection halfway (Range), a slow
-one and one that refuses addresses until they are renewed:
-  - units: path rules (hostile names), folder folding, file/folder clash, a later file
-    replacing an earlier one, plan coverage and identity, the journal (torn and foreign
-    records), streaming zlib in any piece size, truncated and trailing data, redaction;
-  - install: every file byte for byte through dead and corrupting hosts, each chunk taken once
-    from the healthy host, shared and sliced chunks, empty files, folded folders;
-  - a download killed (SIGKILL) and resumed fetches none of the journaled chunks again;
-  - pause (cancel) keeps the journal; resume completes without refetching it;
-  - not enough space is refused before anything is fetched;
-  - an external drive (log FCS8QA): its figure is read through the drive_c/External link as Steam reads it; files that
-    already hold their room (exFAT) are not asked for it again; the device's rule is as before; a refusal logs its figures;
-  - a dropped connection continues with a Range request; refused addresses are renewed once;
-  - whole-file checks: a file that keeps failing its check fails the job after one refetch;
-  - the queue: a job to the end, a game session pausing and resuming it, waiting for another
-    downloader, cancel removing staged files and journal, pause kept across a restart;
-  - memory: a 32 MiB download in 8 MiB chunks raises the process's peak memory by far less
-    than one chunk per stream.
-
   check-content-engine.py [--require-swift]
 """
 import argparse
@@ -72,87 +43,8 @@ def check(cond, what, detail=""):
         failures += 1
 
 
-def code(text):
-    """The text without whole-line comments."""
-    return "\n".join(l for l in text.splitlines() if not l.strip().startswith("//"))
-
-
-HEADER = ("// SPDX-License-Identifier: GPL-3.0-only\n"
-          "// Copyright 2026 thebcd69 (BCD)\n"
-          "// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.\n")
-FILES = ["BCDContentPlan.swift", "BCDContentCodec.swift", "BCDContentJournal.swift", "BCDContentFetch.swift",
-         "BCDContentEngine.swift", "BCDContentQueue.swift", "BCDContentSecrets.swift", "BCDContentBackground.swift",
-         "BCDWebSignIn.swift"]
 HOST_FILES = ["BCDContentPlan.swift", "BCDContentCodec.swift", "BCDContentJournal.swift", "BCDContentFetch.swift",
               "BCDContentEngine.swift", "BCDContentQueue.swift", "BCDContentSecrets.swift"]
-
-# ---- source checks ------------------------------------------------------------------------
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-present = sorted(p.name for p in CONTENT.glob("*.swift"))
-check(present == sorted(FILES), "app/Madeira/BCDContent holds exactly the engine's files", str(present))
-for name in FILES:
-    text = (CONTENT / name).read_text()
-    check(text.startswith(HEADER), f"{name}: BCD's licence header, exactly")
-    build = re.findall(r"(A1000C[0-3][0-9A-F]) /\* BCDContent/" + re.escape(name) + r" in Sources \*/ = \{isa = PBXBuildFile; fileRef = (A2000C[0-3][0-9A-F])", pbx)
-    ref = re.findall(r"(A2000C[0-3][0-9A-F]) /\* " + re.escape(name) + r' \*/ = \{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BCDContent/' + re.escape(name) + '"', pbx)
-    ok = len(build) == 1 and len(ref) == 1 and build[0][1] == ref[0] \
-        and pbx.count(f"{build[0][0]} /* BCDContent/{name} in Sources */,") == 1 and pbx.count(f"{ref[0]} /* {name} */,") == 1
-    check(ok, f"{name}: built by the Xcode project (content ID range, group and Sources phase)")
-    imports = set(re.findall(r"^import (\w+)", text, re.M))
-    if name in HOST_FILES:
-        check(imports <= {"Foundation", "CryptoKit", "zlib", "Darwin", "Glibc", "Combine", "Security", "FoundationNetworking"},
-              f"{name}: Foundation-level imports only (the host checks compile it)", str(sorted(imports)))
-    body = code(text)
-    for call in re.findall(r"BCDContentLog\.write\((.*)\)", body):
-        bad = [e for e in re.findall(r"\\\(([^)]*)\)", call)
-               if re.search(r"(?i)url|path|token|code|secret|stage|folder|host|title|name", e)]
-        check(not bad, f"{name}: a log line carries no address, path, token or name", call)
-
-background = (CONTENT / "BCDContentBackground.swift").read_text()
-steam_background = (APP / "SteamDownloadBackground.swift").read_text()
-info = (APP / "Info.plist").read_text()
-check("<string>$(PRODUCT_BUNDLE_IDENTIFIER).download.*</string>" in info, "Info.plist permits <bundle>.download.* tasks")
-check('String($0.dropLast()) + "stores"' in background and 'bundleID + ".download.queue"' in steam_background,
-      "the stores' continued-processing task is <bundle>.download.stores, Steam keeps <bundle>.download.queue")
-check("SteamDownloadBackground.continuedEnabled" in background and "SteamDownloadBackground.notificationsEnabled" in background
-      and not re.search(r'flag\("MADEIRA_', code(background)),
-      "the background reads Steam's two switches through SteamDownloadBackground (no new read site)")
-check("request.strategy = .fail" in background and "BGContinuedProcessingTaskRequest(identifier: identifier, title: title, subtitle: subtitle)" in background,
-      "continued processing as Steam's: submitted at a job's start, with its title and subtitle")
-queue_src = code((CONTENT / "BCDContentQueue.swift").read_text())
-check("guard active == nil, !inSession, !otherDownloadActive(), let key = order.first" in queue_src,
-      "the queue starts nothing during a session or while another downloader works")
-
-# Log FCS8QA (build 686): an external drive's figure is read as Steam's URL.freeSpace reads it (Steam installs on these
-# drives and was not refused): the same steps in the same order. The drive's "is internal" answer decides nothing.
-engine_src = code((CONTENT / "BCDContentEngine.swift").read_text())
-steam_src = code((APP / "SwiftSteam/Content/DepotDownloader.swift").read_text())
-
-
-def body_after(src, head):
-    start = src.find(head)
-    if start < 0:
-        return ""
-    end = src.find("\n    }\n", start)
-    return src[start:end if end > 0 else len(src)]
-
-
-def space_steps(body):
-    return re.findall(r"resolvingSymlinksInPath|volumeAvailableCapacityForImportantUsage\b|volumeAvailableCapacity\b"
-                      r"|statfs\(|return nil", body)
-
-
-drive_steps = space_steps(body_after(engine_src, "static func driveFreeSpace(_ url: URL) -> Int64? {"))
-check(len(drive_steps) >= 6 and drive_steps == space_steps(body_after(steam_src, "public var freeSpace: Int64? {")),
-      "an external drive's free space takes the steps of Steam's URL.freeSpace", drive_steps)
-check("volumeIsInternal" not in engine_src, "no volume's \"is internal\" answer decides the room")
-device_branch = body_after(engine_src, "static func freeSpace(_ url: URL) -> Int64? {")
-check(re.search(r"if onDevice\(probe\) \{\s*return \(try\? probe\.resourceValues\(forKeys: "
-                r"\[\.volumeAvailableCapacityForImportantUsageKey\]\)\)\?\s*\.volumeAvailableCapacityForImportantUsage\s*\}",
-                device_branch) is not None,
-      "on the device the figure is the important-usage one alone, as before")
-check(engine_src.count("options.onDevice(stage)") == 2 and engine_src.count("device ? remaining : min(remaining") == 2,
-      "both room checks keep the device's rule and count a drive's files' held room")
 
 # ---- fixtures -----------------------------------------------------------------------------
 rng = random.Random(20261018)

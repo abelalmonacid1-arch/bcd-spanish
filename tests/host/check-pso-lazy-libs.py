@@ -8,16 +8,6 @@ converted libraries, and the shared-library table one more reference to each
 With the opt-in switch a lazy pipeline (plain vertex/pixel or compute) lets
 its libraries go once it is created, and its first draw or dispatch reads them
 back from the shader cache by key.
-
-Checks on madeira_d3d12.c: off by default; the conversion returns its cache key
-and keeps a new library out of the shared table only when asked; the drop
-comes after the pso-warm request and only for a lazy plain pipeline that is
-not built yet; both lazy builds read the libraries back before building; the
-DXBC draw path tells a pixel stage by a flag set at creation. Then the helpers
-are cut out and run against stubs: what is dropped is released, a read-back
-stage shares an identical library through the table, a missing or mismatched
-cache entry fails without leaking a reference, and names that may have been
-cut short are never dropped.
 """
 from pathlib import Path
 import shutil
@@ -27,7 +17,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 pe = (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 ok = True
 
 
@@ -36,60 +25,6 @@ def check(what, cond):
     print(('ok   ' if cond else 'FAIL ') + what)
     ok &= bool(cond)
 
-
-def body(sig):
-    start = pe.index(sig)
-    while pe.index(';', start) < pe.index('{', start):   # a prototype: the definition comes later
-        start = pe.index(sig, start + 1)
-    brace = pe.index('{', start)
-    depth = 0
-    for i in range(brace, len(pe)):
-        if pe[i] == '{':
-            depth += 1
-        elif pe[i] == '}':
-            depth -= 1
-            if depth == 0:
-                return pe[start:i + 1]
-    raise AssertionError('unterminated: ' + sig)
-
-
-# --- the wiring --------------------------------------------------------------
-check('off by default: mad_cfg_int_pe("pso-lazy-libs", 0)', 'mad_cfg_int_pe("pso-lazy-libs", 0)' in pe)
-conv = body('static obj_handle_t mad_convert_stage_opts(struct mad_device *d, struct mad_rootsig *rs,')
-check('a new library stays out of the shared table only when the caller asks',
-      'if (!(o && o->lz)) mad_libshare_add(share_k0, share_k1, lib, fn);' in conv and conv.count('mad_libshare_add(') == 1)
-key_at = conv.find('if (o && o->lz) {')
-check('the key is taken after a successful conversion, before the sized ranges are freed',
-      0 < key_at < conv.index('free(sized_ranges);   /* the conversion is done') and
-      'mad_sc_key(&a, o->lz->key); o->lz->ok = mad_sc_exists(o->lz->key);' in conv)
-real = body('static obj_handle_t mad_pso_realize(struct mad_pso *p)')
-check('the first draw reads the libraries back before building',
-      # round 660 (M010): the build goes through mad_new_render_pipeline (one retry without dual-source blending), vertex descriptor or not
-      real.index('if (!p->lz || mad_lzlib_restore(p))') < real.index('mad_new_render_pipeline(p->device_handle, &p->rp, p->has_vd ? &p->vd : NULL, &err, p->vs_name)'))
-creal = body('static obj_handle_t mad_cpso_realize(struct mad_pso *p)')
-check('the first dispatch too, and only then takes the function',
-      creal.index('if (!p->lz || mad_lzlib_restore(p))') < creal.index('ci.compute_function = p->vs_fn;'))
-gfx = body('static HRESULT device_CreateGraphicsPipelineState_impl(ID3D12Device *This,')
-check('graphics: only a plain pipeline that is built at its first draw',
-      'lz_on = mad_lzlib_on() && mad_pso_lazy_on() && !desc->GS.pShaderBytecode && !desc->HS.pShaderBytecode &&\n'
-      '            !desc->DS.pShaderBytecode;' in gfx)
-drop = 'if (lz_on && p->lazy && !p->rps && mad_lzlib_can_drop(p, &lzv, &lzp)) mad_lzlib_drop(p, &lzv, &lzp);'
-check('graphics: dropped after the pso-warm request, before the pipeline is handed out',
-      gfx.index('mad_pso_warm(p->device_handle, &p->rp') < gfx.index(drop) < gfx.rindex('hr = pso_QI('))
-check('graphics: both stages are converted with the key request',
-      'if (lz_on) ov2.lz = &lzv;' in gfx and 'if (lz_on) op.lz = &lzp;' in gfx)
-cs = body('static HRESULT device_CreateComputePipelineState_impl(ID3D12Device *This,')
-check('compute: dropped after the pso-warm request of a lazy pipeline',
-      'if (lz_on) o.lz = &lzc;' in cs and
-      cs.index('mad_pso_warm(p->device_handle, &ci, NULL, 2);') <
-      cs.index('if (lz_on && mad_lzlib_can_drop(p, &lzc, NULL)) mad_lzlib_drop(p, &lzc, NULL);') <
-      cs.index('p->cps = MTLDevice_newComputePipelineState(d->mtl_device, &ci, &err);'))
-check('the DXBC draw path knows a dropped pixel stage by lz_has_ps',
-      '(e->pso->ps_fn || e->pso->lz_has_ps) &&' in pe)
-check('pso_Release still releases only what is there',
-      'if (p->vs_fn) NSObject_release(p->vs_fn);' in body('static ULONG STDMETHODCALLTYPE pso_Release(ID3D12PipelineState *T)'))
-check('in the settings catalog, off by default',
-      'key: "pso-lazy-libs"' in catalog and 'defaultValue: "0"' in catalog[catalog.index('key: "pso-lazy-libs"'):][:300])
 
 # --- the helpers, against stubs ------------------------------------------------
 share = pe[pe.index('struct mad_libshare { UINT64 k0, k1; obj_handle_t lib, fn; };'):pe.index('/* madeira-bcd pso-lazy-libs (bcd.cfg or the game')]

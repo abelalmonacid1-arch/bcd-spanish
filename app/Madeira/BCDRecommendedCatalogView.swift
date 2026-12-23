@@ -187,7 +187,7 @@ struct BCDRecommendedSettings: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .focused($typing)
                 .submitLabel(.search)
-                .onSubmit { typing = false }   // a single-line field has a return key: no Done on the keyboard (check-bcd-keyboard-done.py)
+                .onSubmit { typing = false }   // a single-line field has a return key: no Done on the keyboard
             if !query.isEmpty {
                 Text("\(shown)").font(BCDStyle.label(13)).foregroundStyle(BCDStyle.textSoft).monospacedDigit()
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(BCDStyle.textSoft) }

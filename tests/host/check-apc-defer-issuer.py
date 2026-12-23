@@ -15,22 +15,10 @@ Madeira does it in every session. BCD takes the code behind a switch that is off
 2026-10-20 to 2026-11-10 (~/madeira-local/intake), working games among them, so the path every one of those sessions takes today is left
 as it is. No BCD log shows a failure this cures, so there is no auto-tune rule; the switch is for a program that needs it.
 
-Held here (the Wine source is wine/ of this checkout, $BCD_WINE_SRC, or ~/madeira-bcd/wine; the Wine parts are skipped when none is there
-or when the one that is there does not carry the change and is not the commit this checkout pins):
-  1. The predicate async_can_defer_to_issuer (server/async.c, WINE_IOS only, declared in file.h) is Madeira's: an async object, issued by
-     this thread, blocking, with a wait handle.
-  2. The switch reads only MADEIRA_APC_DEFER_ISSUER, on every call (the server runs again in the same process for the next session of an
-     app run, so nothing is kept from an earlier game; tests/host/check-apc-switches-per-session.py flips it inside one process), and
-     only the exact value 1 turns it on; in ios_apc_requeue_target it comes after the search for a waiting thread and before
-     MADEIRA_APC_BUSY_QUEUE.
-  3. The real functions (server/thread.c's switches and ios_apc_requeue_target, async.c's predicate) compiled on the host against stand-in
-     types and driven over every combination of the switch (unset, 0, empty, yes, 10, 1x, 1), MADEIRA_APC_BUSY_QUEUE (unset, 1), the APC's owner
-     (none, not an async, an async of another thread, an overlapped async, a synchronous one whose wait handle is gone, a synchronous one
-     with its handle), another thread (none, waiting, running), and the in-process engine (off, on), against a model written here: with
-     the switch off the answer is the one without this change in every case; with it on only "no waiting thread, a synchronous request of
-     this thread with its wait handle" changes, to the issuing thread, and the log line says "issuing thread".
-  4. The settings catalog knows the key, the app clears it at the end of a session, and the CI runs this.
-Needs python3 and a C compiler.
+The real functions (server/thread.c's switches and ios_apc_requeue_target, server/async.c's predicate) are compiled on the host against
+stand-in types and driven over every combination of MADEIRA_APC_DEFER_ISSUER, MADEIRA_APC_BUSY_QUEUE, the APC's owner and type, another
+thread and the in-process engine, against a model written here. The Wine source is $BCD_WINE_SRC, wine/ of this checkout, or ~/madeira-bcd/wine; the Wine parts are skipped
+when none is there or when the one that is there does not carry the change and is not the commit this checkout pins.
 """
 from pathlib import Path
 import itertools
@@ -83,39 +71,16 @@ if not wine:
 if wine:
     print('Wine source: %s (%s)' % (wine, git('rev-parse', '--short=12', 'HEAD', cwd=wine)))
     async_c = (wine / 'server/async.c').read_text()
-    file_h = (wine / 'server/file.h').read_text()
 
     # ------------------------------------------------------------ 1. the predicate
     pred = function(async_c, 'int async_can_defer_to_issuer( struct object *obj, struct thread *thread )\n{')
-    check('the predicate is Madeira\'s: an async object, of this thread, blocking, with a wait handle',
-          'return obj && obj->ops == &async_ops && async->thread == thread &&\n           async->blocking && async->wait_handle;' in pred)
-    before = async_c[:async_c.index('int async_can_defer_to_issuer(')]
-    check('it is compiled for iOS only and declared in file.h under the same guard',
-          before.rstrip().endswith('*/') and '#ifdef WINE_IOS\n/* A pending synchronous request' in before[-900:]
-          and '#ifdef WINE_IOS\nextern int async_can_defer_to_issuer( struct object *obj, struct thread *thread );\n#endif\n' in file_h)
-    check('a synchronous request is "blocking" exactly when its handle is not overlapped, and has a wait handle while it is pending',
-          'async->blocking      = !is_fd_overlapped( fd );' in async_c
-          and 'if (async->initial_status == STATUS_PENDING && async->blocking)' in async_c)
 
-    # ------------------------------------------------------------ 2. the switch, in the source
+    # ------------------------------------------------------------ 2. the switches and the target function
     defer = function(thread_c, 'static int ios_apc_defer_issuer_enabled( void )\n{')
     busy = function(thread_c, 'static int ios_apc_busy_queue_enabled( void )\n{')
     req = function(thread_c, 'static int ios_apc_requeue_enabled( void )\n{')
     target = function(thread_c, 'static struct thread *ios_apc_requeue_target( struct thread *thread, const struct thread_apc *apc )')
     check('the predicate and the four server functions are in the Wine source', all((pred, defer, busy, req, target)))
-    check('the switch is MADEIRA_APC_DEFER_ISSUER, read where it is used (no answer kept from an earlier session), and only the exact value 1 turns it on',
-          'getenv( "MADEIRA_APC_DEFER_ISSUER" )' in defer and "int enabled = e && e[0] == '1' && !e[1];" in defer and 'static int enabled' not in defer
-          and defer.count('getenv(') == 1)
-    line = 'if (!target && ios_apc_defer_issuer_enabled() && async_can_defer_to_issuer( apc->owner, thread ))'
-    busy_line = 'if (!target && !thread->alert_sync && ios_apc_busy_queue_enabled()) target = thread;'
-    check('it is asked only when no waiting thread was found, before the predicate, and before MADEIRA_APC_BUSY_QUEUE',
-          line in target and busy_line in target
-          and target.index('LIST_FOR_EACH_ENTRY') < target.index(line) < target.index(busy_line) < target.index('count++;'))
-    check('a disabled requeue, or an APC that is not an async I/O completion, returns before the switch is looked at',
-          target.index('if (apc->call.type != APC_ASYNC_IO || !ios_apc_requeue_enabled()) return NULL;') < target.index(line))
-    check('the three old log texts are unchanged and "issuing thread" is the fourth',
-          'const char *kept = "kept on the busy thread";' in target and 'kept = "issuing thread";' in target
-          and '"waiting thread" : "dropped, no waiting thread"' in target and 'target == thread ? kept :' in target)
 
     # ------------------------------------------------------------ 3. the real functions, compiled, against a model
     HARNESS = r'''
@@ -264,15 +229,6 @@ int main( int argc, char **argv )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-# ---------------------------------------------------------------- 4. the BCD side
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-check('the settings catalog knows the key (a bool, off by default, read in wine/server/thread.c)',
-      'ConfigOption(key: "env.MADEIRA_APC_DEFER_ISSUER", title: "An answer to a waiting request stays with its thread", kind: .bool, defaultValue: "0"' in catalog
-      and 'sources: ["wine/server/thread.c"]' in catalog.split('env.MADEIRA_APC_DEFER_ISSUER')[1].split('\n')[0])
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-check('a game\'s own line ends with its session (the bridge\'s unsetenv list)', 'unsetenv("MADEIRA_APC_DEFER_ISSUER");' in bridge)
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-apc-defer-issuer.py' in ci)
 
 print('PASS: MADEIRA_APC_DEFER_ISSUER' if ok else 'FAILED: MADEIRA_APC_DEFER_ISSUER')
 sys.exit(0 if ok else 1)

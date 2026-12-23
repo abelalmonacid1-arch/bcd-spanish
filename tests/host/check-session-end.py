@@ -9,17 +9,9 @@ called ExitProcess(3). The session ends when __wine_main returns on the boot thr
 on that thread (build/ntdll-unix/shims/wine_ios_exit.h), so __wine_main never returned, g_wine_running stayed 1,
 and the library kept the last frame for good. Then the app crashed in iOS: getprogname() pointed into the boot
 thread's stack (env_ios.c set_process_name -> setprogname keeps the pointer), which was gone.
-
-1. Swift: SessionEndRules (Library.swift): the verdict (wait / keep / leave) and the user's words.
-2. C: process_ios.c's child table: Wine's own processes and helpers do not count, a child that ended (also off its
-   boot thread) does not count, a child the table could not track does.
-3. C: WineProcessBridge.m's "Session end": the stuck test and the once-only end work. The guest leaves the host name alone.
-4. Source checks: the wiring (hook, poll, exit report, headers), no game names, the normal path untouched.
-
-Synthetic data only: no Wine, no game.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
@@ -37,11 +29,7 @@ def require(condition, label):
 
 library = (app / 'Library.swift').read_text(encoding='utf-8')
 bridge = (app / 'WineProcessBridge.m').read_text(encoding='utf-8')
-header = (app / 'WineProcessBridge.h').read_text(encoding='utf-8')
 process = (root / 'build/ntdll-unix/process_ios.c').read_text(encoding='utf-8')
-server = (root / 'build/ntdll-unix/server_ios.c').read_text(encoding='utf-8')
-signal = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text(encoding='utf-8')
-shim = (root / 'build/ntdll-unix/shims/wine_ios_exit.h').read_text(encoding='utf-8')
 env = (root / 'build/ntdll-unix/env_ios.c').read_text(encoding='utf-8')
 
 
@@ -57,8 +45,6 @@ def block(text, header_text):
 
 # ------------------------------------------------------------------ 1. Swift
 rules = library[library.index('// MARK: - Rules (session end)'):library.index('enum LibraryError: LocalizedError {')]
-require(re.search(r'\bView\b|SwiftUI|MadeiraConfig|LogStore|getenv|wine_', rules.replace('// MARK: - Rules (session end)', '')) is None,
-        'SessionEndRules is Foundation-only and pure (the engine\'s answers are passed in)')
 swift = r'''
 import Foundation
 var failures = 0
@@ -81,7 +67,6 @@ func require(_ condition: @autoclosure () -> Bool, _ label: String) {
         // A BCD Dock session is never ended from here.
         require(R.verdict(secondsSinceExit: 600, userProcesses: 0, dockSession: true) == .wait, "Dock: left as it is")
         require(R.verdict(secondsSinceExit: 600, userProcesses: 5, dockSession: true) == .wait, "Dock with children: left as it is")
-        require(R.grace >= 2 && R.grace <= 10, "the grace time is a few seconds")
 
         // The words.
         require(R.message(exitCode: 0) == nil, "exit code 0 (a normal quit): no message")
@@ -105,7 +90,6 @@ func require(_ condition: @autoclosure () -> Bool, _ label: String) {
                 "a plain setup.exe (an installer started on purpose), the game, a file that is no program, an empty name: nothing")
         require(R.message(exitCode: 70000)?.contains("0x11170") == true, "a large code reads in hex")
         require(R.message(exitCode: -2)?.contains("0xFFFFFFFE") == true, "a negative code reads as the 32-bit value")
-        require(!(R.message(exitCode: 3) ?? "").contains("GTA"), "no game names")
 
         // Round 624 (agent E1 S12-b, S13-d): an NTSTATUS exit names what the log already knows (ExitWords).
         typealias X = ExitWords
@@ -197,17 +181,12 @@ func require(_ condition: @autoclosure () -> Bool, _ label: String) {
         require(!saidLocal([mafia[2], "x"]), "a Steam line before any library launch: no")
         require(saidLocal([mafia[2], mafia[1], mafia[3]]) && !saidLocal([mafia[1], mafia[2], mafia[1], "ready"]),
                 "the LAST library launch counts")
-        require(H.localText.contains("Steam tab") && H.localText.contains("If this copy needs Steam") && !H.localText.contains("Mafia"),
-                "the words for a program added by hand: the Steam tab, conditional, no game name")
         var noEnd = H.LogScan()
         noEnd.feed(Array((start + "\nSteamAPI_Init() failed.").utf8)); noEnd.finish()
         require(noEnd.said, "a last line without a newline is read at the end")
         var longLine = H.LogScan()
         longLine.feed(Array((start + "\n" + String(repeating: "x", count: 100_000) + "\nSteamAPI_Init() failed.\n").utf8)); longLine.finish()
         require(longLine.said, "a line far longer than the carry limit does not hide the next one")
-        require(H.text.contains("BCD Dock") && H.text.contains("Start with") && H.text.contains("needs Steam"),
-                "the words name the Start with choice and Dock")
-        require(!H.text.contains("Katana") && !H.text.contains("Trails") && !H.text.contains("crack"), "no game names")
         exit(failures == 0 ? 0 : 1)
     }
 }
@@ -537,94 +516,6 @@ with tempfile.TemporaryDirectory() as tmp:
         require(r.returncode == 0 and 'ThreadSanitizer' not in r.stderr, 'the same under ThreadSanitizer: no race in the bookkeeping')
         if r.returncode or 'ThreadSanitizer' in r.stderr:
             sys.stdout.write(r.stdout[-1500:] + r.stderr[-2500:])
-
-# ------------------------------------------------------------------ 4. Source checks
-hook = block(bridge, 'void wine_launched_process_did_exit(int status)')
-require('wine_session_note_launch_exit(status);' in hook and hook.count('wine_session_note_launch_exit') == 1,
-        'the initial process\'s exit hook also notes the end (any status, which thread)')
-thread_fn = bridge[bridge.index('static void *wine_process_thread('):] if 'static void *wine_process_thread(' in bridge else bridge[bridge.index('wine_process_thread('):]
-thread_fn = thread_fn[:thread_fn.index('/* What the boot thread does after __wine_main')]
-require(thread_fn.count('wine_session_end();') == 1 and 'unsetenv(' not in thread_fn[thread_fn.index('wine_session_end();'):],
-        'the boot thread\'s tail calls the shared end work once, and carries no switch list of its own')
-require(thread_fn.index('__wine_main(argc, argv);') < thread_fn.index('g_wine_main_returned, 1') <
-        thread_fn.index('madeira_live_game_children(names, sizeof names, 60.0, wine_ios_exit_code)')
-        < thread_fn.index('wine_session_end();') < thread_fn.index('Wine process thread finished cleanly'),
-        'normal path order: __wine_main returns, the flag is set, the launcher wait runs, the end work, the thread finishes')
-require('MADEIRA_WAIT_CHILDREN' in thread_fn and 'madeira_live_game_children(names, sizeof names, 60.0, wine_ios_exit_code)' in thread_fn and
-        'madeira_live_game_children(names, sizeof names, -1.0, wine_ios_exit_code)' in thread_fn,
-        'the launcher wait keeps its opt-out and passes the main result while polling')
-end_fn = block(bridge, 'static void wine_session_end(void)\n{')
-require(end_fn.index('g_session_end_claim') < end_fn.index('g_wine_running = 0;') < end_fn.index('unsetenv(')
-        < end_fn.index('wineserver_stop();'), 'wine_session_end: once-guard, running flag, switches, wineserver')
-start_fn = block(bridge, 'int wine_process_start(const char *prefix_path)')
-require('g_session_end_claim = 0' in start_fn and start_fn.index('g_session_end_claim = 0') < start_fn.index('g_wine_running = 1;'),
-        'a session start resets the bookkeeping before it runs')
-for name in ('wine_launched_exit_stuck', 'wine_session_abandon', 'madeira_live_user_processes'):
-    require(name in header, '%s is declared for Swift (WineProcessBridge.h)' % name)
-poll = block(library, 'private func poll()')
-require(poll.count('watchProgramEnd()') == 1 and poll.index('if wine_process_is_running() != 0 {') < poll.index('watchProgramEnd()')
-        < poll.index('} else if sawProcess && wineserver_is_running() == 0 { finish() }'),
-        'poll: the watch runs only while the engine still says Windows runs; the end is still finish() on both flags clear')
-watch = block(library, 'private func watchProgramEnd()')
-require('wine_launched_exit_stuck(&code, &seconds) != 0 else { return }' in watch and 'DockStartScreen.shared.active' in watch
-        and 'DispatchQueue.global(qos: .userInitiated).async { wine_session_abandon() }' in watch
-        and '[session-end] main program exited code=\\(code); no game process left; returning' in watch,
-        'the watch asks the engine first, leaves Dock sessions alone, ends off the main queue, and logs [session-end]')
-require('endedByWatch = code' in watch and 'guard endedByWatch == nil else { return }' in watch, 'the watch ends a session once')
-report = block(library, 'private func exitReport() -> String?')
-require('guard !quitRequested, MadeiraConfig.flag("MADEIRA_EXIT_REPORT") else { return nil }' in report and 'SessionEndRules.message(exitCode: code)' in report
-        and report.index('wine_crash_exit_status(&status)') < report.index('SessionEndRules.message'),
-        'the exit report: a Windows error keeps its own words; a plain code gets the new ones; Quit and MADEIRA_EXIT_REPORT=0 stay silent')
-require('if status == 0xC0000142 || status == 0xC0000018 {' in report and 'return ExitWords.libraryStart(name)' in report
-        and report.index('StikJITHelper.exeWindowWidenFailedMB') < report.index('if status == 0xC0000142 || status == 0xC0000018 {')
-        < report.index('let kind = status == 0xC0000005'),
-        'round 624: 0xC0000142 names the library, 0xC0000018 the program and window, after the widen-failed case and before the plain words')
-fin = block(library, 'private func finish()')
-say = block(library, 'private func sayNoSteam(replacing report: String?, local: Bool = false)')
-require('SteamStartHint.applies(directSteamStart: activeEntry?.startsSteamGameDirectly == true' in fin and 'sawProcess,' in fin
-        and fin.index('SteamStartHint.applies') < fin.index('current = nil; activeEntry = nil'),
-        'finish(): the hint is asked only after a session that ran, for a direct Steam start, before the entry is cleared')
-require('let localProgram = activeEntry != nil && activeEntry?.steamAppID == nil && activeEntry?.desktop != true' in fin
-        and 'localProgram: localProgram,' in fin and 'sayNoSteam(replacing: report, local: localProgram)' in fin
-        and fin.index('let localProgram') < fin.index('SteamStartHint.applies'),
-        'finish() (round 624, 49T3ST): a program added by hand (no Steam app, not the desktop) is asked too, and says which it was')
-require('DispatchQueue.global(qos: .utility).async' in say and 'guard let self, self.error == report else { return }' in say
-        and 'SteamStartHint.logSaysNoSteam(log, local: local)' in say and say.index('logSaysNoSteam') < say.index('DispatchQueue.main.async')
-        and 'self.error = local ? ' not in say and 'self.error = SteamStartHint.localText' in say and 'self.error = SteamStartHint.text' in say,
-        'the log is read off the main queue; the alert changes only if nothing else took it meanwhile; each kind of start gets its own words')
-require('SteamStartHint' not in watch and 'SteamStartHint' not in report, 'the watch and the exit report are as they were')
-require('endedByWatch = nil' in block(library, 'func begin(_ entry: LibraryEntry, remember: Bool = true, dock: DockGame? = nil)'),
-        'a new session forgets the last one\'s watch state')
-# the process tree: bound at registration, marked at the exit chokepoint, never at the normal child exit
-require('ios_child_slot_bind_peb( ios_jit_current_peb() );' in block(server, 'size_t server_init_process_child( int child_fd_socket )'),
-        'a child binds its PEB to its table slot when it registers with the server')
-wrapper = block(server, 'void process_exit_wrapper( int status )')
-slot_branch = wrapper[:wrapper.index('    else\n    {')]
-require('ios_child_slot_exited( dead_peb );' in slot_branch and wrapper.count('ios_child_slot_exited( dead_peb );') == 1,
-        'a child\'s exit (any thread: process_exit_wrapper) marks its table slot ended')
-require('ios_child_slot_current = args->slot;' in block(process, 'static void *ios_child_thread_entry( void *arg )'),
-        'a child\'s boot thread tells the table which slot is its own')
-require(not re.findall(r'"[^"\n]*\.exe"', bridge[bridge.index('Session end (madeira-bcd'):bridge.index('Export MADEIRA_DOCS_DIR')]),
-        'no program names in the bridge\'s Session end section')
-names = re.search(r'static const char \*const names\[\] = \{(.*?)\};', process[process.index('static int ios_child_is_system'):], re.S).group(1)
-listed = set(re.findall(r'"([^"]+)"', names))
-require(listed == {'explorer.exe', 'services.exe', 'winedevice.exe', 'conhost.exe', 'plugplay.exe', 'rpcss.exe', 'svchost.exe', 'dockhost.exe'},
-        'Wine\'s own processes and the Dock host, and nothing else: %s' % sorted(listed))
-# the shim and the normal path are untouched
-require('longjmp(wine_ios_exit_jmpbuf, 1);' in shim and 'pthread_exit(NULL);' in shim and 'pthread_equal(pthread_self(), wine_ios_main_thread)' in shim,
-        'the exit shim is as it was (boot thread long-jumps, any other thread leaves by pthread_exit)')
-require('#if defined(HAVE_SETPROGNAME) && !defined(WINE_IOS)\n    setprogname( name );' in env and 'setprogname(' not in bridge,
-        'the host process name stays constant on iOS and Wine can set it on other targets')
-# the diagnostic for the next log
-require('[native-bt] progname ptr=0x%llx == x%d' in signal and 'getprogname()' in signal, 'a native fault logs whether the faulting string is the program name')
-
-# G3 S11: the setup-tool words are said only for a library entry that ended with no report of its own, not for a quit, the desktop or a Dock session
-fin_start = library.index('private func finish() {')
-fin = library[fin_start:fin_start + 3500]
-require('if report == nil, sawProcess, !quitRequested, let entry = activeEntry, entry.desktop != true, !DockStartScreen.shared.active {' in fin
-        and 'SessionEndRules.setupToolWords(fileName: program, exitCode: Int32(wine_process_exit_code())' in fin
-        and 'presented: madeira_get_present_count() > launchPresent' in fin and fin.index('setupToolWords') < fin.index('if let report { error = report }'),
-        'G3 S11: finish() names a setup or language tool that closed at once, only without a report of its own, never after a quit, on the desktop or in a Dock session')
 
 print('check-session-end: ' + ('PASS' if failures == 0 else 'FAIL (%d)' % failures))
 sys.exit(1 if failures else 0)

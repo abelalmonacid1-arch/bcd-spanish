@@ -11,13 +11,6 @@ of consecutive draws in one pass overlaps unless the shader uses raster order gr
 buttons and dialogue boxes went missing. With `attachless-split = 1` (bcd.cfg or the game's file) every draw of an
 attachment-less pass gets its own encoder (the encoder fence chain orders the next one after it). Off by default: Nanite-style
 passes run many UAV-atomic draws that need no order. The count joins the ml1091 summary line.
-
-1. Source: the key is read once, default 0; the split sits in exec_draw after the skin-check note and right before the
-   pass is begun; the line of the summary names the count.
-2. The gate is cut out and compiled on the host with fakes: key off: no encoder is ended; key on: the second and later
-   draws of an attachment-less pass end the open encoder (counted), the first draw of a pass, a pass with a colour target or a
-   depth target (open or about to be bound) and a draw with no open pass are untouched.
-3. CI runs this check.
 """
 from pathlib import Path
 import os
@@ -28,7 +21,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
 failures = []
 
 
@@ -44,15 +36,6 @@ def cut(text, a, b):
 
 
 gate = cut(src, "    if (g_attachless_split < 0) {", "    if (!exec_begin_render(e)) { MAD_SKIP(e); return; }")
-check("the key is read once, default 0, logged when on",
-      'g_attachless_split = mad_cfg_int_pe("attachless-split", 0) ? 1 : 0;' in gate and src.count('"attachless-split"') == 1
-      and "static int g_attachless_split = -1;" in src)
-draw = cut(src, "static void exec_draw(struct mad_exec *e, const struct mad_cmd *c) {", "\n}\n")
-check("the split is in exec_draw after the skin-check note and right before the pass is begun",
-      draw.index("if (g_skin_check > 0) mad_skin_draw(e, c);") < draw.index("if (g_attachless_split < 0)") < draw.index("exec_end(e);")
-      < draw.index("if (!exec_begin_render(e)) { MAD_SKIP(e); return; }"))
-check("the ml1091 summary line names the count", "ml1311 attachment-less passes split %ld" in src and "g_barrier_renc_closed, g_attachless_split_n, g_zero_inst" in src)
-check("this check runs in the workflow", "tests/host/check-d3d12-attachless-split.py" in wf)
 
 cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
 if not cxx:

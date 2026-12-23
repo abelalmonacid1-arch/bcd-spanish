@@ -15,19 +15,6 @@ The change (winemetal_unix.c): frame generation binds to the largest layer prese
 presents as usual; a layer silent for 2 s gives the binding up; the state is behind a mutex taken with
 trylock (a busy or dead holder only costs that frame its generated twin);
 MADEIRA_FRAMEGEN_ONE_LAYER=0 follows every layer again. Only sessions with MADEIRA_FRAMEGEN=1 reach it.
-
-1. Source checks on the dxmt tree: the caller is untouched (mode != 2 && madeira_fg_enabled() && present),
-   no interpolator state is touched before the lock is held, every exit after the lock unlocks, the
-   interpolator itself still runs inside the lock only.
-2. The function and its helper are cut out of the source and compiled on the host (C++, small fakes for
-   Metal / mach time) with a clock the harness drives; scenarios: one layer (every frame reaches the
-   interpolator), a small helper layer beside a big game layer (the helper never does, the game always
-   does, the interpolator is never rebuilt by the helper), a bigger layer taking over (history reset
-   once), a silent bound layer giving the binding up after 2 s (not before), the lock held by another
-   thread (the frame returns 0 at once, nothing runs, the busy line comes every 600th), a lock held for
-   good by a killed thread, ONE_LAYER=0 (every layer reaches the interpolator).
-3. The build runs this check.
-SKIP (exit 0) without the dxmt submodule.
 """
 from pathlib import Path
 import os
@@ -52,40 +39,11 @@ def check(what, cond):
         failures.append(what)
 
 
-def cut(text, start, end_marker):
-    a = text.index(start)
-    b = text.index(end_marker, a)
-    return text[a:b]
-
-
 if "madeira_fg_other_layer" not in src:
     check("winemetal_unix.c has the one-layer frame generation (dxmt 1f617cd): pin the dxmt fork at the commit that carries it", False)
     print("FAILED: frame generation one layer")
     sys.exit(1)
 
-# ---- 1. source checks
-fn = cut(src, "static int madeira_fg_present(id<MTLCommandBuffer> cb", "\n}\n") + "\n}\n"
-helper = cut(src, "static int madeira_fg_other_layer(", "\nstatic int madeira_fg_present(")
-trylock = fn.index("pthread_mutex_trylock(&g_fg_mu)")
-inner = fn.index("madeira_fg_present_inner(cb, drawable)")
-check("no state of the interpolator (g_fg.) is touched before the lock is held except after trylock succeeded",
-      "g_fg." not in fn[:trylock] and fn.index("g_fg.have_prev = 0") > trylock)
-check("the interpolator runs after the lock is taken and before it is released",
-      trylock < inner < fn.index("pthread_mutex_unlock(&g_fg_mu);\n  return r;"))
-check("every early return after the lock is held unlocks first",
-      fn.count("pthread_mutex_unlock(&g_fg_mu)") == 2 and "pthread_mutex_lock(" not in fn)
-check("the lock is taken only with trylock (never blocks)", "pthread_mutex_lock(&g_fg_mu)" not in src)
-check("MADEIRA_FRAMEGEN_ONE_LAYER=0 follows every layer again (read once, default on)",
-      'getenv("MADEIRA_FRAMEGEN_ONE_LAYER")' in fn and "g_fg_one_layer = !(e && *e == '0');" in fn
-      and src.count('"MADEIRA_FRAMEGEN_ONE_LAYER"') == 1)
-check("the layer pointer is only compared, never dereferenced",
-      "layer->" not in fn and "[layer " not in fn and "(void *)drawable.layer" in fn)
-check("the other-layer decision lives in one small function with the 2 s silence limit",
-      "2000000000ull" in helper and helper.count("return") == 3)
-hook = cut(src, "_MTLCommandBuffer_presentDrawable(void *obj) {", "\n}\n")
-check("the caller is as before: presents both frames itself only when the function returned 1",
-      "mode != 2 && madeira_fg_enabled() &&" in hook
-      and "madeira_fg_present((id<MTLCommandBuffer>)params->handle, (id<CAMetalDrawable>)params->arg)) {\n    madeira_log_present_cadence(\"presentFramegen\", 0.0);\n    return STATUS_SUCCESS;" in hook)
 
 # ---- 2. the host harness
 cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
@@ -259,9 +217,6 @@ static int present(FakeCb *cb, FakeDrawable &d) { return madeira_fg_present(cb, 
                     print(r.stderr[-1500:])
                 check(f"harness phase {phase} ({what})", r.returncode == 0)
 
-# ---- 3. workflow
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("this check runs in the workflow", "tests/host/check-dxmt-framegen-one-layer.py" in wf)
 
 print("FAILED: frame generation one layer" if failures else "PASS: frame generation one layer")
 sys.exit(1 if failures else 0)

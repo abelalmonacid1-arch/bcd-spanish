@@ -10,17 +10,8 @@ to), 32 KB GPU-ordered copies of those streams summarised after the queue's
 fence wait, and the shaders' bytecode. view-census names typed-buffer views
 that fall back to plain descriptors or are cut short, and views past their
 resource, without changing how any view is made.
-
-Checks: both off by default and every hook guarded by them; captures force the
-synchronous Signal path and are printed only by the queue that recorded them;
-the typed-view reason codes leave the old results untouched; settings catalog
-entries; Horizon Zero Dawn's list turns both on. The line helper, the capture
-summary, the per-queue flush and the typed-view reasons are compiled and run
-against stubs.
 """
 from pathlib import Path
-import json
-import re
 import shutil
 import subprocess
 import sys
@@ -28,15 +19,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 pe = (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-recs = json.loads((root / 'recommended/recommendations.json').read_text())
 ok = True
-
-
-def rule_config(rules, ident):
-    """A rule's config lines in recommended/recommendations.json (the lists since 2026-10-18)."""
-    rule = next(r for r in rules['rules'] if r['id'] == ident)
-    return '\n'.join(l if isinstance(l, str) else l['line'] for l in rule['config'] + rule.get('smallRAMConfig', []))
 
 
 def check(what, cond):
@@ -76,160 +59,6 @@ def body(sig):
         i += 1
     raise AssertionError('unterminated: ' + sig)
 
-
-check('skin-check off by default', 'mad_cfg_int_pe("skin-check", 0)' in pe)
-check('skin-check-every defaults to 300 presents, at least 30', 'mad_cfg_int_pe("skin-check-every", 300)' in pe and
-      'g_skin_every = ev < 30 ? 30 : ev;' in pe)
-check('skin-check-capture defaults to on (copies), 0 logs only', 'mad_cfg_int_pe("skin-check-capture", 1)' in pe)
-check('view-census off by default', 'mad_cfg_int_pe("view-census", 0)' in pe)
-check('tv-hash on by default (0 keeps the scan), in the settings catalog; the table is freed with the resource',
-      'mad_cfg_int_pe("tv-hash", 1)' in pe and 'ConfigOption(key: "tv-hash"' in catalog and
-      'free(r->tview); free(r->tvh); free(r->xview);' in pe and 'k = mad_tvh_find(r, (UINT)fmt, byte_off, num, (UINT)uav);' in pe)
-
-draw = body('static void exec_draw(struct mad_exec *e, const struct mad_cmd *c)')
-check('draw: the hook runs only with the switch on, before the render pass begins',
-      'if (g_skin_check > 0) mad_skin_draw(e, c);' in draw and
-      draw.index('if (g_skin_check > 0) mad_skin_draw(e, c);') < draw.index('if (!exec_begin_render(e)) { MAD_SKIP(e); return; }'))
-check('draw: the vertex-stage ranges are logged only for a logged draw, and tab_on is cleared on every path',
-      'e->sk->tab_on = e->sk->draw_gpu == 2;' in draw and '{ if (e->sk) e->sk->tab_on = 0; MAD_SKIP(e); return; }' in draw and
-      'if (e->sk && e->sk->tab_on) { e->sk->tab_on = 0; mad_skin_vs_line(e); }' in draw)
-disp = body('static void exec_dispatch(struct mad_exec *e, const struct mad_cmd *c)')
-check('dispatch: tables built with tab_on, cleared whether or not they built',
-      disp.count('e->sk->tab_on = e->sk->tab_cs = 0;') == 2 and 'if (e->sk) e->sk->tab_on = e->sk->tab_cs = 1;' in disp)
-check('dispatch: logged after it was encoded, last',
-      disp.rstrip().endswith('if (e->sk) mad_skin_dispatch(e, c);   /* madeira-bcd skin-check */\n}'))
-ex = body('static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t cb)')
-check('replay state only in check frames, freed at the end of the list (before ring-share parks its chunks)',
-      'if (g_skin_now) mad_skin_begin(&e);' in ex and
-      'if (e.sk) mad_skin_end(&e);   /* madeira-bcd skin-check */\n    if (l->nrings && q->device->gpu_event && mad_ring_share_on()) mad_ring_park(q, l);\n}' in ex)
-bt = body('static int mad_air_build_tables_ex_body(struct mad_exec *e, const struct mad_rootsig *rs, const UINT64 *root,')
-check('bridge: each resolved range is named only while tab_on is set, before it is encoded',
-      'if (e->sk && e->sk->tab_on) mad_skin_tok(e, rg, &de, direct);' in bt and
-      bt.index('mad_skin_tok(e, rg, &de, direct)') < bt.index('if (rg->type == MADEIRA_IR_AIR_CBV) {'))
-sa = body('static int mad_signal_async(struct mad_queue *q, ID3D12Fence *fence, UINT64 value)')
-check('pending captures force the synchronous Signal (its fence wait completes them)',
-      'if (!d->gpu_event || d->ncap || g_sk_n) return 0;' in sa)
-sr = body('static HRESULT mad_signal_run(struct mad_queue *q, ID3D12Fence *fence, UINT64 value)')
-check('the signalling queue prints its own captures after the wait',
-      sr.index('mad_cb_retire(q->device, q->pending[i])') < sr.index('if (g_sk_n) mad_skin_flush(q);') < sr.index('return ID3D12Fence_Signal(fence, value);'))
-check('dispatch, converter (DXIL) path: the root signature as bound is named after its argument slot',
-      disp.index('e->cpso->has_root_off ? e->cpso->root_off : NULL, e->cpso)) { MAD_SKIP(e); return; }') <
-      disp.index('mad_skin_rs_tok(e, e->crs, e->croot, (const UINT32 (*)[64])e->cconsts, ~0u);'))
-sdr = body('static void mad_skin_draw(struct mad_exec *e, const struct mad_cmd *c)')
-check('draw, converter (DXIL) path: the vertex stage\'s parameters from the root signature',
-      'if (s->draw_gpu == 2 && p->backend != MADEIRA_IR_BACKEND_AIRCONV) {' in sdr and
-      '(1u << MADEIRA_IR_VIS_ALL) | (1u << MADEIRA_IR_VIS_VERTEX) | (1u << MADEIRA_IR_VIS_GEOMETRY));' in sdr)
-cs = body('static HRESULT device_CreateComputePipelineState_impl(ID3D12Device *This,')
-check('compute bytecode kept by its fault-report hash, only with the switch',
-      'if (mad_skin_on()) mad_bc_keep(hh, b, p->cs_len);' in cs)
-gp = body('static HRESULT device_CreateGraphicsPipelineState_impl(ID3D12Device *This,')
-check('vertex bytecode hashed and kept only with the switch',
-      'if (mad_skin_on()) {   /* madeira-bcd skin-check' in gp and
-      'p->vs_hash = mad_fnv64(desc->VS.pShaderBytecode, desc->VS.BytecodeLength);' in gp)
-check('Present drives the windows', 'if (mad_skin_on()) mad_skin_present(s->presents);' in pe)
-sd = body('static void mad_skin_draw(struct mad_exec *e, const struct mad_cmd *c)')
-check('a GPU-written stream is a bound buffer with ALLOW_UNORDERED_ACCESS that the pipeline fetches',
-      '((mask >> sl) & 1) && r && r->buffer && (r->desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)' in sd)
-check('outside check frames the draw hook only notes the first such draw',
-      sd.index('if (!s) return;') < sd.index('s->ndraw++;') and 'InterlockedExchange(&g_skin_seen, 1)' in sd)
-check('log budgets per window and in all, reset when a window starts',
-      'InterlockedExchange(&g_skin_win_lines, 0); InterlockedExchange(&g_skin_win_caps, 0);' in pe and
-      'g_skin_win_lines) <= MAD_SKIN_WIN_LINES && InterlockedIncrement(&g_skin_lines) <= MAD_SKIN_LINE_BUDGET' in pe)
-check('per-frame limits: 64 draws, 96 copies of at most 32 KB',
-      'if (nd > 64)' in sd and 'InterlockedIncrement(&g_skin_caps_frame) > 96' in sd and 'if (len > 32768) len = 32768;' in sd)
-check('the writer of a stream is looked up among this frame\'s dispatches only',
-      'w->frame == g_skin_frame && w->r == r && w->off <= e->vb[sl].off' in sd)
-cap = body('static int mad_skin_capture(struct mad_exec *e, const char *label, struct mad_resource *r, UINT64 off, UINT len, UINT kind, UINT stride, UINT dump)')
-check('copies stay inside the resource and the capture buffer (4 MB, 24 with skin-dump), and remember their queue',
-      'if (off + len > r->size) len = (UINT)(r->size - off) & ~3u;' in cap and 'g_sk_used + len <= g_sk_bytes' in cap and
-      'c->q = e->q;' in cap and 'g_sk_n < MAD_SK_N' in cap and 'bi.length = g_sk_bytes;' in cap and
-      'static UINT g_sk_bytes = MAD_SK_BYTES;' in pe and 'if (g_skin_dump) g_sk_bytes = 24u << 20;' in pe)
-check('485: a copy of CPU-written memory keeps the CPU\'s bytes at replay and holds its resource until printed',
-      'r->cpu && (r->heap == D3D12_HEAP_TYPE_UPLOAD || r->heap == D3D12_HEAP_TYPE_CUSTOM) && (c->snap = malloc(len))' in cap and
-      'c->src = r; ID3D12Resource_AddRef((ID3D12Resource *)r);' in cap)
-tbv = body('static int mad_typed_buffer_view(struct mad_device *d, struct mad_resource *r, DXGI_FORMAT fmt,')
-# Build 618 (Spider-Man 2): a view wider than Metal's 2^28-texel texture-buffer limit is cut to 2^28 (the descriptor keeps the full
-# GPU address and size for the RawBuffer rewrite) instead of refused with reason 6; an empty view is still refused (5).
-check('typed views: every refusal names its reason, the cut-short view is still made, a view past 2^28 texels is cut, not refused',
-      all(('*why = %d' % k) in tbv for k in (1, 2, 3, 4, 5, 7, 8, 9)) and
-      'if (!width) { LeaveCriticalSection(&d->view_lock); if (why) *why = 5; return 0; }' in tbv and
-      'if (width > (1u << 28)) { width = (1u << 28); cut = 1; }' in tbv and '*why = 6' not in tbv)
-srv = body('static void STDMETHODCALLTYPE device_CreateShaderResourceView(ID3D12Device *This,')
-uav = body('static void STDMETHODCALLTYPE device_CreateUnorderedAccessView(ID3D12Device *This,')
-for name, f, u in (('SRV', srv, '0'), ('UAV', uav, '1')):
-    check(name + ': a typed view still returns only when it was made',
-          'ok = mad_typed_buffer_view((struct mad_device *)This, r, desc->Format, first, num, ' + u + ', e, &vwhy);' in f and
-          'if (ok) return;' in f)
-    check(name + ': plain views past their resource are counted only with view-census',
-          'if (g_view_census && (first + num) * stride > r->size && mad_vc_on()) mad_vc_past(r, ' + u + ', first, num, stride);' in f)
-check('UAV counter: still bound only when its view was made', 'if (cok) {' in uav)
-cbv = body('static void STDMETHODCALLTYPE device_CreateConstantBufferView(ID3D12Device *This,')
-check('CBV: checked only with view-census, before the descriptor is written',
-      cbv.index('if (g_view_census && mad_vc_on()) mad_vc_cbv(') < cbv.index('mad_set_buffer_descriptor(e, desc->BufferLocation, desc->SizeInBytes);'))
-
-for key, kind, default in (('skin-check', 'int', '0'), ('skin-check-every', 'int', '300'),
-                           ('skin-check-capture', 'bool', '1'), ('view-census', 'bool', '0'),
-                           ('skin-check-trace', 'bool', '0'), ('skin-dump', 'bool', '0'), ('typed-view-align', 'int', '0')):
-    m = re.search(r'key: "' + re.escape(key) + r'".*?kind: \.(\w+), defaultValue: "([^"]*)"', catalog)
-    check('catalog: ' + key + ' (' + kind + ', default ' + default + ')', m is not None and m.group(1) == kind and m.group(2) == default)
-hzd = rule_config(recs, 'horizon-zero-dawn')
-check('Horizon Zero Dawn\'s list (v10): view-census on, the skinning diagnostics off again',
-      'view-census = 1' in hzd and 'skin-check' not in hzd and 'skin-dump' not in hzd)
-# build 485
-check('485: skin-check-trace, skin-dump and typed-view-align off by default',
-      'mad_cfg_int_pe("skin-check-trace", 0)' in pe and 'mad_cfg_int_pe("skin-dump", 0)' in pe and
-      'mad_cfg_int_pe("typed-view-align", 0)' in pe)
-check('typed-view-align: anything but 4, 16 or 256 is 64, and 64 without view-census asks Metal nothing',
-      'int a = v == 4 || v == 16 || v == 256 ? (int)v : 64;' in pe and 'if (want == 64 && g_view_census <= 0) return 64;' in pe and
-      'if (want == 64) return 64;   /* view-census alone: logged, nothing changes */' in pe and 'if (fl > 256) fl = 256;' in pe)
-check('typed-view-align: the element offset is the one the view was made with', 'elem_off = r->tview[k].eoff;' in tbv and
-      'r->tview[k].eoff = (UINT8)elem_off;' in tbv and '& ~(UINT64)63; elem_off = (r->tview[k].off' not in tbv)
-check('skin-check-trace: every draw of the trace frame, before anything else in the hook',
-      'if (s && mad_skin_trace_frame()) mad_skin_trace(e, c);' in sd and
-      sd.index('mad_skin_trace(e, c);') < sd.index('if (!gpu) { if (s) s->ncs = s->ndl = 0; return; }') and
-      'return g_skin_trace && g_skin_window <= 2 && g_skin_frame == g_skin_win_first;' in pe)
-check('skin-dump: the first window\'s first two frames, once per shader or stream a frame',
-      'return g_skin_dump && g_skin_window == 1 && g_skin_frame - g_skin_win_first < 2;' in pe and
-      'UINT dump = mad_skin_dump_frame() && mad_skin_dump_once(h);' in pe and
-      'dump = mad_skin_dump_frame() && mad_skin_dump_once(((UINT64)r->serial << 40) ^ off);' in sd)
-check('a window records its first frame',
-      'InterlockedIncrement(&g_skin_window); InterlockedExchange(&g_skin_win_first, InterlockedIncrement(&g_skin_frame));' in pe)
-check('pipelines: the input layout tag only with skin-check-trace, freed with the pipeline',
-      'if (g_skin_trace <= 0 || !il || !il->NumElements || !il->pInputElementDescs) return;' in pe and
-      'free(p->il_tag);   /* madeira-bcd skin-check-trace */' in pe and
-      'mad_bc_keep_ex(p->vs_hash, desc->VS.pShaderBytecode, desc->VS.BytecodeLength, p->il_int);' in gp)
-check('Horizon Zero Dawn\'s list: typed-view-align 16 with typed-view-shadow (487; the probe showed 4 behaves as 16)',
-      'typed-view-align = 16' in hzd and 'typed-view-shadow = 1' in hzd and 'typed-view-align = 4' not in hzd)
-# build 486: typed-view-align = 4
-kern = (root / 'madeira-d3d12/src/pe/mad_kernels.metal').read_text()
-probe = body('static int mad_tv_probe(struct mad_device *d) {')
-check('486: the probe kernel reads texel 0 (and 1) of four texture buffers, behind its own guard, before the clear shaders',
-      '#ifndef MAD_NO_TEXBUF_PROBE' in kern and 'kernel void mad_texbuf_probe(' in kern and
-      kern.index('kernel void mad_texbuf_probe(') < kern.index('#ifndef MAD_NO_CLEAR_RECTS') and
-      all(x in kern for x in ('out[0] = t32.read(0u).x;', 'out[1] = t32.read(1u).x;', 'out[2] = t32b.read(0u).x;',
-                              'out[3] = t16.read(0u).x;', 'out[4] = t8.read(0u).x;')))
-check('486: the probe makes R32 at +4 and +20, R16 at +2, R8 at +1 over bytes 0, 1, 2, ... and wants those bytes back',
-      '{ WMTPixelFormatR32Uint, 4, 4 }, { WMTPixelFormatR32Uint, 20, 4 }, { WMTPixelFormatR16Uint, 2, 2 }, { WMTPixelFormatR8Uint, 1, 1 } };' in probe and
-      '((unsigned char *)bs.memory.ptr)[i] = (unsigned char)i;' in probe and
-      'o[0] == 0x07060504u && o[1] == 0x0b0a0908u && o[2] == 0x17161514u) mask |= 1;' in probe and
-      '(made & 4) && o[3] == 0x0302u) mask |= 2;' in probe and '(made & 8) && o[4] == 0x01u) mask |= 4;' in probe)
-check('486: a texture Metal refuses off the boundary is bound at 0 so the kernel still runs, and its size fails',
-      'tex[i] = MTLBuffer_newTexture(src, &ti, 0, 8 * t[i].bytes);' in probe and 'if (tex[i] && ti.gpu_resource_id) { made |= 1 << i; continue; }' in probe)
-check('486: the probe waits for its command buffer, counts an error as not run, and releases what it made',
-      'MTLCommandBuffer_waitUntilCompleted(cb);' in probe and 'ran = MTLCommandBuffer_status(cb) != WMTCommandBufferStatusError;' in probe and
-      'for (i = 0; i < 4; i++) if (tex[i]) NSObject_release(tex[i]);' in probe and 'if (pool) NSObject_release(pool);' in probe and
-      'NSObject_retain(cb);' in probe and 'if (cb) NSObject_release(cb);' in probe)
-check('486: no helper kernel (or no probe in it): no exact starts',
-      'd3d12_log("[typed-view] probe: no helper kernel in this build; views start at the typed-view-align boundary (16 for 4)\\n");\n        return 0;' in probe)
-check('486: probed once, before the first view and outside the view lock',
-      'if (mad_tv_exact_on() || mad_tv_mode() == 4) mad_tv_probe_once(d);' in tbv and
-      tbv.index('mad_tv_probe_once(d);') < tbv.index('EnterCriticalSection(&d->view_lock);') and
-      'if (g_tv_exact < 0) g_tv_exact = mad_tv_probe(d);' in pe)
-check('486: a refused start goes to 16 (from an exact start), else to 64',
-      'UINT next = al < 16 ? 16 : 64;' in tbv and 'al = next;' in tbv)
-check('486: view-census reports the views made with an element offset, by pixel format, and the exact starts',
-      'typed views made with an element offset (texture started before the view)' in pe and
-      'if (elem_off) {   /* madeira-bcd: what typed-view-align leaves to the converter (view-census reports it) */' in tbv)
 
 harness = r'''
 #include <stdio.h>

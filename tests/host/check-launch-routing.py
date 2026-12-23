@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
 """WoW64 launch routing in WineProcessBridge.m; no Wine, no app build.
 
-Part A reads the launch function and checks that a target which is not a 32-bit PE takes
-the path it took before: the name heuristic that picks the session core is untouched and
-is overridden only for an i386 target, every WoW64 step (syswow64 farm, wbem, winsxs, the
-host-probe export) is behind "the bundle carries the i386 set" or "the target is i386",
-and ios_main_image_i386 is published before __wine_main. Part B compiles the production
-madeira_pe_machine and madeira_target_machine against synthetic PE files and a fake bundle.
+Compiles the production madeira_pe_machine and madeira_target_machine against synthetic
+PE files and a fake bundle.
 """
 from pathlib import Path
-import re, subprocess, tempfile
+import subprocess, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "app/Madeira/WineProcessBridge.m").read_text().replace("\r\n", "\n")
@@ -20,44 +16,7 @@ def function(source, start):
         depth += (source[c] == "{") - (source[c] == "}"); c += 1
     return source[a:c]
 
-# ---- Part A: the launch function
-thread = function(src, "static void *wine_process_thread(void *arg) {")
-upstream_ec = """BOOL use_arm64ec = (force_ec && *force_ec == '1') ||
-                           (strstr(madeira_exe, "x64") != NULL) ||
-                           (strchr(madeira_exe, '\\\\') != NULL);"""
-assert upstream_ec in thread, "the session-core heuristic is upstream's, verbatim"
-assigns = re.findall(r"use_arm64ec\s*=[^=][^;]*;", thread)
-# round 579 (tests/host/check-cmd-bundle.py): the last NO is the cmd.exe override, behind madeira_target_is_cmd; build 666 (issue #44):
-# the one before it is the native ARM64 override, behind madeira_target_is_native_arm64 (a 0xaa64 program outside C:\windows).
-assert assigns[1:] == ["use_arm64ec = NO;", "use_arm64ec = NO;", "use_arm64ec = NO;"], assigns
-assert "if (madeira_target_is_native_arm64(madeira_exe, target_machine)) {" in thread, "a native ARM64 program changes the core too"
-assert "if (is_i386_target) use_arm64ec = NO;" in thread, "an i386 target changes the core"
-assert "if (madeira_target_is_cmd(madeira_exe)) {" in thread, "and so does cmd.exe, which only aarch64-windows ships"
-assert "const BOOL is_i386_target = has_i386_set && target_machine == MADEIRA_IMAGE_FILE_MACHINE_I386;" in thread
-farm = thread[thread.index("if (has_i386_set) {"):]
-farm = farm[:farm.index("/* ml719: REPAIR THE SHELL FOLDERS.")]
-assert "madeira_link_syswow64(fm, prefix, bundlePath);" in farm
-# #84: syswow64\\wbem and the x86 side-by-side store are seeded for every session that
-# has the i386 farm (a 64-bit target starts 32-bit children too), not for i386 targets only.
-assert "madeira_link_syswow64_wbem(" in farm and "madeira_seed_winsxs_x86(" in farm, "wbem/winsxs with the i386 farm"
-assert "is_i386_target" not in farm, "wbem/winsxs no longer depend on the target's machine"
-for call in ["madeira_link_syswow64(", "madeira_link_syswow64_wbem(", "madeira_seed_winsxs_x86(",
-             "madeira_publish_host_probe()"]:
-    assert thread.count(call) == 1, call
-assert thread.index("ios_main_image_i386 = is_i386_target ? 1 : 0;") < thread.index("__wine_main(argc, argv);")
-# Every session: both FEX modules read the probe (an A12/A13 64-bit game needs FlagM/FlagM2 off).
-assert "        madeira_publish_host_probe();   /* both FEX modules read it" in thread
-exe = thread[thread.index("char exe_path[512];"):]
-exe = exe[:exe.index("// Optional MADEIRA_ARGS")]
-i386_branch = exe[exe.index("} else if (is_i386_target) {"):]
-assert i386_branch.index('"C:\\\\windows\\\\syswow64\\\\%s"') < i386_branch.index("} else {"), exe
-assert 'snprintf(exe_path, sizeof(exe_path), "C:\\\\windows\\\\system32\\\\%s", madeira_exe);' in exe
-sxs = function(src, "static void madeira_seed_winsxs_x86(")
-assert "x86_%s_%s_%s_none_deadbeef" in sxs and 'processorArchitecture=\\"x86\\"' in sxs
-assert "arm64" not in sxs and "amd64" not in sxs, "only x86 assemblies are written"
-print("PASS: non-i386 targets keep the upstream core choice and exe path; the i386 farm, wbem and winsxs come with the farm")
-
-# ---- Part B: the machine probe
+# ---- the machine probe
 pe_machine = function(src, "static uint16_t madeira_pe_machine(")
 target = function(src, "static uint16_t madeira_target_machine(")
 target = target.replace("NSString *bundle", "const char *bundle").replace("bundle.fileSystemRepresentation", "bundle")

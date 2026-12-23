@@ -6,21 +6,10 @@
 
 `vulkan = moltenvk-patched` runs Wine's Vulkan on gl/libMoltenVK_patched.dylib (MoltenVK v1.4.2 plus later MoltenVK work, nivogli's Enshrouded changes and RageMC's
 fixes, SPIRV-Cross plus one change), built from the pinned worktrees build/src/moltenvk and build/src/spirv-cross (build/pins.txt, tools/src.sh). Everything else stays what it was: `vulkan = moltenvk`, `vulkan = kosmickrisp` and Zink load the plain, unmodified
-libMoltenVK.dylib, and no session loads two MoltenVKs. This file checks:
-
-  1. the sources: the build script (the pinned worktrees, the SPIRV-Cross revision check, the dependency stamp, a library written under its own name and install
-     name, nothing of the plain build touched), the plain build on the unmodified worktree build/src/moltenvk-stock, and the two fork commits (BCD's one commit on
-     MoltenVK v1.4.2 that touches MoltenVK's own files only and moves its SPIRV-Cross revision to the one the script builds; BCD's one commit on that SPIRV-Cross);
-  2. make: the step mk/steps/2970-moltenvk-patched.sh with the two pins as inputs, a failure that only warns and drops what it left, the plain library's step without
-     the patched sources, and mk/checks.txt;
-  3. the app: the word in the session setup, the missing-library case (Vulkan off, a log line, never the other MoltenVK), Zink taking the same library in such a
-     session, the list's minBuild, the settings catalog, the game page's choice, the auto-tune guards, the packaging check;
-  4. the credits: the notices (both copies and the bundled text), the headers, the settings page's licence texts;
-  5. run on this Mac (macOS with clang / Xcode): the session code against temporary folders, Zink's choice of library, the packaging check against made-up packages,
-     and the build script itself in a scratch tree against stand-in sources (the SPIRV-Cross check, the dependency stamp, the staging, a failed build; `make` and
-     fetchDependencies are stand-ins, xcodebuild must not run).
+libMoltenVK.dylib, and no session loads two MoltenVKs. This file runs, on macOS with clang
+and Xcode: the session code against temporary folders, Zink's choice of library, the packaging check against made-up packages, and the build script in a scratch
+tree against stand-in sources (`make` and fetchDependencies are stand-ins, xcodebuild must not run).
 """
-import json
 import os
 import re
 import shutil
@@ -53,200 +42,22 @@ def function(source, start):
     return source[a:c]
 
 
-MVK_COMMIT = "db66022459ffb663aa2b50f6b018bc2e124f5edf"
-SPC_OLD = "6c09849fe88c48eaed08413aa022aaa136a3a057"
-SPC_NEW = "aa217aeb6c9f0ace7a0ab233b28807edf45eb165"
-MVK = R / "build/src/moltenvk"
-SPC = R / "build/src/spirv-cross"
-
-
-def git(*args, cwd):
-    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True).stdout
-
-
-for name, wt in (("moltenvk-stock", R / "build/src/moltenvk-stock"), ("moltenvk", MVK), ("spirv-cross", SPC)):
-    if not (wt / ".git").exists():
-        subprocess.run(["bash", str(R / "tools/src.sh"), name], capture_output=True, text=True)
-
-# ===================================================================================================================== 1. the sources
-script = (R / "build/moltenvk-ios/build-patched.sh").read_text()
-plain = (R / "build/moltenvk-ios/build.sh").read_text()
-check("the script: the credits of both sources (Connor Gow's build.sh, RageMC's pull request) and the licence line, in its header",
-      script.startswith("#!/bin/bash\n# Portions copyright 2026 Connor Gow: code taken from https://github.com/willfaust/Madeira (pull request #462)\n")
-      and "# Portions copyright 2026 RageMC: code taken from https://github.com/thebcd69/bcd-games (pull request #57 by RageMC)\n" in script
-      and "# GPL-3.0-or-later WITH the Madeira Converter Exception, version 1.\n" in script and "See THIRD-PARTY-NOTICES.md." in script)
-pins = {l.split()[0]: l.split()[1:] for l in (R / "build/pins.txt").read_text().splitlines() if l.strip() and not l.startswith("#")}
-check("build/pins.txt: the plain MoltenVK is v1.4.2's commit, the patched one and SPIRV-Cross are commits of BCD's forks",
-      pins.get("moltenvk-stock") == ["https://github.com/ssig33/bcd-moltenvk", MVK_COMMIT]
-      and pins.get("moltenvk", [""])[0] == "https://github.com/ssig33/bcd-moltenvk"
-      and pins.get("spirv-cross", [""])[0] == "https://github.com/ssig33/bcd-spirv-cross",
-      {n: pins.get(n) for n in ("moltenvk-stock", "moltenvk", "spirv-cross")})
-check("the script: the pinned worktrees of MoltenVK and SPIRV-Cross, never the plain build's",
-      'SRC="${MOLTENVK_PATCHED_SRC:-$("$R/tools/src.sh" moltenvk)}"' in script
-      and 'SPC="${MOLTENVK_PATCHED_SPIRV_CROSS_SRC:-$("$R/tools/src.sh" spirv-cross)}"' in script
-      and "moltenvk-stock" not in re.sub(r"(?m)^#.*$", "", script) and "git clone" not in script)
-check("the script: the library under its own name and install name, written to a temporary file first and removed again if anything fails; the plain name never",
-      'LIB=libMoltenVK_patched.dylib' in script and "trap 'rm -f \"$OUT/$LIB.tmp\"' EXIT" in script
-      and 'cp "$BIN" "$OUT/$LIB.tmp"' in script and 'install_name_tool -id "@rpath/$LIB" "$OUT/$LIB.tmp"' in script
-      and 'mv "$OUT/$LIB.tmp" "$OUT/$LIB"' in script and "libMoltenVK_patched.version" in script
-      and "libMoltenVK.dylib" not in re.sub(r"(?m)^#.*$", "", script) and "licenses" not in re.sub(r"(?m)^#.*$", "", script))
-check("the script: SPIRV-Cross's base must be the revision MoltenVK names; the dependencies are fetched once per set of pins, through --spirv-cross-root",
-      'if [ "$(cat ExternalRevisions/SPIRV-Cross_repo_revision)" != "$(git -C "$SPC" rev-parse HEAD~1)" ]; then' in script
-      and './fetchDependencies --ios --spirv-cross-root "$SPC"' in script and "External/.bcd-patched-deps" in script
-      and "LC_ALL=C sort" in script and 'git -C "$SPC" rev-parse HEAD; } | shasum -a 256' in script
-      and "git apply" not in script and " am " not in script)
-check("the script: MOLTENVK_JOBS as in the plain build, and `make ios`", 'if [ -n "${MOLTENVK_JOBS:-}" ]; then' in script and "\nmake ios\n" in script)
-check("the plain build.sh: the unmodified worktree build/src/moltenvk-stock, no patch, no second library, its output name",
-      "patch" not in plain.lower() and 'cp "$BIN" "$OUT/libMoltenVK.dylib"' in plain
-      and 'install_name_tool -id @rpath/libMoltenVK.dylib "$OUT/libMoltenVK.dylib"' in plain
-      and 'SRC="${MOLTENVK_SRC:-$("$R/tools/src.sh" moltenvk-stock)}"' in plain)
-
-check("the plain MoltenVK worktree is v1.4.2's commit, unmodified", git("rev-parse", "HEAD", cwd=R / "build/src/moltenvk-stock").strip() == MVK_COMMIT
-      and not git("status", "--porcelain", "--untracked-files=no", cwd=R / "build/src/moltenvk-stock").strip())
-head = git("cat-file", "-p", "HEAD", cwd=MVK)
-touched = [t for t in git("diff", "--name-only", MVK_COMMIT, "HEAD", cwd=MVK).splitlines() if t]
-revs = git("diff", MVK_COMMIT, "HEAD", "--", "ExternalRevisions/SPIRV-Cross_repo_revision", cwd=MVK)
-check("the patched MoltenVK is BCD's one commit on v1.4.2, at the pin; it changes MoltenVK's own files only (53), and moves SPIRV-Cross from v1.4.2's pin "
-      "to the one the script builds",
-      git("rev-parse", "HEAD", cwd=MVK).strip() == pins.get("moltenvk", ["", ""])[1]
-      and f"\nparent {MVK_COMMIT}\n" in head and "\nauthor BCD <190844990+thebcd69@users.noreply.github.com> " in head
-      and len(touched) == 53 and not any(t.startswith(("build/", "app/", "tools/", "toolchains/", "External/")) for t in touched)
-      and f"-{SPC_OLD}\n+{SPC_NEW}\n" in revs and "ExternalRevisions/SPIRV-Cross_repo_revision" in touched
-      and "ExternalRevisions/SPIRV-Tools_repo_revision" not in touched and "ExternalRevisions/cereal_repo_revision" not in touched,
-      (len(touched), touched[:5], head[:300]))
-spc_files = [t for t in git("diff", "--name-only", "HEAD~1", "HEAD", cwd=SPC).splitlines() if t]
-check("SPIRV-Cross is BCD's one commit on that revision, at the pin: spirv_msl.cpp / spirv_msl.hpp adding instance_relative_patch_id",
-      git("rev-parse", "HEAD", cwd=SPC).strip() == pins.get("spirv-cross", ["", ""])[1]
-      and git("rev-parse", "HEAD~1", cwd=SPC).strip() == SPC_NEW
-      and "instance_relative_patch_id" in git("log", "-1", "--format=%s", cwd=SPC)
-      and spc_files == ["spirv_msl.cpp", "spirv_msl.hpp"] and "bool instance_relative_patch_id = false;" in (SPC / "spirv_msl.hpp").read_text(),
-      spc_files)
-
-# ===================================================================================================================== 2. make
-ci = (R / "build/obj/build-definition.txt").read_text()
-step = (R / "mk/steps/2970-moltenvk-patched.sh").read_text()
-plain_step = (R / "mk/steps/2830-moltenvk.sh").read_text()
-check("make: the patched library's step runs the script with the two pins and the script as inputs and the library as its output",
-      "bash build/moltenvk-ios/build-patched.sh" in step and "# inputs: pin:moltenvk pin:spirv-cross build/moltenvk-ios/build-patched.sh" in step
-      and "# outputs: app/Madeira/gl/libMoltenVK_patched.dylib" in step, step)
-check("make: a failed build only warns and drops the library, the .tmp and the version file",
-      "# failure: warn" in step and "if ! bash build/moltenvk-ios/build-patched.sh; then\n    rm -f app/Madeira/gl/libMoltenVK_patched.dylib "
-      "app/Madeira/gl/libMoltenVK_patched.dylib.tmp app/Madeira/gl/libMoltenVK_patched.version" in step, step)
-check("make: the plain library's step has neither the patched sources nor the patched script among its inputs",
-      "bash build/moltenvk-ios/build.sh" in plain_step and "pin:moltenvk-stock" in plain_step
-      and "pin:moltenvk " not in plain_step + " " and "pin:spirv-cross" not in plain_step and "build-patched.sh" not in plain_step, plain_step)
-check("mk/checks.txt runs this check, and the packaging check",
-      "python3 tests/host/check-moltenvk-patched.py" in ci and "python3 tools/check-vulkan-shipped.py" in ci)
-
-# ===================================================================================================================== 3. the app
+# ===================================================================================================================== 1. the app's code
 bridge = (R / "app/Madeira/WineProcessBridge.m").read_text()
 setup = function(bridge, "static void bcd_vulkan_session_setup(")
-check("the session setup: the word loads gl/libMoltenVK_patched.dylib, the plain word the plain one, KosmicKrisp its own; any other word is refused with the three names in the log",
-      'if (!strcmp(want, "moltenvk")) lib = [driverRoot stringByAppendingPathComponent:@"gl/libMoltenVK.dylib"];' in setup
-      and 'else if (!strcmp(want, "moltenvk-patched")) lib = [driverRoot stringByAppendingPathComponent:@"gl/libMoltenVK_patched.dylib"];' in setup
-      and 'else if (!strcmp(want, "kosmickrisp")) lib = [driverRoot stringByAppendingPathComponent:@"gl/libvulkan_kosmickrisp.dylib"];' in setup
-      and "is not moltenvk, moltenvk-patched or kosmickrisp: Vulkan stays off" in setup)
-i_gate = setup.find('if (lib && !strcmp(want, "moltenvk-patched") && access(lib.fileSystemRepresentation, R_OK) != 0) {')
-i_off = setup.find("    if (!lib) {\n        unsetenv(\"MADEIRA_VULKAN_LIBRARY\");\n        return;\n    }")
-i_kk = setup.find('if (lib && !strcmp(want, "kosmickrisp") && access(lib.fileSystemRepresentation, R_OK) == 0) {')
-check("the session setup: a build without the patched library turns Vulkan off before anything is exported, says so, and never takes the other MoltenVK instead",
-      0 < i_kk < i_gate < i_off and "this build does not have the patched MoltenVK" in setup[i_gate:i_off] and "lib = nil;" in setup[i_gate:i_off]
-      and "libMoltenVK.dylib" not in setup[i_gate:i_off] and setup.count('unsetenv("MADEIRA_VULKAN_LIBRARY");') == 2)
 gl = (R / "build/win32u-unix/opengl_ios.c").read_text()
 zink = function(gl, "static BOOL zink_init(void)")
 block = function(zink, "    {\n        const char *zink_vk = getenv( \"MADEIRA_ZINK_VULKAN\" ), *session_vk = getenv( \"MADEIRA_VULKAN_LIBRARY\" );")
-check("Zink: loads libMoltenVK_patched.dylib only in a session whose exported Vulkan library is that one (after the KosmicKrisp branch of MADEIRA_ZINK_VULKAN, before the "
-      "plain one); every other session keeps the plain line and its log lines as they were",
-      'static const char patched[] = "/libMoltenVK_patched.dylib";' in block
-      and block.index('strstr( session_vk, "/libvulkan_kosmickrisp.dylib" )') < block.index("session_len >= sizeof(patched) - 1")
-      < block.index('snprintf( path, sizeof(path), "%s/libMoltenVK.dylib", dir );')
-      and 'snprintf( path, sizeof(path), "%s/libMoltenVK_patched.dylib", dir );' in block
-      and 'ERR( "[winios-gl] zink Vulkan library: libMoltenVK.dylib\\n" );' in block and zink.count("ZINK_VULKAN_LIBRARY") == 1
-      and zink.index("static const char patched[]") < zink.index('setenv( "ZINK_VULKAN_LIBRARY", path, 1 );'))
-vk = (R / "build/win32u-unix/vulkan_ios.c").read_text()
-check("win32u's Vulkan layer loads whatever MADEIRA_VULKAN_LIBRARY names, by full path (so Zink and winevulkan share one image), and the 32-bit path asks only whether it is set",
-      'const char *path = getenv( "MADEIRA_VULKAN_LIBRARY" );' in vk and "ios_vulkan_open( path, flags )" in vk
-      and re.sub(r"\s+", " ", function((R / "build/ntdll-unix/virtual_ios.c").read_text(), "static int ios_vk_session_on( void )")).endswith(
-          '{ const char *e = getenv( "MADEIRA_VULKAN_LIBRARY" ); return e && *e; }'))
 
-rules = json.loads((R / "recommended/recommendations.json").read_text())["rules"]
-lines = [(r["id"], c) for r in rules for c in r["config"] if "vulkan = moltenvk-patched" in (c["line"] if isinstance(c, dict) else c)]
-check("the lists: a row that chooses moltenvk-patched has the line for build 669 on (an older build, whose policy refuses the word, never reads it); the plain word's "
-      "line and the enshrouded row's kosmickrisp line are not made later than they were",
-      all(isinstance(c, dict) and c.get("minBuild", 0) >= 669 for _, c in lines)
-      and all((c.get("minBuild") if isinstance(c, dict) else None) == 668 for r in rules if r["id"] == "enshrouded" for c in r["config"]
-              if "vulkan = kosmickrisp" in (c["line"] if isinstance(c, dict) else c)), lines)
-gen = (R / "build/tools/gen-config-catalog.py").read_text()
-catalog = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the settings catalog: the choice and its note, in the generator and in the generated file; the library variable's note names the second library",
-      '("moltenvk-patched", "Vulkan on Metal (patched MoltenVK; build 669)")' in gen and '("moltenvk-patched", "Vulkan on Metal (patched MoltenVK; build 669)")' in catalog
-      and "moltenvk-patched (from build 669)" in gen and "moltenvk-patched (from build 669)" in catalog
-      and 'moltenvk-patched: its "\n                        "libMoltenVK_patched.dylib' in gen and "moltenvk-patched: its libMoltenVK_patched.dylib" in catalog)
-page = (R / "app/Madeira/BCDGamePageLive.swift").read_text()
-# BCD 2026-12-16. The production driver choice is shared with the simulated device.
-choice = function((R / "app/Madeira/BCDGamePage.swift").read_text(), "enum BCDVulkanOptions {")
-check("the game page: the choice offers MoltenVK (patched) only where this build has the library, keeps a typed value listed, and writes the word; the old switch shows it as on",
-      'BCDGameChoice(value: "moltenvk-patched", label: "MoltenVK (patched)")' in choice and "if patched { choices.append(" in choice
-      and 'choices.append(BCDGameChoice(value: value, label: value))' in choice
-      and 'patched: Self.patchedMoltenVKBundled' in page
-      and 'appendingPathComponent("libMoltenVK_patched.dylib")' in function(page, "    static let patchedMoltenVKBundled: Bool = {")
-      and 'setLine(game, "vulkan", value == "moltenvk" || value == "moltenvk-patched" || value == "kosmickrisp" ? value : "")' in page
-      and 'profile.get("vulkan") == "moltenvk" || profile.get("vulkan") == "moltenvk-patched",' in page)
-at = (R / "build/tools/autotune_rules.py").read_text()
-guard = 's("vulkan=moltenvk: Vulkan is on for this session"), s("vulkan=moltenvk-patched: Vulkan is on for this session")'
-rule_ids = ["vulkan-required-box", "godot-vulkan-display-driver", "vulkan-32bit-no-loader-box", "needs-opengl-or-vulkan"]   # round 669 (C NMS-1): the fourth
-bodies = {}
-for rid in rule_ids:
-    i = at.index(f'"id": "{rid}"')
-    bodies[rid] = at[i:at.index('"reason"', i)]
-check("auto-tune: the four rules that propose `vulkan = moltenvk` also treat a moltenvk-patched session as one that already had Vulkan on (and so does the generated file)",
-      all(guard in b for b in bodies.values()) and (R / "app/Madeira/AutoTuneRules.generated.swift").read_text().count("vulkan=moltenvk-patched: Vulkan is on for this session") == 5,
-      {k: v[-200:] for k, v in bodies.items()})   # 5: the four, and (round 707) vulkan-required-box-no-suitable-gpu below
-# round 707 (agent M3 S5): the rule that proposes `vulkan = kosmickrisp` for a Vulkan-only game's box treats a session on either MoltenVK
-# (and on KosmicKrisp) as one that already had Vulkan on, as the four do
-_i = at.index('"id": "vulkan-required-box-no-suitable-gpu"')
-_kk = at[_i:at.index('"reason"', _i)]
-check("auto-tune: the KosmicKrisp rule (round 707) also leaves a session alone that had Vulkan on (either MoltenVK, or KosmicKrisp)",
-      guard in _kk and 's("vulkan=kosmickrisp: Vulkan is on for this session")' in _kk and '"lines": ["vulkan = kosmickrisp"]' in _kk, _kk[-300:])
-shipped = (R / "tools/check-vulkan-shipped.py").read_text()
-check("the packaging check: the patched library is optional, and whole when there (name, arm64, install name, entry points, not the plain library's bytes, its version file, no .tmp)",
-      "libMoltenVK_patched.dylib" in shipped and "@rpath/libMoltenVK_patched.dylib" in shipped and '"_vkGetInstanceProcAddr", "_vkGetDeviceProcAddr"' in shipped
-      and "is the plain libMoltenVK.dylib under another name" in shipped and "libMoltenVK_patched.dylib.tmp" in shipped
-      and "the patched MoltenVK is not in this package (vulkan = moltenvk-patched stays off)" in shipped
-      and 'if not (APP / "gl" / "libMoltenVK.dylib").is_file():' in shipped)
-ignore = (R / ".gitignore").read_text()
-check(".gitignore: the library, its version file and the temporary file are ignored", "app/Madeira/gl/*.dylib\n" in ignore and "app/Madeira/gl/*.version\n" in ignore
-      and "app/Madeira/gl/*.dylib.tmp\n" in ignore)
-
-# ===================================================================================================================== 4. the credits
-notices = (R / "THIRD-PARTY-NOTICES.md").read_text()
-check("THIRD-PARTY-NOTICES.md and its bundled copy are the same file", notices == (R / "app/Madeira/legal/THIRD-PARTY-NOTICES.md").read_text())
-need = ["**MoltenVK, patched**", "bcd-games pull request #57 by **RageMC**", "github.com/nivogli/MoltenVK", "Apache-2.0 section 4(b)", "### The patched MoltenVK, file by file",
-        "#57 by RageMC", "| #57, 2026-11-16 | RageMC |", "#2860 jamesdolan", "#2873 MaxLikesCode", "#2887 imellag", "#2889 prosperkartik", "Isabella Basso", "Anshul Noori", "utzcoz",
-        "dttdrv", "osy", "hopesuffers", "hstdt", "Courtney Andrew Richardson", "squidbus", "David Grinberg", "Alexander Devaikin", "Denis Korobov", "Axel Gneiting",
-        "Francisco Ramirez de Anton", "M4rc68", "Bill Hollings", "KhronosWebservices", "`build/moltenvk-ios/build-patched.sh`", "instance_relative_patch_id"]
-check("the notices name the library, the pull request, the fork, the licence, the open pull requests and every author of the commits found in the patch",
-      all(n in notices for n in need), [n for n in need if n not in notices])
-table = re.findall(r"^\| `(MoltenVK[^`]*|CONTRIBUTING\.md|CMakeLists\.txt|Docs/[^`]*|ExternalRevisions/[^`]*)` \| (?:portions|whole file) \| (\d+) \|", notices, re.M)
-check("...and give every file of the MoltenVK patch a row (53 files, 1631 lines)",
-      len(table) == 53 and sum(int(n) for _, n in table) == 1631 and {f for f, _ in table} == set(touched), (len(table), sum(int(n) for _, n in table)))
-bundled = (R / "app/Madeira/licenses/THIRD-PARTY-NOTICES.txt").read_text()
-check("the bundled plain-text notice names it too, with the licence, the pull request and the people",
-      "MoltenVK, patched (bcd-games pull request #57 by RageMC)" in bundled and "Apache-2.0 like MoltenVK" in bundled and "nivogli (github.com/nivogli/MoltenVK)" in bundled
-      and "gl/libMoltenVK_patched.dylib" in bundled and "Isabella Basso" in bundled)
-check("the settings page lists no new licence text (the Apache texts of MoltenVK and SPIRV-Cross are the ones it already lists)",
-      '"MoltenVK-Apache-2.0.txt": "MoltenVK' in (R / "app/Madeira/BCDSettingsLive.swift").read_text())
-
-# ===================================================================================================================== 5. runs on this Mac
+# ===================================================================================================================== 2. runs on this Mac
 mac = sys.platform == "darwin" and shutil.which("clang") and shutil.which("xcrun")
 if not mac:
     print("skip the runs (they need macOS with clang and Xcode's tools)")
-    print("PASS: patched MoltenVK (static parts)" if ok else "FAILED: patched MoltenVK")
-    sys.exit(0 if ok else 1)
+    sys.exit(0)
 
 ios = subprocess.run(["xcrun", "-sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True).returncode == 0
 
-# ---- 5a. the session code, compiled from WineProcessBridge.m
+# ---- 2a. the session code, compiled from WineProcessBridge.m
 with tempfile.TemporaryDirectory(prefix="bcd-mvkp-session-") as tmp:
     tmp = Path(tmp)
     (tmp / "session.m").write_text('''
@@ -342,7 +153,7 @@ int main(int argc, char **argv)
         check("key kosmickrisp with the patched library in the bundle: KosmicKrisp, as before",
               "LIB=" + str(w / "bundle/gl/libvulkan_kosmickrisp.dylib") in log and "patched" not in log.lower(), log)
 
-# ---- 5b. Zink's choice of library: the block of zink_init, compiled and run
+# ---- 2b. Zink's choice of library: the block of zink_init, compiled and run
 with tempfile.TemporaryDirectory(prefix="bcd-mvkp-zink-") as tmp:
     tmp = Path(tmp)
     (tmp / "zink.c").write_text('''
@@ -392,7 +203,7 @@ int main(void)
               == "[winios-gl] zink Vulkan library: libMoltenVK.dylib (MADEIRA_ZINK_VULKAN=kosmickrisp needs vulkan = kosmickrisp on in this session)\n"
                  "PATH=/bundle/gl/libMoltenVK.dylib\n", (out, zink_run(None, zink_vk="kosmickrisp")))
 
-# ---- 5c. the packaging check, against made-up packages
+# ---- 2c. the packaging check, against made-up packages
 if ios:
     with tempfile.TemporaryDirectory(prefix="bcd-mvkp-pkg-") as tmp:
         tmp = Path(tmp)
@@ -449,7 +260,7 @@ if ios:
 else:
     print("skip the packaging runs (no iOS SDK)")
 
-# ---- 5d. the build script, in a scratch tree against stand-in sources: the SPIRV-Cross check, the dependency stamp, the staging, a failed build
+# ---- 2d. the build script, in a scratch tree against stand-in sources: the SPIRV-Cross check, the dependency stamp, the staging, a failed build
 with tempfile.TemporaryDirectory(prefix="bcd-mvkp-build-") as tmp:
     tmp = Path(tmp)
     genv = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG")}

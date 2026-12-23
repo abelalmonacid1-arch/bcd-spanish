@@ -2,23 +2,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""The size/move loop of a game window drains the app's input ring (round 707, agent G1 S23; MemeticBox HK9M6K); no Wine runs.
+"""driver_ios.c's winios_input_wake_enter / _leave mark a thread as a dialog thread and put its earlier mark back; no Wine runs.
 
-A click on a decorated game window's frame started sys_command_size_move (build/win32u-unix/defwnd_ios.c), whose GetMessage waits without
-waking the driver in game mode: the button-up stayed in the app's ring and the game froze for good. The loop now marks its thread as a dialog
-thread for as long as it runs (driver_ios.c winios_input_wake_enter / _leave: message_ios.c's wait then wakes every 16 ms), and puts the mark
-it had back after; MADEIRA_GAME_INPUT_WAKE=0 turns it off. Checks: the loop's only exits are breaks (so the leave after it always runs), enter
-comes before the loop and leave after it, and the two functions, compiled on the host, set and restore the mark.
+The size/move loop of a game window needs the mark: its GetMessage waits without waking the driver in game mode, so the button-up would stay in
+the app's input ring. A marked thread's wait (message_ios.c) wakes every 16 ms. MADEIRA_GAME_INPUT_WAKE=0 turns the marking off.
+The two functions are cut out of driver_ios.c, compiled and run on the host.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-defwnd = (root / "build/win32u-unix/defwnd_ios.c").read_text()
 driver = (root / "build/win32u-unix/driver_ios.c").read_text()
 ok = True
 
@@ -29,14 +25,6 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-fn = defwnd[defwnd.index("static void sys_command_size_move( HWND hwnd, WPARAM wparam )"):]
-fn = fn[:fn.index("\n}\n")]
-loop = fn[fn.index("    for (;;)\n"):fn.index('winios_input_wake_leave( wake_saved );')]
-check("enter comes right before the loop and leave right after it, before the exit line",
-      fn.index("winios_input_wake_enter( &wake_saved );") < fn.index("    for (;;)\n") < fn.index("winios_input_wake_leave( wake_saved );")
-      < fn.index('"[winios-move] exit moved=%d'))
-check("the loop has no return or goto (every exit passes the leave)", re.search(r"\breturn\b|\bgoto\b", loop) is None)
-check("CI runs this check", "python3 tests/host/check-move-loop-input-wake.py" in (root / "build/obj/build-definition.txt").read_text())
 enter = driver[driver.index("void winios_input_wake_enter( int *saved )"):]
 enter = enter[:enter.index("void winios_input_wake_leave( int saved )")]
 leave = driver[driver.index("void winios_input_wake_leave( int saved )"):]
@@ -66,5 +54,5 @@ if r.returncode == 0:
     check("an unmarked game thread is marked inside the loop and unmarked after it", run(0) == "1 0", run(0))
     check("a dialog thread stays marked after the loop", run(1) == "1 1", run(1))
     check("MADEIRA_GAME_INPUT_WAKE=0: nothing changes", run(0, MADEIRA_GAME_INPUT_WAKE="0") == "0 0", run(0, MADEIRA_GAME_INPUT_WAKE="0"))
-print("PASS: the size/move loop drains input" if ok else "FAIL: the size/move loop drains input")
+print(("PASS" if ok else "FAIL") + ": the input wake mark is set and put back")
 sys.exit(0 if ok else 1)

@@ -5,18 +5,18 @@ Device log 185: while a 32-bit D3D9 title loaded, DXMT's census showed the stagi
 955 MB live in 83 blocks with 3 frees, and the process pinned at its memory ceiling. Texture
 uploads stage into m_uploadRing, and a block is recycled only after the command buffer that
 reads it retires; a loading screen uploads for a long time without Present, so nothing
-retired. Part A runs the production RingBumpState (extracted from
+retired. This runs the production RingBumpState (extracted from
 dxmt_ring_bump_allocator.hpp, with a counting allocator) through that loading pattern, with
-and without the ml1490 settle policy. Part B checks the source invariants of the policy.
+and without the ml1490 settle policy.
 """
 from pathlib import Path
-import re, subprocess, tempfile
+import subprocess, tempfile
 
 root = Path(__file__).resolve().parents[2]
 dx = root / "dxmt/src"
 ring = (dx / "dxmt/dxmt_ring_bump_allocator.hpp").read_text()
 
-# Part A: the real ring template with a counting allocator.
+# The real ring template with a counting allocator.
 body = ring[ring.index("#if defined(__i386__) && !defined(DXMT_MADEIRA)\nconstexpr size_t kStagingBlockSize"):]
 body = body[:body.index("class GpuPrivateBufferBlockAllocator")] + \
     body[body.index("template <typename Allocator, size_t BlockSize, class mutex>\nstd::pair"):]
@@ -96,44 +96,3 @@ with tempfile.TemporaryDirectory() as t:
     print(out.stdout, end="")
     assert out.returncode == 0, out.stdout + out.stderr
 print("PASS: the production ring grows with an unsubmitted load and stays bounded when settled")
-
-# Part B: source invariants.
-dev = (dx / "d3d9/d3d9_device.cpp").read_text()
-hpp = (dx / "d3d9/d3d9_device.hpp").read_text()
-surf = (dx / "d3d9/d3d9_surface.cpp").read_text()
-tex = (dx / "d3d9/d3d9_texture.cpp").read_text()
-init = (dx / "dxmt/dxmt_resource_initializer.cpp").read_text()
-
-
-def function(source, start):
-    i = source.index(start); b = source.index("{", i); depth = 1; k = b + 1
-    while depth:
-        depth += (source[k] == "{") - (source[k] == "}"); k += 1
-    return source[i:k]
-
-
-settle = function(dev, "MTLD3D9Device::settleUploadPressure() {")
-assert 'getEnvVar("DXMT_D9_UPLOAD_COMMIT_MB")' in settle and "if (!threshold ||" in settle, "switch and threshold"
-assert settle.index("waitForGpuOrDeviceError(m_uploadCommitSignal)") < settle.index("forceFlushAndCommit();") \
-    < settle.index("m_uploadCommitSignal = m_currentCmdSeq - 1;"), "wait for the previous commit, commit, remember its signal"
-assert "m_uploadRing.free_blocks(" in settle and "[d9-upload-commit] ml1490" in settle, "trim and log"
-stage = function(dev, "MTLD3D9Device::stageTextureUpload(")
-assert stage.rstrip().endswith("noteUploadBytes(total_bytes);\n}"), "only a staged upload is counted"
-assert "settleUploadPressure" not in stage, "never settled inside the staging call itself"
-commit = function(dev, "MTLD3D9Device::commitCurrentChunkTimed(unsigned reason) {")
-assert commit.index("m_dxmtQueue->CommitCurrentChunk();") < commit.index("m_uploadedBytesSinceCommit = 0;"), "any commit resets the count"
-unlock = function(surf, "MTLD3D9Surface::UnlockRect() {")
-assert unlock.rstrip().endswith("m_device->settleUploadPressure();\n  return D3D_OK;\n}"), "settled at the end of Unlock"
-for name in ["MTLD3D9Device::UpdateTexture(", "MTLD3D9Device::UpdateSurface("]:
-    f = function(dev, name)
-    assert f.index("LockDevice();") < f.index("settleUploadPressure();") < f.index("return D3DERR_INVALIDCALL"), name
-draw = dev[dev.index("if (m_renamedBytesSinceCommit >= kRenameBytesBeforeImplicitCommit)\n    forceFlushAndCommit();"):]
-assert draw.index("settleUploadPressure();") < draw.index("MTLD3D9Device::QueueBlitOp("), "settled on the draw boundary"
-assert "settleUploadPressure" not in function(tex, "MTLD3D9Texture::sweepManagedUpload() {"), "never inside the pre-draw sweep"
-assert "void settleUploadPressure();" in hpp and "m_uploadedBytesSinceCommit = 0;" in hpp
-
-zero = function(init, "ResourceInitializer::allocateZeroBuffer(size_t size) {")
-assert 'madeiraSwitch("DXMT_ZERO_BUFFER_POW2")' in zero and "length <<= 1;" in zero, "power-of-two growth behind a switch"
-assert zero.index("mem_census_sub(MEMOWN_INIT_UPLOAD, zero_buffer_census_)") < zero.index("zero_buffer_ = device_.newBuffer"), \
-    "the replaced buffer leaves the census"
-print("PASS: settle points are API and draw boundaries only, commits reset the count, zero buffer grows by powers of two")

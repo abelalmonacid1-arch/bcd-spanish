@@ -8,16 +8,9 @@ BCD's virtual monitor tells every Windows program 60 Hz, also when the session h
 40 cap); a game that paces itself by the monitor's rate then runs its own step for 60. With env.MADEIRA_REPORT_HZ = 1 win32u reports
 the rate the app published in BCD_SESSION_HZ (ProMotionIntent.sessionHz: 60 for the 60 and 30 caps, the panel's maximum otherwise)
 for the current and registry modes, and lists every size twice, 60 Hz first. Off (the default) the answers are what they were.
-
-Checks: the real functions, cut from build/win32u-unix/sysparams_ios.c (the mode table, ios_mode_at_index, the region between
-"hz-test:begin" and "hz-test:end", ios_virtual_enum_display_settings) and compiled on the host against stand-ins, for the key unset,
-"0", "yes", "1" with no published rate, "1" with 60 published, "1" with 300 published (out of range): every listed mode and the two
-current answers are the size the mode table gives at 60 Hz, as before; "1" with 120 published: twice the modes, 60 Hz first, current
-and registry at 120, one log line; the app publishes the rate after the pacing call and logs what Windows is told; the catalog
-knows the key (off); CI runs this check.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 SRC = (root / "build/win32u-unix/sysparams_ios.c").read_text()
@@ -52,33 +45,6 @@ table = table[:table.index("};") + 2]
 modes = cut("static BOOL ios_mode_at_index( UINT index, int *w, int *h )")
 region = SRC[SRC.index("/* hz-test:begin"):SRC.index("/* hz-test:end */")]
 enum = cut("static BOOL ios_virtual_enum_display_settings( DWORD index, DEVMODEW *devmode, DWORD flags )")
-check("the key is read once and only \"1\" with a published rate above 60 (up to 240) turns it on",
-      'hz = (on && !strcmp( on, "1" ) && v > 60 && v <= 240) ? v : 60;' in region and "static int hz = -1;" in region)
-check("the enumeration starts from that rate and lists through ios_listed_mode",
-      "int sw, sh, hz = ios_report_hz();" in enum and "devmode->dmDisplayFrequency = hz;" in enum
-      and "ios_listed_mode( index, hz, &size_index, &freq );" in enum and "devmode->dmDisplayFrequency = freq;" in enum
-      and "devmode->dmDisplayFrequency = 60;" not in enum)
-lib = (root / "app/Madeira/Library.swift").read_text()
-check("the app publishes the session's rate right after the pacing call, before the game's own lines",
-      'madeira_set_vsync_locked(effectiveFPSMode)\n        // madeira-bcd (round 626, agent H S2)' in lib
-      and 'setenv("BCD_SESSION_HZ", String(ProMotionIntent.sessionHz(for: effectiveFPSMode)), 1)' in lib)
-pm = (root / "app/Madeira/ProMotionIntent.swift").read_text()
-check("the session's rate: 60 for the 60 and 30 caps, the panel's maximum otherwise",
-      "static func sessionHz(for mode: Int32) -> Int { (mode == 1 || mode == 3) ? 60 : max(60, panelMaxFPS) }" in pm
-      and 'guard let on = getenv("MADEIRA_REPORT_HZ"), String(cString: on) == "1" else { return 60 }' in pm)
-_srcs = list((root / "build").rglob("*.c")) + list((root / "app/Madeira").rglob("*.swift")) + list((root / "app/Madeira").rglob("*.m"))
-_all = "".join(f.read_text(errors="ignore") for f in _srcs)
-_bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-check("normal sessions keep one reader, one writer and per-launch clearing",
-      _all.count('getenv( "BCD_SESSION_HZ" )') + _all.count('getenv("BCD_SESSION_HZ")') == 1
-      and _all.count('setenv("BCD_SESSION_HZ"') - _all.count('unsetenv("BCD_SESSION_HZ"') == 1
-      and _all.count('"BCD_SESSION_HZ"') == 4   # getenv, setenv, the bridge's per-launch entry and its unsetenv
-      and '"BCD_SESSION_HZ",' in _bridge and 'unsetenv("BCD_SESSION_HZ");' in _bridge)
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the catalog documents it, off by default",
-      re.search(r'key: "env\.MADEIRA_REPORT_HZ"[^\n]*kind: \.bool, defaultValue: "0"', cat) is not None)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-display-hz.py" in wf)
 
 HARNESS = r'''
 #include <stdio.h>

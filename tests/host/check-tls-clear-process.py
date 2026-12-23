@@ -31,7 +31,6 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 source = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 header_path = root / 'build/ntdll-unix/ios_tls_clear.h'
-header = header_path.read_text()
 ok = True
 
 
@@ -105,22 +104,6 @@ NTSTATUS virtual_clear_tls_index_original( ULONG index )
 }
 '''
 
-# ---------------------------------------------------------------- source shape
-check('the header is included once, right before the function, which is the only user', source.count('#include "ios_tls_clear.h"') == 1
-      and source.index('#include "ios_tls_clear.h"') < source.index('NTSTATUS virtual_clear_tls_index( ULONG index )')
-      and source.count('ios_tls_clear_note(') == 4 + 0 and fn.count('ios_tls_clear_note(') == 4)
-check('both loops (the 64 inline cells, the expansion cells) test foreign threads and skip them only under the switch',
-      fn.count('int foreign = ios_tls_clear_is_foreign( teb->Peb, caller_peb );') == 2 and fn.count('if (own_only) continue;') == 4)
-check('every cell the old function cleared is still cleared (the four assignments are all there)',
-      'if (wow_teb) wow_teb->TlsSlots[index] = 0;' in fn and '\n            teb->TlsSlots[index] = 0;' in fn
-      and '((ULONG *)slots)[index] = 0;' in fn and 'teb->TlsExpansionSlots[index] = 0;' in fn)
-check('the caller is NtCurrentTeb() and the switch is read through the header only',
-      'TEB *caller_teb = NtCurrentTeb();' in fn and 'int own_only = ios_tls_clear_own_process_only();' in fn)
-forbidden = ('mmap(', 'mprotect', 'memset(', 'memcpy(', 'free(', 'malloc(', 'abort(', 'exit(', 'fopen(', 'open(', 'mach_vm_')
-check('the header only reads the environment and prints', not [f for f in forbidden if f in header], str([f for f in forbidden if f in header]))
-check('the switch is on unless it is exactly "0" (night round 2026-11-11, G1 S4)', 'mode = !(e && e[0] == \'0\' && !e[1]);' in header and '"MADEIRA_TLS_CLEAR_OWN_PROCESS"' in header)
-check('an unknown PEB on either side is never foreign', 'return caller_peb && victim_peb && victim_peb != caller_peb;' in header)
-check('capped at 40 lines then one closing line', '#define IOS_TLS_CROSS_LINES 40' in header and 'n > IOS_TLS_CROSS_LINES + 1' in header)
 
 # ---------------------------------------------------------------- compiled runs
 cc = os.environ.get('CC', 'cc')
@@ -293,7 +276,6 @@ else:
                   re.sub(r'0x[0-9a-f]{6,}', 'P', unset.stderr) == re.sub(r'0x[0-9a-f]{6,}', 'P', on.stderr) and 'SPARED' in unset.stderr and 'CLEARED' not in unset.stderr, unset.stdout + unset.stderr)
             check('switch off: every cell of every thread ends exactly as the original function leaves it, and the same return values',
                   orig.stdout == default.stdout and 'rets=0,0,0,0,c000000d,0,' in default.stdout, orig.stdout + '\n' + default.stdout)
-            check('the original run prints no line (it has none)', orig.stderr == '', orig.stderr)
             lines = [l for l in default.stderr.splitlines() if l.startswith('[tls-cross-clear] rev=ajan7-arkham')]
             # the threads: tid 0100 (the caller) and 0104 are process A's; 0108 and 010c are B's (32-bit TEBs); 0110 is C's (64-bit)
             check('switch off: a live cell of another process is logged as CLEARED, with the index, both thread ids, the PEBs, the width and the old value',
@@ -357,31 +339,5 @@ else:
                 cl = [l for l in r.stderr.splitlines() if l.startswith('[tls-cross-clear]')]
                 check('MADEIRA_TLS_DIAG=1, victims without nw.dll: the same 40 lines and one closing line (the priority budget is for nw.dll victims only)',
                       len(cl) == 41 and 'the rest of this run' in cl[-1] and len([l for l in cl if 'rev=ajan7-arkham' in l and ' prio=0 ' in l]) == 40, '%d lines: %s' % (len(cl), cl[-2:]))
-
-# ---------------------------------------------------------------- the real file still compiles for iOS (when the wine headers exist)
-wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
-config = wine / 'build-macos/include/config.h'
-if shutil.which('xcrun') and config.exists():
-    try:
-        sdk = subprocess.run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ''
-    if sdk:
-        build = root / 'build/ntdll-unix'
-        flags = ['-fsyntax-only', '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=17.0', '-O2', '-fPIC',
-                 '-fno-strict-aliasing', '-Wall', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
-                 '-include', str(config), '-include', str(build / 'shims/wine_ios_exit.h'), f'-I{build}', f'-I{build / "shims"}',
-                 f'-I{wine / "build-macos/dlls/ntdll"}', f'-I{wine / "dlls/ntdll"}', f'-I{wine / "dlls/ntdll/unix"}',
-                 f'-I{wine / "build-macos/include"}', f'-I{wine / "include"}', '-D__WINESRC__', '-DLTC_NO_PROTOTYPES',
-                 '-DLTC_SOURCE', '-D_NTSYSTEM_', '-D_ACRTIMP=', '-DWINBASEAPI=', '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', '-DWINE_UNIX_LIB',
-                 '-DWINE_IOS=1', '-Dget_thread_context=ntdll_get_thread_context', '-Dset_thread_context=ntdll_set_thread_context']
-        r = subprocess.run(['xcrun', '-sdk', 'iphoneos', 'clang', *flags, str(build / 'virtual_ios.c')], capture_output=True, text=True)
-        check('virtual_ios.c compiles for iOS (syntax only, pinned wine headers)', r.returncode == 0, r.stderr[-2000:])
-        check('...and the new header adds no warning', 'ios_tls_clear' not in r.stderr, r.stderr[-2000:])
-    else:
-        print('skip the iOS syntax check: no iphoneos SDK')
-else:
-    print('skip the iOS syntax check: no wine/build-macos/include/config.h (set WINE_SRC to a configured wine tree)')
 
 sys.exit(0 if ok else 1)

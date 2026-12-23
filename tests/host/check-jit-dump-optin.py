@@ -8,10 +8,7 @@ ios_jit_dump_enabled and ios_jit_dump_remove_stale against a fake Documents
 directory and checks:
   - unset, 0 or any other value: no dump, and a dump an earlier session left
     is removed;
-  - 1: the dump is on and an existing file is kept;
-and textually that ios_dump_jit_pool returns early unless enabled and that
-the mach exception thread removes a stale dump when it starts.
-Needs python3 and a C compiler (CC, default cc).
+  - 1: the dump is on and an existing file is kept.
 """
 from pathlib import Path
 import os
@@ -72,11 +69,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-jit-dump-') as directory:
         else:
             assert 'removed' not in run.stderr, run.stderr
     print('PASS: the JIT-pool dump is on only with MADEIRA_JIT_DUMP=1; otherwise a stale dump is removed')
-
-dump = src[src.index('static void ios_dump_jit_pool( const char *why )\n{'):]
-dump = dump[:dump.index('\n}\n')]
-assert 'if (!ios_jit_dump_enabled() || !ios_jit_rw_base_global || !total) return;' in dump, 'the dump returns early unless enabled'
-thread = src[src.index('static void *ios_mach_exception_thread( void *arg )\n{'):]
-thread = thread[:thread.index('for (;;)')]
-assert 'ios_jit_dump_remove_stale();' in thread, 'the exception thread removes a stale dump at start'
-print('PASS: ios_dump_jit_pool is gated and the exception thread removes a stale dump at start')

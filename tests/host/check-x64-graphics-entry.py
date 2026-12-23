@@ -158,11 +158,6 @@ def host_checks():
     begin = factory_src.index('/* madeira x64 graphics factory begin */')
     end = factory_src.index('/* madeira x64 graphics factory end */') + len('/* madeira x64 graphics factory end */\n')
     factory = factory_src[begin:end]
-    assert 'madeira_graphics_entry.h"' in factory_src, 'factory: madeira_graphics_entry.h not included'
-    assert 'const bool patchable = mad_x64_graphics_entry_enabled();' in factory_src \
-        and 'auto* hook_factory = new MTLDXGIHookFactory(Flags);' in factory_src \
-        and 'factory = new MTLDXGIFactory(Flags);' in factory_src, 'factory: the hook factory is not opt-in'
-    print('PASS factory source: the x64 entry factory is in dxgi_factory.cpp and instantiated only when enabled')
 
     native = (ROOT / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
     wrappers = []
@@ -360,15 +355,6 @@ int main(void) {
     copy[10] = 0;
     assert(other[10] == (void *)(module_base + 0x300 + 80));  /* independent table storage */
     assert(last_error == 123);
-
-    /* Reproduce the observed out-of-range E9 math; PE entry and trampoline
-     * are in range, while replacing the entry with its pool alias is not. */
-    int64_t pe = INT64_C(0x73abb44010), pool = INT64_C(0x163ad8010), trampoline = INT64_C(0x73a81d0fd5);
-    int64_t near_delta = trampoline - (pe + 5), bad_delta = trampoline - (pool + 5);
-    assert(near_delta >= INT32_MIN && near_delta <= INT32_MAX);
-    assert(bad_delta < INT32_MIN || bad_delta > INT32_MAX);
-    assert(pe + 5 + (int32_t)near_delta == trampoline);
-    assert(pool + 5 + (int32_t)bad_delta == INT64_C(0x1a81d0fd5));
 }
 '''
     with tempfile.TemporaryDirectory() as tmp:
@@ -450,7 +436,6 @@ int main() {
     print('PASS PE entry addresses: correct offset, unchanged on failed lookup, LastError/refcount preserved')
     print('PASS factory instance table: all native/RTTI/destructor slots preserved, five PE entries selected')
     print('PASS production C++ factory: typed virtual calls, RTTI and Release/destruction for two independent tables')
-    print('PASS observed rel32 regression: PE/trampoline addresses fit; pool/trampoline addresses truncate')
 
 
 if __name__ == '__main__':

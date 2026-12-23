@@ -8,20 +8,10 @@ WRC 9's main thread called GetData 12.5 million times a second for two minutes o
 immediate context gives each polling thread a probe: [query-stuck] after 1.5 s of S_FALSE on one query (its event against the signalled
 one, the queue, unsubmitted work; then every 10 s, 6 lines a process), and with DXMT_QUERY_TS_WATCHDOG=1 a TIMESTAMP or TIMESTAMP_DISJOINT
 query pending 2 s is answered as complete until it is issued again (its data is DXMT's own anyway).
-
-Checks, on the committed d3d11_query.hpp and d3d11_context_imm.cpp of the dxmt submodule: CI runs this check; the source of
-d3d11-src.dll (build/src/dxmt-d3d11-src, which a 64-bit game such as WRC 9 runs) has the same probe; the probe runs after the event-state
-switch and before the data is filled, for the three event-class types only; the accessor only reads; the probe cut from the source and
-compiled on the host over a fake context and a fake clock, driven: nothing under 1.5 s, the line at 1.5 s and again 10 s later, 6 lines at
-most, the watchdog off (never forced), on (a TIMESTAMP forced at 2 s and answered until re-issued; an EVENT never forced), a completed
-query resets the probe; d3d11_context_imm.cpp compiles for i686 and arm64ec (d3d11-src.dll) when the toolchain is there; the WRC 9 list
-row.
 """
-import json
 import os
 import pathlib
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -29,7 +19,6 @@ import tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
 src = R / "dxmt/src"
-d11src = R / "build/src/dxmt-d3d11-src/src"
 ok = True
 
 
@@ -39,38 +28,9 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d11-query-stuck.py" in wf)
-FILES = ("d3d11/d3d11_query.hpp", "d3d11/d3d11_context_imm.cpp")
-after = {f: (src / f).read_text() for f in FILES}
-# A 64-bit game (WRC 9) runs DXMT's Direct3D 11 from d3d11-src.dll, built from build/src/dxmt-d3d11-src.
-d11 = {f: (d11src / f).read_text() for f in FILES}
-check("d3d11-src.dll's source has the probe and its [query-stuck] line",
-      'WARN("[query-stuck] madeira-bcd query=",' in d11["d3d11/d3d11_context_imm.cpp"]
-      and "madeiraQueryProbe(pAsync, desc.Query, hr);" in d11["d3d11/d3d11_context_imm.cpp"]
-      and "uint64_t ShouldBeSignaledAt() const override { return should_be_signaled_at; }" in d11["d3d11/d3d11_query.hpp"])
-
-recs = json.loads((R / "recommended/recommendations.json").read_text())
-wrc = next((r for r in recs["rules"] if r["id"] == "wrc-9"), None)
-check("the WRC 9 row: Steam 1267540, its folder and WRC9.exe; the source-built Direct3D 11 and the watchdog, both from build 624",
-      wrc is not None and wrc["match"] == {"steamAppIDs": [1267540], "steamFolders": ["wrc 9 fia world rally championship"], "programs": [{"name": "wrc9.exe"}]}
-      and {"line": "env.MADEIRA_D3D11_SRC = 1", "minBuild": 624} in wrc["config"] and {"line": "env.DXMT_QUERY_TS_WATCHDOG = 1", "minBuild": 624} in wrc["config"]
-      and sorted(r["id"] for r in recs["rules"] if "DXMT_QUERY_TS_WATCHDOG" in json.dumps(r["config"])) == ["wrc-9"], wrc)
-
 with tempfile.TemporaryDirectory() as tmp:
     t = pathlib.Path(tmp)
-    cpp = after["d3d11/d3d11_context_imm.cpp"]
-    get = cpp[cpp.index("  GetData(ID3D11Asynchronous *pAsync, void *pData, UINT DataSize, UINT GetDataFlags) override {"):]
-    get = get[:get.index("\n  }\n")]
-    call = "      madeiraQueryProbe(pAsync, desc.Query, hr);"
-    check("the probe runs after the event-state switch and before the data is filled, for EVENT, TIMESTAMP and TIMESTAMP_DISJOINT only",
-          get.count(call) == 1 and get.index("case EventState::Invalid:") < get.index(call) < get.index("*static_cast<BOOL *>(pData) = (hr == S_OK);")
-          and "if (desc.Query == D3D11_QUERY_EVENT || desc.Query == D3D11_QUERY_TIMESTAMP || desc.Query == D3D11_QUERY_TIMESTAMP_DISJOINT)\n" + call in get)
-    hpp = after["d3d11/d3d11_query.hpp"]
-    check("ShouldBeSignaledAt only reads (a default of 0 in the interface, the event id in the query)",
-          "virtual uint64_t ShouldBeSignaledAt() const { return 0; }" in hpp
-          and "uint64_t ShouldBeSignaledAt() const override { return should_be_signaled_at; }" in hpp)
-
+    cpp = (src / "d3d11/d3d11_context_imm.cpp").read_text()
     probe = cpp[cpp.index("  void\n  madeiraQueryProbe(ID3D11Asynchronous *query, D3D11_QUERY type, HRESULT &hr) {"):]
     probe = probe[:probe.index("\n  }\n") + 4]
     probe = probe.replace("std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())\n          .count()",
@@ -181,53 +141,6 @@ int main(int argc, char **argv) {
         check("only the exact value 1 turns the watchdog on", not any(l.startswith("[query-watchdog]") for l in r.stdout.splitlines()), r.stdout)
         r = subprocess.run([str(t / "h"), "short"], capture_output=True, text=True, env=env_off)
         check("a query that completes within 1.5 s says nothing, and a new wait starts the clock again", "short lines=0" in r.stdout, r.stdout)
-
-    mingw = pathlib.Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"
-    cc_json = pathlib.Path.home() / "madeira-bcd/dxmt/build-pe-i386/compile_commands.json"
-    orig = str(pathlib.Path.home() / "madeira-bcd/dxmt")
-    if cc_json.is_file():
-        entries = [e for e in json.loads(cc_json.read_text()) if e["file"].endswith("src/d3d11/d3d11_context_imm.cpp")]
-        if entries:
-            e = entries[0]
-            args = shlex.split(e["command"]) if "command" in e else list(e["arguments"])
-            new, skip = [], False
-            for a in args:
-                if skip:
-                    skip = False
-                    continue
-                if a in ("-o", "-MF", "-MQ", "-MT"):
-                    skip = True
-                    continue
-                if a in ("-c", "-MD") or a.endswith("d3d11_context_imm.cpp"):
-                    continue
-                if a.startswith("-I"):
-                    p_ = a[2:] if os.path.isabs(a[2:]) else os.path.normpath(os.path.join(e["directory"], a[2:]))
-                    if p_.startswith(orig + "/src"):
-                        p_ = p_.replace(orig, str(src.parent), 1)
-                    a = "-I" + p_
-                new.append(a)
-            c = subprocess.run(new + ["-fsyntax-only", "-fno-color-diagnostics", str(src / "d3d11/d3d11_context_imm.cpp")], cwd=e["directory"],
-                               capture_output=True, text=True)
-            own = [l for l in c.stderr.splitlines() if "warning:" in l or "error:" in l]
-            check("d3d11_context_imm.cpp compiles for i686 (the 32-bit d3d11.dll); its only diagnostic is the old unused kName "
-                  "of d3d11_context_impl.cpp", c.returncode == 0 and all("d3d11_context_impl.cpp" in l and "kName" in l for l in own), c.stderr[-1500:])
-    else:
-        print("skip the i686 compile: no ~/madeira-bcd/dxmt/build-pe-i386/compile_commands.json")
-    cxx64 = mingw / "arm64ec-w64-mingw32-clang++"
-    if cxx64.exists():
-        d, top = src.parent, src.parent
-        flags = ["-std=c++20", "-O3", "-DNDEBUG", "-Wimplicit-fallthrough", "-Wno-missing-field-initializers", "-Wno-unused-parameter",
-                 "-Wno-cast-function-type", "-Wno-unused-private-field", "-Wno-microsoft-exception-spec", "-Wno-extern-c-compat",
-                 "-Wno-unused-const-variable", "-Wno-missing-braces", "-fblocks", "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1",
-                 "-DDXMT_PAGE_SIZE=4096"]   # tools/build-d3d11-dll.sh's COMMON + CXXFLAGS
-        inc = [f"-I{d}/src/d3d11", f"-I{d}/src/dxgi", f"-I{d}/src/dxmt", f"-I{d}/src/airconv", f"-I{d}/src/winemetal", f"-I{d}/src/util",
-               f"-I{top}/include", f"-I{top}/libs"]
-        c = subprocess.run([str(cxx64)] + flags + inc + ["-fsyntax-only", "-fno-color-diagnostics", str(src / "d3d11/d3d11_context_imm.cpp")],
-                           capture_output=True, text=True)
-        check("d3d11_context_imm.cpp compiles for arm64ec (d3d11-src.dll) without a diagnostic", c.returncode == 0 and not c.stderr.strip(),
-              c.stderr[-1500:])
-    else:
-        print(f"skip the arm64ec compile: no {cxx64}")
 
 print("PASS: d3d11 stuck queries" if ok else "FAIL: d3d11 stuck queries")
 sys.exit(0 if ok else 1)

@@ -1,37 +1,14 @@
 #!/usr/bin/env python3
-"""The opt-in D3DKMT adapter (env.MADEIRA_KMT_ADAPTER = 1) and the [vkmt] trace
-(build/win32u-unix/d3dkmt_ios.c, sysparams_ios.c) plus DXGI's UMD version
-(DXMT's dxgi_adapter.cpp); no Wine runs.
-
-1. Wiring, read from the files: build.sh compiles d3dkmt_ios.c instead of
-   upstream d3dkmt.c; the wrapper renames exactly the entry points it wraps and
-   every wrapper calls the upstream function; every changed answer is behind
-   madeira_kmt_adapter_enabled(); EnumAdapters2 lists the adapter only with the
-   switch and only when `gpus` is empty; the registry GPU keeps a fresh LUID
-   and 4096 MB without it.
-2. The kmt-test region compiled on the host with the KMTQAITYPE / WDDM enums
-   taken from the wine pin's d3dkmthk.h ($WINE_SRC, default ./wine): every
-   QueryAdapterInfo answer (values, structure sizes, short buffers, bad
-   indices, types left to upstream), the driver version QWORD, the LUID
-   (DXMT's bit_cast<LUID>(bswap64(registryID))) and the type names.
-3. The switch, the Metal LUID lookup (fake MTLCreateSystemDefaultDevice /
-   objc_msgSend resolved through dlsym, as on the phone) and the dedicated size
-   (vram-mb from bcd.cfg / the game file, else 4096 MB) compiled and run.
-4. DXGI's dxgi_adapter.cpp as build-dxgi-dll.sh builds it ($DXMT_SRC, default
-   the dxmt-dxgi-src worktree, build/src/dxmt-dxgi-src): CheckInterfaceSupport
-   takes the UMD version from the adapter's own KMT handle
-   (KMTQAITYPE_UMD_DRIVER_VERSION) and answers ~0 without one or without a
-   version. build-dxgi-dll.sh links the plain dxgi.dll with dxmt-base's
-   adapter and the shipped one with dxmt-dxgi-src's; the catalog lists the
-   switch off.
+"""The opt-in D3DKMT adapter (env.MADEIRA_KMT_ADAPTER = 1): code cut out of
+build/win32u-unix/d3dkmt_ios.c and opengl_ios.c, compiled and run on the host;
+no Wine runs.
 """
 from pathlib import Path
-import os, re, struct, subprocess, sys, tempfile
+import os, re, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 u = root / "build/win32u-unix"
 wine = Path(os.environ.get("WINE_SRC", root / "wine"))
-dxmt = Path(os.environ.get("DXMT_SRC", root / "build/src/dxmt-dxgi-src"))
 ok = True
 
 
@@ -41,94 +18,9 @@ def check(what, cond):
     ok &= bool(cond)
 
 
-def func(src, sig):
-    """The definition: the last occurrence (prototypes come first)."""
-    body = src[src.rindex(sig):]
-    return body[:body.index("\n}\n") + 3]
-
-
 kmt = (u / "d3dkmt_ios.c").read_text()
-sp = (u / "sysparams_ios.c").read_text()
-build = (u / "build.sh").read_text()
 
-# ---------------------------------------------------------------- 1. wiring
-check("build.sh compiles d3dkmt_ios.c for upstream d3dkmt.c",
-      re.search(r'\n        d3dkmt\)\n(?:            #[^\n]*\n)*            compile_one "\$BUILD_DIR/d3dkmt_ios.c" "d3dkmt"\n            continue', build)
-      is not None)
-wrapped = ["OpenAdapterFromLuid", "OpenAdapterFromHdc", "CloseAdapter", "CreateDevice", "DestroyDevice",
-           "QueryAdapterInfo", "QueryStatistics", "QueryVideoMemoryInfo", "SetQueuedLimit", "SetVidPnSourceOwner",
-           "CheckOcclusion", "CheckVidPnExclusiveOwnership", "Escape"]
-inc = kmt.index('#include "../../wine/dlls/win32u/d3dkmt.c"')
-renamed = re.findall(r"#define NtGdiDdDDI(\w+)\s+upstream_NtGdiDdDDI(\w+)", kmt[:inc])
-check("the wrapper renames exactly the wrapped entry points", sorted(a for a, b in renamed if a == b) == sorted(wrapped)
-      and len(renamed) == len(wrapped))
-check("and undefines every rename after the include",
-      all("#undef NtGdiDdDDI" + n + "\n" in kmt[inc:inc + 1500] for n in wrapped))
-for n in wrapped:
-    f = func(kmt, "NTSTATUS WINAPI NtGdiDdDDI%s(" % n)
-    check("NtGdiDdDDI%s calls upstream_NtGdiDdDDI%s and is traced" % (n, n),
-          ("upstream_NtGdiDdDDI%s(" % n) in f and "dprintf( 2, \"[vkmt] tid=%04x" in f)
-qai = func(kmt, "NTSTATUS WINAPI NtGdiDdDDIQueryAdapterInfo(")
-check("QueryAdapterInfo answers only with the switch, for a real adapter handle, else upstream",
-      "if (madeira_kmt_adapter_enabled() && desc && desc->hAdapter && desc->pPrivateDriverData &&\n"
-      "        get_d3dkmt_object( desc->hAdapter, D3DKMT_ADAPTER ))" in qai
-      and "if (!ours) status = upstream_NtGdiDdDDIQueryAdapterInfo( desc );" in qai)
-check("QueryAdapterInfo logs 64 calls and the first call of every type",
-      "n <= 64 || first_of_type" in qai and "madeira_kmt_type_name( desc->Type )" in qai)
-hdc = func(kmt, "NTSTATUS WINAPI NtGdiDdDDIOpenAdapterFromHdc(")
-check("OpenAdapterFromHdc opens the adapter only with the switch, else the upstream stub",
-      "if (madeira_kmt_adapter_enabled() && desc && madeira_kmt_adapter_luid( &luid ))" in hdc
-      and "else status = upstream_NtGdiDdDDIOpenAdapterFromHdc( desc );" in hdc)
-vmi = func(kmt, "NTSTATUS WINAPI NtGdiDdDDIQueryVideoMemoryInfo(")
-check("QueryVideoMemoryInfo fills only an empty LOCAL budget, only with the switch",
-      "if (!status && madeira_kmt_adapter_enabled() && desc->MemorySegmentGroup == D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL &&\n"
-      "        !desc->Budget)" in vmi)
-check("the switch is env MADEIRA_KMT_ADAPTER, read once",
-      'getenv( "MADEIRA_KMT_ADAPTER" )' in kmt and "static int enabled = -1;" in kmt)
-check("madeira_cfg.h comes before Wine's headers (they poison strncpy)",
-      kmt.index('#include "../madeira_cfg.h"') < inc)
-
-e2 = func(sp, "NTSTATUS WINAPI NtGdiDdDDIEnumAdapters2(")
-check("EnumAdapters2 lists the adapter only with the switch and no GPU in `gpus`",
-      "if (!count && madeira_kmt_adapter_enabled() && madeira_kmt_adapter_luid( &kmt_luid ))" in e2
-      and "desc->pAdapters[0].AdapterLuid = kmt_luid;" in e2 and "desc->NumAdapters = 1;" in e2
-      and e2.index("madeira_kmt_adapter_enabled()") < e2.index("if (count > desc->NumAdapters)"))
-check("EnumAdapters2 logs the size query and the result with tid",
-      "D3DKMTEnumAdapters2(NULL) -> 0, room for %u adapters" in e2 and "if (logged++ < 8)" in e2)
-dn = func(sp, "NTSTATUS WINAPI NtGdiDdDDIOpenAdapterFromDeviceName(")
-check("OpenAdapterFromDeviceName opens the registry GPU's interface only with the switch",
-      "if (!found && madeira_kmt_adapter_enabled())" in dn and "!strcmp( name + 4, kmt_id.path )" in dn)
-gdi = sp[sp.index("static NTSTATUS d3dkmt_open_adapter_from_gdi_display_name("):]
-gdi = gdi[:gdi.index("\n}\n")]
-# Round 579: the choice moved, unchanged, into ios_virtual_luid_locked (shared with QueryDisplayConfig's virtual path,
-# tests/host/check-vdcfg-path.py); the GDI-name function calls it under the display lock.
-vl = func(sp, "static void ios_virtual_luid_locked( LUID *out )")
-check("OpenAdapterFromGdiDisplayName's virtual adapter takes the LUID only with the switch",
-      "if (madeira_kmt_adapter_enabled() && madeira_kmt_adapter_luid( &ios_virtual_adapter_luid ))" in vl
-      and "else if (!list_empty( &gpus ) && first)" in vl
-      and "pthread_mutex_lock( &display_lock );\n        ios_virtual_luid_locked( &luid_desc.AdapterLuid );" in gdi)
-reg = func(sp, "static void ios_register_virtual_gpu(void)")
-# Round 668 (the owner's X-Plane 12 test): a Vulkan/GL device UUID no GPU carries gets the adapter LUID, valid, with the switch only.
-gi = sp[sp.index("BOOL get_gpu_info_from_uuid( const GUID *uuid, LUID *luid, UINT32 *node_mask, char *name )"):]
-gi = gi[:gi.index("\n}\n")]
-check("get_gpu_info_from_uuid: with the switch, a UUID no GPU carries gets the adapter LUID (valid, node mask 1); without it, not found as before",
-      "if (!found && madeira_kmt_adapter_enabled() && madeira_kmt_adapter_luid( luid ))" in gi
-      and gi.index("unlock_display_devices();") < gi.index("if (!found && madeira_kmt_adapter_enabled()")
-      and gi.count("found = TRUE;") == 2 and "*node_mask = 1;" in gi.split("if (!found && madeira_kmt_adapter_enabled()")[1]
-      and "unicodez_to_ascii" not in gi.split("if (!found && madeira_kmt_adapter_enabled()")[1])
-check("registry GPU: switch LUID, else a fresh one; switch size, else 4096 MB",
-      "kmt = madeira_kmt_adapter_enabled() && madeira_kmt_adapter_luid( &gpu.luid );" in reg
-      and "if (!kmt) NtAllocateLocallyUniqueId( &gpu.luid );" in reg
-      and "ULONGLONG memory = (ULONGLONG)4096 * 1024 * 1024;" in reg   # round 603: a picked card (gpu-card) takes the size too
-      and "if (kmt || ios_gpu_pick( &picked_vendor, &picked_device )) memory = madeira_kmt_dedicated_bytes();" in reg
-      and "if (kmt)\n    {" in reg and "madeira_kmt_driver_version_qword( driver_vendor_to_version( pci.vendor ) )" in reg)
-ident = func(sp, "void madeira_kmt_identity( struct madeira_kmt_identity *id )")
-check("identity = the registry GPU (ids, name, DriverVersion, path)",
-      "ios_virtual_gpu_ids( &pci.vendor, &pci.device );" in ident and "ios_virtual_gpu_name( pci.vendor, pci.device )" in ident
-      and "driver_vendor_to_version( pci.vendor )" in ident
-      and 'PCI\\\\VEN_%04X&DEV_%04X&SUBSYS_00000000&REV_00\\\\%08X' in ident)
-
-# ---------------------------------------------------------------- 2. answers
+# ---------------------------------------------------------------- 1. answers
 region = kmt[kmt.index("/* kmt-test:begin"):kmt.index("/* kmt-test:end */")]
 hdr = wine / "include/ddk/d3dkmthk.h"
 BASE = r"""
@@ -295,7 +187,7 @@ int main(void)
             check("type names follow the header's values",
                   out["names"] == "13=DRIVERVERSION 18=UMD_DRIVER_VERSION 70=WDDM_2_7_CAPS 64=GPUVERSION 80=WDDM_3_1_CAPS ?")
 
-# ---------------------------------------------------------------- 3. switch, Metal LUID, dedicated size
+# ---------------------------------------------------------------- 2. switch, Metal LUID, dedicated size
 sw = kmt[kmt.index("int madeira_kmt_adapter_enabled(void)"):kmt.index("/* first 16 calls, failures up to the 64th */")]
 harness3 = r"""
 #include <dlfcn.h>
@@ -381,47 +273,6 @@ with tempfile.TemporaryDirectory() as t:
         out, _ = run(fake, {}, cfg="vram-mb = 100\n")
         check("dedicated: below 256 MB ignored, as winemetal", out.endswith("mb=4096"))
 
-# ---------------------------------------------------------------- 4. DXGI
-adapter = dxmt / "src/dxgi/dxgi_adapter.cpp"
-
-if not adapter.exists():
-    print("note: %s not checked out (set DXMT_SRC); DXGI checks skipped" % adapter)
-else:
-    # willfaust/dxmt#13 (dxmt db546ee) carries the UMD version lookup. It reports what
-    # the D3DKMT adapter answers and ~0 without one -- with MADEIRA_KMT_ADAPTER unset
-    # win32u has no Madeira adapter to answer, so other games still see ~0.
-    up = adapter.read_text()
-    check("dxgi_adapter.cpp has the UMD version lookup (GetUmdDriverVersion)", "UINT64 GetUmdDriverVersion() {" in up)
-    if "UINT64 GetUmdDriverVersion() {" in up:
-        cis = up[up.index("CheckInterfaceSupport(const GUID &guid, LARGE_INTEGER *umd_version) final {"):]
-        cis = cis[:cis.index("    return hr;\n  }")]
-        check("upstream CheckInterfaceSupport takes the version from the adapter's own KMT handle",
-              "umd_version->QuadPart = GetUmdDriverVersion();" in cis)
-        helper = up[up.index("UINT64 GetUmdDriverVersion() {"):]
-        helper = helper[:helper.index("\n  }\n")]
-        check("upstream: ~0 without a KMT handle or a version", "return ~0ull;" in helper and "local_kmt_" in helper)
-        check("upstream asks KMTQAITYPE_UMD_DRIVER_VERSION", "KMTQAITYPE_UMD_DRIVER_VERSION" in helper)
-
-sh = (root / "tools/build-dxgi-dll.sh").read_text()
-check("the plain (recipe) link takes dxmt-base's adapter, the shipped one dxmt-dxgi-src's",
-      'D="$(tools/src.sh dxmt-dxgi-src)"' in sh and 'P="$(tools/src.sh dxmt-base)/src/dxgi"' in sh
-      and 'compile "$P/dxgi_adapter.cpp" "$OUT/obj/dxgi_adapter_plain.o"' in sh
-      and 'compile "$G/dxgi_adapter.cpp" "$OUT/obj/dxgi_adapter.o"' in sh
-      and '"$OUT/plain/dxgi.dll" "$OUT/obj/dxgi_adapter_plain.o"' in sh
-      and '"$OUT/dxgi.dll" "$OUT/obj/dxgi_adapter.o"' in sh)
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("catalog lists env.MADEIRA_KMT_ADAPTER, off by default",
-      re.search(r'key: "env.MADEIRA_KMT_ADAPTER".*kind: \.bool, defaultValue: "0"', cat) is not None)
-check("catalog keeps vram-mb in DXMT with its note",
-      re.search(r'key: "vram-mb".*category: "Direct3D 9/10/11 \(DXMT\)", note: "ml1095: bcd.cfg vram-mb = N[."]', cat)   # round 660 (M117): the note goes on
-      is not None)
-
-# Round 669: the owner's X-Plane 12 file had "MADEIRA_KMT_ADAPTER = 1" without "env.", which nothing read; the session now says so (log only).
-_bridge = (R / "app/Madeira/WineProcessBridge.m").read_text() if "R" in globals() else (Path(__file__).resolve().parents[2] / "app/Madeira/WineProcessBridge.m").read_text()
-check("a game-file line NAME = value with an upper-case NAME is named in the log as an env line without env. (nothing else changes)",
-      '[k rangeOfString:@"^[A-Z][A-Z0-9]*_[A-Z0-9_]+$" options:NSRegularExpressionSearch].location != NSNotFound' in _bridge
-      and 'is read by nothing: an environment line starts with \\"env.\\" (env.%s)' in _bridge)
-
 # 2026-11-17 (the owner's X-Plane 12 test KCJ7BB, build 669): with the switch the zink GL backend answers GL_DEVICE_LUID_EXT /
 # GL_DEVICE_NODE_MASK_EXT with the adapter LUID (win32u installs p_query_renderer for EGL devices only, none on iOS), so X-Plane's
 # Vulkan device and OpenGL bridge report the same GPU. Without the switch nothing is installed (Zink answers, as before).
@@ -429,15 +280,6 @@ _gl = (Path(__file__).resolve().parents[2] / "build/win32u-unix/opengl_ios.c").r
 _a = _gl.index("static void (*pz_glGetUnsignedBytevEXT)( GLenum, GLubyte * );")
 _b = _gl.index('    return "";   /* desktop OpenGL only: no ES profiles */\n}\n', _a) + len('    return "";   /* desktop OpenGL only: no ES profiles */\n}\n')
 _seg = _gl[_a:_b]
-check("opengl_ios.c includes madeira_kmt.h and installs p_query_renderer only inside zink_init_wgl_extensions under madeira_kmt_adapter_enabled()",
-      '#include "madeira_kmt.h"' in _gl and _gl.count("p_query_renderer = ") == 1
-      and "if (madeira_kmt_adapter_enabled())\n    {\n        funcs->p_query_renderer = zink_kmt_query_renderer;" in _seg
-      and "ios_driver_funcs" not in _seg)
-_wine_gl = wine / "dlls/win32u/opengl.c"
-if _wine_gl.exists():
-    _w = _wine_gl.read_text()
-    check("win32u installs its own p_query_renderer only for EGL devices (empty list on iOS: no EGL compiled)",
-          "if (!list_empty( &devices_egl ))" in _w and "display_funcs.p_query_renderer = win32u_query_renderer;" in _w)
 _c = r"""
 #include <stdio.h>
 #include <string.h>

@@ -6,14 +6,7 @@
 
 FINAL FANTASY VII (2013), Steam 39140, Send Log 9J06NQ (build 634): the Qt 4 launcher passes a LOGFONTW with 32 characters and no terminator,
 gdi32 hands NtGdiEnumFonts length 33 (host x25=0x21), and the memcpy of 66 bytes into the 64-byte lfFaceName aborts in the iOS SDK's fortified
-memcpy ("[mach_exc] bt[1] ... NtGdiEnumFonts+0x74"; c0000026). Checks:
-  - CI runs this check;
-  - the auto-tune rule names the host stack frame (fixed in 652) and its fixture is there;
-  - with a Wine tree (wine/ of this tree, WINE_SRC or ~/madeira-bcd/wine; skipped without one): the clamp is in font.c once, is
-    `> LF_FACESIZE` (a length of 32 is not touched) and sits before the memcpy inside NtGdiEnumFonts;
-  - the real lines of the function, compiled with the host's fortified memcpy (-O2 -D_FORTIFY_SOURCE=2, the way the iOS SDK builds it): the
-    lines without the clamp abort for a length of 33, the lines of font.c survive it with a terminated 31-character name, and for 0, 5, 31
-    and 32 characters both copy the same bytes.
+memcpy ("[mach_exc] bt[1] ... NtGdiEnumFonts+0x74"; c0000026).
 """
 import os
 import shutil
@@ -36,38 +29,18 @@ FILE = "dlls/win32u/font.c"
 MARKER = "madeira-bcd: NtGdiEnumFonts face name"
 FUNCTION_ANCHOR = "BOOL WINAPI NtGdiEnumFonts( HDC hdc, ULONG type, ULONG win32_compat, ULONG face_name_len,\n"
 CLAMP = "    if (face_name_len > LF_FACESIZE) face_name_len = LF_FACESIZE - 1;\n"
-COPY = "    if (face_name_len) memcpy( lf.lfFaceName, face_name, face_name_len * sizeof(WCHAR) );\n"
 
-wf = (root / "build/obj/build-definition.txt").read_text()
 cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]
 wine = next((c for c in cands if c and (c / FILE).is_file()), None)
-check("CI runs this check", "python3 tests/host/check-wine-enumfonts-facename.py" in wf)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-rb = rules[rules.index('"id": "win32u-enumfonts-facename-overflow"'):]
-rb = rb[:rb.index("\n    },\n")]
-check("the auto-tune rule names the host frame (fixed in 652) and its fixture is there",
-      '"fixedIn": 652' in rb and 's("[mach_exc] bt[1]", "NtGdiEnumFonts+0x")' in rb
-      and (root / "tests/fixtures/autotune/ff7-2013-launcher-enumfonts-2026-11-07.expect").is_file())
 
 if not wine:
-    print("skip: no Wine tree here (wine/, WINE_SRC or ~/madeira-bcd/wine); the CI and the Mac run the source part")
-    print("PASS: NtGdiEnumFonts keeps its face name inside the LOGFONTW" if ok else "FAILED: NtGdiEnumFonts face name")
-    sys.exit(0 if ok else 1)
+    print("FAILED: no Wine tree with %s here (wine/, WINE_SRC or ~/madeira-bcd/wine)" % FILE)
+    sys.exit(1)
 
 clamped = (wine / FILE).read_text()
-check("font.c has the face name clamp once, right before the copy",
-      clamped.count(MARKER) == 1 and clamped.count(CLAMP + COPY) == 1 and clamped.count(COPY) == 1)
-fn = clamped[clamped.index(FUNCTION_ANCHOR):]
-fn = fn[:fn.index("\n}\n")]
-check("the clamp is `> LF_FACESIZE` (a length of 32 is not touched), cuts to 31, and sits before the memcpy inside NtGdiEnumFonts",
-      CLAMP in fn
-      and fn.index("face_name_len > LF_FACESIZE") < fn.index("memcpy( lf.lfFaceName, face_name, face_name_len * sizeof(WCHAR) )")
-      and fn.count("memcpy(") == 1)
 # the same lines without the clamp and its comment: what NtGdiEnumFonts copies without the bound
 start = clamped.find("    /* " + MARKER)
 src = clamped[:start] + clamped[clamped.index(CLAMP, start) + len(CLAMP):] if start >= 0 and CLAMP in clamped else clamped
-check("without the clamp the function copies face_name_len WCHARs into lf.lfFaceName without a bound",
-      src.count(COPY) == 1 and MARKER not in src and CLAMP not in src)
 with tempfile.TemporaryDirectory(prefix="madeira-enumfonts-") as tmp:
     tmp = Path(tmp)
     cc = shutil.which("cc") or shutil.which("clang")

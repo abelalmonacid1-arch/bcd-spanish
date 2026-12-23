@@ -12,7 +12,6 @@ import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 header = root / 'build/ntdll-unix/ios_tls_diag_util.h'
-text = header.read_text()
 ok = True
 
 
@@ -21,11 +20,6 @@ def check(what, cond, detail=''):
     print(('ok   ' if cond else 'FAIL ') + what + (('\n     ' + detail) if (detail and not cond) else ''))
     ok = ok and bool(cond)
 
-
-check('the switch is exactly "1", read once, default off', 'e && e[0] == \'1\' && !e[1]' in text and 'getenv( "MADEIRA_TLS_DIAG" )' in text
-      and 'static int mode = -1;' in text)
-check('the helpers write nothing (no store through a pointer that is not their own local)',
-      not any(w in text for w in ('mach_vm_write', 'vm_protect', 'memcpy(', 'mmap(')))
 
 HARNESS = r'''
 #include <assert.h>

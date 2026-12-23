@@ -12,8 +12,7 @@ keyed. Unset or anything but "0": today's behaviour, byte for byte (the process 
 steamwebhelper.exe (ios_avail_phys_chromium) skip the pool in ios_swap_map and go on to the file (or stay anonymous when the tier has no
 file / is pool-only).
 
-Source shape: the only pool take is in ios_swap_map and carries the new condition, nothing else about the pool changed. A compiled run of the
-production switch against a model process test: key unset/other values never ask the process; key 0 asks it, answers per process, prints one line.
+A compiled run of the production switch against a model process test: key unset/other values never ask the process; key 0 asks it, answers per process, prints one line.
 """
 from pathlib import Path
 import os
@@ -37,20 +36,6 @@ def function(sig):
 
 
 fn = function('static int ios_swap_browser_file_only( void )')
-swap_map = function('static int ios_swap_map( void *base, size_t size, int unix_prot, int committed )')
-check('ios_swap_map takes from the pool only through the new test, in the one place it did before',
-      swap_map.count('ios_pool_take( len )') == 1 and
-      'off = ios_swap_browser_file_only() ? (uint64_t)-1 : ios_pool_take( len );' in swap_map and
-      src.count('ios_pool_take( len )') == 1,   # the definitions (pool build and stub) have a different parameter list: this call is the only use
-      str(src.count('ios_pool_take( len )')))
-check('"no offset" is what the pool answers when it has nothing, so the code after it (the pool-only exit, the disk cap, the file) is unchanged',
-      swap_map.index('ios_swap_browser_file_only()') < swap_map.index('if (off != (uint64_t)-1)') < swap_map.index('if (ios_swap_pool_only) return IOS_SW_SMALL;') <
-      swap_map.index('off = ios_swap_take( len );'))
-check('the key is read once; only "0" turns the behaviour on', 'getenv( "MADEIRA_DONOR_BROWSERS" )' in fn and "off = (e && e[0] == '0' && !e[1]);" in fn and
-      src.count('MADEIRA_DONOR_BROWSERS" )') == 1)
-check('the process test runs only with the key at 0 (short circuit)', 'return off && ios_avail_phys_chromium();' in fn)
-check('the helper names the browsers it means: Social Club\'s helper and Valve\'s web helper',
-      '"socialclubhelper.exe", "steamwebhelper.exe"' in function('static int ios_avail_phys_chromium( void )\n{'))
 
 harness = r'''
 #include <stdio.h>
@@ -88,7 +73,5 @@ with tempfile.TemporaryDirectory() as tmp:
             check('MADEIRA_DONOR_BROWSERS=%r: browser/other/process tests = %s, %d log line(s)' % (value, expect, lines),
                   r.returncode == 0 and r.stdout.strip() == expect and r.stderr.count('[swap] Chromium browsers') == lines, r.stdout + r.stderr[-500:])
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the workflow runs this check', 'python3 tests/host/check-donor-browsers.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""[fault-rgn] neighbour lines, the small-view history and a provenance line that knows its view is gone (virtual_ios.c); no Wine runs.
+"""The small-view history around a fault and a provenance line that knows its view is gone (virtual_ios.c); no Wine runs.
 
 Batman: Arkham City GOTY (Steam 200260, build 576, iPad16,5) died reading 0x790f080000. The report said "NO wine view" and "no view of
 1 MB+ covered this address", and its PROVENANCE line described a 0x11000-byte file view at 0x790f070000 ("backing covers the mapping;
@@ -7,14 +7,10 @@ EOF is NOT the explanation") that the thread had unmapped 67 times by then: the 
 (0x790f080000+0x4000, prot 0, SM_PRIVATE, never resident) is the free hole after the 0xf070000 block, and Wine's own vprot of the page before it
 (0x23: committed) says a live view ends right there. What stood next to the fault could not be read from the log.
 
-  - ios_dump_fault_region names the view BELOW (the one holding the byte before the fault: its base, size, end, protect, kind, and whether
-    the fault is exactly one past its end) and the view ABOVE (first view in the next 1 MB), then the 1 MB+ history as before, then
-    the history of the views under 1 MB around the fault (ios_vhs_*: guest-band views, a ring of 2048, newest first);
-  - ios_map_record's ring marks a record "unmapped" when delete_view deletes a file view of that base and size, and ios_map_describe says
-    so instead of calling the dead view's file the owner of the page.
+  - ios_vhs_dump prints the history of the views under 1 MB around the fault (guest-band views, a ring of 2048, newest first);
+  - ios_map_note_unmapped marks the ios_map_record record of that base and size "unmapped", and ios_map_describe says so instead of
+    calling the dead view's file the owner of the page.
 Failure path only (the lines print on a fault Wine cannot serve; the rings store a few words per view created or deleted).
-
-Source checks (every host) hold the shape; the ring and the provenance functions are then compiled and run against fakes.
 """
 from pathlib import Path
 import os
@@ -34,38 +30,9 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-def function(signature):
-    start = source.index(signature)
-    return source[start:source.index('\n}', start) + 2] + '\n'
-
-
 vhs = source[source.index('struct ios_vhs_rec\n{'):source.index('static void ios_vh_note( char kind, const struct file_view *view )')]
-note_fn = function('static void ios_vh_note( char kind, const struct file_view *view )')
-delete_fn = function('static void delete_view( struct file_view *view )')
-# round 624 (agents E1 S17, D2 S8): the lines moved into ios_fault_region_lines, shared by ios_dump_fault_region (the storm gate and the lock,
-# as before) and the 32-bit fault report's variant (the lock only tried)
-dump_fn = function('static void ios_fault_region_lines( void *addr )\n{')
-dump_wrap = function('void ios_dump_fault_region( void *addr )\n{')
 ring = source[source.index('#define IOS_MAP_RING 256'):source.index('static NTSTATUS map_file_into_view_ex( struct file_view *view, int fd, size_t start, size_t size,\n                                       off_t offset, unsigned int vprot, BOOL removable,\n                                       BOOL for_image )\n{')]
 
-# ---- source shape --------------------------------------------------------------------------------------------------
-check('the small-view ring is separate from the 1 MB ring and holds 2048 records', '#define IOS_VHS_N 2048' in vhs and 'static struct ios_vhs_rec ios_vhs_ring[IOS_VHS_N];' in vhs)
-check('only guest-band views under 1 MB go into it, before the 1 MB test returns, and the 1 MB path is unchanged',
-      'if ((uintptr_t)view->base >= 0x7000000000ULL && (uintptr_t)view->base < 0x7c00000000ULL && view->size < (1u << 20))\n        ios_vhs_note( kind, view );' in note_fn
-      and note_fn.index('ios_vhs_note( kind, view );') < note_fn.index('if (view->size < (1u << 20) ||')
-      and 'r = &ios_vh_ring[__atomic_fetch_add( &ios_vh_pos, 1, __ATOMIC_RELAXED ) % IOS_VH_N];' in note_fn)
-check('the ring records only; its dump is the only place that prints', vhs.count('dprintf(') == 2 and 'mprotect' not in vhs and 'mmap(' not in vhs)
-check('delete_view marks a deleted file view in the provenance ring, and only a non-VirtualAlloc one',
-      'if (!is_view_valloc( view )) ios_map_note_unmapped( view->base, view->size );' in delete_fn
-      and 'static void ios_map_note_unmapped( const void *base, size_t size );' in source[:source.index('static void delete_view( struct file_view *view )')])
-check('the fault report names the views below and above before the histories, inside the "no Wine view" branch',
-      dump_fn.index('NO wine view') < dump_fn.index('below = find_view( (char *)addr - 1, 1 );') < dump_fn.index('above = find_view_range( addr, 0x100000 );')
-      < dump_fn.index('ios_vh_dump( addr );') < dump_fn.index('ios_vhs_dump( addr, 0x40000, 10 );')
-      and dump_wrap.index('if (!ios_storm_gate( &fr_storm )) return;') < dump_wrap.index('mutex_lock( &virtual_mutex );')
-      < dump_wrap.index('ios_fault_region_lines( addr );') < dump_wrap.index('mutex_unlock( &virtual_mutex );'))
-check('the neighbour lines say whether the fault is exactly one past the end of the view below', 'the fault is exactly one past its end' in dump_fn)
-check('the provenance ring has the flag, a new record clears it, and the description says the view is gone',
-      'int unmapped;' in ring and 'ios_map_ring[slot].unmapped = 0;' in ring and 'THAT VIEW IS GONE (unmapped since)' in ring)
 
 # ---- compiled helpers against fakes --------------------------------------------------------------------------------
 cc = os.environ.get('CC', 'cc')

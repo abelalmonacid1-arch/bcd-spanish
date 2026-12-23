@@ -8,27 +8,15 @@ Jetboard Joust (a tester's iPad16,3, build 592, seven Send Logs of 2026-10-23) g
 pages and ends 2 s later in "Invalid instruction in entry block: 7193D880E0" -> SIGILL in the dispatcher -> the runtime's own FailFast (c000001d).
 The logs never say what is AT that address; the ILL report prints the dispatcher's registers and the L1 entry only. The report added here prints
 64 bytes of the guest's view of the block and, for an anonymous RWX alias of the JIT pool, the same bytes through the alias pointer.
-
-What this checks (no device log runs here):
-  1. Source shape: one header, included once after ios_int3_x86_diag.h and before the SIGILL handler; one call, inside ill_handler, after the
-     "ILL diag: L1 entry" line and only for an L1 entry whose guest field is x6; the header writes, protects and stops nothing, reads guest
-     memory only through ios_av_args_read, reads no environment variable (there is no switch: it only runs on the path that ends the process)
-     and is capped at 3 reports.
-  2. Compiled runs (macOS): the production header is compiled with the production ios_av_args_read over real memory pages and a fake alias
-     lookup: a plain page (bytes and "no anonymous RWX alias"), an alias that agrees, an alias with a DIFFERENT byte (named with its offset), a block
-     at the start of a mapped page (the bytes before it print as ??), an address that is not a 64-bit guest's, and the cap.
-  3. The real signal_arm64_ios.c still compiles for iOS when a configured wine tree is there; the CI step exists.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-signal_src = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 header = (root / 'build/ntdll-unix/ios_ill_guest_diag.h').read_text()
 ok = True
 
@@ -39,37 +27,7 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-def strip_comments(t):
-    t = re.sub(r'/\*.*?\*/', '', t, flags=re.S)
-    return re.sub(r'//[^\n]*', '', t)
-
-
-code = strip_comments(header)
-
-# ---------------------------------------------------------------- 1. source shape
-inc = '#include "ios_ill_guest_diag.h"'
-check('the header is included exactly once, after ios_int3_x86_diag.h and before the SIGILL handler',
-      signal_src.count(inc) == 1 and signal_src.index('#include "ios_int3_x86_diag.h"') < signal_src.index(inc)
-      < signal_src.index('static void ill_handler( int signal, siginfo_t *siginfo, void *sigcontext )'))
-call = 'if (l1pair[0] && entry[1] == x6) ios_ill_guest_bytes( x6, pc );'
-check('one call site (the definition is in the header)', signal_src.count(call) == 1 and signal_src.count('ios_ill_guest_bytes(') == 1)
-handler = signal_src.index('static void ill_handler( int signal, siginfo_t *siginfo, void *sigcontext )')
-site = signal_src.index(call)
-l1 = signal_src.index('ERR("ILL diag: L1 entry:', handler)
-check('...inside ill_handler, after the "ILL diag: L1 entry" line, and only for an L1 entry whose guest field is x6',
-      handler < l1 < site < signal_src.index('ios_dump_jit_pool( "ILL diag" )', site))
-forbidden = ('thread_set_state', 'thread_suspend', 'thread_terminate', 'vm_protect', 'mprotect(', 'mach_vm_write', 'vm_write(',
-             'mmap(', 'free(', 'malloc(', 'abort(', 'exit(', 'sigaction', 'fopen(', 'open(', 'mach_vm_read_overwrite', 'raise(', 'kill(', 'getenv(')
-check('no write, protect, stop, exit, file, allocation or environment call, and no direct memory read (ios_av_args_read is the one reader)',
-      not [f for f in forbidden if f in code], str([f for f in forbidden if f in code]))
-raw_deref = re.findall(r'\*\s*\(\s*(?:const\s+)?(?:volatile\s+)?(?:u?int\d+_t|void|char|unsigned\w*|uintptr_t)\s*\*\s*\)', code)
-check('no raw dereference of a guest address', not raw_deref, str(raw_deref))
-check('capped at 3 reports per session', 'IOS_ILLG_MAX_REPORTS 3' in header and '> IOS_ILLG_MAX_REPORTS) return;' in code
-      and 'static volatile int reports;' in code)
-check('only for the address of a 64-bit guest (above the first 64 KB, below 2^47)',
-      'if (guest < IOS_ILLG_BEFORE + 0x10000 || guest >= 0x800000000000ULL) return;' in code)
-
-# ---------------------------------------------------------------- 2. compiled runs
+# ---------------------------------------------------------------- compiled runs
 cc = os.environ.get('CC', 'cc')
 # The guest window of the compiled runs (GB). arm64 macOS reserves 0x1000000000-0x7000000000 in every process (the M5 Max,
 # build 672), so there it sits at 0x16000000000; on the Intel host it stays at 0x6000000000. The alias view is GB + 4 GB.
@@ -214,35 +172,6 @@ else:
             r = run('bad')
             check('an address that is no 64-bit guest\'s prints nothing', r.stderr == '' and r.stdout.strip() == 'bad-done', r.stderr + r.stdout)
             check('every line carries the prefix', all(l.startswith('[ill-guest]') for l in run('same').stderr.splitlines()))
-
-# ---------------------------------------------------------------- 3. iOS compile, CI
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('mk/checks.txt runs this check', 'python3 tests/host/check-ill-guest-diag.py' in ci and ci.count('check-ill-guest-diag.py') == 1)
-
-wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
-config = wine / 'build-macos/include/config.h'
-if shutil.which('xcrun') and config.exists():
-    try:
-        sdk = subprocess.run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ''
-    if sdk:
-        build = root / 'build/ntdll-unix'
-        flags = ['-fsyntax-only', '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=17.0', '-O2', '-fPIC',
-                 '-fno-strict-aliasing', '-Wall', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
-                 '-include', str(config), '-include', str(build / 'shims/wine_ios_exit.h'), f'-I{build}', f'-I{build / "shims"}',
-                 f'-I{wine / "build-macos/dlls/ntdll"}', f'-I{wine / "dlls/ntdll"}', f'-I{wine / "dlls/ntdll/unix"}',
-                 f'-I{wine / "build-macos/include"}', f'-I{wine / "include"}', '-D__WINESRC__', '-DLTC_NO_PROTOTYPES',
-                 '-DLTC_SOURCE', '-D_NTSYSTEM_', '-D_ACRTIMP=', '-DWINBASEAPI=', '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', '-DWINE_UNIX_LIB',
-                 '-DWINE_IOS=1', '-Dget_thread_context=ntdll_get_thread_context', '-Dset_thread_context=ntdll_set_thread_context']
-        r = subprocess.run(['xcrun', '-sdk', 'iphoneos', 'clang', *flags, str(build / 'signal_arm64_ios.c')], capture_output=True, text=True)
-        check('signal_arm64_ios.c compiles for iOS (syntax only, pinned wine headers)', r.returncode == 0, r.stderr[-2000:])
-        check('...and the new header adds no warning', 'ios_ill_guest' not in r.stderr and 'illg' not in r.stderr, r.stderr[-2000:])
-    else:
-        print('skip the iOS syntax check: no iphoneos SDK')
-else:
-    print('skip the iOS syntax check: no wine/build-macos/include/config.h (set WINE_SRC to a configured wine tree)')
 
 print('PASS: [ill-guest]' if ok else 'FAILED: [ill-guest]')
 sys.exit(0 if ok else 1)

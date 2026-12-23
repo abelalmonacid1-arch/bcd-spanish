@@ -8,22 +8,6 @@ advanced the fence. Under iOS's CPU clamp that took 2-5 ms per job ([perf]
 ml1109 "GPU-done -> fence advanced"), 85-130 ms a frame, and fps tracked it.
 With fence-early = 1, a job without query results advances its fence right
 after the event, and its command buffers retire on a second thread.
-
-Checks:
-  - the fence-early code (mad_fence_early_on, mad_vis_job_pending,
-    mad_retire_worker, mad_retire_defer and the fence worker's retire block),
-    cut out of madeira_d3d12.c and run on the host with real threads, where a
-    command buffer takes 20 ms to retire:
-      - off: every job retires its buffers, then advances its fence (the old
-        order), and no thread is created;
-      - on: fences advance at once, in order, while the buffers retire on the
-        second thread in commit order;
-      - a job whose buffer carries query results, upload-guard, or a ring with
-        no room takes the old order;
-      - teardown drains the ring before the thread exits;
-  - the off path is the old code; the worker stops the retire thread after the
-    fence thread; the [perf] line; the key in the settings catalog; CI runs this.
-The host run is skipped when no C compiler is found.
 """
 from pathlib import Path
 import os
@@ -57,26 +41,6 @@ b0 = fw.index("        {   /* ml1109: from \"GPU reached the serial\" to \"fence
 b1 = fw.index("        ID3D12Fence_Release(job.fence);", b0)
 block = fw[b0:b1]
 
-check("the key is read once, default 0",
-      'long long v = mad_cfg_int_pe("fence-early", 0);' in early_on and "if (g_fence_early < 0) {" in early_on)
-check("off: the old order, as before (retire every buffer, upload-guard, then the fence)",
-      "            } else {\n                for (k = 0; k < job.ncbs; k++) mad_cb_retire(d, job.cbs[k]);\n"
-      "                if (g_upload_guard) mad_ug_verify(d, job.serial);   /* madeira-bcd: before the game may reuse the data */\n"
-      "                ID3D12Fence_Signal(job.fence, job.value);\n" in block)
-check("on: only without upload-guard and query results, and only when the ring took the buffers",
-      "int fe = mad_fence_early_on();" in block and
-      "if (fe && !g_upload_guard && !mad_vis_job_pending(d, job.cbs, job.ncbs) &&\n"
-      "                mad_retire_defer(d, job.cbs, job.ncbs)) {" in block)
-# Build 618 (Spider-Man 2, 2026-10-27): fence-early = 2 first publishes the job's query results (mad_vis_retire_ex without waiting for
-# the command buffer) for a batch that did not fail, then the same decision as 1.
-check("fence-early = 2: the job's query results are published first, only without upload-guard and for a batch that did not fail",
-      "if (fe >= 2 && !g_upload_guard && (LONG64)job.serial > d->gpu_serial_failed)\n"
-      "                for (k = 0; k < job.ncbs; k++) mad_vis_retire_ex(d, job.cbs[k], 0);" in block)
-rel = function("static ULONG STDMETHODCALLTYPE device_Release(ID3D12Device *This) {")
-check("teardown stops the retire thread after the fence thread",
-      rel.index("if (d->fence_thread) {") < rel.index("if (d->retire_thread) {") and
-      "InterlockedExchange(&d->retire_quit, 1);" in rel)
-check("the [perf] line counts early and old-order fences", '"[perf] fence-early: %ld fences advanced when the GPU reached them' in src)
 
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if not cc:
@@ -329,10 +293,6 @@ int main( void )
                   "query results, upload-guard and a full ring keep the old order; teardown drains the ring",
                   r.returncode == 0)
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-fence-early.py" in wf)
-cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the settings catalog lists fence-early (default 0)", 'ConfigOption(key: "fence-early"' in cat)
 
 print("PASS: fence-early" if ok else "FAILED: fence-early")
 sys.exit(0 if ok else 1)

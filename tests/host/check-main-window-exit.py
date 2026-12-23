@@ -13,17 +13,9 @@ stopped) never ran, and the app showed "running" for three minutes until the use
 Now the failure reports its status to the exit hook and leaves by exit(): the shim (shims/wine_ios_exit.h, -include'd into every
 ntdll unit) long-jumps to the setjmp in wine_process_thread on the boot thread (the normal end of a session) and leaves by
 pthread_exit on any other thread, as before.
-
-1. C: the real failure branch, extracted from loader_ios.c, compiled with the real shim: on the boot thread it long-jumps back
-   with code 1 and the hook has the status; on another thread it ends that thread (as before) and the hook has the status;
-   when the window was reserved it does nothing.
-2. Auto-tune: the rule wow-window-main-image-hang (fixedIn 579) matches the old log, and not a log of the new exit.
-3. Source checks: only that call changed; fatal_error and every other caller are as they were.
-
-Synthetic data and facts read from the log only: no Wine, no game.
 """
 from pathlib import Path
-import json, os, re, shutil, subprocess, sys, tempfile
+import json, os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
@@ -39,21 +31,8 @@ def require(condition, label):
         failures += 1
 
 
-def block(text, header_text):
-    p = text.index(header_text)
-    a = text.index('{', p)
-    n, b = 1, a + 1
-    while n:
-        n += (text[b] == '{') - (text[b] == '}')
-        b += 1
-    return text[p:b]
-
-
 loader = (root / 'build/ntdll-unix/loader_ios.c').read_text(encoding='utf-8')
 shim_path = root / 'build/ntdll-unix/shims/wine_ios_exit.h'
-shim = shim_path.read_text(encoding='utf-8')
-rules_py = (root / 'build/tools/autotune_rules.py').read_text(encoding='utf-8')
-workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 
 main_fail = loader[loader.index('NTSTATUS wst = ios_wow_window_reserve();'):]
 main_fail = main_fail[:main_fail.index('else\n            dprintf( STDERR_FILENO, "[wow-window] main-process window reserved')]
@@ -164,28 +143,6 @@ if SWIFTC and fixture.exists():
             require(g2.get('matched') == [], 'a log that shows the new exit ran does not match it (%s)' % g2.get('matched'))
             h2 = replay('h', ''.join(l for l in tr.splitlines(True) if 'main-process reserve FAILED' not in l), {'killed': True})
             require('wow-window-main-image-hang' not in h2.get('matched', []), 'without the failure line the rule does not match')
-chunk = rules_py[rules_py.index('"id": "wow-window-main-image-hang"'):]
-chunk = chunk[:chunk.index('\n    },\n')]
-require('"lines": []' in chunk and '"fixedIn": 579' in chunk and '"session": "library"' in chunk and '"none"' in chunk,
-        'rule wow-window-main-image-hang: a code fix (no lines, fixedIn 579) for library sessions, with a guard for the new exit')
-
-# ------------------------------------------------------------------ 3. source checks
-require('wine_launched_process_did_exit( (int)wst )' in main_fail and 'exit( 1 );' in main_fail
-        and main_fail.index('wine_launched_process_did_exit( (int)wst )') < main_fail.index('exit( 1 );')
-        and 'fatal_error' not in re.sub(r'/\*.*?\*/', '', main_fail, flags=re.S),
-        'the main image\'s window failure reports its status, then leaves by exit(): not fatal_error')
-require('__attribute__((weak))' in main_fail, 'the hook is weak: a build without the bridge (a host test) links')
-fatal = block(loader, 'static void fatal_error( const char *err, ... )\n{')
-require('os_log_error( OS_LOG_DEFAULT, "[Wine ntdll] FATAL: %{public}s", buf );\n    pthread_exit( NULL );' in fatal, 'fatal_error is as it was (pthread_exit)')
-# the declaration, the definition and nine callers: the main image's window failure was the tenth caller
-calls = len(re.findall(r'\bfatal_error\(', re.sub(r'/\*.*?\*/', '', loader, flags=re.S)))
-require(calls == 11, 'every other caller of fatal_error is untouched (%d: the declaration, the definition and nine callers)' % calls)
-require('longjmp(wine_ios_exit_jmpbuf, 1);' in shim and 'pthread_exit(NULL);' in shim and 'pthread_equal(pthread_self(), wine_ios_main_thread)' in shim,
-        'the exit shim is as it was (boot thread long-jumps, any other thread leaves by pthread_exit)')
-start_fn = block(loader, 'static void start_main_thread(void)\n{')
-require(start_fn.index('ios_main_image_i386') < start_fn.index('NTSTATUS wst = ios_wow_window_reserve();') < start_fn.index('virtual_alloc_first_teb()'),
-        'the branch runs for a 32-bit main image only, before the first TEB (children go through wine_ios_child_main and are not touched)')
-require('tests/host/check-main-window-exit.py' in workflow, 'CI runs this check')
 
 print('check-main-window-exit: ' + ('PASS' if failures == 0 else 'FAIL (%d)' % failures))
 sys.exit(1 if failures else 0)

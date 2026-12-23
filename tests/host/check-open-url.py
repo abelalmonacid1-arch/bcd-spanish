@@ -13,11 +13,8 @@ Not now). This checks:
     host's clang and the sanitizers);
   - the three tracked programs: the machine of each farm, a GUI program, imports of kernel32 and the C runtime only, the marker line,
     and (with llvm-mingw at hand, as in the build) the same bytes as a build of the source;
-  - the build step: the three farms, the 32-bit one after the i386 farm in place of Wine's own, and the farms a session links;
   - BCDOpenURL.swift, compiled with a driver: the page test again, the oldest-first requests (a .part file is left), the read limit,
-    one question at a time and three a minute, the words;
-  - Library.swift: the watcher's guards and order, the question's four answers, nothing opened without a tap, the host only in the log,
-    the leftovers cleared at a start; the Xcode project, the catalog (default on), the auto-tune rule of the code fix, mk/checks.txt.
+    one question at a time and three a minute, the words.
 """
 from pathlib import Path
 import os
@@ -39,8 +36,6 @@ def check(what, cond, detail=''):
 
 
 src = root / 'bcd-openurl'
-core = (src / 'core.h').read_text()
-prog = (src / 'openurl.c').read_text()
 
 # --- 1. the rules, on the host ------------------------------------------------------------------------------------------------------
 clang = shutil.which('clang') or shutil.which('cc')
@@ -59,23 +54,6 @@ if clang:
                   r.returncode == 0 and m is not None and m.group(2) == '0' and int(m.group(1)) >= 30, r.stdout[-1500:])
 
 # --- 2. the program -----------------------------------------------------------------------------------------------------------------
-check('the program writes the request finished (a .part renamed) and only an http or https page',
-      'CreateFileA(part, GENERIC_WRITE' in prog and 'MoveFileExA(part, done, MOVEFILE_REPLACE_EXISTING)' in prog
-      and prog.index('if (!ou_is_page(url))') < prog.index('CreateDirectoryA(FOLDER_PARENT, NULL);')
-      and '#define FOLDER        "C:\\\\ProgramData\\\\BCD\\\\OpenURL"' in prog)
-check('MADEIRA_OPEN_URL=0 makes it fail as before, before anything is read or written',
-      'GetEnvironmentVariableA("MADEIRA_OPEN_URL", env, sizeof env)' in prog
-      and prog.index('ou_off(env)') < prog.index('GetCommandLineW') < prog.index('CreateFileA(')
-      or prog.index('ou_off(env)') < prog.index('WideCharToMultiByte'))
-_says = re.findall(r'\n\s+say\(([^;]*)\);', prog)   # the calls (the definition starts its line)
-_texts = re.findall(r'snprintf\(text, sizeof text, ("(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*),([^;]*)\);', prog)
-check('its log lines name the host only (the rest of an address can carry a sign-in code)',
-      'ou_host(url, host, sizeof host);' in prog and _says and all(a.strip().startswith('"') or a.strip() == 'text' for a in _says)
-      and len(_texts) == 3 and all(not re.search(r'\burl\b(?!\))', args.replace('strlen(url)', '')) for _fmt, args in _texts)
-      and 'snprintf(text, sizeof text, "[open-url] madeira-bcd: a program asks to open a page on %s (%u characters); BCD asks the player\\n",' in prog,
-      str(_says) + ' | ' + str(_texts))
-check('it opens no window and ends at once (no wait for the player)',
-      'WinMain' in prog and 'CreateWindow' not in prog and 'WaitFor' not in prog and 'Sleep(' not in prog)
 
 
 def pe_info(path):
@@ -130,34 +108,10 @@ for what, path, machine, magic, triple in farms:
     else:
         print('note: no llvm-mingw here (%s); the tracked %s is not rebuilt' % (mingw, triple))
 
-# --- 3. the build step and the farms ------------------------------------------------------------------------------------------------
-sh = (root / 'tools/build-bcd-openurl.sh').read_text()
-check('the build puts x86-64 into arm64ec-windows, aarch64 into aarch64-windows and i686 into the 32-bit farm in place of Wine\'s',
-      'build x86_64 8664 "$EC/winebrowser.exe"' in sh and 'build aarch64 AA64 "$AA/winebrowser.exe"' in sh
-      and 'build i686 14C "$TRACKED_X86"' in sh and 'cp "$TRACKED_X86" "$X86/winebrowser.exe"' in sh
-      and sh.index('cp "$TRACKED_X86" "$X86/winebrowser.exe"') > sh.index('build i686 14C'))
-wf = (root / 'build/obj/build-definition.txt').read_text()
-steps = sorted((root / 'mk/steps').glob('*.sh'))
-def step_of(cmd):
-    return next((f for f in steps if cmd in f.read_text()), None)
-wb, farm = step_of('bash tools/build-bcd-openurl.sh'), step_of('bash build/wine-i386/build.sh')
-check('a build step builds them after the i386 farm and says whether each farm has BCD\'s',
-      wb is not None and farm is not None and farm.name < wb.name
-      and 'is not BCD\'s winebrowser.exe' in wb.read_text())
-check('mk/checks.txt runs this check', 'python3 tests/host/check-open-url.py' in wf)
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-check('a session links every file of its farm into system32 and the 32-bit farm into syswow64 (so C:\\windows\\system32\\winebrowser.exe '
-      'is BCD\'s in each session)',
-      'NSString *sys32Dir = [prefix stringByAppendingPathComponent:@"drive_c/windows/system32"];' in bridge
-      and 'NSString *farmDir = [prefix stringByAppendingPathComponent:@"drive_c/windows/syswow64"];' in bridge
-      and 'NSString *source = [bundle stringByAppendingPathComponent:@"i386-windows"];' in bridge)
-gi = (root / '.gitignore').read_text()
-check('the 32-bit farm stays untracked; the build directory is ignored', 'app/Madeira/i386-windows/*' in gi and 'build/bcd-openurl/' in gi)
 
 # --- 4. BCDOpenURL.swift ------------------------------------------------------------------------------------------------------------
 swiftc = shutil.which('swiftc')
 swift_src = root / 'app/Madeira/BCDOpenURL.swift'
-check('BCDOpenURL.swift is plain Foundation', 'import UIKit' not in swift_src.read_text() and 'import Foundation' in swift_src.read_text())
 driver = r'''
 import Foundation
 var failures = 0
@@ -222,45 +176,5 @@ if swiftc:
 else:
     print('note: no swiftc here; BCDOpenURL.swift is not run')
 
-# --- 5. the app ---------------------------------------------------------------------------------------------------------------------
-lib = (root / 'app/Madeira/Library.swift').read_text()
-fn = lib[lib.index('    private func watchOpenURL() {'):]
-fn = fn[:fn.index('\n    }\n') + 7]
-check('watched once a poll while the Wine process runs, after the hints',
-      lib.count('watchOpenURL()') == 2 and '            watchWindowedHint()\n            watchOpenURL()\n' in lib)
-check('only while the app is in front; each request is taken (its file deleted) before it is checked',
-      fn.startswith('    private func watchOpenURL() {\n        guard UIApplication.shared.applicationState == .active else { return }')
-      and fn.index('try? FileManager.default.removeItem(at: file)') < fn.index('guard let url = BCDOpenURL.page(text) else {'))
-check('the switch, then one question at a time and three a minute; anything left gets a log line with the host only',
-      fn.index('BCDOpenURL.page(text)') < fn.index('MadeiraConfig.flag("MADEIRA_OPEN_URL")') < fn.index('openURLGate.admit(now: Date())')
-      and not re.search(r'log\([^)]*\\\(url', fn) and not re.search(r'log\([^)]*\\\(text\)', fn))
-ask = lib[lib.index('    private func askOpenURL(_ url: URL, game: String) {'):]
-ask = ask[:ask.index('\n    }\n') + 7]
-check('the question: Open (inside BCD), Open in Safari, Copy link, Not now; Open is the preferred answer',
-      'UIAlertController(title: BCDOpenURL.title, message: BCDOpenURL.message(game: game, url: url), preferredStyle: .alert)' in ask
-      and 'over.present(SFSafariViewController(url: url), animated: true)' in ask
-      and ask.count('UIApplication.shared.open(url)') == 2 and 'UIPasteboard.general.string = url.absoluteString' in ask
-      and 'UIAlertAction(title: "Not now", style: .cancel)' in ask and 'alert.preferredAction = open' in ask)
-check('nothing opens without a tap: the page is opened only inside an answer\'s handler',
-      fn.count('UIApplication.shared.open') == 0 and ask.index('UIApplication.shared.open(url)') > ask.index('let open = UIAlertAction(')
-      and 'self?.openURLGate.answered()' in ask)
-check('the log names the host, never the address', not re.search(r'log\([^)]*absoluteString', ask) and '\\(host)' in ask)
-check('a start clears requests left by an earlier session',
-      'Self.clearOpenURLRequests()' in lib[lib.index('MetalBackedView.touchesSinceLaunch = 0'):][:400]
-      and 'for file in BCDOpenURL.requests(in: folder) { try? FileManager.default.removeItem(at: file) }' in lib)
-check('Library.swift imports SafariServices', 'import SafariServices' in lib)
-pbx = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
-check('BCDOpenURL.swift is in the app target (build file, file reference, group, sources)',
-      sum('BCDOpenURL.swift' in line for line in pbx.splitlines()) == 4 and 'A1F4600B /* BCDOpenURL.swift in Sources */,' in pbx
-      and 'A2F4600B /* BCDOpenURL.swift */,' in pbx)
-cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-check('the settings catalog knows the switch (on by default; 0: fails as before)',
-      re.search(r'"env\.MADEIRA_OPEN_URL": \{[^}]*?"kind": "bool", "default": "1"', cat, re.S) is not None)
-rules = (root / 'build/tools/autotune_rules.py').read_text()
-r = rules[rules.index('"id": "eos-sign-in-browser-missing"'):]
-r = r[:r.index('\n    },')]
-check('auto-tune: Satisfactory\'s Epic sign-in that found no browser is fixed in 625 (the interim noFix rule retired)',
-      '"fixedIn": 625' in r and 's("LogEOSAuth: LaunchAccountPortalWithPlatformBrowser: Failed to launch with platform browser")' in r
-      and 's("[open-url] ")' in r and '"id": "eos-login-needs-browser"' not in rules)
 print('PASS: web pages from Windows programs' if ok else 'FAIL: web pages from Windows programs')
 raise SystemExit(0 if ok else 1)

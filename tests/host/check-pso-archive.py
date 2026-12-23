@@ -7,32 +7,13 @@ upstream Madeira #516 with dxmt d8894f4, a828d75, 19ea691); no GPU, no Wine.
 
 Metal's own cache of compiled pipelines can be emptied by iOS between sessions (upstream log: 6,904 of 6,986
 pipelines found, then 19 of 500, then minutes of compiles at 420-550 ms each). With `pso-archive = 1` (bcd.cfg
-or the game's file) madeira_d3d12 names a folder (LOCALAPPDATA\\BCD\\PipelineArchive\\<switch set>-<executable>)
-to winemetal (MadeiraCtl op 11); winemetal then looks every render and compute pipeline up in the saved chunk
+or the game's file) winemetal is given a folder and looks every render and compute pipeline up in the saved chunk
 files first (fail on a miss: a lookup, not a compile), compiles a miss once through one of four open archives
 (or queues it), saves a chunk every 128 pipelines and 10 s after the last add, keeps the folder under
 MADEIRA_PSO_ARCHIVE_MB (1024) by deleting the oldest chunks at load, and deletes chunks Metal cannot load.
-
-1. Source, madeira_d3d12.c: the key is read first, default 0, and mad_pso_archive_init returns before it
-   touches anything when it is off; it is called once, from mad_sc_init, only when the shader cache is on;
-   the folder is outside the shader cache and says BCD.
-2. Source, winemetal: op 11 exists once and takes a name only when no remote host is used; the lookup list is
-   nil until a folder was named (so a session without the key creates every pipeline with the same call as before);
-   a pipeline that already carries lookup archives of its own is left alone.
-3. The archive code of winemetal_unix.c is cut out and compiled on the host as Objective-C with a fake Metal device
-   and fake archives that write and read real files: naming (same folder, another folder, empty, too long);
-   load (valid chunks join the list, an unreadable chunk and an unfinished save are deleted, a stray file is left,
-   the next chunk number is past every chunk); the cap (the oldest chunks go down to three quarters); the queue
-   add (a chunk after 128 pipelines, one more 10 s after the last add, the lookup list grows, nothing is added once
-   the folder is at its cap); the inline add (a miss is created from a slot's archive, all four slots busy or
-   MADEIRA_PSO_ARCHIVE_INLINE=0 returns 0 so the caller creates it, a failed add returns 0, a full slot is saved
-   as a chunk after 128).
-4. CI runs this check.
-SKIP (exit 0) off macOS or without clang and the Metal / Foundation SDK.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -40,8 +21,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 wm_path = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
-d12 = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
 failures = []
 
 
@@ -51,47 +30,17 @@ def check(what, cond):
         failures.append(what)
 
 
-# ---- 1. madeira_d3d12.c
-fn = d12[d12.index("static void mad_pso_archive_init(void) {"):]
-fn = fn[:fn.index("\n}\n")]
-check("the key is read first, default 0, and nothing is touched before it",
-      fn.index('if (mad_cfg_int_pe("pso-archive", 0) <= 0) return;') < fn.index("GetModuleFileNameW")
-      and fn.index('if (mad_cfg_int_pe("pso-archive", 0) <= 0) return;') < fn.index("CreateDirectoryW")
-      and d12.count('"pso-archive"') == 1)
-check("it runs once, from mad_sc_init, only with the shader cache on",
-      d12.count("mad_pso_archive_init();") == 1 and "if (on) { mad_scn_init(); mad_pso_archive_init(); MemoryBarrier(); }" in d12)
-check("the folder is BCD's, outside the shader cache, one per switch set and executable",
-      "L\"%ls\\\\BCD\\\\PipelineArchive\\\\%ls-%016llx\"" in fn and "ShaderCache" not in fn)
-check("it asks winemetal with MadeiraCtl op 11 and a unix path, and says what happened",
-      "a.op = 11; a.ptr = (UINT64)(ULONG_PTR)udir;" in fn and fn.count("d3d12_log(") == 3)
-check("op 11 is not used by another call in madeira_d3d12.c (op 10 is the warm-up)", len(re.findall(r"a\.op = 11;", d12)) == 1)
-
-# ---- 2. winemetal
+# ---- winemetal
 if not wm_path.is_file():
-    print("SKIP: no dxmt sources (the winemetal part needs the submodule)")
-    print("FAILED: pso-archive" if failures else "PASS: pso-archive (madeira_d3d12 part only)")
-    sys.exit(1 if failures else 0)
+    print("SKIP: no dxmt sources (the test needs the submodule)")
+    sys.exit(0)
 wm = wm_path.read_text()
-if "madeira_arch_lookup" not in wm:
-    check("winemetal_unix.c has the pipeline archive (dxmt d8894f4, a828d75, 19ea691): pin the dxmt fork at the commits that carry it", False)
-    print("FAILED: pso-archive")
-    sys.exit(1)
-check("op 11 exists once, takes a name only without a remote host",
-      wm.count("  case 11:") == 1 and "if (a->ptr && !wmtr_enabled()) a->ret = madeira_arch_name((const char *)(uintptr_t)a->ptr);" in wm)
-check("the lookup list is nil until a folder was named",
-      "if (atomic_load_explicit(&madeira_arch_named, memory_order_acquire) != 2 || !device) return nil;" in wm)
-for what, name in (("render", "_MTLDevice_newRenderPipelineState(void *obj) {"), ("render with a vertex descriptor", "_MTLDevice_newRenderPipelineStateVD(void *obj) {"),
-                   ("compute", "_MTLDevice_newComputePipelineState(void *obj) {")):
-    body = wm[wm.index(name):]
-    body = body[:body.index("\n}\n")]
-    check(f"{what}: a pipeline that carries lookup archives of its own is left alone, and with no folder the creation call is the old one",
-          "descriptor.binaryArchives ? nil : madeira_arch_lookup(" in body and "if (!params->ret_pso) {\n    err = NULL;" in body
-          and "if (!params->ret_pso && madeira_arch)" in body)
 
-# ---- 3. the harness
+# ---- the harness
 sdk = shutil.which("xcrun") and subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
 if sys.platform != "darwin" or not sdk:
     print("SKIP: no macOS SDK for the behaviour part (macOS CI and the Mac run it)")
+    sys.exit(0)
 else:
     start = wm.index("/* PIPELINE ARCHIVE (madeira.cfg pso-archive = 1")
     end = wm.index("static NTSTATUS\n_MTLDevice_newComputePipelineState(void *obj) {")
@@ -293,6 +242,5 @@ int main(int argc, char **argv) {
                     print(r.stderr[-1500:])
                 check(f"harness case {ph} ({what})", r.returncode == 0)
 
-check("this check runs in the workflow", "tests/host/check-pso-archive.py" in wf)
 print("FAILED: pso-archive" if failures else "PASS: pso-archive")
 sys.exit(1 if failures else 0)

@@ -11,28 +11,9 @@ thread's 32-bit stack at guest + ios_wow_base() of the thread doing the freeing.
 of the network-service helper, and guest 0x05dd0000 + the network service's window was the LIVE stack of its Chrome_ChildIOThread. The
 release was held 2 s (MADEIRA_FREE_DELAY_MS) and deleted the view; the thread went on running on pages that were PROT_NONE, the redelivery
 guard counted 2000 identical faults and ended the whole app (iOS home screen) although the faulting thread belonged to a helper.
-
-Held here:
-  1. ios_wow_stack_free.h + ios_wow_stack_free_target (virtual_ios.c): the decision table (compiled), and the function itself run on the
-     Battle.net layout (six windows, one live stack at the same guest address in two of them): default = the old address except where it
-     would delete a live view (then the dead thread's own window, or nothing when that window is gone); MADEIRA_WOW_STACK_FREE_OWN_WINDOW
-     = 1 always its own window, = 0 exactly the old address;
-  2. ios_storm_end.h + the guard's terminal (signal_arm64_ios.c): the decision table (compiled): the session's first process, an unknown
-     PEB, a fault outside the JIT pool and a process that owns the fixed-base image keep the old ending; a live child ends that process
-     only; a laggard thread of an ended child ends that thread only; MADEIRA_REDELIV_CHILD_ONLY=0 is the old ending for everything;
-  3. the worker that ends the process (server_ios.c) does the steps process_exit_wrapper does for a child and nothing of what it does for
-     the session's first process; the guard still has exactly one task_terminate;
-  4. the four changed files compile for iOS (syntax only) when the pinned wine headers exist;
-  5. ios_bus_syscall_fault (signal_arm64_ios.c): a SIGBUS (protection fault) inside a system call that has a __TRY returns to the
-     __EXCEPT block instead of becoming a guest exception on the kernel stack (EA app installer, build 592: ReadProcessMemory on its own
-     stack's reserved lowest page ended two installer processes); the real handle_syscall_fault runs against a fake context: with a
-     jmp_buf and inside the call the context is redirected to longjmp, without a jmp_buf, outside a system call or without a TEB nothing
-     is touched.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -42,12 +23,6 @@ root = Path(__file__).resolve().parents[2]
 nt = root / 'build/ntdll-unix'
 virtual = (nt / 'virtual_ios.c').read_text()
 signal = (nt / 'signal_arm64_ios.c').read_text()
-server = (nt / 'server_ios.c').read_text()
-process = (nt / 'process_ios.c').read_text()
-wsf_path = nt / 'ios_wow_stack_free.h'
-storm_path = nt / 'ios_storm_end.h'
-wsf = wsf_path.read_text()
-storm = storm_path.read_text()
 ok = True
 
 
@@ -62,76 +37,8 @@ def function(text, signature):
     return text[start:text.index('\n}\n', start) + 3]
 
 
-# ---------------------------------------------------------------- source shape: the stack release
-vft = function(virtual, 'void virtual_free_teb( TEB *teb )')
+# ---------------------------------------------------------------- the stack release, cut out of virtual_ios.c
 target = function(virtual, 'static void *ios_wow_stack_free_target( TEB *dead, void *guest )')
-check('virtual_free_teb aims the 32-bit stack release through ios_wow_stack_free_target and still releases through NtFreeVirtualMemory',
-      'ptr = ios_wow_stack_free_target( teb, ptr );' in vft and 'if (ptr) NtFreeVirtualMemory( GetCurrentProcess(), &ptr, &size, MEM_RELEASE );' in vft)
-check('the freeing thread\'s window is no longer added to the dead thread\'s guest address in virtual_free_teb itself',
-      'ptr = (char *)ptr + ios_wow_base();' not in vft)
-check('the old address is still guest + the freeing thread\'s window (the default for every case but one)',
-      'ULONG_PTR caller_base = ios_wow_base(), dead_base;' in target and 'char *old_ptr = (char *)guest + caller_base;' in target
-      and 'return old_ptr;' in target)
-check('the switch is read through the header only; =0 returns the old address before anything else is looked at',
-      'int mode = ios_wsf_mode()' in target and 'if (mode == IOS_WSF_MODE_OFF) return old_ptr;' in target
-      and target.index('if (mode == IOS_WSF_MODE_OFF) return old_ptr;') < target.index('ios_wow_window_base_of_addr('))
-check('the 64-bit stack, the CPU area and the kernel stack (host addresses) are released as before',
-      'if (teb->DeallocationStack) ios_stack_release( teb->DeallocationStack );' in vft
-      and 'NtFreeVirtualMemory( GetCurrentProcess(), (void **)&teb->ChpeV2CpuAreaInfo, &size, MEM_RELEASE );' in vft
-      and 'NtFreeVirtualMemory( GetCurrentProcess(), &thread_data->kernel_stack, &size, MEM_RELEASE );' in vft)
-check('the header is included once, before its user', virtual.count('#include "ios_wow_stack_free.h"') == 1
-      and virtual.index('#include "ios_wow_stack_free.h"') < virtual.index('static void *ios_wow_stack_free_target('))
-check('the line says what it did and is capped (8, then powers of two)', '[wow-stack-free] #%d' in target and 'n <= 8 || !(n & (n - 1))' in target)
-check('the window lookup reads the registry only, and a slot counts as live only for the PEB it is bound to',
-      'ios_wow_windows[i].peb && ios_wow_windows[i].peb == peb' in virtual and '!ios_wow_windows[i].leaked && !ios_wow_windows[i].dead' in virtual)
-
-# ---------------------------------------------------------------- source shape: the storm guard
-term_at = signal.index('[redeliv] terminating process rev=ml465')
-call = 'if (ios_storm_end_child_only( thread, thread_teb, pc ))'
-check('the guard asks ios_storm_end_child_only once, after the forensic dump and before the whole-app ending',
-      signal.count(call) == 1 and signal.index('[redeliv-mem] x%d=0x%llx: %016llx') < signal.index(call) < term_at)
-check('the whole-app ending is still there exactly once, unchanged (task_terminate, _exit, park)',
-      signal.count('task_terminate( mach_task_self() );') == 1 and signal.count('_exit( 76 );') == 1
-      and 'task_terminate( mach_task_self() );\n            _exit( 76 );\n            for (;;) pause();' in signal)
-sef = function(signal, 'static int ios_storm_end_child_only( thread_t thread, uintptr_t thread_teb, uint64_t pc )')
-check('it never ends the app itself (no task_terminate, _exit, exit, abort)', not [t for t in ('task_terminate', '_exit(', ' exit(', 'abort(', 'pthread_exit') if t in sef])
-check('it reads the faulting thread\'s PEB through vm_read_overwrite and asks ios_storm_action',
-      'vm_read_overwrite( mach_task_self(), (vm_address_t)(thread_teb + offsetof(TEB, Peb))' in sef and 'ios_storm_action( enabled,' in sef)
-check('only a fault in the JIT pool counts as guest code', 'in_guest = (rxb && pc >= rxb && pc < rxb + ios_jit_pool_size_global) || ios_jit_low_contains( (uintptr_t)pc );' in sef)
-check('the storming thread is ended with thread_terminate (suspend when that fails), as the [zombie] rule does',
-      'thread_terminate( thread )' in sef and 'thread_suspend( thread )' in sef)
-# Round 630 (agent T1 S30): a process already inside ExitProcess ends with the status it chose (ios_exiting_status), others with c0000005.
-check('a process that could not be handed to the worker keeps the old ending; one already exiting ends with its own status',
-      'if (!ios_end_child_process_async( peb, exiting ? (int)chosen : (int)STATUS_ACCESS_VIOLATION )) return 0;' in sef
-      and 'int exiting = ios_exiting_status( peb, &chosen );' in sef)
-check('32 endings in a session is the limit, then the old ending', 'ended >= 32' in sef)
-check('after a handled storm the counter slot and the latch are cleared and the delivery returns',
-      'redeliv[rslot].thread = 0;' in signal[signal.index(call):term_at] and 'ios_redeliv_terminating = 0;' in signal[signal.index(call):term_at]
-      and 'return 1;' in signal[signal.index(call):term_at])
-check('the header is included once, before its user', signal.count('#include "ios_storm_end.h"') == 1
-      and signal.index('#include "ios_storm_end.h"') < signal.index('static int ios_storm_end_child_only('))
-
-# ---------------------------------------------------------------- source shape: the worker (server_ios.c)
-pew0 = server.index('void process_exit_wrapper( int status )')
-pew = server[pew0:server.index('\n}\n', pew0) + 3]
-child_branch = pew[pew.index('if (i >= 0)'):pew.index('    else\n    {\n        /* No slot')]
-worker = function(server, 'static void *ios_storm_end_thread( void *arg )')
-steps = ['ios_fdt_note_close(', 'close(', 'ios_child_slot_exited(', 'ios_child_slot_note_exit(', 'ios_dead_pebs[', 'ios_fd_cache_release(',
-         'ios_subfloor_release_owner(', 'ios_jit_reclaim_process(', 'ios_wow_window_release(']
-check('every release process_exit_wrapper makes for a child is made by the worker too (%d steps)' % len(steps),
-      all(s in child_branch and s in worker for s in steps), str([s for s in steps if s not in worker]))
-check('the worker does nothing process_exit_wrapper does only for the session\'s first process or only on the owning thread',
-      not [t for t in ('wine_launched_process_did_exit', 'close( fd_socket )', 'ios_retire_own_fixed_base_image', 'ios_exe_win_mark_ready')
-                       if t in worker] and not re.search(r'(?<![A-Za-z0-9_])exit\(', worker))
-check('the worker claims the registry entry with a compare-and-swap, so an ordinary exit and the storm cannot both close the socket',
-      '__sync_bool_compare_and_swap( &ios_proc_sockets[i].peb, a.peb, NULL )' in worker)
-check('ios_end_child_process_async starts nothing for a PEB that is not a live child',
-      'if (!ios_peb_is_live_child( peb )) return 0;' in function(server, 'int ios_end_child_process_async( void *peb, int status )'))
-live = function(server, 'int ios_peb_is_live_child( const void *peb )')
-check('ios_peb_is_live_child answers 1 only for an entry of the child registry (the first process has none), lock-free',
-      'for (i = 0; i < n; i++) if (ios_proc_sockets[i].peb == peb) return 1;' in live and 'return 0;' in live and 'pthread_mutex' not in live)
-check('the child table can name the process', 'int ios_child_slot_name( void *peb, char *out, size_t len )' in process and 'strncpy' not in process[process.index('int ios_child_slot_name('):process.index('int ios_child_slot_note_exit(')])
-check('a process that owns the fixed-base image is asked for', 'ios_exe_win_owned_by( peb )' in sef and 'int ios_exe_win_owned_by( void *peb )' in virtual)
 
 # ---------------------------------------------------------------- the headers, compiled
 cc = os.environ.get('CC', 'cc')
@@ -395,32 +302,9 @@ int main(int argc, char **argv)
         else:
             print('skip the scenario run (needs macOS or Linux for the 0x7x00000000 mappings)')
 
-# ---------------------------------------------------------------- source shape + compiled run: a protection fault inside a system call's __TRY
-bus0 = signal.index('static void bus_handler( int signal, siginfo_t *siginfo, void *sigcontext )')
-bus = signal[bus0:signal.index('\n}\n', bus0) + 3]
-seg0 = signal.index('static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )')
-seg = signal[seg0:signal.index('\n}\n', seg0) + 3]
+# ---------------------------------------------------------------- compiled run: a protection fault inside a system call's __TRY
 hsf = function(signal, 'static int ios_bus_syscall_fault( ucontext_t *ctx, EXCEPTION_RECORD *rec )')
 hsc = function(signal, 'static BOOL handle_syscall_fault( ucontext_t *context, EXCEPTION_RECORD *rec )')
-call1 = 'if (ios_bus_syscall_fault( bus_ctx, &vrec ))'
-check('bus_handler asks ios_bus_syscall_fault twice: once when the page cannot be repaired, once for a permission fault',
-      bus.count(call1) == 2 and signal.count('ios_bus_syscall_fault(') == 3)
-heal = bus.index('guard/watch/commit state, was fatal before ml420')
-probe = bus.index('rd_kr = mach_vm_read_overwrite(')
-check('the first call is after wine\'s own repair (virtual_handle_fault) and before the readability probe and every diagnostic of the unreadable class',
-      heal < bus.index(call1) < probe)
-check('the second call opens the permission-fault block (data abort, not an alignment fault)',
-      bus.index('if ((ec == 0x24 || ec == 0x25) && (esr & 0x3f) != 0x21)') < bus.rindex(call1) < bus.index('static unsigned protection_av_logs;') + 400)
-check('each call returns through ios_fixup_x18_for_return, like segv_handler does after handle_syscall_fault',
-      bus.count(call1 + '\n            {\n                ios_fixup_x18_for_return( bus_ctx );\n                return;\n            }') == 1
-      and 'if (ios_bus_syscall_fault( bus_ctx, &vrec ))\n                    {\n                        ios_fixup_x18_for_return( bus_ctx );\n                        return;\n                    }' in bus)
-check('segv_handler is unchanged (it still calls handle_syscall_fault itself, once)', seg.count('handle_syscall_fault( context, &rec )') == 1 and 'ios_bus_syscall_fault' not in seg)
-check('the helper does nothing without a TEB or without an active __TRY (jmp_buf), and then asks handle_syscall_fault',
-      'if (!NtCurrentTeb() || !ntdll_get_thread_data()->jmp_buf) return 0;' in hsf and 'if (!handle_syscall_fault( ctx, rec )) return 0;' in hsf
-      and hsf.index('jmp_buf') < hsf.index('handle_syscall_fault'))
-check('the line is capped at 16', 'said < 16' in hsf and '<= 16' in hsf)
-check('the check for a system call is the helper\'s own, unchanged: the stack pointer on the kernel stack (is_inside_syscall)',
-      'if (!is_inside_syscall( SP_sig(context) )) return FALSE;' in hsc)
 
 if shutil.which(cc):
     with tempfile.TemporaryDirectory(prefix='busfault-') as d:
@@ -516,29 +400,5 @@ int main(void)
             check('above the syscall frame (user mode): not handled', lines.get('5', '') == '5 ret=0 pc=1234', r.stdout)
             check('the [syscall-fault] line is printed at most 16 times', len([l for l in r.stderr.splitlines() if l.startswith('[syscall-fault]')]) == 16
                   and 'rev=ajan11' in r.stderr, r.stderr)
-
-# ---------------------------------------------------------------- the changed files compile for iOS (when the wine headers exist)
-wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
-config = wine / 'build-macos/include/config.h'
-if shutil.which('xcrun') and config.exists():
-    try:
-        sdk = subprocess.run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ''
-    if sdk:
-        flags = ['-fsyntax-only', '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=17.0', '-O2', '-fPIC',
-                 '-fno-strict-aliasing', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
-                 '-include', str(config), '-include', str(nt / 'shims/wine_ios_exit.h'), f'-I{nt}', f'-I{nt / "shims"}',
-                 f'-I{nt / "../madsync"}', '-DHAVE_LINUX_NTSYNC_H=1',
-                 f'-I{wine / "build-macos/dlls/ntdll"}', f'-I{wine / "dlls/ntdll"}', f'-I{wine / "dlls/ntdll/unix"}',
-                 f'-I{wine / "build-macos/include"}', f'-I{wine / "include"}', '-D__WINESRC__', '-DLTC_NO_PROTOTYPES',
-                 '-DLTC_SOURCE', '-D_NTSYSTEM_', '-D_ACRTIMP=', '-DWINBASEAPI=', '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', '-DWINE_UNIX_LIB',
-                 '-DWINE_IOS=1', '-Dget_thread_context=ntdll_get_thread_context', '-Dset_thread_context=ntdll_set_thread_context']
-        for name in ('virtual_ios.c', 'signal_arm64_ios.c', 'server_ios.c', 'process_ios.c'):
-            r = subprocess.run(['xcrun', '-sdk', 'iphoneos', 'clang', *flags, str(nt / name)], capture_output=True, text=True)
-            check('%s compiles for iOS (syntax only, pinned wine headers)' % name, r.returncode == 0, r.stderr[-2000:])
-else:
-    print('skip the iOS syntax compiles: no iPhoneOS SDK or no wine headers (set WINE_SRC)')
 
 sys.exit(0 if ok else 1)

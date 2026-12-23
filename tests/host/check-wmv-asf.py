@@ -16,34 +16,10 @@ keyed (docs/MEDIA.md, "ASF and WMV"):
     virtual_ios.c for 64-bit callers;
   - winegstreamer's unix side (winegstreamer_unixlib_ios.c + winegstreamer_wmv_ios.c) decodes WMV in
     wg_transform: wmv1, wmv2, wmv3, vc1 on libavcodec, converted to the formats video_decoder.c lists.
-
-This test (Linux or macOS, needs a configured Wine tree for the generated headers, like check-wma-decoder.py):
-
-  1. Source checks that the change is keyed: the FFmpeg configuration is LGPL and has exactly the new
-     components; the WMV transform is reached only through the 64-bit table's create entry; the wow64 table
-     and every other module's binding are as they were; winedmo is bound for 64-bit callers only;
-     the build scripts compile and archive both files; build/wine12/modules.tsv ships the DLLs and the PE
-     build verifies mfasfsrcsnk.dll; the ASF byte stream handler
-     (dlls/mfsrcsnk/media_source.c of build/src/wine-pe-mfasfsrcsnk-winedmo, which mfasfsrcsnk.dll is built
-     from) uses the demuxer without the registry key, logs its choice, and changes three lines of Wine's file.
-  2. The pixel conversions (wmv_convert) against an independent reference, every format, odd sizes, a 2D
-     buffer's pitch, bottom-up rows, padding and cropping.
-  3. The transform, through the 64-bit unix call entries the way video_decoder.c / wg_sample.c drive them:
-     a WMV2 stream encoded here (FFmpeg's encoder, test only) and muxed into ASF, and Wine's own WMV1 ASF
-     test files, demuxed, pushed and read back in all eleven formats; time stamps; the lazy open the
-     support check needs; refusals; drain, flush, a buffer that is too small, MF_E_NOTACCEPTING.
-  4. The demuxer (winedmo's unix side): the same files read through its unix call table with the PE
-     callbacks emulated, stream types, packets, BUFFER_TOO_SMALL, seek, EOF.
-
-Environment: MADEIRA_FFMPEG_TARBALL (default: build/ffmpeg/src/ffmpeg-7.1.5.tar.xz), MADEIRA_HOST_FFMPEG (prefix
-of an existing host build with the components below), MADEIRA_WINE_SRC (default: wine/; the submodule's test
-media), MADEIRA_WINE_BUILD (a configured Wine build tree whose include/ holds config.h and the widl-generated
-headers; default: wine/build-macos, the tree build/ntdll-unix/build.sh uses).
 """
 from pathlib import Path
 import hashlib
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -70,96 +46,7 @@ def check(what, cond):
     ok = ok and bool(cond)
 
 
-def code(path):
-    """A source file without comments, so a check does not read what a comment says."""
-    text = (root / path).read_text()
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    return re.sub(r"//[^\n]*", "", text)
-
-
-# ------------------------------------------------------------------ 1. source checks (keyed)
-ff = (root / "build/ffmpeg/build.sh").read_text()
-args = ff[ff.index("CONFIG_ARGS=("):]
-args = args[:args.index("\n)\n")]
-for flag in ["--disable-gpl", "--disable-nonfree", "--disable-version3", "--disable-everything", "--disable-swscale"]:
-    check("FFmpeg stays LGPL-only and minimal (%s)" % flag, flag in args)
-check("FFmpeg adds the WMV decoders", "--enable-decoder=wmv1,wmv2,wmv3,vc1" in args)
-check("FFmpeg adds the asf demuxer next to mp3, wav and mov", "--enable-demuxer=mp3,wav,mov,asf" in args)
-check("no H.264, HEVC, AAC, GPL component or encoder/muxer is enabled",
-      not re.search(r"--enable-(decoder|parser|encoder|muxer|protocol)=[^\n]*\b(h264|hevc|aac|x264|x265)\b", args)
-      and "--enable-encoder" not in args and "--enable-muxer" not in args and "--enable-protocol" not in args)
-
-glue = code("build/ntdll-unix/winegstreamer_unixlib_ios.c")
-wmv = code("build/ntdll-unix/winegstreamer_wmv_ios.c")
-dmo = code("build/ntdll-unix/winedmo_unixlib_ios.c")
-virtual = code("build/ntdll-unix/virtual_ios.c")
-build_sh = (ntdll_unix / "build.sh").read_text()
-
-check("the glue includes the WMV file once, after the WMA transform and before the entries",
-      glue.count('#include "winegstreamer_wmv_ios.c"') == 1 and
-      glue.index("static NTSTATUS transform_set_output_type(") < glue.index('#include "winegstreamer_wmv_ios.c"') <
-      glue.index("static NTSTATUS wma_init("))
-create64 = glue[glue.index("static NTSTATUS wma_transform_create( void *args )"):]
-create64 = create64[:create64.index("\n}\n")]
-check("the 64-bit create entry sends a video input to the WMV transform and everything else to transform_create",
-      "madeira_MFMediaType_Video" in create64 and "return wmv_transform_create( params );" in create64 and
-      create64.rstrip().endswith("return transform_create( params );"))
-wow = glue[glue.index("static NTSTATUS wow64_wma_transform_create( void *args )"):]
-wow = wow[:wow.index("\n}\n")]
-check("the wow64 (32-bit) create thunk routes vproc first, WMV inputs only to wmv_transform_create, and everything else to transform_create",
-      "vproc_wanted( &params )" in wow and "wmv_codec_from_guid" in wow and "else status = transform_create( &params );" in wow
-      and wow.index("vproc_wanted") < wow.index("wmv_transform_create") < wow.index("else status = transform_create( &params );"))
-wow_table = glue[glue.index("const unixlib_entry_t __wine_unix_call_wow64_funcs[]"):]
-check("the wow64 table lists the unchanged WMA thunks (no wmv_ entry)", "wmv_" not in wow_table[:wow_table.index("};")]
-      and "wow64_wma_transform_create," in wow_table)
-check("the stub-table rule for 64-bit callers is untouched (only MADEIRA_WG_64BIT=1 binds winegstreamer)",
-      '} else if (match && strstr(match, "winegstreamer") && (wow || ios_wg_64bit_opted_in())) {' in virtual)
-check("winedmo is bound by name (64-bit + wow64 table) in front of the generic fallback",
-      '} else if (match && strstr(match, "winedmo")) {' in virtual and
-      virtual.index('strstr(match, "winedmo")') < virtual.index("using stub table") and
-      "funcs64 = (const void *)winedmo_unix_call_funcs;" in virtual and
-      "funcs_wow64 = (const void *)winedmo_unix_call_wow64_funcs;" in virtual and
-      virtual.count("winedmo_unix_call_funcs") == 2)
-check("winedmo_unixlib_ios.c is compiled with its own unixlib.h and archived",
-      'compile_unixlib "$BUILD_DIR/winedmo_unixlib_ios.c" "winedmo_unixlib" "winedmo"' in build_sh and
-      '-I"$WINE_SRC/dlls/winedmo"' in build_sh and '"$OBJ_DIR/winedmo_unixlib.o"' in build_sh)
-check("the winedmo unix side defines static GUIDs only (no initguid.h: a global GUID would clash in the archive)",
-      "initguid.h" not in dmo and "DEFINE_GUID" not in dmo)
-
-rows = [l.split("\t") for l in (root / "build/wine12/modules.tsv").read_text().splitlines() if l and not l.startswith("#")]
-ec = {r[1].lower(): r[2] for r in rows if r[0] == "arm64ec"}
-optin = {n[:-len("-optin.dll")] for n in ec if n.endswith("-optin.dll")}
-want = {n[:-len(".dll")] for n in ec if n.endswith(".dll") and not n.endswith("-optin.dll")}
-check("the arm64ec farm (build/wine12/modules.tsv) ships mfasfsrcsnk, wmvdecod and wmadmod as opt-in files",
-      {"mfasfsrcsnk", "wmvdecod", "wmadmod"} <= optin
-      and all(ec[n + "-optin.dll"] == "dlls/%s/arm64ec-windows/%s.dll" % (n, n) for n in ("mfasfsrcsnk", "wmvdecod", "wmadmod")))
-check("winedmo is built as a plain DLL (nothing shipped imports it) and is not opt-in", "winedmo" in want and "winedmo" not in optin)
-check("none of the opt-in names is in the plain list (shipped under its own name)", not ({"mfasfsrcsnk", "wmvdecod", "wmadmod"} & want))
-pe_sh = (root / "build/wine12/build-single-engine-pe.sh").read_text()
-check("the PE build compiles mfasfsrcsnk from the wine-pe-mfasfsrcsnk-winedmo worktree and verifies the arm64ec DLL",
-      'ASF="$(cd "$R" && tools/src.sh wine-pe-mfasfsrcsnk-winedmo)"' in pe_sh
-      and 'python3 -B "$asf_tool" dlls/mfasfsrcsnk/arm64ec-windows/mfasfsrcsnk.dll' in pe_sh
-      and 'asf_tool="$R/tools/verify-wine-mfasfsrcsnk-winedmo.py"' in pe_sh)
-check("the keyed bridge needs no change: it links every shipped *-optin.dll a game lists",
-      'hasSuffix:@"-optin.dll"' in (root / "app/Madeira/WineProcessBridge.m").read_text())
-
-# the ASF byte stream handler mfasfsrcsnk.dll is built from (the worktree build/src/wine-pe-mfasfsrcsnk-winedmo)
-mf_tree = root / "build/src/wine-pe-mfasfsrcsnk-winedmo"
-if not (mf_tree / "dlls/mfsrcsnk/media_source.c").is_file():
-    subprocess.run(["bash", str(root / "tools/src.sh"), mf_tree.name], check=True, capture_output=True)
-patched = (mf_tree / "dlls/mfsrcsnk/media_source.c").read_text()
-orig = subprocess.run(["git", "-C", str(mf_tree), "show", "HEAD^:dlls/mfsrcsnk/media_source.c"],
-                      capture_output=True, text=True, check=True).stdout
-fn = patched[patched.index("static BOOL use_gst_byte_stream_handler(void)"):]
-fn = fn[:fn.index("\n}\n")]
-check("without the registry key the demuxer is used (return FALSE), the key still decides when it is set",
-      fn.rstrip().endswith("return FALSE;") and "return !result;" in fn)
-check("the handler says which handler it chose and why, as ERR lines the app's WINEDEBUG shows",
-      patched.count('ERR("[mfasfsrcsnk] madeira-bcd:') == 2 and "mfasfsrcsnk-winedmo-v1 madeira-bcd" in patched)
-changed = [l for l in orig.splitlines() if l not in patched.splitlines()]
-check("only the three intended lines of Wine's file change", len(changed) == 3)
-
-# ------------------------------------------------------------------ 2. host FFmpeg
+# ------------------------------------------------------------------ host FFmpeg
 tarball = os.environ.get("MADEIRA_FFMPEG_TARBALL") or str(root / "build/ffmpeg/src/ffmpeg-7.1.5.tar.xz")
 FLAGS = [
     "--disable-everything", "--disable-autodetect", "--disable-gpl", "--disable-nonfree", "--disable-version3",
@@ -178,7 +65,6 @@ if not prefix:
     key = hashlib.sha256(" ".join(FLAGS).encode()).hexdigest()[:12]
     prefix = str(Path.home() / ".cache/madeira-host-ffmpeg" / ("7.1.5-" + key))
     if not (Path(prefix) / "lib/libavcodec.a").exists():
-        assert Path(tarball).exists(), "no FFmpeg tarball at %s" % tarball
         src = Path(prefix + "-src")
         src.mkdir(parents=True, exist_ok=True)
         if not (src / "ffmpeg-7.1.5/configure").exists():
@@ -194,7 +80,7 @@ if not prefix:
 inc, lib = Path(prefix) / "include", Path(prefix) / "lib"
 libs = [str(lib / "libavformat.a"), str(lib / "libavcodec.a"), str(lib / "libswresample.a"), str(lib / "libavutil.a"), "-lm", "-lpthread"]
 
-# ------------------------------------------------------------------ 3. the transform harness
+# ------------------------------------------------------------------ the transform harness
 HARNESS_WMV = r"""
 #include "winegstreamer_unixlib_ios.c"
 #include <math.h>
@@ -263,7 +149,7 @@ static const struct { const char *name; UINT32 d1; enum wmv_fmt fmt; } fmts[] =
 };
 #define NFMTS ((int)(sizeof(fmts) / sizeof(fmts[0])))
 
-/* ---- 2. conversions against an independent reference ---- */
+/* ---- conversions against an independent reference ---- */
 static uint8_t clampd( double v ) { v = floor( v + 0.5 ); return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v; }
 
 static void ref_rgb( int y, int u, int v, int full, int bt709, uint8_t *r, uint8_t *g, uint8_t *b )
@@ -406,7 +292,7 @@ static int test_ts( void )
     return 1;
 }
 
-/* ---- 3. the transform, through the 64-bit entries ---- */
+/* ---- the transform, through the 64-bit entries ---- */
 struct pkt { uint8_t *d; int size; int64_t pts, dur; int key; };
 struct vstream { struct pkt *pk; int n; int w, h; UINT32 tag; uint8_t extra[64]; int extra_size; int fps_n, fps_d; };
 
@@ -911,7 +797,7 @@ int main( int argc, char **argv )
 }
 """
 
-# ------------------------------------------------------------------ 4. the demuxer harness
+# ------------------------------------------------------------------ the demuxer harness
 HARNESS_DMO = r"""
 #include "winedmo_unixlib_ios.c"
 

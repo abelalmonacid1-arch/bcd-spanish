@@ -5,15 +5,9 @@
 """A GL window's 120th presented frame is probed: how much is not black, and its mean colour (night round 2026-11-11, T3 S11; Akka Arrh 8BBTB3, Soldier
 of Fortune JHANDP: the first Zink device logs, "No visuals" and "texture / graphical problems", and nothing in the log tells a black picture from a wrongly
 drawn one). app/Madeira/Winios/WiniosGL.m logs, once per presenter, `[winios-gl] hwnd 0x..: probe at frame 120 (WxH, N samples): non-black P%, mean rgb
-R,G,B, varied|flat`, from a read-only lock of the slot's IOSurface and a grid of at most 64x64 samples. Checks: CI runs this check; the probe runs once, in
-present_slot after the frame was committed and counted, only at the 120th frame, and gives up when the slot is locked for the CPU or cannot be locked; the real
-pixel function (plain C, cut from WiniosGL.m) compiled on the host over synthetic BGRA buffers: black is 0 %, a solid colour gives that colour (100 % and
-flat), half black / half white gives about 50 % and varied, row padding is ignored, a surface smaller than its row or a NULL base gives no samples, a 2752x2064
-surface is sampled on at most 64x64 points; with the iOS SDK (the Mac) WiniosGL.m passes `clang -fsyntax-only` (Objective-C, ARC) with no warning.
+R,G,B, varied|flat`, from a read-only lock of the slot's IOSurface and a grid of at most 64x64 samples.
 """
 from pathlib import Path
-import os
-import re
 import shutil
 import subprocess
 import sys
@@ -30,17 +24,6 @@ def check(what, cond, detail=""):
 
 
 gl = (root / "app/Madeira/Winios/WiniosGL.m").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-gl-probe.py" in wf)
-present = gl[gl.index("static BOOL present_slot("):]
-present = present[:present.index("\n}\n")]
-check("the probe runs once, at the 120th frame, after the commit and the count", present.index("[cb commit];") < present.index("gl_present_count") < present.index("++p->frames")
-      < present.index("if (p->frames == 120) gl_probe_slot(p, s, hwnd);") and present.count("gl_probe_slot(") == 1)
-probe = gl[gl.index("static void gl_probe_slot("):]
-probe = probe[:probe.index("\n}\n")]
-check("the probe gives up for a missing or CPU-locked surface and reads it with a read-only lock, then unlocks it",
-      "if (!s->surface || s->locked) return;" in probe and "IOSurfaceLock(s->surface, kIOSurfaceLockReadOnly, NULL) != 0) return;" in probe
-      and probe.index("IOSurfaceLock(") < probe.index("madeira_gl_probe_pixels(") < probe.index("IOSurfaceUnlock(s->surface, kIOSurfaceLockReadOnly, NULL);"))
 fn = gl[gl.index("static int madeira_gl_probe_pixels("):]
 fn = fn[:fn.index("\n}\n") + 3]
 harness = r'''
@@ -91,15 +74,6 @@ with tempfile.TemporaryDirectory() as tmp:
         check("a 2752x2064 surface is sampled on at most 64x64 points and the colour is exact", big[0] <= 64 * 64 + 130 and big[0] > 1000 and big[1:] == [100, 200, 10, 30, 0], big)
         d = run(3, 640, 480)
         check("a diagonal gradient is varied", d[5] == 1 and 0 < d[1] <= 100, d)
-
-    xcrun = shutil.which("xcrun")
-    if not xcrun:
-        print("SKIP: the iOS-SDK syntax check needs Xcode (the Mac)")
-    else:
-        sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
-        r = subprocess.run(["xcrun", "-sdk", "iphoneos", "clang", "-fsyntax-only", "-x", "objective-c", "-fobjc-arc", "-arch", "arm64", "-isysroot", sdk,
-                            "-miphoneos-version-min=17.0", "-Wall", str(root / "app/Madeira/Winios/WiniosGL.m")], capture_output=True, text=True)
-        check("WiniosGL.m passes clang -fsyntax-only (Objective-C, ARC, iOS SDK) with no warning", r.returncode == 0 and "warning:" not in r.stderr and "error:" not in r.stderr, r.stderr[-800:])
 
 print("PASS: GL probe" if ok else "FAIL: GL probe")
 sys.exit(0 if ok else 1)

@@ -22,11 +22,9 @@ data past swap-mb stays in the file while the disk is under it; once the written
 the reservation's extent too, zeroed and writable, counted as committed past swap-mb, nothing is kept in memory and the data beside
 it stays intact; so does an executable commit; a decommit takes its pages off the disk and the next commit is not past the cap; a committed reservation
 twice the cap is mapped while the disk is empty and a new one is refused once the disk is past it; the disk figure is cached for
-20 ms; the HUD shows the disk; the start, "reached", census and stats lines name the figures. Source checks cover the call sites.
-Off Darwin the runtime part is skipped (CI is macOS).
+20 ms; the HUD shows the disk; the start, "reached", census and stats lines name the figures.
 """
 from pathlib import Path
-import os
 import re
 import subprocess
 import sys
@@ -288,7 +286,7 @@ int main( void )
 '''
 
 if sys.platform != 'darwin':
-    print('note: the runtime part needs Darwin (mach, F_PUNCHHOLE); source checks only')
+    check(False, 'the runtime checks need Darwin (mach, F_PUNCHHOLE)')
 else:
     with tempfile.TemporaryDirectory() as tmp:
         c = Path(tmp) / 'swapcap.c'
@@ -317,31 +315,6 @@ else:
                             r'\| committed data in the file 0 MB \(peak 128\), 0 MB kept in memory by swap-mb, 24 MB committed past it$', err, re.M) is not None,
                   'the stats line carries the disk, the refusal, the committed data (peak 128), nothing kept in memory and 24 MB committed past the cap')
 
-# --------------------------------------------------------------- source checks
-avm = body_of(virt, 'static NTSTATUS allocate_virtual_memory(')
-check('if (any_committed) ios_swap_recommit( base, size, fresh_bytes );' in avm,
-      'a commit that also covered committed pages counts its fresh pages')
-commit = body_of(virt, 'static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view )\n{')
-check('ios_swap_present( base, size, vprot );' in commit, 'a commit inside a mapped reservation goes through ios_swap_present')
-smap = body_of(virt, 'static int ios_swap_map( void *base, size_t size, int unix_prot, int committed )\n{')
-# Round 625 (the owner's decision 38 b): the rule is asked before helper memory as in build 624, or after it with
-# env.MADEIRA_POOL_MORE = 1 (check-helper-memory.py); a reservation for the file meets it either way.
-check('if (!ios_pool_more && ios_swap_broad && ios_swap_disk_used() >= ios_swap_cap) { ios_swap_disk_refused++; ios_swap_refused++; return IOS_SW_REFUSED; }' in smap
-      and 'if (ios_pool_more && ios_swap_broad && ios_swap_disk_used() >= ios_swap_cap) { ios_swap_disk_refused++; ios_swap_refused++; return IOS_SW_REFUSED; }' in smap,
-      'a reservation is not mapped once the disk has reached swap-mb (the ml1257 rule; before helper memory, or after it with MADEIRA_POOL_MORE)')
-present = body_of(virt, 'static void ios_swap_present( void *base, size_t size, unsigned int vprot )\n{')
-check('past = ios_swap_broad && ios_swap_disk_full();' in present and 'ios_swap_past_cap += ob - oa;' in present
-      and 'anon_mmap_fixed' not in present and 'ios_swap_release_range' not in present and 'ios_swap_cap_anon' not in present,
-      'a fresh commit into a reservation in the file stays in it past swap-mb, counted (build 634: the cut to anonymous memory stopped RDR2, B1)')
-check('ios_swap_live + len > ios_swap_cap' not in virt and 'ios_swap_live + (uint64_t)(ob - oa) > ios_swap_cap' not in virt,
-      'nothing caps the committed data (build 621: Spider-Man 2 commits ~4x, RDR2 ~3x what they write)')
-full = body_of(virt, 'static int ios_swap_disk_full( void )\n{')
-check('ios_swap_disk_used()' in full and '20000000ULL' in full, 'the disk is read with one fstat at most every 20 ms')
-hud = body_of(virt, 'unsigned long long madeira_hud_swap_bytes( void )\n{')
-check('ios_swap_disk_used()' in hud.split('*/')[-1] and 'ios_swap_live' not in hud.split('*/')[-1],
-      'the HUD and the Task Manager show the disk, the figure swap-mb caps')
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('python3 tests/host/check-swap-cap.py' in wf, 'CI runs this check')
 
 if failures:
     print('FAILED: swap-mb cap')

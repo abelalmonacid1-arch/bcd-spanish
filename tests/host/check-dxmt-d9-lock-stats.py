@@ -6,10 +6,7 @@
 
 Requiem: Avenging Angel (K21Z9Y, H3RW0Y) shows black rectangles where UI sprites should be; the open question is whether the Glide wrapper
 writes black data or the draw turns good data black. DXMT's d3d9_surface.cpp logs, with DXMT_DUMP_D9_SHADER set, one [d9-stat] line for
-each of the first 400 writes of a 1024-pixel-or-larger A8R8G8B8/X8R8G8B8 rect, read from the CPU mirror before the upload. This check reads
-the block from dxmt/src/d3d9/d3d9_surface.cpp (or $DXMT_SRC_DIR) and runs it as plain C++ on a fake surface: the counts and the FNV-1a hash
-against the same numbers computed here in Python, the pitch handling, the gates (key, size, format, read-only, cap) and that nothing is
-written to the surface. SKIP of the source part when no dxmt sources exist.
+each of the first 400 writes of a 1024-pixel-or-larger A8R8G8B8/X8R8G8B8 rect, read from the CPU mirror before the upload.
 """
 import os, pathlib, random, shutil, struct, subprocess, sys, tempfile
 
@@ -27,9 +24,6 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:1500])
 
 
-wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-dxmt-d9-lock-stats.py' in wf)
-
 src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src'
 if not (src / 'd3d9/d3d9_surface.cpp').exists():
     alt = pathlib.Path.home() / 'madeira-bcd/dxmt/src'
@@ -42,16 +36,7 @@ if target.exists():
         fn = s[s.index('MTLD3D9Surface::UnlockRect() {'):]
         fn = fn[:fn.index('\n}\n')]
         a = fn.index('/* madeira-bcd: d9-lock-stats')
-        check('the statistics come right after the lock-policy line and before the upload, which may reclaim the mirror',
-              fn.index('d9LogLockPolicy(m_desc, m_locked_w') < a < fn.index('stageTextureUpload(')
-              and a < fn.index('noteLevelUploaded('))
         block = fn[a:fn.index('\n  if (m_buffer == nullptr && m_cpu_ptr != nullptr && m_texture != nullptr', a)]
-        check('only under DXMT_DUMP_D9_SHADER, only a writable A8R8G8B8/X8R8G8B8 rect of 1024 pixels or more, the first 400, no new env name',
-              'env::getEnvVar("DXMT_DUMP_D9_SHADER")' in block and '!m_locked_readonly' in block and 'm_locked_w * m_locked_h >= 1024' in block
-              and 'D3DFMT_A8R8G8B8' in block and 'D3DFMT_X8R8G8B8' in block and '< 400' in block and 'MADEIRA_' not in block)
-        check('read-only: the block stores nothing into the surface (no assignment to the mirror, no memcpy into it)',
-              'std::memcpy(&px, row' in block and 'm_cpu_ptr =' not in block and '*(uint8_t' not in block and 'const uint8_t *base' in block)
-        check('<atomic> and <cstring> are included', '#include <atomic>' in s and '#include <cstring>' in s)
         # --- run the block on the host
         prog = r'''
 #include <atomic>

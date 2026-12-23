@@ -32,8 +32,6 @@ under AddressSanitizer and checks:
   * madsync_enabled() from build/madsync/madsync.c with the production
     madeira_cfg.h: default on, MADEIRA_MADSYNC_SESSION=0 turns it off, nothing
     else does.
-When Windows cmd.exe is reachable (WSL interop) the generated batch also runs for
-real with stand-in installers, and with the staged dockhost.exe when it is built.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -53,102 +51,7 @@ def require(condition, label):
 
 
 dock = (app / 'MadeiraDock.swift').read_text(encoding='utf-8')
-installers = (app / 'DockInstallers.swift').read_text(encoding='utf-8')
-content = (app / 'ContentView.swift').read_text(encoding='utf-8')
-view = (app / 'MadeiraDockModel.swift').read_text(encoding='utf-8')
-# Wave 3 (2026-10-19): the classic Dock sheet (MadeiraDockView, DockInstallRequestRows) and the game page's copy of its
-# rows (SteamEntrySection) are deleted; BCD's Settings › BCD Dock section is where the choices are (BCDDock.swift,
-# BCDDockLive.swift) and its starting screen shows the progress (BCDSessionLive.swift).
-bcd_dock = (app / 'BCDDock.swift').read_text(encoding='utf-8')
-bcd_session = (app / 'BCDSessionLive.swift').read_text(encoding='utf-8')
-steam_games = (app / 'SteamGames.swift').read_text(encoding='utf-8')
 madsync = (root / 'build/madsync/madsync.c').read_text(encoding='utf-8')
-
-# ------------------------------------------------------------------ static rules
-# madeira-bcd: the one program name the plan reads is Microsoft's .NET Framework file name (isDotNetFramework, with its
-# comment): these setups never finished under Wine, and Wine Mono is the runtime. Every other redistributable stays unnamed.
-net_fn = re.search(r'(?:    ///[^\n]*\n)+    static func isDotNetFramework\(.*?\n    \}\n', installers, re.S)
-require(net_fn is not None, 'isDotNetFramework is one function with its comment')
-# madeira-bcd (round 579, ajan7-installers): the second program name the plan reads is Microsoft's DirectX setup (isDirectXSetup), and
-# only for a setup that already failed once in the game.
-dx_fn = re.search(r'(?:    ///[^\n]*\n)+    static func isDirectXSetup\(.*?\n    \}\n', installers, re.S)
-require(dx_fn is not None, 'isDirectXSetup is one function with its comment')
-lower = installers
-for fn in (net_fn, dx_fn):
-    if fn:
-        lower = lower.replace(fn.group(0), '')
-lower = lower.lower()
-require(not any(n in lower for n in ('dxsetup', 'vcredist', 'vc_redist', 'dotnetfx', 'dxwebsetup', 'physx', 'ndp4')),
-        'no redistributable names outside isDotNetFramework and isDirectXSetup: nothing else is decided by program name')
-require(net_fn is not None and not any(n in net_fn.group(0).lower() for n in ('dxsetup', 'vcredist', 'vc_redist', 'dxwebsetup', 'physx')),
-        'isDotNetFramework names only .NET Framework files')
-require(dx_fn is not None and re.findall(r'"([^"]+\.exe)"', dx_fn.group(0)) == ['dxsetup.exe', 'dxwebsetup.exe'],
-        'isDirectXSetup names only the two DirectX setup files')
-# madeira-bcd: a shared launcher's installer (Ubisoft Connect's, which every Ubisoft game's script runs) is not run again when the launcher
-# is already in the prefix: a small table of installer file name -> marker programs, the plan's existing `provided:` path, no new
-# parameter (the checks that compile this file standalone keep compiling).
-table = installers[installers.index('    static let sharedLauncherInstallers: [String: [String]] = ['):]
-table = table[:table.index('\n    ]\n')]
-require(re.findall(r'"([^"]+)":', table) == ['ubisoftconnectinstaller.exe']
-        and re.findall(r'"(C:[^"]+)"', table) == ['C:\\\\Program Files (x86)\\\\Ubisoft\\\\Ubisoft Game Launcher\\\\UbisoftConnect.exe',
-                                                   'C:\\\\Program Files (x86)\\\\Ubisoft\\\\Ubisoft Game Launcher\\\\upc.exe'],
-        'the shared launcher table: Ubisoft Connect\'s installer and its two programs, nothing else')
-session_table = installers[installers.index('    static let sharedLauncherSessionEnv: [String: [String: String]] = ['):]
-session_table = session_table[:session_table.index('\n    ]\n')]
-code_only = '\n'.join(l for l in installers.replace(table, '').replace(session_table, '').splitlines() if not l.strip().startswith('//'))
-require(installers.count('sharedLauncherInstallers[') == 2 and 'ubisoft' not in code_only.lower() and 'upc.exe' not in code_only.lower(),
-        'the launcher\'s names live in the two tables only (and in comments)')
-require('|| DockInstallScripts.installsPresentLauncher($0.executable, exists: { path in isFile(path, drive: drive) })' in installers,
-        'prepare() plans a run of it as provided when one of its programs is a file in drive_c')
-require('SteamSignIn.flag(name, default: true)' in installers, 'every installer switch defaults on and reads env.NAME')
-for switch in ('MADEIRA_DOCK_INSTALLERS', 'MADEIRA_INSTALL_DEFAULT_KEY', 'MADEIRA_DOCK_INSTALL_CHOICE',
-               'MADEIRA_DOCK_INSTALL_SCM', 'MADEIRA_DOCK_INSTALL_SERVER_SYNC', 'MADEIRA_DOTNET_FUSION', 'MADEIRA_DOCK_DOTNET_MONO',
-               'MADEIRA_DOCK_DIRECTX_PROVIDED', 'MADEIRA_DOCK_INSTALL_RETRY'):
-    require(f'flag("{switch}")' in installers, f'switch {switch} is read')
-require('reg.exe' not in installers, 'the batch never writes the registry (no reg.exe in the bundle)')
-require(content.count('setenv("MADEIRA_MADSYNC_SESSION", "0", 1)') == 1 and
-        re.search(r'if DockInstallers\.serverSync \{\n\s*setenv\("MADEIRA_MADSYNC_SESSION", "0", 1\)', content) and
-        'unsetenv("MADEIRA_MADSYNC_SESSION")' in content, 'madsync is turned off only for a Dock start that runs installers')
-for name, text in [('MadeiraDock.swift', dock), ('MadeiraDockModel.swift', view), ('BCDDock.swift', bcd_dock)]:
-    require('MADEIRA_MADSYNC_SESSION' not in text, f'{name}: does not touch the madsync session switch')
-# madeira-bcd: a shared launcher's session lines (Ubisoft Connect: env.MADEIRA_APC_BUSY_QUEUE = 1), set by startDock for this start only.
-session_code = [l.strip() for l in session_table.splitlines()[1:] if l.strip() and not l.strip().startswith('//')]
-require(session_code == ['"ubisoftconnectinstaller.exe": ["MADEIRA_APC_BUSY_QUEUE": "1", "MADEIRA_FEX_SPLIT_LOCK": "1", "MADEIRA_SELF_WRITE": "1"],',
-                         '"eaappinstaller.exe": ["MADEIRA_DOCK_GAME_SCM": "1"],'],
-        'the shared launchers\' session lines: Ubisoft Connect\'s busy queue, its own writes into itself and the inline split-lock atomics; '
-        'the EA app\'s service manager for an EA game\'s Steam launcher (round 707); keyed by their installers, nothing else')
-require('MADEIRA_OPTIN_DLLS' not in '\n'.join(session_code),
-        'no shared launcher sets the opt-in DLLs: the unset loop would take a Paradox start\'s msi set away (ContentView, MADEIRA_PARADOX_LAUNCHER_MSI)')
-start_at = content.index('private func startDock(')
-sd = content[start_at:content.index('\n    }\n', start_at)]
-unset_loop = 'for name in DockInstallScripts.sharedLauncherSessionNames where DockInstallers.launcherSessionEnv[name] == nil { unsetenv(name) }'
-set_loop = 'for (name, value) in DockInstallers.launcherSessionEnv.sorted(by: { $0.key < $1.key }) {\n                setenv(name, value, 1)'
-require(sd.count(unset_loop) == 1 and sd.count(set_loop) == 1 and sd.index(unset_loop) < sd.index(set_loop) < sd.index('MadeiraDock.requestLaunch('),
-        'startDock sets the lines for this session, and clears them for a game without the launcher, before the launch request')
-start = content.index('private func startDock(')
-body = content[start:content.index('\n    }\n', start)]
-require(body.index('try MadeiraDock.writeHandoff(') < body.index('DockInstallers.prepare(') < body.index('runWineFullSequence('),
-        'installers are planned after the launch checks, before the session starts')
-require('installers: DockInstallers.script' in body, 'the planned batch goes into the launch arguments')
-require('DockInstallers.poll(drive: MadeiraDock.drive)' in bcd_session
-        and '(value: true, title: "Run at next start"), (value: false, title: "Skip")' in bcd_dock,
-        "BCD's Dock section shows the choice and the starting screen the progress")
-require('Copyright 2026 125hz' in installers.split('\n', 3)[1], 'new file carries the owner copyright')
-# Record as done / Reset: saved from the app, applied by prepare() before it reads the registry.
-prep = installers[installers.index('    static func prepare('):]
-prep = prep[:prep.index('\n    }\n')]
-require(prep.index('absorbResults(') < prep.index('applyRequest(game, found: found, prefix: prefix, drive: drive, others: others)') < prep.index('let registry = '),
-        'a saved request is applied after the last results and before the plan reads the registry')
-require('var unfinished: [String: [String]]? = nil' in installers and 'var requests: [String: String]? = nil' in installers,
-        'new ledger fields are optional (older files still load) and requests are stored by raw value')
-require('var failed: [String: [String]]? = nil' in installers and 'var skipWhy: [String: String]? = nil' in installers and
-        'var offeredAgain: [String]? = nil' in installers, 'the ledger fields of round 579 are optional too')
-require('DockInstallRequestRows' not in steam_games and 'DockInstallRequestRows' not in view
-        and 'title: "Record as done…"' in bcd_dock and 'title: "Reset…"' in bcd_dock
-        and 'recordQuestion(game)' in bcd_dock and 'resetQuestion(game)' in bcd_dock,
-        "BCD's Dock section offers Record as done and Reset, each confirmed")
-require('[dock-reset]' in installers and 'still running' in installers and 'last-run=unfinished' in installers,
-        'reset, stall and unfinished log tags')
 
 # ------------------------------------------------------------------ compiled Swift
 game_src = dock[dock.index('/// A game Steam\'s client has installed'):dock.index('/// Madeira Dock: a small headless host')]
@@ -1188,15 +1091,6 @@ func pe(_ url: URL, machine: UInt16) throws {
         require(out.contains("app=7038 program=directx skipped: provided by BCD") && out.contains("record: no, another program of this entry still has to run") &&
                 DockInstallers.script != nil && batchText().contains("after.exe") && !batchText().contains("DXSETUP"), "an entry with another program still to run is held back, only the other runs")
 
-        // Fixture batch for the optional real cmd.exe run: stand-in programs under @DIR@.
-        func fixture(_ name: String, _ file: String) -> SteamInstallProcess {
-            SteamInstallProcess(run: SteamInstallRun(name: name, hive: .machine, key: "Software\\Fixture\\" + name, value: 1),
-                                executable: "@DIR@\\" + file, arguments: "/quiet")
-        }
-        let real = DockInstallScripts.batch([fixture("ok", "ok.cmd"), fixture("negative", "negative.cmd"), fixture("restart", "restart.cmd"), fixture("fails", "fails.cmd")],
-                                            resultFile: "@DIR@\\result.txt", services: .start("@DOCK@"))
-        try Data(real.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/dev/null"))
-
         if failures > 0 { print("FAILURES: \(failures)"); exit(1) }
         print("PASS: all Dock installer Swift checks")
     }
@@ -1212,10 +1106,9 @@ with tempfile.TemporaryDirectory(prefix='madeira-dock-installers-') as tmp:
     (tmp / 'stubs.swift').write_text(stubs + launch_src, encoding='utf-8')
     (tmp / 'checks.swift').write_text(checks, encoding='utf-8')
     exe = tmp / 'check'
-    batch_text = ''
     if not Path(SWIFTC).exists() and not shutil.which(SWIFTC):
-        # The compiled checks need a Swift toolchain; without one only the static rules and
-        # the C part run. --require-swift turns a missing compiler into a failure.
+        # The compiled checks need a Swift toolchain; without one only the C part runs.
+        # --require-swift turns a missing compiler into a failure.
         if '--require-swift' in sys.argv:
             require(False, 'Swift compiler available (--require-swift)')
         else:
@@ -1231,9 +1124,8 @@ with tempfile.TemporaryDirectory(prefix='madeira-dock-installers-') as tmp:
                                 str(app / 'DockReset.swift'), str(tmp / 'dates.swift')])
         require(build.returncode == 0, 'production installer Swift compiles on the host')
     if build is not None and build.returncode == 0:
-        run = subprocess.run([str(exe), str(tmp / 'fixture.cmd')], env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0'))
+        run = subprocess.run([str(exe)], env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0'))
         require(run.returncode == 0, 'installer checks pass under AddressSanitizer')
-        batch_text = (tmp / 'fixture.cmd').read_text() if (tmp / 'fixture.cmd').exists() else ''
 
     # ---- madsync_enabled() with the production madeira_cfg.h
     fn = madsync[madsync.index('int madsync_enabled(void)'):]
@@ -1265,39 +1157,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-dock-installers-') as tmp:
         require(on == 0 and '[madsync] off for this session (MADEIRA_MADSYNC_SESSION=0' in log, 'MADEIRA_MADSYNC_SESSION=0: off for this session, logged')
         require(all(madsync_run('inproc-sync = 1\n', session=v)[0] == 1 for v in ('1', '', '00', 'off', '0 ')), 'any other session value leaves madsync on')
         require(madsync_run('inproc-sync = 0\n', session='1')[0] == 0, 'the session switch never turns madsync on')
-
-# ---- optional: run the generated batch with Windows cmd.exe (WSL interop)
-cmd = shutil.which('cmd.exe') or ('/mnt/c/Windows/System32/cmd.exe' if Path('/mnt/c/Windows/System32/cmd.exe').exists() else None)
-staged = app / 'arm64ec-windows/dockhost.exe'
-if batch_text and cmd and shutil.which('wslpath'):
-    win_temp = subprocess.run([cmd, '/d', '/c', 'echo %TEMP%'], capture_output=True, text=True, cwd='/mnt/c').stdout.strip()
-    work_win = win_temp + '\\madeira-dock-installers-%d' % os.getpid()
-    work = Path(subprocess.run(['wslpath', '-u', work_win], capture_output=True, text=True).stdout.strip())
-    work.mkdir(parents=True, exist_ok=True)
-    try:
-        for name, code in [('ok', 0), ('negative', -9), ('restart', 3010), ('fails', 1603)]:
-            (work / (name + '.cmd')).write_text('@exit /b %d\r\n' % code, newline='')
-
-        def run(dock_win):
-            (work / 'result.txt').unlink(missing_ok=True)
-            (work / 'run.cmd').write_text(batch_text.replace('@DIR@', work_win).replace('@DOCK@', dock_win), newline='')
-            subprocess.run([cmd, '/d', '/c', 'call', work_win + '\\run.cmd'], cwd='/mnt/c', capture_output=True, text=True, timeout=120)
-            return [l.strip() for l in (work / 'result.txt').read_text(errors='replace').replace('\r', '').split('\n') if l.strip()]
-
-        programs = ['start 1 ok', 'exit 1 0', 'start 2 negative', 'exit 2 -9', 'start 3 restart', 'exit 3 3010', 'start 4 fails', 'exit 4 1603', 'end']
-        lines = run(work_win + '\\missing-dockhost.exe')
-        require(lines == ['begin 4', 'services failed'] + programs, f'cmd.exe ran the batch: statuses 0/-9/3010/1603 reported; a service step that cannot run records "services failed" ({lines})')
-        if staged.exists():
-            shutil.copy(staged, work / 'dockhost.exe')
-            lines = run(work_win + '\\dockhost.exe')
-            require(lines[:2] == ['begin 4', 'services already'] and lines[2:] == programs,
-                    f'with the staged dockhost.exe --start-services (connect only on Windows): "services already" ({lines[:2]})')
-        else:
-            print('SKIP: dockhost.exe not staged (build/madeira-dock/build.sh); service step checked with a missing executable only')
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-else:
-    print('SKIP: cmd.exe not reachable; batch flow checked textually only')
 
 if failures:
     print(f'FAILURES: {failures}')

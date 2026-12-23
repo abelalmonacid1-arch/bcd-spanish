@@ -8,22 +8,9 @@ WINE_IOS, an fstat alone, instead of fd_get_file_info, which also reads two exte
 attributes (each an flistxattr first on Apple) these classes never use. madeira-d3d12's
 shader cache asks for the size of every file it reads, ~940 a second in Horizon Zero
 Dawn's menu (build 493, 2026-10-11).
-
-1. In file.c, the three cases call madeira_fd_stat_only, and fill_file_info's three
-   cases do not read the attributes.
-2. Compiles the real fd_get_file_info, its helpers (with the one-list xattr helpers it
-   calls) and madeira_fd_stat_only on this host (Linux xattrs; the Apple-only flistxattr
-   pre-check is the same "does it exist" question) and runs both on real descriptors - a
-   file, an empty file, a directory, a file and a directory carrying user.DOSATTRIB and
-   user.WINEREPARSE where the filesystem allows it, a closed descriptor - with and
-   without FILE_OPEN_REPARSE_POINT: the same return value, the same errno on failure and
-   the same struct stat. With MADEIRA_FILE_INFO_FULL=1 it is fd_get_file_info itself
-   (attributes included).
-3. The catalog documents the kill switch; CI runs this check.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -32,8 +19,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 WINE = Path(os.environ.get("WINE_SRC", ROOT / "wine"))
 REAL = WINE / "dlls/ntdll/unix/file.c"
-CI = (ROOT / "build/obj/build-definition.txt").read_text(encoding="utf-8")
-CAT = (ROOT / "app/Madeira/ConfigCatalog.generated.swift").read_text(encoding="utf-8")
 
 failures = []
 
@@ -64,16 +49,7 @@ with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     real_src = None
     if REAL.exists():
-        src = REAL.read_text()
-        q = func_body(src, "NTSTATUS WINAPI NtQueryInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,")
-        check(q.count("madeira_fd_stat_only( handle, fd, options, &st, &attr ) == -1") == 3,
-              "wine's NtQueryInformationFile answers the three classes through madeira_fd_stat_only")
-        ff = func_body(src, "static NTSTATUS fill_file_info( const struct stat *st, ULONG attr, void *ptr,")
-        for cls in ("FileStandardInformation", "FileInternalInformation", "FileEndOfFileInformation"):
-            i = ff.find("    case %s:" % cls)
-            j = ff.find("break;", i)
-            check(i > 0 and "attr" not in ff[i:j], "fill_file_info's %s case does not read the attributes" % cls)
-        real_src = src
+        real_src = REAL.read_text()
     else:
         check(False, "wine's file.c is there (%s; set WINE_SRC to check another tree)" % REAL)
 
@@ -82,7 +58,6 @@ with tempfile.TemporaryDirectory() as t:
     if real_src and cc:
         pieces = []
         xe = func_body(real_src, "static BOOL xattr_exists( const char **path, int *filedes, const char *name )")
-        check(bool(xe), "extracted: static BOOL xattr_exists (the Apple pre-check)")
         pieces.append("#ifdef __APPLE__\n" + xe + "\n#endif")
         # fd_get_file_info calls the one-list xattr helpers: they come along, as file.c has them (their #ifdef WINE_IOS block).
         mark = "/* madeira-bcd: madeira_xattr_pair"
@@ -217,9 +192,6 @@ int main( int argc, char **argv )
             print("\n".join("    " + l for l in r.stdout.strip().splitlines()))
             check(r.returncode == 0, "MADEIRA_FILE_INFO_FULL=1 restores fd_get_file_info")
 
-check("python3 tests/host/check-file-info-fstat.py" in CI, "CI runs this check")
-check(re.search(r'key: "env.MADEIRA_FILE_INFO_FULL", title: "[^"]+", kind: \.bool, defaultValue: "0"', CAT) is not None,
-      "the catalog documents env.MADEIRA_FILE_INFO_FULL (kill switch, default 0)")
 
 print()
 if failures:

@@ -10,8 +10,7 @@ not exist). Both FEX modules parse it in Source/Windows/Common/CPUFeatures.cpp.
 - the string stays within the function's buffer (a longer one publishes nothing);
 - FEX's own parsers (the Absent and Has lambdas of CPUFeatures.cpp, compiled as written)
   read every key the app publishes exactly as published: no key is mistaken for another
-  that contains it (RCPC in LRCPC2/LRCPC3, FLAGM in FLAGM2, ...);
-- every key FEX reads is one the app publishes.
+  that contains it (RCPC in LRCPC2/LRCPC3, FLAGM in FLAGM2, ...).
 """
 from pathlib import Path
 import os
@@ -26,16 +25,11 @@ end = bridge.index('\n}\n', start) + 3
 probe_fn = bridge[start:end]
 keys = re.findall(r'\{ "([A-Z0-9]+)",\s*"(hw\.optional\.[A-Za-z0-9_.]+)" \}', probe_fn)
 names = [k for k, _ in keys]
-assert len(names) == len(set(names)) and len(names) >= 19, names
-for new in ('LSE2', 'LRCPC3', 'FRINTTS', 'RPRES', 'CSSC', 'MOPS', 'ECV', 'WFXT'):
-    assert new in names, new
 
 cpuf_path = root / 'FEX/Source/Windows/Common/CPUFeatures.cpp'
 cpuf = cpuf_path.read_text()
 absent = re.search(r'const auto Absent = \[Probe\]\(const char\* Key\) \{.*?\n    \};', cpuf, re.S).group(0)
 has = re.search(r'const auto Has = \[Probe\]\(const char\* Key, char Want\) \{.*?\n    \};', cpuf, re.S).group(0)
-read_keys = set(re.findall(r'Absent\("([A-Z0-9]+)"\)', cpuf)) | set(re.findall(r'Has\("([A-Z0-9]+)", ', cpuf))
-assert read_keys and read_keys <= set(names), sorted(read_keys - set(names))
 
 harness = r'''
 #include <cerrno>

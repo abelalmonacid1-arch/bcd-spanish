@@ -7,16 +7,7 @@
 Alan Wake (778A58, build 634; A6232G, build 625: 67 pipelines a run) failed pipelines with AGX's "Vertex shader writes point size but
 inputPrimitiveTopology is MTLPrimitiveTopologyClassTriangle" when the AIR [[point_size]] output was defined for every vertex shader that
 declares dcl_psize / writes oPts, whatever the draw's topology. The converter's `vs_inject_point_size` (true only for a point-list draw,
-d3d9_point_size.hpp) gates the output. Checks, on dxmt/src (or $DXMT_SRC_DIR/src):
-  - the build runs this check; the auto-tune rule is fixed in 652 and its fixture is there;
-  - both DefineOutput(OutputPointSize) places are gated by vs_inject_point_size and the oPts slot exists whenever the shader writes psize;
-  - with a host LLVM (LLVM_CONFIG, or Homebrew's llvm): a harness hand-assembles a vs_3_0 (dcl_psize o1; mov o1, c0.x), a vs_2_0 (mov
-    oPts, c0) and a vertex shader without psize, builds the vertex function with compile_dxso for both variants (inject point size
-    off = a triangle draw, on = a point-list draw), and asserts: the triangle variant of a psize shader has no air.point_size output and
-    still has the oPts slot for the shader's stores; the point-list variant has the output; a shader without psize has it only in the
-    injecting variant. LLVM 22 differs from the LLVM 15 airconv is built against; the check applies host-only shims to ITS COPY
-    (setOpaquePointers, Triple, enumerate by value, attributes that are gone) and skips the IR part when the harness does not build.
-SKIP (exit 0) of the source part when no dxmt sources are available.
+d3d9_point_size.hpp) gates the output.
 """
 import os
 import pathlib
@@ -36,19 +27,6 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("the build runs this check", "python3 tests/host/check-airconv-d9-psize-topology.py" in wf)
-rules = (R / "build/tools/autotune_rules.py").read_text()
-rb = rules[rules.index('"id": "dxmt-d3d9-psize-triangle"'):] if '"id": "dxmt-d3d9-psize-triangle"' in rules else ""
-rb = rb[:rb.index("\n    },\n")] if rb else ""
-check("the auto-tune rule is fixed in 652, evaluates a session that ran, and names the AGX error; its fixture is there",
-      '"fixedIn": 652' in rb and '"evaluateWhenRan": True' in rb
-      and "Vertex shader writes point size but inputPrimitiveTopology is MTLPrimitiveTopologyClass" in rb
-      and (R / "tests/fixtures/autotune/alan-wake-d3d9-psize-triangle-2026-11-08.expect").is_file(), rb[:300])
-check("the old rule dxmt-d3d9-vs-ps-interface is untouched by this fixture (its signals are not in it)",
-      "not written by vertex shader" not in (R / "tests/fixtures/autotune/alan-wake-d3d9-psize-triangle-2026-11-08.log").read_text(errors="replace")
-      if (R / "tests/fixtures/autotune/alan-wake-d3d9-psize-triangle-2026-11-08.log").is_file() else True)
-
 src = pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt")) / "src"
 if not (src / "airconv/dxso_compile.cpp").is_file():
     alt = pathlib.Path.home() / "madeira-bcd/dxmt/src"
@@ -58,12 +36,6 @@ if not (src / FILE).is_file():
     print(f"SKIP: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)")
     print("PASS: DXMT D3D9 point size topology" if ok else "FAILED: DXMT D3D9 point size topology")
     sys.exit(0 if ok else 1)
-text = (src / FILE).read_text()
-check("both DefineOutput(OutputPointSize) places are gated by vs_inject_point_size; the oPts slot exists whenever the shader writes psize",
-      "madeira-bcd: d9-psize-topology" in text
-      and text.count("if (oPts_used && vs_inject_point_size)\n        oPts_arg_idx = (int)sig.DefineOutput(air::OutputPointSize{});") == 2
-      and "if (oPts_used)\n        oPts_arg_idx = (int)sig.DefineOutput(air::OutputPointSize{});" not in text
-      and text.count("if (is_vertex && (oPts_arg_idx >= 0 || oPts_used)) {") == 1)
 
 HARNESS = r'''
 #include "dxso_compile.hpp"

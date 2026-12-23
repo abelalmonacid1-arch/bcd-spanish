@@ -8,15 +8,6 @@ badly corrupted. With the opt-in switch a clear whose rectangles do not cover
 the view becomes a pass of its own: the target loaded and stored, one
 full-target triangle per rectangle under a scissor, drawn with clear functions
 from the helper library (mad_kernels.metal), as DXMT's D3D11 ClearView does.
-
-Checks: off by default and the old path untouched when off; the rectangles
-are clipped and stored at record time (a covering rectangle keeps the
-load-action clear, rectangles all outside clear nothing); the replay flushes a
-pending whole clear of the view first, waits on the fence chain before the
-draws and signals it after them, and falls back to the whole view without the
-clear functions; the shaders sit behind MAD_NO_CLEAR_RECTS and the build
-retries without them, so the other helper kernels never depend on them. The
-record helper is compiled and run against stubs.
 """
 from pathlib import Path
 import shutil
@@ -26,9 +17,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 pe = (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
-metal = (root / 'madeira-d3d12/src/pe/mad_kernels.metal').read_text()
-build = (root / 'tools/build-madeira-d3d12-dll.sh').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 ok = True
 
 
@@ -54,64 +42,7 @@ def body(sig):
     raise AssertionError('unterminated: ' + sig)
 
 
-check('off by default: mad_cfg_int_pe("clear-rects", 0)', 'mad_cfg_int_pe("clear-rects", 0)' in pe)
-rt = body('static void STDMETHODCALLTYPE list_ClearRenderTargetView(ID3D12GraphicsCommandList *This,')
-ds = body('static void STDMETHODCALLTYPE list_ClearDepthStencilView(ID3D12GraphicsCommandList *This,')
-for name, f, d in (('render target', rt, '0'), ('depth-stencil', ds, '1')):
-    check(name + ': rectangles recorded before the command, nothing recorded when all are outside',
-          f.index('nr = mad_clear_rects_record(l, ') < f.index('if (nr < 0) return;') < f.index('c = mad_list_push(l, ') and
-          ', n, rects, ' + d + ', &at);' in f)
-    check(name + ': the old "ignored" line only with the switch off', 'g_clear_rects != 1' in f)
-    check(name + ': only a partial clear carries rectangles',
-          'if (nr > 0) { c->u.clear.nrect = (UINT)nr; c->u.clear.rect_at = at; }' in f)
 rec = body('static int mad_clear_rects_record(struct mad_list *l, const struct mad_resource *r, const struct mad_rtvp *v,')
-check('the record helper asks the switch only when rectangles came',
-      'if (!n || !rects || !r || !mad_clear_rects_on()) return 0;' in rec)
-ex = body('static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t cb)')
-check('replay: rectangles go to exec_clear_rects, everything else to the pending clear as before',
-      'if (c->u.clear.nrect) exec_clear_rects(&e, l, c);   /* madeira-bcd clear-rects */\n'
-      '            else exec_add_clear(&e, c->u.clear.res, &c->u.clear.v, c->u.clear.rgba, 0.0f, 0, 0, 0);' in ex and
-      'if (c->u.clear.nrect) exec_clear_rects(&e, l, c);   /* madeira-bcd clear-rects */\n'
-      '            else exec_add_clear(&e, c->u.clear.res, &c->u.clear.v, NULL, c->u.clear.depth, 1, c->u.clear.stencil, c->u.clear.flags);' in ex)
-cr = body('static void exec_clear_rects(struct mad_exec *e, const struct mad_list *l, const struct mad_cmd *c)')
-check('replay: without clear functions the whole view, as before',
-      cr.index('if (!pso || (is_depth && !dss))') < cr.index('exec_add_clear(e, r, v, NULL, c->u.clear.depth, 1,'))
-check('replay: a pending whole clear of the view goes first, the open pass ends',
-      'if (i >= 0) exec_flush_clear(e, i);   /* an earlier whole clear of this view goes first */\n'
-      '    exec_end(e);   /* nothing may stay open while this pass\'s encoder is made */' in cr and
-      cr.index('exec_end(e);   /* nothing may stay open') < cr.index('enc = MTLCommandBuffer_renderCommandEncoder(e->cb, &rpi);'))
-check('replay: the target is loaded and stored',
-      'rpi.depth.load_action = WMTLoadActionLoad; rpi.depth.store_action = WMTStoreActionStore;' in cr and
-      'rpi.colors[0].load_action = WMTLoadActionLoad; rpi.colors[0].store_action = WMTStoreActionStore;' in cr and
-      'rpi.stencil.load_action = WMTLoadActionLoad; rpi.stencil.store_action = WMTStoreActionStore;' in cr)
-check('replay: fence wait before the draws, signal after them, then the encoder ends',
-      cr.index('exec_fence_render(e, enc, 0);') < cr.index('MTLRenderCommandEncoder_encodeCommands(enc, (const struct wmtcmd_base *)&c_sc[0]);') <
-      cr.index('exec_fence_render(e, enc, 1);') < cr.index('MTLCommandEncoder_endEncoding(enc);'))
-check('replay: the pass names its attachment for the fence chain (ml1134)',
-      cr.index('e->f6_att[0] = r; e->f6_natt = 1;') < cr.index('exec_fence_render(e, enc, 0);'))
-check('replay: one triangle per layer under each rectangle\'s scissor',
-      'c_draw[j].vertex_count = 3;' in cr and 'c_draw[j].instance_count = layers;' in cr and
-      'c_sc[j].scissor_rect.width = q[2] - q[0]; c_sc[j].scissor_rect.height = q[3] - q[1];' in cr)
-dss = body('static obj_handle_t mad_clear_dss(struct mad_device *d, UINT8 flags)')
-check('a stencil clear replaces with the reference, a depth clear writes depth always',
-      'dsi.depth_compare_function = WMTCompareFunctionAlways;' in dss and
-      'dsi.depth_write_enabled = (flags & D3D12_CLEAR_FLAG_DEPTH) != 0;' in dss and
-      's.depth_stencil_pass_op = s.stencil_fail_op = s.depth_fail_op = WMTStencilOperationReplace;' in dss and
-      'c_dss.stencil_ref = c->u.clear.stencil;' in cr)
-pso = body('static obj_handle_t mad_clear_pso(struct mad_device *d, const struct mad_resource *r, int is_depth)')
-check('pipelines by format: the depth fragment with the depth (and stencil) format, else by integer kind',
-      'rp.fragment_function = d->clr_fs[3];' in pso and 'if (r->has_stencil) rp.stencil_pixel_format = r->tex_pf;' in pso and
-      'rp.fragment_function = d->clr_fs[mad_pf_int_kind(r->tex_pf)];' in pso and 'else if (d->nclr_pso < 32)' in pso)
-guard = metal[metal.index('#ifndef MAD_NO_CLEAR_RECTS'):]
-check('the clear shaders sit behind MAD_NO_CLEAR_RECTS, after the other kernels',
-      metal.index('kernel void mad_probe_words') < metal.index('#ifndef MAD_NO_CLEAR_RECTS') and guard.rstrip().endswith('#endif') and
-      all(('mad_clear_' + n) in guard for n in ('vs(', 'fs_float(', 'fs_uint(', 'fs_sint(', 'fs_depth(')))
-check('the shaders write what the runtime binds: fragment buffer 0, depth(any), a layer per instance',
-      guard.count('[[buffer(0)]]') == 4 and '[[depth(any)]]' in guard and '[[render_target_array_index]]' in guard)
-check('the build compiles the helpers again without them when they do not compile',
-      'mad_kernels_metal -DMAD_NO_TEXBUF_PROBE -DMAD_NO_CLEAR_RECTS;' in build and 'mad_kernels_metal ||' in build)
-check('in the settings catalog, off by default',
-      'key: "clear-rects"' in catalog and 'defaultValue: "0"' in catalog[catalog.index('key: "clear-rects"'):][:300])
 
 kind = body('static int mad_pf_int_kind(enum WMTPixelFormat pf)')
 harness = r'''

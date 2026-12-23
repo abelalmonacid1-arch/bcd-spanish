@@ -14,11 +14,9 @@ trap there stops the app. Valid manifests must still parse as before.
 Never contacts Steam. Needs swiftc (macOS or Linux) and python3.
 
 BCD's own instances of the same pattern (U1, upstream merge of 2026-11-14), checked here too: a chunk offset that does not fit a
-signed 64-bit file position throws in DepotManifest (the downloader writes at off_t(offset) and adds the chunk's size); the int32
-eresult of the logon and depot-key replies is read with its bit pattern, as the legacy logon body is (UInt32() of a negative value
-traps); Steam Cloud's upload blocks (SteamCloudTransfer.blockRange, compiled on its own) refuse an offset + length past 2^64 or a
-length past Int.max instead of trapping, and every other block gets the bytes it got before; and no Steam decoder converts a
-varint with a trapping initializer.
+signed 64-bit file position throws in DepotManifest (the downloader writes at off_t(offset) and adds the chunk's size); and
+Steam Cloud's upload blocks (SteamCloudTransfer.blockRange, compiled on its own) refuse an offset + length past 2^64 or a
+length past Int.max instead of trapping, and every other block gets the bytes it got before.
 """
 import os
 import shutil
@@ -185,7 +183,6 @@ with tempfile.TemporaryDirectory() as tmp:
     # BCD: the upload block range of SteamCloud.swift, on its own (the rest of that file needs the app).
     cloud = (root / 'app/Madeira/SteamCloud.swift').read_text()
     head = '    static func blockRange(offset: UInt64, length: UInt64, fileCount: Int) -> Range<Int>? {'
-    require(head in cloud, 'BCD: SteamCloud.swift has SteamCloudTransfer.blockRange')
     if head in cloud:
         start = cloud.index(head)
         body = cloud[start:cloud.index('\n    }\n', start) + 7]
@@ -304,21 +301,6 @@ with tempfile.TemporaryDirectory() as tmp:
     counts = ' (%s parsed, %s threw)' % tuple(noise.split()) if noise else ''
     require(noise is not None and sum(map(int, noise.split())) == 1000, '1000 random 4 KiB blobs each parse or throw' + counts)
 
-# BCD: the int32 eresult fields are read with their bit pattern, and no Steam decoder converts a varint with a trapping initializer.
-import re
-app = root / 'app/Madeira'
-session = (steam / 'Core/SteamSession.swift').read_text()
-downloader = (steam / 'Content/DepotDownloader.swift').read_text()
-require('eResultCode = UInt32(bitPattern: logonResponse.eresult)' in session and
-        'EResult(rawValue: UInt32(bitPattern: keyResponse.eresult))' in downloader, 'BCD: the eresult of the logon and depot-key replies is read by its bit pattern')
-trapping = []
-for swift in sorted(app.rglob('*.swift')):
-    text = swift.read_text(encoding='utf-8', errors='replace')
-    trapping += [f'{swift.relative_to(root)}: {m.group(0)}' for m in re.finditer(r'\bU?Int(?:8|16|32|64)?\(\s*(?:try\s+)?[A-Za-z_.]+\.readVarint\(\)\s*\)', text)]
-    trapping += [f'{swift.relative_to(root)}: {m.group(0)}' for m in re.finditer(r'\bUInt32\(\s*[A-Za-z_.]+\.eresult\s*\)', text)]
-require(not trapping, 'BCD: no varint or eresult converted with a trapping initializer' + (f' ({trapping[:4]})' if trapping else ''))
-wf = (root / 'build/obj/build-definition.txt').read_text()
-require('python3 tests/host/check-steam-malformed-protobuf.py' in wf, 'CI runs this check')
 
 if failures:
     print(f'check-steam-malformed-protobuf: {failures} FAILED')

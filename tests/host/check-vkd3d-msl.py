@@ -8,10 +8,9 @@ Lossless Scaling's frame generation shaders are DXBC (cs_5_0), read on the devic
 translated there by this library. This check builds it from Wine's libs/vkd3d with BCD's vkd3d change committed (the pinned worktree
 build/src/wine-vkd3d-msl, build/pins.txt) and BCD's front door, and proves:
 
-  1. the make step mk/steps/2950-dxbc-msl.sh builds the pinned worktree; build/vkd3d-msl/build.sh builds the macOS variant (and the
-     iOS one when an iPhone SDK is present) from the tree, with no bison, flex, Homebrew or network; the licence and the source
-     note (naming the tree's commit) come out beside the dylib; the dylib exports exactly bcd_dxbc_to_msl and bcd_dxbc_free, links
-     only libSystem, carries no build-machine path and has the MSL target and BCD's additions.
+  1. build/vkd3d-msl/build.sh builds the macOS variant (and the iOS one when an iPhone SDK is present) from the tree, with no
+     bison, flex, Homebrew or network; the licence and the source note come out beside the dylib; the dylib exports exactly
+     bcd_dxbc_to_msl and bcd_dxbc_free, links only libSystem, carries no build-machine path and has the MSL target and BCD's additions.
   2. Two compute shaders this check assembles itself, as DXBC bytes with the right checksum (nothing from Lossless.dll is kept in
      the repository), translate to MSL with `kernel void shader_entry(`, the documented bindings (CBV b0-15 -> descriptors[0-15],
      SRV t0-31 -> [16-47], UAV u0-31 -> [48-79], sampler s0-15 -> [80-95]) and the thread group they declare; the Metal compiler of
@@ -438,18 +437,6 @@ def harness_run(harness, dylib, out, files, timeout=300, scribble=True):
 
 try:
     # --------------------------------------------------------------------------------------------------------- 1. the builds
-    check("the build script, BCD's file and the stubs are there",
-          all((HERE / n).is_file() for n in ("build.sh", "bcd_dxbc_msl.c", "host/hlsl_stubs.c", "host/windows.h", "host/host-config.h")))
-    step = (R / "mk/steps/2950-dxbc-msl.sh").read_text()
-    check("make: mk/steps/2950-dxbc-msl.sh builds the iOS variant from the pinned worktree, with the pin as an input, and only warns when it fails",
-          'bash build/vkd3d-msl/build.sh "$(tools/src.sh wine-vkd3d-msl)" app/Madeira/gl ios' in step
-          and "pin:wine-vkd3d-msl" in step and "# failure: warn" in step)
-    src = (HERE / "bcd_dxbc_msl.c").read_text()
-    check("bcd_dxbc_msl.c carries the LGPL header (it links into the LGPL library)",
-          src.startswith("// SPDX-License-Identifier: LGPL-2.1-or-later\n// Copyright 2026 thebcd69 (BCD)\n"))
-    check("BCD's file names the two exported functions, with default visibility, and nothing else",
-          src.count("BCD_EXPORT") == 3 and "BCD_EXPORT int bcd_dxbc_to_msl(" in src and "BCD_EXPORT void bcd_dxbc_free(" in src)
-
     mac = tmp / "macos"
     r = run(["bash", HERE / "build.sh", wine, mac, "macos"], timeout=1800)
     check("build.sh builds the macOS variant (no bison, flex, Homebrew or network)", r.returncode == 0, r.stdout + r.stderr)
@@ -458,16 +445,6 @@ try:
           dylib.is_file() and (mac / f"{LIB}.LICENSE.txt").is_file() and (mac / f"{LIB}.SOURCE.txt").is_file())
     if not dylib.is_file():
         finish()
-    lic = (mac / f"{LIB}.LICENSE.txt").read_text()
-    note = (mac / f"{LIB}.SOURCE.txt").read_text()
-    check("...the licence is the LGPL: vkd3d's own notice, then the full text",
-          "GNU Lesser General Public License" in lic and "Version 2.1, February 1999" in lic and "vkd3d" in lic.lower(), lic[:300])
-    top = run(["git", "-C", wine, "rev-parse", "--show-toplevel"])
-    own_repo = top.returncode == 0 and Path(top.stdout.strip()).resolve() == wine.resolve()   # not a folder inside some other repository
-    head = run(["git", "-C", wine, "rev-parse", "HEAD"]).stdout.strip() if own_repo else ""
-    check("...the source note is one line naming vkd3d's source, the Wine commit and BCD's files",
-          len(note.strip().splitlines()) == 1 and "libs/vkd3d" in note and "https://github.com/ssig33/bcd-wine" in note and "bcd_dxbc_msl.c" in note
-          and (not head or head in note), note)
 
     variants = [("macOS", dylib)]
     if run(["xcrun", "-sdk", "iphoneos", "--show-sdk-path"]).returncode == 0:

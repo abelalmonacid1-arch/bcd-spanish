@@ -8,19 +8,9 @@ Unreal Engine 5's FAsyncLoadingThread creates the audio device enumerator on a t
 made an MTA, Wine's combase answered CO_E_NOTINITIALIZED, the game did not check and called through NULL (Meccha Chameleon F4WD9B, Hubert
 2CGJ07). The wine-pe-combase-implicit-mta worktree (build/pins.txt) changes apartment_get_current_or_mta() only; the changed combase ships
 as combase-optin.dll next to the shipped combase.dll and a game gets it with env.MADEIRA_OPTIN_DLLS = combase.
-
-Checks:
-  1. the worktree's dlls/combase/apartment.c, against the commit it sits on: the only line that goes is `return apartment_get_mta();`
-     inside apartment_get_current_or_mta, the marker is defined once, the file says it was modified, and the helper uses the function
-     behind CoIncrementMTAUsage;
-  2. the changed function, compiled on the host with stubs for the apartment table, gives: a thread with an apartment gets it (no MTA made),
-     a thread without one gets the existing MTA (no second usage), with neither the MTA is created once and every later call finds it,
-     and an allocation failure gives NULL as before (the function of the commit it sits on fails the "neither" case);
-  3. CI runs this check; the catalog says so; auto-tune adds it.
-NOT covered: building the DLL, Wine's own COM code and a device run.
 """
 from pathlib import Path
-import difflib, os, shutil, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 
@@ -35,24 +25,12 @@ def check(what, cond, detail=""):
 
 wine = Path(subprocess.run([str(root / "tools/src.sh"), "wine-pe-combase-implicit-mta"], check=True,
                            capture_output=True, text=True).stdout.strip())
-marker = "combase-implicit-mta-v1 madeira-bcd"
 src = wine / "dlls/combase/apartment.c"
 patched = None
 
 # 1. the committed file
 if src.exists():
-    orig = subprocess.run(["git", "-C", str(wine), "show", "HEAD^:dlls/combase/apartment.c"], check=True,
-                          capture_output=True, text=True).stdout
     patched = src.read_text()
-    gone = [l for l in difflib.ndiff(orig.splitlines(), patched.splitlines()) if l.startswith("- ")]
-    check("the only line of Wine's file that goes is the MTA lookup's return", gone == ["-     return apartment_get_mta();"], gone)
-    check("the marker is defined once, kept by the linker",
-          patched.count('static const char madeira_implicit_mta_tag[] __attribute__((used)) = "%s";' % marker) == 1)
-    check("the file says it was modified, under its own license", "Modified by BCD" in patched
-          and patched.index("Modified by BCD") < patched.index("#include <stdarg.h>"))
-    check("the helper uses the function behind CoIncrementMTAUsage (declared in combase_private.h)",
-          "apartment_increment_mta_usage" in (wine / "dlls/combase/combase_private.h").read_text()
-          and "apartment_increment_mta_usage(&cookie)" in patched)
 else:
     check("the wine-pe-combase-implicit-mta worktree has dlls/combase/apartment.c", False, str(src))
 
@@ -128,35 +106,8 @@ int main(void)
             r = subprocess.run([str(Path(tmp) / "t")], capture_output=True, text=True)
             check("a thread with an apartment, with an MTA, with neither and with a failing allocation behave as designed",
                   r.returncode == 0 and r.stdout.strip() == "OK", r.stdout + r.stderr)
-        # the function of the commit it sits on, the same harness: with neither, it gives NULL
-        orig_func = orig[orig.index("struct apartment * apartment_get_current_or_mta(void)"):]
-        orig_func = orig_func[:orig_func.index("\n}\n") + 3]
-        h0 = harness.replace(func, orig_func)
-        (Path(tmp) / "o.c").write_text(h0)
-        b0 = subprocess.run([cc, "-w", "-o", str(Path(tmp) / "o"), str(Path(tmp) / "o.c")], capture_output=True, text=True)
-        if b0.returncode == 0:
-            r0 = subprocess.run([str(Path(tmp) / "o")], capture_output=True, text=True)
-            check("the function of the commit it sits on fails the same cases (a thread with neither gets NULL: CO_E_NOTINITIALIZED)",
-                  r0.returncode != 0 and "with neither" in r0.stdout, r0.stdout + r0.stderr)
-        else:
-            check("the function of the commit it sits on compiles in the same harness", False, b0.stderr)
 else:
     print("skip the host run: no committed file or no C compiler")
 
-# 3. CI, the catalog and auto-tune
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-combase-implicit-mta.py" in wf)
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the catalog says that combase is a second name shipped for every game, with the implicit MTA",
-      "combase is the second name BCD ships for every game" in gen and "combase is the second name BCD ships for every game" in cat)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-r = rules[rules.index('"id": "com-no-apartment-null-call"'):]
-r = r[:r.index("\n    },\n")]
-check("auto-tune adds combase after the NOTINITIALIZED call through NULL, not again once linked",
-      '"lines": ["env.MADEIRA_OPTIN_DLLS = combase"]' in r and 'err:ole:com_get_class_object apartment not initialised' in r
-      and '[x86_live]", "RAX=0x800401f0"' in r and 'MADEIRA_OPTIN_DLLS: combase.dll -> combase-optin.dll' in r and '"noRetry": True' in r)
-fx = root / "tests/fixtures/autotune/meccha-chameleon-com-mta-2026-11-08"
-check("its fixture proves the rule", fx.with_suffix(".expect").exists() and '"com-no-apartment-null-call"' in fx.with_suffix(".expect").read_text())
 print("PASS: combase implicit MTA" if ok else "FAILED: combase implicit MTA")
 sys.exit(0 if ok else 1)

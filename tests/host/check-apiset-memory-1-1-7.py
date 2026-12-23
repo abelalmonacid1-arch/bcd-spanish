@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Check api-ms-win-core-memory-l1-1-7 in Wine's apisetschema.spec and ApiSetQueryApiSetPresenceEx's contract matching.
+"""Check ApiSetQueryApiSetPresenceEx's contract matching with api-ms-win-core-memory-l1-1-7.
 
-The committed wine/dlls/apisetschema/apisetschema.spec maps api-ms-win-core-memory-l1-1-7 (not l1-1-4) to kernelbase.dll,
-and wine/dlls/ntdll/loader.c matches an equal or older contract revision (apiset_name_matches, compiled and run here).
+wine/dlls/ntdll/loader.c matches an equal or older contract revision (apiset_name_matches, compiled and run here).
 """
 
 import os
@@ -16,7 +15,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 wine = Path(os.environ.get("WINE_SRC") or (root / "wine" if (root / "wine/dlls/ntdll/loader.c").is_file() else Path.home() / "madeira-bcd/wine"))
-workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -26,23 +24,9 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-check("the build runs this check", "python3 tests/host/check-apiset-memory-1-1-7.py" in workflow)
-
-if not (wine / "dlls/ntdll/loader.c").is_file():
-    print("Source wiring PASS. Wine tree checks skipped without WINE_SRC / ~/madeira-bcd/wine.")
-    sys.exit(0 if ok else 1)
-
 with tempfile.TemporaryDirectory(prefix="bcd-apiset-") as tmp:
     t = Path(tmp)
-    spec_out = (wine / "dlls/apisetschema/apisetschema.spec").read_text()
     loader_out = (wine / "dlls/ntdll/loader.c").read_text()
-    check("apisetschema.spec maps api-ms-win-core-memory-l1-1-7 to kernelbase.dll",
-          "apiset api-ms-win-core-memory-l1-1-7 = kernelbase.dll" in spec_out
-          and "apiset api-ms-win-core-memory-l1-1-4 = kernelbase.dll" not in spec_out)
-    check("ApiSetQueryApiSetPresenceEx uses apiset_name_matches",
-          loader_out.count("/* madeira-bcd (OpenSmash, memory-l1-1-7): match equal or older API-set revision */") == 1
-          and "*in_schema = apiset_name_matches( (WCHAR *)((char *)map + entry->NameOffset), entry->NameLength,\n"
-              "                                      name->Buffer, len );" in loader_out)
 
     # Extract and test apiset_name_matches on host.
     h_start = loader_out.index("/* madeira-bcd (OpenSmash, memory-l1-1-7):")

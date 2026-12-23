@@ -7,37 +7,9 @@ encode-batch, the chains a replay thread hands to one encoder are queued in a
 per-thread arena and sent as one chain when the encoder ends, before any other
 encoder is made or used, before an object is released or an encoder labelled,
 when the arena is full, after a pipeline-variant draw, and when the replay ends.
-
-This test cuts the encode wrappers and the batch (from g_es_enc_t to the last
-wrapper macro) out of the file and compiles them on the host against the real
-winemetal.h, with stand-ins for winemetal that record every call Metal would
-see. One scenario -- render, compute and blit encoders, fence operations,
-draws whose setBytes / viewport / scissor memory the caller rewrites right
-after handing it over, a release and a label in the middle of an encoder, an
-unknown command type, chains that overflow the arena, two encoders in a row
-without an end between them, the end of the replay and calls after it -- runs
-once with the switch off and once on. The calls Metal receives must be the
-same commands, with the same contents (setBytes as they were when handed over),
-on the same encoders, in the same order, interleaved with the same creations,
-ends, releases and labels; on, they must take far fewer encodeCommands calls.
-Also: on unless bcd.cfg says encode-batch = 0; a thread-local slot that
-cannot be read in place turns batching and draw-dedup off (on ARM64EC the slot
-is read through `ldr xT, [x18, #0x30]`, not an add off x18: HZD build 500
-died on one); a thread outside a
-replay and a switched-off batch send at once; the arena is per thread, nested
-replays end with the outermost, and mad_es_finish sends what is left.
-
-In the source: the switch is read once with mad_cfg_int_pe; every
-render / compute / blit encoder call, endEncoding, encoder creation, setLabel
-and NSObject_release in the file goes through a wrapper; mad_ecl_run begins
-the batch before it takes the queue lock and finishes it before it lets go;
-exec_draw sends right after a pipeline-variant draw; a thread's arena is
-freed at DLL_THREAD_DETACH; every command type of winemetal.h is sized (or
-named here as never queued); the catalog lists encode-batch, on by default.
-The runtime part needs clang (or gcc with C23 enums).
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
@@ -54,67 +26,9 @@ start = src.index("static volatile LONG64 g_es_enc_t, g_es_open_t;")
 end_marker = "#define MTLCommandEncoder_setLabel(e_, s_) mad_es_label((e_), (s_))\n"
 end = src.index(end_marker) + len(end_marker)
 cut = src[start:end]
-check("encode wrappers and batch found", all(s in cut for s in (
-    "static int mad_eb_push(", "static void mad_eb_flush(", "static struct mad_eb *mad_es_begin(void)",
-    "static void mad_es_finish(", "static void mad_es_release(", "static void mad_es_label(")))
-check("switches read once with mad_cfg_int_pe, on by default",
-      "if (g_eb_on < 0 || g_dd_on < 0) {" in cut
-      and 'g_eb_on = mad_cfg_int_pe("encode-batch", 1) ? 1 : 0;' in cut and 'g_dd_on = mad_cfg_int_pe("draw-dedup", 1) ? 1 : 0;' in cut)
-slot = cut[cut.index("#ifndef MAD_EB_SLOT"):cut.index("static struct mad_eb *mad_eb_cur(void)")]
-check("on ARM64EC the thread's slot is read through one load off x18 (TEB Self), which the x18 patcher runs without x18",
-      "#ifdef __arm64ec__" in slot and '__asm__ volatile("ldr %0, [x18, #0x30]" : "=r"(teb));' in slot
-      and "#define MAD_EB_SLOT(i) (((void *const *)((const char *)mad_teb_self() + 0x1480))[(i)])" in slot
-      and slot.index("#ifdef __arm64ec__") < slot.index("mad_teb_self() + 0x1480") < slot.index("#else"))
-for name, macro in (("render encodeCommands", "#define MTLRenderCommandEncoder_encodeCommands(e_, c_) mad_es_rce((e_), (c_))"),
-                    ("compute encodeCommands", "#define MTLComputeCommandEncoder_encodeCommands(e_, c_) mad_es_cce((e_), (c_))"),
-                    ("blit encodeCommands", "#define MTLBlitCommandEncoder_encodeCommands(e_, c_) mad_es_bce((e_), (c_))"),
-                    ("render encoder creation", "#define MTLCommandBuffer_renderCommandEncoder(cb_, i_) mad_es_renc((cb_), (i_))"),
-                    ("compute encoder creation", "#define MTLCommandBuffer_computeCommandEncoder(cb_, c_) mad_es_cenc((cb_), (c_))"),
-                    ("blit encoder creation", "#define MTLCommandBuffer_blitCommandEncoder(cb_) mad_es_benc((cb_))"),
-                    ("endEncoding", "#define MTLCommandEncoder_endEncoding(e_) mad_es_end((e_))"),
-                    ("release", "#define NSObject_release(o_) mad_es_release((o_))"),
-                    ("label", "#define MTLCommandEncoder_setLabel(e_, s_) mad_es_label((e_), (s_))")):
-    check("%s goes through its wrapper" % name, macro in cut)
-# Nothing in the file may reach an encoder, or release an object, around the
-# wrappers: a direct call would overtake what a replay thread has queued.
-rest = src[:start] + src[end:]
-direct = set(re.findall(r"\b(MTL(?:Render|Compute|Blit)?CommandEncoder_\w+|NSObject_release)\b", rest))
-check("no encoder call or release outside the wrappers (a new one must flush first, see mad_eb_flush_cur)",
-      not (direct - {"MTLRenderCommandEncoder_encodeCommands", "MTLComputeCommandEncoder_encodeCommands",
-                     "MTLBlitCommandEncoder_encodeCommands", "MTLCommandEncoder_endEncoding", "MTLCommandEncoder_setLabel",
-                     "NSObject_release"}) and src.index(end_marker) < src.index("NSObject_release(smp)"))
-run = src[src.index("static void mad_ecl_run(ID3D12CommandQueue *This"):]
-run = run[:run.index("\n}\n")]
-check("mad_ecl_run begins the batch before the queue lock and finishes it before letting go",
-      run.index("struct mad_eb *eb = mad_es_begin();") < run.index("EnterCriticalSection(&ml1021_q->submit_lock)")
-      < run.index("mad_es_finish(eb);") < run.index("LeaveCriticalSection(&ml1021_q->submit_lock)")
-      and run.count("mad_es_finish(eb);") == 1 and re.search(r"\breturn\b", run) is None)
-draw = src[src.index("static void exec_draw(struct mad_exec *e, const struct mad_cmd *c) {"):]
-draw = draw[:draw.index("\n}\n")]
-check("exec_draw sends a pipeline-variant draw at once (another thread may evict and release the variant)",
-      "if (c_pso.type == WMTRenderCommandSetPSO && !tv && c_pso.pso != e->pso->rps) mad_eb_flush_cur(EBF_VARIANT);" in draw
-      and draw.index("mad_eb_flush_cur(EBF_VARIANT)") > draw.index("MTLRenderCommandEncoder_encodeCommands(e->renc, (const struct wmtcmd_base *)&c_pso);"))
-check("a thread's arena is freed at DLL_THREAD_DETACH",
-      "if (reason == DLL_THREAD_DETACH) mad_es_thread_exit();" in src)
 
 wm_dir = root / "dxmt/src/winemetal"
 hdr = (wm_dir / "winemetal.h").read_text() if (wm_dir / "winemetal.h").exists() else ""
-if hdr:
-    def enum_names(name):
-        body = hdr[hdr.index("enum %s : uint16_t {" % name):]
-        body = body[:body.index("};")]
-        return re.findall(r"^\s*(\w+)\s*(?:=\s*\d+)?\s*,", body, re.M)
-    size = cut[cut.index("static size_t mad_eb_size("):]
-    size = size[:size.index("\n}\n")]
-    missing = [n for k in ("WMTRenderCommandType", "WMTComputeCommandType", "WMTBlitCommandType") for n in enum_names(k)
-               if not re.match(r"(Unused\d|WMTRenderCommandReserved\d+|WMTBlitCommandReserved\d+)$", n) and ("case %s:" % n) not in size]
-    check("every winemetal command type is sized (reserved / unused ones are never queued)%s" % (": missing " + ", ".join(missing) if missing else ""),
-          not missing)
-else:
-    print("note: no dxmt sources; command-type coverage not checked")
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("catalog lists encode-batch, on by default",
-      re.search(r'key: "encode-batch".*kind: \.bool, defaultValue: "1"', cat) is not None)
 
 harness = r'''
 #include <stdio.h>

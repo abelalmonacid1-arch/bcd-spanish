@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply. See LICENSE-BCD.md.
-"""Compile the internal 2D texture and ResizeBuffers guards of the dxmt submodule with valid and invalid descriptor inputs,
-and check that only allocated textures are counted in the memory census."""
+"""Compile the internal 2D texture and ResizeBuffers guards of the dxmt submodule with valid and invalid descriptor inputs."""
 
 import os
 from pathlib import Path
@@ -13,7 +12,6 @@ import tempfile
 MARKER = 'Modified by BCD (2026-12-02, internal DXMT texture bounds)'
 RESOURCE = 'd3d11/d3d11_resource_helper.cpp'
 SWAPCHAIN = 'd3d11/d3d11_swapchain.cpp'
-TEXTURE = 'dxmt/dxmt_texture.cpp'
 
 repo = Path(__file__).resolve().parents[2]
 candidates = (Path(os.environ.get('DXMT_SRC', repo / 'dxmt')) / 'src', Path.home() / 'madeira-bcd/dxmt/src')
@@ -26,11 +24,8 @@ if dxmt is None:
 def guard(name, start, end):
     """The marked guard in a committed source file: from start (which must lead to the marker) to the first end after the marker."""
     source = (dxmt / name).read_text()
-    assert source.count(MARKER) == 1, name
-    assert '#include <atomic>' in source, name
     marker = source.index(MARKER)
     begin = source.rindex(start, 0, marker)
-    assert marker - begin < len(start) + 16, name
     return source[begin:source.index(end, marker) + len(end)]
 
 
@@ -79,9 +74,6 @@ int main() {
 '''
     code = code.replace('@RESOURCE@', guard(RESOURCE, '  if (Width == 0 || Height == 0 || Depth == 0 || ArraySize == 0 || SampleCount == 0)\n    return E_INVALIDARG;\n', '\n  }\n'))
     code = code.replace('@SWAPCHAIN@', guard(SWAPCHAIN, '    // ', '    desc_.Height = Height;\n'))
-    source = (dxmt / TEXTURE).read_text()
-    assert 'const uint64_t allocated_bytes = texture ? mem_census_texture_bytes(info) : 0;' in source
-    assert 'ta->census_bytes_ = allocated_bytes;\n  mem_census_add(MEMOWN_TEX_PRIVATE, ta->census_bytes_);' in source
     c = root / 'size.cpp'
     exe = root / 'size'
     c.write_text(code)

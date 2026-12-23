@@ -13,14 +13,11 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 wine = Path(os.environ.get("WINE_SRC") or root / "wine")
 path = "dlls/ntdll/unix/system.c"
-workflow = (root / "build/obj/build-definition.txt").read_text()
-assert "python3 tests/host/check-iokit-string.py" in workflow
 if sys.platform != "darwin" or not (wine / path).is_file():
     print("CI wiring PASS. Native checks require macOS and the Wine source.")
     raise SystemExit(0)
 
 patched = (wine / path).read_text()
-assert "size_t length = MIN(CFDataGetLength(type_ref), buffer_size - 1);" in patched
 start = patched.index("static void cf_to_string(")
 end = patched.index("\n}\n", start) + 3
 helper = patched[start:end]

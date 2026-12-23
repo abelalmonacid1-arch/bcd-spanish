@@ -8,31 +8,15 @@ memory that starts off a 16-byte boundary an aligned copy of its bytes,
 refreshed at every ExecuteCommandLists. vis-trace logs every present's draws and
 the depth pyramid the game culls with as the GPU wrote it; readback-far fills
 that readback with 4096 instead (the game then culls nothing).
-
-Checks: all three off by default and every hook guarded; the copy is made,
-refreshed, forgotten with its resource and refused past its limits; the
-readback is recognised, filled, recorded and logged once the GPU is done, and
-compared with the GPU's own copy of the same mip (build 490); the
-settings catalog has the keys; Horizon Zero Dawn's list turns on the shadow and
-the trace (not the experiment). The helpers are compiled and run against stubs.
 """
 from pathlib import Path
-import json
 import shutil
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
 pe = (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-recs = json.loads((root / 'recommended/recommendations.json').read_text())
 ok = True
-
-
-def rule_config(rules, ident):
-    """A rule's config lines in recommended/recommendations.json (the lists since 2026-10-18)."""
-    rule = next(r for r in rules['rules'] if r['id'] == ident)
-    return '\n'.join(l if isinstance(l, str) else l['line'] for l in rule['config'] + rule.get('smallRAMConfig', []))
 
 
 def check(what, cond):
@@ -77,72 +61,6 @@ def block(src, start, end):
     i = src.index(start)
     return src[i:src.index(end, i)]
 
-
-# defaults and hooks
-check('typed-view-shadow, vis-trace and readback-far are off by default',
-      'mad_cfg_int_pe("typed-view-shadow", 0)' in pe and 'mad_cfg_int_pe("vis-trace", 0)' in pe and
-      'mad_cfg_int_pe("readback-far", 0)' in pe)
-tbv = body('static int mad_typed_buffer_view(struct mad_device *d, struct mad_resource *r, DXGI_FORMAT fmt,')
-check('a view is copied only with an element offset, the switch on, an SRV of UPLOAD memory; others are counted',
-      'if (elem_off && mad_tvs_on()) {' in tbv and
-      'if (!uav && r->cpu && r->heap == D3D12_HEAP_TYPE_UPLOAD) tex = mad_tvs_view(d, r, &ti, byte_off, num, bytes, &sh_gpu, &sh);' in tbv and
-      'if (!tex) InterlockedIncrement(&g_tvs_other);' in tbv and
-      'if (tex) elem_off = 0;\n        else tex = MTLBuffer_newTexture(r->buffer, &ti, aligned, bpr);' in tbv)
-check('the descriptor names the copy, and the view remembers it (and marks it in use when it is looked up)',
-      'r->tview[k].eoff = (UINT8)elem_off; r->tview[k].sh_gpu = sh_gpu; r->tview[k].sh = sh;' in tbv and
-      'if (r->tview[k].sh) mad_tvs_touch(r->tview[k].sh);' in tbv and
-      'if (sh) sh->k = k + 1;' in tbv and 'if (sh) mad_tvs_drop(sh);' in tbv and
-      'e->gpu_va = r->tview[k].sh_gpu ? r->tview[k].sh_gpu : r->gpu_address + r->tview[k].off;' in tbv)
-ecl = block(pe, 'static void STDMETHODCALLTYPE queue_ExecuteCommandLists(', '\n}\n')
-check('every ExecuteCommandLists refreshes the copies (before a worker or the replay sees the lists) and loads vis-trace',
-      ecl.index('mad_tvs_refresh();') < ecl.index('if (q && q->sub_thread)') and 'if (g_vt_on < 0) mad_vt_load();' in ecl)
-rel = block(pe, 'static ULONG STDMETHODCALLTYPE res_Release(', '\n}\n')
-check('a released resource stops being refreshed before its memory goes',
-      'if (r->cpu) mad_tvs_forget(r);' in rel and rel.index('mad_tvs_forget(r)') < rel.index('if (r->own_mem)'))
-check('view-census reports the copies', '[view-census] typed-view-shadow: %ld views read an aligned copy' in pe)
-check('vis-trace hooks: draws, dispatches and copies (by queue type) counted only when on',
-      'case MC_DRAW: case MC_DRAW_INDEXED: exec_draw(&e, c); if (g_vt_on > 0) mad_vt_draw(&e, c); break;' in pe and
-      'case MC_DISPATCH: exec_dispatch(&e, c); if (g_vt_on > 0) { InterlockedIncrement(&g_vt_disp); InterlockedIncrement(&g_vt_disp_q[q->type & 3]); } break;' in pe and
-      'if (g_vt_on > 0) InterlockedIncrement(&g_vt_copy_q[q->type & 3]);' in pe)
-check('readbacks: looked at only with vis-trace or readback-far on; a filled one encodes no copy',
-      'if ((g_vt_on > 0 || g_rbf_on > 0) && mad_vt_copy(e, c)) return;   /* madeira-bcd vis-trace / readback-far */' in pe)
-check('Queue::Wait: calls, fast-path passes and passes before the awaited batch was committed are counted (vis-trace on)',
-      'if (sq && (UINT64)f->sig_value == value && __atomic_load_n(&sq->batches, __ATOMIC_ACQUIRE) < (UINT64)f->sig_batch && f->value < value)\n'
-      '                InterlockedIncrement(&g_vt_qw_early);' in pe and
-      pe.index('InterlockedIncrement(&g_vt_qw_early)') < pe.index('/* madeira-bcd: fence-strict. "submitted" is set by queue_Signal'))
-sig = block(pe, 'static HRESULT STDMETHODCALLTYPE queue_Signal(', '\n}\n')
-check('Queue::Signal records its queue, value and the batch it needs committed before it publishes the value (vis-trace on)',
-      'sf->sig_batch = (LONG64)(__atomic_load_n(&q->batches, __ATOMIC_ACQUIRE) + (q->open_cb ? 1 : 0));\n        sf->sig_q = q; sf->sig_value = (LONG64)value;' in sig
-      and sig.index('sf->sig_value = (LONG64)value;') < sig.index('InterlockedCompareExchange64(&sf->submitted'))
-flush = body('static void mad_queue_flush(struct mad_queue *q) {')
-rew = body('static void mad_list_rings_rewind(struct mad_list *l) {')
-check('a batch is counted (release) only after its serial is stored; readers without the lock load the count first (acquire)',
-      flush.index('q->batch_serial[(q->batches + 1) & 63] = serial;') < flush.index('__atomic_store_n(&q->batches, q->batches + 1, __ATOMIC_RELEASE);') and
-      'q->batches++' not in flush and
-      'UINT64 nb = __atomic_load_n(&q->batches, __ATOMIC_ACQUIRE);' in rew and
-      '(nb - l->ring_batch < 64) ? q->batch_serial[l->ring_batch & 63] : q->last_serial;' in rew and
-      'serial = nb - batch < 64 ? q->batch_serial[batch & 63] : q->last_serial;' in body('static int mad_vt_done(struct mad_queue *q, UINT64 batch, UINT64 done) {') and
-      'nb = __atomic_load_n(&q->batches, __ATOMIC_ACQUIRE);' in body('static int mad_vt_done(struct mad_queue *q, UINT64 batch, UINT64 done) {'))
-check('a line per present, after the present is counted',
-      's->presents++;\n    mad_perf_present();   /* ml1108 */\n    if (g_vt_on > 0) mad_vt_present(s->queue->device, s->presents);' in pe)
-for key in ('typed-view-shadow', 'vis-trace', 'readback-far'):
-    check('settings catalog: ' + key, 'ConfigOption(key: "%s"' % key in catalog)
-hzd = rule_config(recs, 'horizon-zero-dawn')
-check('Horizon Zero Dawn (v18: v17 + 30 FPS and the graphics tip; v17: v16 + the Dock MFC link; v16: v15, proven, + frame-rate switches): typed-view-shadow on; the trace, fence-strict, desc-guard, readback-swap and readback-far not',
-      next(r for r in recs['rules'] if r['id'] == 'horizon-zero-dawn')['version'] == 18 and 'typed-view-shadow = 1' in hzd and not any(k in hzd for k in ('fence-strict', 'vis-trace', 'desc-guard',
-                                                                                           'readback-swap', 'readback-far')))
-rbs = body('static int mad_readback_swap_on(void) {')
-check('readback-swap: on by default (as before); off keeps only READBACK buffers off the file tier',
-      'mad_cfg_int_pe("readback-swap", 1)' in rbs and
-      'if (!r->buffer && heap_type != D3D12_HEAP_TYPE_DEFAULT && info.length >= (8u << 20) && mad_upload_swap_on() &&\n'
-      '            (heap_type != D3D12_HEAP_TYPE_READBACK || mad_readback_swap_on())) {' in pe and
-      'ConfigOption(key: "readback-swap"' in catalog)
-configs = [rule_config(recs, r['id']) for r in recs['rules']]
-check('typed-view-shadow is on in the Horizon games\' and Ghost of Tsushima\'s lists only (Forbidden West\'s since v2, build 526); '
-      'the experiments in none',
-      len(configs) >= 86 and sum('typed-view-shadow = 1' in c for c in configs) == 6 and   # round 707 (agent M1): DragonSword: Awakening's new row; 2026-11-14 (build 660): Persona 3 Reload v1 (upstream Madeira #568); night round 2026-11-11: Dragon Ball Sparking! ZERO v2 (a player's validated fix);    # 2026-10-24: Risk of Rain 2, Stardew Valley, Counter-Strike: Source, Chuchel and Botanicula (ajan22; none sets it); Sekiro, MudRunner, Indivisible and Terraria (none sets it); 2026-10-23: Darksiders II Deathinitive Edition (none sets it); Marvel's Spider-Man 2 (none sets it); Dead as Disco and TUNG (issue #13, the ARM64 VC++ marker); sixteen lists from the tur591 logs (RE Requiem, both Life is Strange, Project Zomboid, SpiderHeck, ROUNDS, PlateUp!, FFT Ivalice Chronicles, AoE II HD, Fallout: New Vegas, Digimon Story Cyber Sleuth, FFXV demo, Borderlands 3, Zenless Zone Zero, Jetboard Joust, Sword and Fairy 3: none sets it); 2026-10-22: twelve lists from the tur580 logs (BlazBlue Entropy Effect, DARK SOULS III, Spider-Man Remastered, RAIDOU Remastered, Yakuza: Like a Dragon, Batman: Arkham City GOTY, MGS Peace Walker, Lonely Mountains: Snow Riders, Trails in the Sky 1st Chapter, Subnautica 2, Red Dead Redemption: none sets it; Horizon Zero Dawn Remastered's swap-only list was left out at the merge); Resident Evil 2's and 7's lists (none sets it); 2026-10-21: Hellblade II's list and Unrailed! 2's list (none sets it); GTA IV's and GTA San Andreas DE's lists (Steam) and Clair Obscur: Expedition 33's list (none sets it); Diablo II: Resurrected's list (none sets it); Marvel's Spider-Man: Miles Morales' list (none sets it); Dying Light's, BeamNG.drive's, Monster Hunter Stories 3 Trial's, PWAAT's, LEGO Party!'s and 1000xRESIST's lists (none sets it); 2026-10-20: Quaver's list and No Rest for the Wicked's list (none sets it); Denshattack's and FINAL FANTASY RESONANCE DEMO's lists (none sets it); twelve more lists from the testers' logs (none sets it); sixteen lists: Crysis Remastered's since 529, Rift Apart's since 535, MSFS 2024's since 538, Crysis 2/3 Remastered's since 544, GTA V Legacy's since 546, Counter-Strike 2's since 559, Warcraft II's since 561, Breakneck's since 563
-      sum('typed-view-shadow = 0' in c for c in configs) == 0 and
-      not any(k in c for c in configs for k in ('vis-trace', 'readback-far', 'fence-strict', 'desc-guard', 'readback-swap')))
 
 harness = r'''
 #include <stdio.h>

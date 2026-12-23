@@ -14,8 +14,6 @@ Compiles the production guest-window registry and placement code against a fake 
   - a 40 GB map refuses the first window cleanly;
   - MADEIRA_WOW_PLACEHOLDERS=1 restores ahead-of-time placeholders (bounded on a small map);
   - once armed, the top-down bias keeps furniture below the free candidate slot.
-Also checks the call sites: virtual_init only calls ios_wow_session_start, and map_view skips
-all window code when the session has no window, no placeholder and is not armed.
 """
 from pathlib import Path
 import os, re, subprocess, tempfile
@@ -30,31 +28,6 @@ if " *           ios_laa_forced / ios_wow_ceiling_for_charact" in block:
     la = block.index("/***********************************************************************\n *           ios_laa_forced")
     lb = block.index("/* Clamp [*start, *end) off the reserved slot [wb, we).")
     block = block[:la] + block[lb:]
-
-# ---- call-site invariants
-init = src[src.index("void virtual_init(void)\n{"):]
-init = init[:init.index("\n}\n")]
-assert re.findall(r"ios_wow_\w+\(", init) == ["ios_wow_session_start("], "virtual_init reserves nothing itself"
-mv = src[src.index("static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,"):]
-mv = mv[:mv.index("\ndone:\n")]
-assert "if ((ios_wow_window_count || ios_wow_placeholder_count) &&\n            !ios_wow_limits_in_window( limit_low, limit_high ))" in mv
-assert "if (top_down && ceiling_relaxable) end = ios_wow_bias_end( start, end );" in mv
-assert "ios_wow_candidate_slot(" not in mv, "map_view reaches the candidate slot only through ios_wow_bias_end"
-bias = block[block.index("static void *ios_wow_bias_end("):]
-bias = bias[:bias.index("\n}\n")]
-assert bias.index("if (!ios_wow_session_armed()) return end;") < bias.index("ios_wow_candidate_slot()")
-print("PASS: virtual_init and map_view only reach the window code through the lazy gates")
-# build 693 (MADEIRA_WOW_HIGH_SIDE_CAP): map_view bounds the band above the windows, then may search it first, inside the
-# window-exclusion branch and before the range is committed; both only for a furniture request (ceiling_relaxable)
-hs_end = "hi_end = ios_wow_high_side_end( end, hi_end, ceiling_relaxable );"
-hs_call = "ios_wow_high_side( excl_end, hi_end, &wow_hi_start, &wow_hi_end );"
-hs_first = "if (ios_wow_high_side_first( excl_start, excl_end, wow_hi_start, wow_hi_end, view_size, ceiling_relaxable ))"
-assert mv.index("ios_wow_exclude_windows( &excl_start, &excl_end );") < mv.index(hs_end) < mv.index(hs_call) < mv.index(hs_first) \
-    < mv.index("start = excl_start; end = excl_end;"), "the cap's two steps sit between the exclusion and the committed range"
-assert mv.count("ios_wow_high_side_end(") == 1 and mv.count("ios_wow_high_side_first(") == 1
-assert "ios_wow_high_side_cap = ios_wow_env_ulong( \"MADEIRA_WOW_HIGH_SIDE_CAP\", 0 ) == 1;" in \
-    block[block.index("static void ios_wow_session_start(void)"):]
-print("PASS: MADEIRA_WOW_HIGH_SIDE_CAP is read once at the session start and used only in map_view's window-exclusion branch")
 
 harness = r"""
 #include <stdio.h>

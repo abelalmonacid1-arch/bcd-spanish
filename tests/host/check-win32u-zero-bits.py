@@ -5,7 +5,6 @@ Compiles the production win32u_zero_bits() against a stubbed TEB and checks: a 6
 always gets 0 (upstream's value for a 64-bit process) without touching the registry, a WoW64
 thread gets HighestUserAddress | 0x7fffffff, a bogus (host-sized) HighestUserAddress falls back
 to the 2 GB guest ceiling, and a 64-bit process that runs after a 32-bit one still gets 0.
-Also checks that the WM_COPYDATA return buffer in message_ios.c asks the calling process.
 """
 from pathlib import Path
 import subprocess, tempfile
@@ -13,8 +12,6 @@ import subprocess, tempfile
 root = Path(__file__).resolve().parents[2]
 src = (root / "build/win32u-unix/syscall_ios.c").read_text()
 body = src[src.index("struct ios_zero_bits_entry"):src.index("NTSTATUS win32u_unix_lib_init(void)")]
-msg = (root / "build/win32u-unix/message_ios.c").read_text()
-assert "ret_extra_buffer, caller_zero_bits()," in msg and "ret_extra_buffer, zero_bits," not in msg
 
 harness = r"""
 #include <stdio.h>

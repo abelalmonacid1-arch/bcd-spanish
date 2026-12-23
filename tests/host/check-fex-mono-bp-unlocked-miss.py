@@ -10,19 +10,9 @@ inside this native function. The exception leaves the function without running t
 thread and the thread's next request waits for itself ("[fexlock] STUCK write-wait ... owner tid == waiting tid").
 
 The change is in FEXCore/Source/Interface/Core/Core.cpp of the ARM64EC module source (build/src/fex-xtajit64, build/pins.txt).
-1. The source: the opt-in block (compiled only for iOS, taking the same lock type) sits at the head of MonoBackpatcherWrite, the default
-   path below it is the original text; with the build tree there, Core.cpp compiles with the real FEX flags.
-2. Behaviour, compiled on the host (the real function text from Core.cpp, the lock/alias/store collaborators replaced by stubs; a real
-   SIGSEGV on a read-only page stands for the access violation and siglongjmp for the abandoned native frame):
-   - with the env unset (or not "1") a faulting store leaves the mutex LOCKED: the bug, kept as it was;
-   - with MADEIRA_MONO_BP_UNLOCKED_MISS=1 it leaves it UNLOCKED, a hit is still stored under the lock, a miss that does not fault is
-     stored without the lock, InvalidateGuestCodeRange runs after the store in both, a size other than 4 or 8 still dies.
-3. The key is in the settings catalog.
-
-FEX_ROOT=<dir> selects the FEX tree (default: build/src/fex-xtajit64 of the repository).
 """
 from pathlib import Path
-import os, re, subprocess, sys, tempfile
+import os, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 fex = Path(os.environ.get("FEX_ROOT") or root / "build/src/fex-xtajit64")
@@ -37,56 +27,10 @@ def check(what, cond, extra=""):
     ok &= bool(cond)
 
 
-# ------------------------------------------------------------------ 3. the settings catalog
-cat = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the key is in the settings catalog", '"env.MADEIRA_MONO_BP_UNLOCKED_MISS"' in cat)
-
 core = core_path.read_text()
-# ------------------------------------------------------------------ 1. the source
-head = core.index("void ContextImpl::MonoBackpatcherWrite(")
-body = core[head:core.index("\n}\n", head)]
-block = body[body.index("#ifdef FEX_IOS_HOST\n  if (IosMonoMissUnlocked()"):]
-block = block[:block.index("#endif\n") + 7]
-check("Core.cpp carries the opt-in", MARKER in core and "IosMonoMissUnlocked()" in core and MARKER in block)
-check("the default path is the original text after the new block",
-      body.split(block, 1)[1].startswith("  {\n    auto lk = GuardSignalDeferringSection(CTX->CodeInvalidationMutex, Thread);"))
-check("the new block is compiled only for iOS and takes the same lock type as the original",
-      block.startswith("#ifdef FEX_IOS_HOST") and block.rstrip().endswith("#endif")
-      and "GuardSignalDeferringSection(CTX->CodeInvalidationMutex, Thread)" in block)
 
 
-# ------------------------------------------------------------------ 2b. the real compiler on the real file (when the FEX build tree is there)
-ccj = root / "build/obj/fex-xtajit64/compile_commands.json"
-if ccj.exists():
-    import json, shlex
-    entry = [e for e in json.loads(ccj.read_text()) if e["file"].endswith("Interface/Core/Core.cpp")]
-    if entry:
-        args = shlex.split(entry[0]["command"])
-        keep, i = [], 0
-        while i < len(args):
-            a = args[i]
-            if a in ("-o", "-c"):
-                i += 2
-                continue
-            if a.endswith("Core.cpp"):
-                i += 1
-                continue
-            if a == "-MD":
-                i += 1
-                continue
-            if a in ("-MT", "-MF"):
-                i += 2
-                continue
-            keep.append(a)
-            i += 1
-        cmd = keep + ["-fsyntax-only", "-w", str(core_path)]
-        r = subprocess.run(cmd, capture_output=True, text=True, cwd=entry[0]["directory"])
-        check("Core.cpp compiles with the real FEX flags (-fsyntax-only, FEX_IOS_HOST, arm64ec)", r.returncode == 0, r.stderr[-1500:])
-else:
-    print("skip the real-compiler check: %s is not there" % ccj)
-
-
-# ------------------------------------------------------------------ 2. behaviour
+# ------------------------------------------------------------------ behaviour
 def func_text(text):
     start = text.find("#ifdef FEX_IOS_HOST\n/* " + MARKER.split()[0])
     if start < 0 or start > text.index("void ContextImpl::MonoBackpatcherWrite("):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ring-share (bcd.cfg ring-share = 1) and the ExecuteIndirect fast-path tallies; no Wine runs.
+"""ring-share (bcd.cfg ring-share = 1); no Wine runs.
 
 Red Dead Redemption 2 on build 470 (2026-10-09 14:48): the argument-ring chunks
 of madeira-d3d12 grew from 32 MB to 1575 MB within two minutes of play, because
@@ -13,12 +13,7 @@ lists replayed over frames with the GPU some batches behind:
     retire with its serial at the commit) the chunks stay near what the GPU
     has in flight and do not grow with time;
   - in both, no chunk is handed out to another replay while a batch the GPU
-    has not finished still reads it;
-and textually: the replay end parks only with the switch and a GPU timeline,
-the commit retires the parked chunks with the batch's serial, the census
-counts live chunks, and every ExecuteIndirect replay with indirect-fast is
-tallied by why it took or skipped the fast path.
-Needs python3 and a C compiler.
+    has not finished still reads it.
 """
 from pathlib import Path
 import os
@@ -34,27 +29,6 @@ def function(signature):
     start = src.index(signature)
     return src[start:src.index('\n}\n', start) + 3]
 
-
-replay = function('static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t cb) {')
-park_site = 'if (l->nrings && q->device->gpu_event && mad_ring_share_on()) mad_ring_park(q, l);'
-assert replay.rstrip().endswith(park_site + '\n}'), 'the last thing a replay does'
-flush = function('static void mad_queue_flush(struct mad_queue *q) {')
-unpark_site = 'if (q->nring_parked) mad_ring_unpark(q, serial);'
-assert flush.index('q->batch_serial[(q->batches + 1) & 63] = serial;') < flush.index(unpark_site) < \
-    flush.index('__atomic_store_n(&q->batches, q->batches + 1, __ATOMIC_RELEASE);')
-share = function('static int mad_ring_share_on(void) {')
-assert 'mad_cfg_int_pe("ring-share", 0)' in share, 'off by default'
-release = function('static ULONG STDMETHODCALLTYPE list_Release(ID3D12GraphicsCommandList *This) {')
-assert 'InterlockedExchangeAdd(&g_ring_chunks, -(LONG)l->nrings);' in release, 'the census counts live chunks'
-site = src[src.index('/* madeira-bcd: indirect-fast -- record 0 was encoded, the rest share its state */'):][:800]
-assert 'if (!k && mad_indirect_fast_on()) {' in site and 'mad_ifr_note(why, c->u.ind.count);' in site
-assert 'if (why == IFR_USED) { exec_indirect_rest(&e, c); break; }' in site
-why = function('static int exec_indirect_fast_why(struct mad_exec *e, const struct mad_cmd *c) {')
-for reason in ('IFR_ONE_RECORD', 'IFR_DIAG', 'IFR_CAPTURE', 'IFR_DUMP', 'IFR_COMPUTE', 'IFR_NO_ENCODER',
-               'IFR_GS_EMU', 'IFR_DXBC_TESS', 'IFR_BACKEND', 'IFR_NO_IB'):
-    assert reason in why, reason
-print('PASS: a replay parks its chunks with ring-share, the commit retires them with its serial; live-chunk census; '
-      'ExecuteIndirect fast-path tallies')
 
 pieces = ''.join(function(sig) for sig in (
     'static UINT64 mad_gpu_completed(struct mad_device *d) {',

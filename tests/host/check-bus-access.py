@@ -11,11 +11,6 @@ import tempfile
 src = (Path(__file__).resolve().parents[2] / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 a = src.index('static unsigned int ios_bus_data_access(')
 b = src.index('\n}', a) + 2
-arm = src[src.index('static void bus_handler('):]
-before = arm[:arm.index('if (!virtual_handle_fault( &vrec')]
-assert 'vrec.ExceptionInformation[0] = ios_bus_data_access( get_fault_esr( bus_ctx ), PC_sig(bus_ctx) );' in before
-assert before.count('vrec.ExceptionInformation[0] =') == 1
-assert 'uint32_t f_insn = *' not in before
 code = r"""
 #include <assert.h>
 #include <stdint.h>

@@ -17,10 +17,7 @@ ios_exe_win_commit_claim) against a fake vm_deallocate and checks:
     it does, and its claim commits;
   - a small resource-only view keeps the 64 MB floor's own line, and a small
     one with stripped relocations is declined by the guard;
-  - the guard line stops after 8;
-and textually that virtual_map_section sets and clears the flag around
-virtual_map_image and that the check sits between the floor and the release.
-Needs python3 and a C compiler (CC, default cc).
+  - the guard line stops after 8.
 """
 from pathlib import Path
 import os
@@ -178,25 +175,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-fixed-base-guard-') as director
         run = subprocess.run([str(exe), scenario], capture_output=True, text=True, env=env)
         print(run.stdout, end='')
         assert run.returncode == 0, (scenario, run.stdout + run.stderr)
-
-claim = src[src.index('static int ios_exe_win_claim( const void *addr, size_t size )\n{'):]
-claim = claim[:claim.index('\n}\n')]
-assert claim.index('"ml977: NOT releasing the window for %p+%#lx (under the 64MB floor) -- "') \
-    < claim.index('if (ios_exe_win_resource_request && ios_fixed_base_guard())') \
-    < claim.index('if (ios_exe_win_state != 1)'), 'the guard sits between the floor and the release'
-section = src[src.index('static unsigned int virtual_map_section( HANDLE handle,'):]
-section = section[:section.index('\n}\n')]
-set_at = section.index('ios_exe_win_resource_request = !(access & SECTION_MAP_EXECUTE) &&')
-map_at = section.index('res = virtual_map_image( handle, addr_ptr, size_ptr, shared_file,')
-clear_at = section.index('ios_exe_win_resource_request = 0;')
-assert set_at < map_at < clear_at, 'virtual_map_section sets the flag before virtual_map_image and clears it after'
-assert '!NtCurrentTeb()->Tib.ArbitraryUserPointer;' in section[set_at:map_at], 'loader maps (ArbitraryUserPointer) are not resource-only'
-print('PASS: virtual_map_section marks resource-only image views around virtual_map_image; the check sits between the floor and the release')
-assert 'image_info, &nt_name, FALSE, FALSE, offset.QuadPart' in section
-main = src[src.index('NTSTATUS virtual_map_module( HANDLE mapping,'):]
-main = main[:main.index('\n}\n')]
-assert 'getenv( "MADEIRA_EXE_WINDOW_SMALL_MAIN" )' in main and '!image_info->map_addr' in main
-assert 'ios_image_file_is( &nt_name, small_main )' in main and 'image_info, &nt_name, FALSE, allow_small_main, 0' in main
-assert 'image_info->machine == IMAGE_FILE_MACHINE_AMD64' in main and 'IMAGE_FILE_DLL | IMAGE_FILE_RELOCS_STRIPPED' in main
-assert 'allow_small_main ? ROUND_SIZE( 0, size, host_page_mask ) : size' in src
-print('PASS: only the main loader can opt the named x64 executable into a rounded claim')

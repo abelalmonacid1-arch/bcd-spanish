@@ -7,8 +7,6 @@
 The committed Wine DLLs of app/Madeira/arm64ec-windows and aarch64-windows are frozen binaries. The rebuilt set ships next to them as <name>-fresh.<ext>
 and is used only with env.MADEIRA_WIN64_FRESH = 1. What this check holds the change to:
 
-  Lists    every tracked file of both folders is either a Wine module of tools/wine-fresh-modules.txt (with a make target of its own arch) or in
-           tools/wine-fresh-not-wine.txt, nothing twice, and the not-Wine files are not Wine's.
   Key off  the unix loader's ntdll choice is compared with the function as it was before this change (the old code is DERIVED from the real source by taking
            out what the change added, so the test does not go stale when the neighbouring code is edited; at the time of writing the derivation equalled the
            text of 95e0fc7e (loader) and main 642a42e1 (bridge blocks) byte for byte, checked once) for every combination
@@ -22,14 +20,10 @@ and is used only with env.MADEIRA_WIN64_FRESH = 1. What this check holds the cha
            with the older variants as the fall back when the file is missing): one ntdll per process, named alike by both pieces of code.
            kernel32: the rebuilt kernel32 carries the USD-direct change (wine-pe-kernel32-usd-direct); with the key on it is the one linked (the kernel32-usd block runs last
            and leaves it), with the key off kernel32-usd.dll is; env.MADEIRA_USD_DIRECT = 0 keeps the committed kernel32 even with the key on.
-  Plumbing the key is read as exactly "1" by both, unset at the end of a session, an allowed list name with a 0/1 check, a catalog entry; the Wine 12 PE
-           staging installs the fresh names as copies of the built modules (build/wine12/profiles.py aliases), writes only *-fresh (and *-optin) names,
-           never a committed one; the build verifies the shipped set (tools/check-wine-fresh-shipped.py) and mk/checks.txt runs this check.
   PE tool  tools/wine-fresh-pe.py: "same" ignores time stamps, import hints and zero fill and nothing else, on the real committed files.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import struct
 import subprocess
@@ -50,73 +44,8 @@ def read(p):
     return (root / p).read_text()
 
 
-def tsv(p):
-    rows = []
-    for line in read(p).splitlines():
-        if line and not line.startswith("#"):
-            rows.append(tuple(line.split("\t")))
-    return rows
-
-
-# ---------------------------------------------------------------- lists
-mods = tsv("tools/wine-fresh-modules.txt")
-notw = tsv("tools/wine-fresh-not-wine.txt")
-mod_keys = [(a, n) for a, n, _t in mods]
-notw_keys = [(a, n) for a, n, _r in notw]
-check("no module is listed twice, none is also a not-Wine file", len(set(mod_keys)) == len(mod_keys) and not set(mod_keys) & set(notw_keys))
-check("every make target is dlls/<d>/<arch>-windows/<file> or programs/<p>/<arch>-windows/<file> of its own arch and ends in the listed file name (lower case)",
-      all(re.fullmatch(r"(dlls|programs)/[^/]+/%s-windows/[^/]+" % a, t) and t.rsplit("/", 1)[1].lower() == n.lower() for a, n, t in mods))
-tracked = {}
-r = subprocess.run(["git", "-C", str(root), "ls-files", "app/Madeira/arm64ec-windows", "app/Madeira/aarch64-windows"], capture_output=True, text=True)
-if r.returncode == 0 and r.stdout:
-    for p in r.stdout.split():
-        arch = "arm64ec" if "/arm64ec-windows/" in p else "aarch64"
-        tracked[(arch, p.rsplit("/", 1)[1])] = p
-    listed = set(mod_keys) | set(notw_keys)
-    check("every tracked file of both folders is in the module list or the not-Wine list",
-          set(tracked) <= listed, sorted(set(tracked) - listed))
-    check("every listed file is tracked (a stale list names a file the folders no longer have)", listed <= set(tracked), sorted(listed - set(tracked)))
-else:
-    print("SKIP: no git checkout; the lists are not compared with the tracked files")
-check("the DXMT DLLs and the DXMT agent's d3d9 and d3d10core are not rebuilt here",
-      not any(n in ("d3d9.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll", "winemetal.dll") for _a, n in mod_keys))
-
-# ---------------------------------------------------------------- the key is read as exactly "1" and unset at the end of a session
 loader = read("build/ntdll-unix/loader_ios.c")
 bridge = read("app/Madeira/WineProcessBridge.m")
-check("the unix loader reads MADEIRA_WIN64_FRESH as exactly 1",
-      'getenv( "MADEIRA_WIN64_FRESH" )' in loader and "return e && e[0] == '1' && !e[1];" in loader[loader.index("ios_win64_fresh_on"):][:400])
-check("the session bridge reads MADEIRA_WIN64_FRESH as exactly 1 and unsets it at the end of the session",
-      'getenv("MADEIRA_WIN64_FRESH")' in bridge and "freshKey[0] == '1' && !freshKey[1]" in bridge and 'unsetenv("MADEIRA_WIN64_FRESH")' in bridge)
-check("the fresh block runs before the opt-in loop, so a game's opt-in DLL keeps its variant",
-      0 < bridge.index("BOOL freshNtdll = NO;") < bridge.index("env.MADEIRA_OPTIN_DLLS = dxva2,evr"))
-check("the old sync and xsec links give way only to a fresh ntdll that was linked",
-      "if (ntSyncOn && !freshNtdll && [fm fileExistsAtPath:syncDll])" in bridge and "if (xsecOn && !freshNtdll && [fm fileExistsAtPath:xsecDll])" in bridge)
-gen = read("build/tools/gen-config-catalog.py")
-check("the settings catalog knows the key (default off)", '"env.MADEIRA_WIN64_FRESH": {' in gen and
-      re.search(r'"env\.MADEIRA_WIN64_FRESH": \{[^}]*"default": "0"', gen, re.S) is not None)
-
-# ---------------------------------------------------------------- the build: profile aliases of the Wine 12 PE build
-sys.path.insert(0, str(root / "build/wine12"))
-import profiles as prof
-names = {a: prof.aliases(a) for a in ("arm64ec", "aarch64")}
-variants = {"kernel32-fresh.dll", "ntdll-fresh-sync.dll", "ntdll-fresh-xsec.dll"}
-check("the fresh names of both folders are <name>-fresh.dll copies of the built <name>.dll of the same folder, ntdll-fresh.dll in each",
-      all(base == n.replace("-fresh", "") for a in names for n, base in names[a].items() if "-fresh" in n and n not in variants)
-      and all("ntdll-fresh.dll" in names[a] for a in names), names)
-check("the aliases write only *-fresh* (and the arm64ec *-optin*) names, never a committed name",
-      all(("-fresh" in n or (a == "arm64ec" and n.endswith("-optin.dll"))) and n != base for a in names for n, base in names[a].items()))
-check("arm64ec kernel32-fresh.dll is the USD-direct kernel32 (kernel32-usd.dll); the ntdll -sync / -xsec variants have fresh names",
-      names["arm64ec"].get("kernel32-fresh.dll") == "kernel32-usd.dll" and names["arm64ec"].get("ntdll-fresh-sync.dll") == "ntdll-sync.dll"
-      and names["arm64ec"].get("ntdll-fresh-xsec.dll") == "ntdll-xsec.dll")
-stage = read("build/wine12/stage-single-engine-pe.py")
-check("the PE staging installs the aliases and verifies the profiles",
-      "profiles.install_aliases(app, hashes)" in stage and "profiles.verify(app)" in stage)
-wf = read("build/obj/build-definition.txt")
-check("the build stages the Wine 12 PE farms/profiles and verifies the shipped fresh set",
-      "bash build/wine12/build-single-engine-pe.sh all" in wf and "build/wine12/stage-single-engine-pe.py" in wf
-      and "python3 tools/check-wine-fresh-shipped.py app/Madeira" in wf and "check-win64-fresh.py" in wf)
-check("the shipped-file check exists", (root / "tools/check-wine-fresh-shipped.py").is_file())
 
 # ---------------------------------------------------------------- the PE tool on the real committed files
 pe = str(root / "tools/wine-fresh-pe.py")
@@ -177,9 +106,6 @@ if sample.is_file():
         check("a different import NAME is a different image", run("same", sample, put("name.dll", h)).returncode == 1)
         check("a truncated file is an error or a difference, never the same", run("same", sample, put("cut.dll", d[:len(d) // 2])).returncode != 0)
         check("a file that is not a PE is an error", run("same", sample, put("junk.dll", b"MZ" + b"\0" * 100)).returncode == 2)
-        sym = run("symbols", sample)
-        check("symbols: the shipped arm64ec advapi32.dll keeps its COFF symbol table, the fully stripped i386 ntdll.dll has none",
-              sym.returncode == 0 and run("symbols", root / "app/Madeira/i386-windows/ntdll.dll").returncode == 1)
 else:
     print("SKIP: the committed advapi32.dll is not here")
 
@@ -246,29 +172,6 @@ if sh32.is_file():
               and "shell32.dll delay-imports shdocvw.dll" not in out, out[-600:])
 else:
     print("SKIP: no committed shell32.dll")
-
-# ---------------------------------------------------------------- the impact tool (FRESH_AARCH64=patched)
-with tempfile.TemporaryDirectory(prefix="win64-fresh-impact-") as t:
-    t = Path(t)
-    for side in ("pin", "new"):
-        for rel, body in (("dlls/a/Makefile.in", "MODULE = a.dll\n"), ("dlls/b/Makefile.in", "MODULE = b.dll\nPARENTSRC = ../a\nSOURCES = f.c\n"), ("dlls/c/Makefile.in", "MODULE = c.dll\nPARENTSRC = ../a\nSOURCES = g.c\n"),
-                          ("dlls/w/Makefile.in", "MODULE = w.dll\nIMPORTS = $(VKD3D_PE_LIBS) user32\n"), ("dlls/z/Makefile.in", "MODULE = z.dll\n"),
-                          ("programs/p/Makefile.in", "MODULE = p.exe\n"), ("dlls/a/f.c", "int a;\n"), ("libs/vkd3d/x.c", "int v;\n"),
-                          ("dlls/ntdll/unix/s.c", "int s;\n"), ("server/t.c", "int t;\n"), ("include/x.h", "int h;\n")):
-            (t / side / rel).parent.mkdir(parents=True, exist_ok=True)
-            (t / side / rel).write_text(body)
-    imp = str(root / "tools/wine-fresh-impact.py")
-    (t / "new/dlls/a/f.c").write_text("int a2;\n")
-    (t / "new/libs/vkd3d/x.c").write_text("int v2;\n")
-    (t / "new/dlls/ntdll/unix/s.c").write_text("int s2;\n")
-    (t / "new/server/t.c").write_text("int t2;\n")
-    (t / "new/programs/p/new.c").write_text("int n;\n")
-    r = subprocess.run([sys.executable, imp, str(t / "pin"), str(t / "new")], capture_output=True, text=True)
-    check("the impact tool lists the changed module, the PARENTSRC children that compile the changed file (not the one that does not), the VKD3D users and a program; the unix side and the server are not PE code",
-          r.returncode == 0 and r.stdout.split() == ["dlls/a", "dlls/b", "dlls/w", "programs/p"], r.stdout + r.stderr)
-    (t / "new/include/x.h").write_text("int h2;\n")
-    r = subprocess.run([sys.executable, imp, str(t / "pin"), str(t / "new")], capture_output=True, text=True)
-    check("a change outside dlls/, programs/ and libs/vkd3d is refused (exit 2), not guessed", r.returncode == 2 and "include/x.h" in r.stderr, r.stdout + r.stderr)
 
 # ---------------------------------------------------------------- the loader and the bridge, cut from the real sources and run on the host
 cc = shutil.which("cc") or shutil.which("clang")
@@ -425,15 +328,6 @@ def derive_old_rest(new):
 
 
 old_rest = derive_old_rest(new_rest)
-check("the six additions are the only places the opt-in loop, the kernel32-usd block and the sync / xsec blocks know about the rebuilt set (nothing else mentions it)",
-      "freshNtdll" not in old_rest and "freshKernel32" not in old_rest and "kernel32-fresh" not in old_rest and "MADEIRA_WIN64_FRESH" not in old_rest
-      and old_rest.count("MADEIRA_USD_DIRECT") == new_rest.count("MADEIRA_USD_DIRECT"))
-check("the kernel32-usd block runs after the rebuilt-set block and after the opt-in loop, before the sync / xsec blocks (the order that decides which kernel32 is linked last)",
-      bridge.index("BOOL freshKernel32 = NO;") < bridge.index("env.MADEIRA_OPTIN_DLLS = dxva2,evr") < bridge.index("const char *usdDirect = getenv(\"MADEIRA_USD_DIRECT\");")
-      < bridge.index("madeira-bcd: ntdll-sync.dll ("))
-check("the rebuilt-set block leaves kernel32-fresh.dll unlinked when env.MADEIRA_USD_DIRECT is 0 (it wins over the key), and says freshKernel32 only for the arm64ec file",
-      'BOOL usdOff = usdKey && !strcmp(usdKey, "0");' in bridge and 'if (usdOff && [target isEqualToString:@"kernel32.dll"]) continue;' in bridge
-      and 'if (k == 0 && [target isEqualToString:@"kernel32.dll"]) freshKernel32 = YES;' in bridge)
 if xcrun:
     with tempfile.TemporaryDirectory(prefix="win64-fresh-bridge-") as t:
         t = Path(t)
@@ -603,7 +497,5 @@ if xcrun:
 else:
     print("SKIP: no xcrun; the bridge is not run")
 
-wfn = read("build/obj/build-definition.txt")
-check("mk/checks.txt runs this check", "python3 tests/host/check-win64-fresh.py" in wfn)
 print("PASS: win64 fresh" if ok else "FAILED: win64 fresh")
 sys.exit(0 if ok else 1)

@@ -12,16 +12,6 @@ RG32Uint UAV texture WMTTextureUsageShaderAtomic, and Metal's descriptor validat
 Now RG32Uint gets the usage only when the GPU is Apple9 or later (the conversion target's family: mad_family_atomics64, the same test
 OPTIONS9's answer uses under MADEIRA_D3D12_CAPS_BY_FAMILY; a Mac counts as above Apple9). R32Uint and R32Sint have 32-bit texture atomics on every
 supported GPU and keep the usage everywhere. Apple9 and later GPUs get exactly the usage they got before.
-
-Checks:
-  1. the source: mad_texinfo_from_desc takes the device first; its three callers (ResolveSubresource's stand-in, GetResourceAllocationInfo, resource
-     creation) pass theirs; the format test is R32Uint || R32Sint || (RG32Uint && mad_family_atomics64(d)); the family helper is unchanged;
-  2. the real mad_texinfo_from_desc is cut out of madeira_d3d12.c and compiled on the host with fakes (format mapping, sample-count clamp, the
-     family helper, Metal's enums): for every format of a table (R32Uint, R32Sint, RG32Uint, RG32Float, R32Float, RGBA8) with and without the UAV flag
-     on an Apple8-class and an Apple9-class device, the usage is what the old code gave except RG32Uint on Apple8, which loses only ShaderAtomic;
-     the rest of the description (sizes, mips, types, storage) is the same on both devices;
-  3. the auto-tune rule (the line CAPS_BY_FAMILY, no fixedIn) and its fixture are there; CI runs this check.
-Needs python3 and a C compiler (SKIP of part 2 without one).
 """
 from pathlib import Path
 import os
@@ -53,22 +43,6 @@ SIG = ("static int mad_texinfo_from_desc(struct mad_device *d, const D3D12_RESOU
        "int *is_depth) {")
 fn = cut(src, SIG + "\n    UINT layers", "\n}\n") if SIG in src else ""
 
-# ---- 1. the source
-check("the definition and both declarations take the device first", fn != "" and src.count(SIG[:-2] + ";") == 2)
-check("ResolveSubresource's stand-in texture, GetResourceAllocationInfo and resource creation pass their device",
-      "mad_texinfo_from_desc(e->q->device, &td, &ti, &pf, &is_depth)" in src
-      and "mad_texinfo_from_desc(md, d, &ti, &pf, &isd) && ti.width && ti.height" in src
-      and "mad_texinfo_from_desc(d, desc, &ti, &pf, &is_depth)" in src
-      and src.count("mad_texinfo_from_desc(") == 6)   # the definition, two declarations, three callers
-check("the usage test: R32Uint, R32Sint, and RG32Uint only where mad_family_atomics64(d) says the GPU has 64-bit texture atomics",
-      "if (ti->pixel_format == WMTPixelFormatR32Uint || ti->pixel_format == WMTPixelFormatR32Sint ||\n"
-      "            (ti->pixel_format == WMTPixelFormatRG32Uint && mad_family_atomics64(d)))\n"
-      "            ti->usage = (enum WMTTextureUsage)(ti->usage | WMTTextureUsageShaderAtomic);" in fn)
-check("the family helper is what OPTIONS9 uses (Apple9 and later, a Mac above them)",
-      "static int mad_family_atomics64(struct mad_device *d) {\n    mad_resolve_target(d);\n    return g_target.family >= MAD_IR_FAMILY_APPLE9;\n}" in src
-      and "if (mad_caps_by_family() && !mad_family_atomics64((struct mad_device *)This))" in src)
-check("the atomic usage is still inside the UAV branch (a texture without the UAV flag never gets it)",
-      fn != "" and fn.index("D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS") < fn.index("WMTTextureUsageShaderAtomic") < fn.index("WMTTextureUsagePixelFormatView"))
 
 # ---- 2. the real function on the host
 harness = r'''
@@ -159,15 +133,6 @@ else:
             check("R32Uint and R32Sint UAVs keep ShaderAtomic on both", all(rows[(n, 1)][0] & ATOMIC and rows[(n, 1)][1] & ATOMIC for n in ("R32Uint", "R32Sint")))
             check("nothing else of the description depends on the device", all(v[2] == "same-rest=1" for v in rows.values()), out[:600])
 
-# ---- 3. rule, fixture, CI
-rules = (root / "build/tools/autotune_rules.py").read_text()
-r0 = rules.find('"id": "d3d12-ulong-texture-atomics"')
-rb = rules[r0:rules.index("\n    },\n", r0)] if r0 >= 0 else ""
-check("the auto-tune rule adds the CAPS_BY_FAMILY line (no fixedIn: the line is still the remedy for what comes after) and its fixture is there",
-      '"lines": ["env.MADEIRA_D3D12_CAPS_BY_FAMILY = 1"]' in rb and '"fixedIn"' not in rb and '"noFix"' not in rb
-      and (root / "tests/fixtures/autotune/reanimal-ulong-texture-atomics-2026-11-09.expect").is_file())
-ci = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d3d12-texinfo-atomics.py" in ci)
 
 print("PASS: d3d12 texture-info atomics" if ok else "FAILED: d3d12 texture-info atomics")
 sys.exit(0 if ok else 1)

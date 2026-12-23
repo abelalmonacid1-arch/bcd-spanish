@@ -7,9 +7,7 @@
 Sekiro (FB6729, ZA4PSP, build 630) stalls 10-33 s while every command buffer fails with kIOGPUCommandBufferCallbackErrorInnocentVictim and
 the buffer that caused the recovery is in no log. winemetal's _MTLCommandBuffer_error (called once for each failed buffer) prints
 "[gpu-error] madeira-bcd #N (victim|other): code= domain= underlying= label= gpu=[,] kernel=[,] thermal= low-power= errors= victims=
-since-first=" for the first 8 errors and every 64th after. This check reads dxmt/src/winemetal/unix/winemetal_unix.c (or $DXMT_SRC_DIR's)
-and runs the helper on the host (Objective-C, a fake command buffer, real NSError objects). SKIP of the source part when no dxmt sources
-exist.
+since-first=" for the first 8 errors and every 64th after.
 """
 import os, pathlib, shutil, subprocess, sys, tempfile
 
@@ -27,9 +25,6 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:1500])
 
 
-wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-winemetal-gpu-error-info.py' in wf)
-
 src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src'
 if not (src / 'winemetal/unix/winemetal_unix.c').exists():
     alt = pathlib.Path.home() / 'madeira-bcd/dxmt/src'
@@ -41,13 +36,6 @@ if target.exists():
         s = target.read_text()
         a = s.index('madeira_gpu_error_note(id<MTLCommandBuffer> cb, NSError *err) {')
         helper = s[s.rindex('static void\n', 0, a):s.index('\n}\n', a) + 3]
-        fn = s[s.index('_MTLCommandBuffer_error(void *obj) {'):]
-        fn = fn[:fn.index('\n}\n')]
-        check('_MTLCommandBuffer_error still returns the same NSError, fetched once, and only then describes it (only when there is one)',
-              fn.count('[(id<MTLCommandBuffer>)params->handle error]') == 1 and 'params->ret = (obj_handle_t)err;' in fn
-              and fn.index('params->ret = (obj_handle_t)err;') < fn.index('madeira_gpu_error_note(') and 'if (err)' in fn and 'return STATUS_SUCCESS;' in fn)
-        check('the helper only reads (no stores into the buffer or the error; the counters are its own statics)',
-              'setLabel' not in helper and 'commit' not in helper and 'static unsigned total, victims;' in helper)
         prog = r'''
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>

@@ -6,12 +6,6 @@
 
 Blasphemous (JPZBGJ, build 622): "Ups! There was an unhandled exception: NullReferenceException" reached the session log, the
 frames under it ("  at Foo.Bar () ...") did not (no keyword), so nothing named the call that failed.
-
-1. Reads the committed dlls/ntdll/unix/file.c of the wine checkout ($WINE_SRC or ./wine): the trace call comes before the
-   keyword filter and jumps to its keep_line label.
-2. Compiles that file's mirror region (guest-log-test:begin .. end) and writes real files: after an exception line the frames
-   ("  at ...", "(Filename: ...") are kept, 12 after each and 36 a process, inside the line budget; a frame with no exception line
-   before it, or after a line of another kind, is not; MADEIRA_GUEST_LOG=all and =0 are as before.
 """
 from pathlib import Path
 import os, re, subprocess, sys, tempfile
@@ -31,10 +25,6 @@ def check(what, cond, detail=""):
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     patched = real.read_text()
-    check("wine file.c: carries the trace call before the keyword filter and its label",
-          "static int ios_guest_log_trace(" in patched
-          and patched.count("goto keep_line;") == 1 and patched.count("\nkeep_line:\n") == 1
-          and patched.index("goto keep_line;") < patched.index("ios_guest_log_keep( (const char *)text + start, len )) continue;\nkeep_line:"))
 
     region = patched[patched.index("/* guest-log-test:begin"):patched.index("/* guest-log-test:end */")]
     harness = r"""
@@ -115,7 +105,5 @@ int main( int argc, char **argv )
         check("MADEIRA_GUEST_LOG=0 turns it off; =all mirrors every line as before",
               run_exe({"MADEIRA_GUEST_LOG": "0"}) == [] and "a plain line ends the trace" in run_exe({"MADEIRA_GUEST_LOG": "all"}))
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the build runs this check", "python3 tests/host/check-guest-log-trace.py" in wf)
 print("PASS: guest-log trace" if ok else "FAIL: guest-log trace")
 raise SystemExit(0 if ok else 1)

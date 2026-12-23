@@ -31,7 +31,6 @@ def cut(text, start, end):
 
 waiters = cut(patched, '#define IOS_ALERT_WAITER_MAX 512', '} ios_alert_waiters[IOS_ALERT_WAITER_MAX];')
 check = cut(patched, 'void ios_orphan_check( const unsigned long long *live_stamps, int nstamps )', '\n}\n')
-assert 'ios_srw_reap_exclusive( lock, 0xDEADull );' in check
 
 harness = r'''
 #include <stdio.h>

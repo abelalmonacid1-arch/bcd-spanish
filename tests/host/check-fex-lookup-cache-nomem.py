@@ -14,23 +14,12 @@ repo = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(repo / 'tests/host'))
 import fex_chain
 
-MARKER = 'BCD lookup-cache allocation guard'
 LOOKUP = 'FEXCore/Source/Interface/Core/LookupCache.cpp'
-CORE = 'FEXCore/Source/Interface/Core/Core.cpp'
 fex = fex_chain.source(repo, 'ec')
 
 with tempfile.TemporaryDirectory(prefix='fex-lookup-cache-') as tmp:
     root = Path(tmp)
     lookup = (fex / LOOKUP).read_text()
-    core = (fex / CORE).read_text()
-    assert MARKER in lookup and MARKER in core
-    assert core.index('if (!Thread->LookupCache->GetL1Pointer())') < core.index('"[TI-IC] decoder"')
-    assert 'delete Thread;\n    return nullptr; // the ARM64EC caller unwinds with STATUS_NO_MEMORY' in core
-    arm64ec = (fex / 'Source/Windows/ARM64EC/Module.cpp').read_text()
-    create_call = "CreateThread()" if "auto* Thread = CTX->CreateThread();" in arm64ec else "CreateThread(0, 0)"
-    caller = arm64ec[arm64ec.index('auto* Thread = CTX->' + create_call + ';'):].split('// Default segment setup.')[0]
-    assert 'if (!Thread)' in caller and 'return STATUS_NO_MEMORY;' in caller
-    assert 'CPUArea.StateFrame() = nullptr;' in caller and 'FEX::Windows::DeinitCRTThread();' in caller
 
     start = lookup.index('static std::atomic<uint64_t> LookupCacheLive')
     after_destructor = lookup.index('\n}', lookup.index('LookupCache::~LookupCache()')) + 3

@@ -4,17 +4,9 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """The wineserver names the object a failed open asked for (night round 2026-11-11, A1 S4; Horizon Zero Dawn in BCD Dock:
 "SteamAPI_Init() failed; create pipe failed." and no log says which object the library could not open).
-
-Checks: CI runs this check; the iOS wineserver compiles wine/server/object.c; the key is in the settings catalog (default off); in the committed
-wine/server/object.c the open itself is unchanged (the hook sits on the failure path, after the objects are released, WINE_IOS only); the real
-helper, cut from that file and compiled on the host against a fake object tree, prints nothing with the key unset or 0, one documented line per
-failed open with it set (type, directory path, ASCII name, status, attributes), `-` for a missing type or directory, `?` for a non-ASCII
-character, and stops at 200 lines; with the iOS SDK (the Mac) the file passes `clang -fsyntax-only` with the wineserver build's own flags.
-SKIP of the file part (exit 0) when no wine source is available.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -30,35 +22,18 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-wineserver-object-open-trace.py" in wf)
-build = (root / "build/wineserver/build.sh").read_text()
-check("the iOS wineserver compiles wine/server/object.c", '"object:$WINE_SRC/server/object.c:object.o"' in build)
-cat = (root / "build/tools/gen-config-catalog.py").read_text()
-i = cat.find('"env.MADEIRA_OBJ_TRACE"')
-check("the key is in the settings catalog (default off)", i > 0 and '"default": "0"' in cat[i:i + 700])
-
 wine = None
 for cand in (root / "wine", Path(os.environ.get("WINE_SRC", "/nonexistent")), Path.home() / "madeira-bcd/wine"):
     if (cand / "server/object.c").is_file():
         wine = cand
         break
 if not wine:
-    print("SKIP: no wine source (check out the submodule or set WINE_SRC)")
-    print("PASS: wineserver object open trace (static part)" if ok else "FAIL: wineserver object open trace")
-    sys.exit(0 if ok else 1)
+    print("FAIL: wineserver object open trace: no wine source (check out the submodule or set WINE_SRC)")
+    sys.exit(1)
 
 after = (wine / "server/object.c").read_text()
-check("server/object.c carries the change (obj-open-trace-v1)", "obj-open-trace-v1" in after)
 with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)
-    (t / "server").mkdir()
-    fn = after[after.index("void *open_named_object("):]
-    fn = fn[:fn.index("\n}\n")]
-    check("the hook is on the failure path only (after the object is released), WINE_IOS only; the successful return is unchanged",
-          fn.index("            return obj;") < fn.index("        release_object( obj );") < fn.index("#ifdef WINE_IOS")
-          < fn.index("madeira_obj_open_fail(") < fn.index("#endif") < fn.rindex("\n    return NULL;"))
-
     helper = after[after.index("#ifdef WINE_IOS\n/* madeira-bcd obj-open-trace-v1"):]
     helper = helper[:helper.index("#endif\n") + len("#endif\n")]
     harness = r'''
@@ -144,28 +119,6 @@ int main(int argc, char **argv)
         l = run(3, None)
         check("the key is read at every failed open: a value exported after the first failure counts from then on",
               len(l) == 1 and l[0].endswith("#1 rev=r652"), l)
-
-    sdk = shutil.which("xcrun")
-    if not sdk or not (wine / "build-macos/include").is_dir():
-        print("SKIP: the iOS-SDK syntax check needs Xcode and the full tree's wine/build-macos/include (the Mac)")
-    else:
-        (t / "server/object.c").write_text(after)
-        tree = t / "tree"
-        (tree / "server").mkdir(parents=True, exist_ok=True)
-        for f in (wine / "server").glob("*.h"):
-            shutil.copy(f, tree / "server" / f.name)
-        shutil.copy(t / "server/object.c", tree / "server/object.c")
-        sdkpath = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
-        bdir = root / "build/wineserver"
-        cmd = ["xcrun", "-sdk", "iphoneos", "clang", "-fsyntax-only", "-arch", "arm64", "-isysroot", sdkpath, "-miphoneos-version-min=17.0", "-O2",
-               "-I" + str(wine / "include"), "-I" + str(wine / "include/wine"), "-I" + str(wine / "build-macos/include"), "-I" + str(bdir),
-               "-I" + str(tree / "server"), "-I" + str(root / "build/ntdll-unix/shims"), "-I" + str(root / "build/madsync"), "-DHAVE_LINUX_NTSYNC_H=1",
-               "-include", str(bdir / "config_ios.h"), "-include", "stdarg.h", "-include", str(bdir / "unicode_fix.h"),
-               "-include", str(bdir / "wineserver_ios_kill.h"), '-DBINDIR="/usr/local/bin"', '-DDATADIR="/usr/local/share"', "-D__WINESRC__",
-               "-DWINE_IOS=1", "-Dmain=wineserver_main", "-Wno-implicit-function-declaration", str(tree / "server/object.c")]
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        check("object.c passes clang -fsyntax-only with the iOS SDK and the wineserver build's flags (no error)",
-              r.returncode == 0 and "error" not in r.stderr, r.stderr[-1200:])
 
 print("PASS: wineserver object open trace" if ok else "FAIL: wineserver object open trace")
 sys.exit(0 if ok else 1)

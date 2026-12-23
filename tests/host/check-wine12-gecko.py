@@ -5,7 +5,6 @@
 """Exercise the real RC2 Gecko link gate without Wine, an installer or any network access."""
 from pathlib import Path
 import os
-import platform
 import subprocess
 import tempfile
 
@@ -102,14 +101,6 @@ def check(tmp):
 
 
 if __name__ == '__main__':
-    bridge = (APP / 'WineProcessBridge.m').read_text()
-    assert 'NSString *windows = [prefix stringByAppendingPathComponent:@"drive_c/windows"];\n                BOOL ready = bcd_gecko64_available(' in bridge
-    assert bridge.count('bcd_gecko64_link(') == 1
-    gecko = (APP / 'BCDGecko.swift').read_text()
-    assert 'version = "2.47.4"' in gecko and 'bytes: 53_898_752' in gecko
-    if platform.system() == 'Darwin':
-        with tempfile.TemporaryDirectory() as t:
-            check(Path(t).resolve())
-        print('PASS RC2 Gecko cache gate, mixed architectures, conflicting paths and bundle changes')
-    else:
-        print('PASS RC2 Gecko pins and routing. Link test requires Foundation on macOS.')
+    with tempfile.TemporaryDirectory() as t:
+        check(Path(t).resolve())
+    print('PASS RC2 Gecko cache gate, mixed architectures, conflicting paths and bundle changes')

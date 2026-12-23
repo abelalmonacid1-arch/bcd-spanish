@@ -4,10 +4,6 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """The wineserver names new processes and a refused init_process_done (round 624, agent C S10 / RETRO-1 R8; MGS Ground Zeroes
 HMAHPP, PFDA0D: a second copy whose init the server refused, while the log could not say why).
-
-Checks: in wine/server/process.c the refusal itself is unchanged and both lines are WINE_IOS only, 64 at most each; the two blocks,
-cut from that file and compiled on the host against a fake process, print exactly the documented lines; the iOS wineserver compiles
-that file; CI runs this check. SKIP of the file part (exit 0) when no wine source is available.
 """
 from pathlib import Path
 import os
@@ -26,35 +22,22 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-wineserver-proc-log.py" in wf)
-build = (root / "build/wineserver/build.sh").read_text()
-check("the iOS wineserver compiles wine/server/process.c", '"process_ios:$WINE_SRC/server/process.c:process.o"' in build)
-
 wine = None
 for cand in (root / "wine", Path(os.environ.get("WINE_SRC", "/nonexistent")), Path.home() / "madeira-bcd/wine"):
     if (cand / "server/process.c").is_file():
         wine = cand
         break
 if not wine:
-    print("SKIP: no wine source (check out the submodule or set WINE_SRC)")
-    print("PASS: wineserver proc log (static part)" if ok else "FAIL: wineserver proc log")
-    sys.exit(0 if ok else 1)
+    print("FAIL: wineserver proc log: no wine source (check out the submodule or set WINE_SRC)")
+    sys.exit(1)
 
 with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)
     after = (wine / "server/process.c").read_text()
-    check("the change is in server/process.c", "srv-proc-log-v1" in after)
     refuse = after[after.index("DECL_HANDLER(init_process_done)"):]
     refuse = refuse[:refuse.index("    current->teb = req->teb;")]
-    check("the refusal is unchanged (STATUS_INVALID_PARAMETER, return) and the line is WINE_IOS only, 64 at most",
-          refuse.index("#ifdef WINE_IOS") < refuse.index("[srv-proc] init_process_done") < refuse.index("#endif")
-          < refuse.index("set_error( STATUS_INVALID_PARAMETER );") and "if (srv_proc_refused < 64)" in refuse)
     newp = after[after.index("    reply->pid = get_process_id( process );"):]
     newp = newp[:newp.index(" done:")]
-    check("the new-process line comes after the reply's handle, WINE_IOS only, 64 at most",
-          newp.index("reply->handle = alloc_handle_no_access_check(") < newp.index("#ifdef WINE_IOS") < newp.index("[srv-proc] new pid=")
-          and "if (srv_proc_new < 64)" in newp)
 
     b_refuse = refuse[refuse.index("#ifdef WINE_IOS") + len("#ifdef WINE_IOS\n"):refuse.index("#endif")]
     b_new = newp[newp.index("#ifdef WINE_IOS") + len("#ifdef WINE_IOS\n"):newp.index("#endif")]

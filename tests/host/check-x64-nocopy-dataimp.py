@@ -9,16 +9,9 @@ writes. A pure x64 image run without a pool copy (VPROT_X64DATA: MADEIRA_X64_IMA
 ios_jit_mappings[] entry, so ios_x64_iat_bind_live_data returned at once and the launcher read std::cout's PE copy (NULL-class fault
 at 0x4). With the key, build/ntdll-unix/virtual_ios.c notes such images at mapping, forgets them at delete_view, and the binder finds
 them; off (the default) nothing is noted and the binder returns as before.
-
-Checks: the switch (exactly "1"), the two marking sites and delete_view call the table only with the key on, the binder's early return
-is unchanged for the key off; the real table and binder, cut from virtual_ios.c and compiled on the host (macOS, real mach_vm_region)
-against a fake exporter and importer: key off = no slot changes even for a noted importer; key on = the data slot of a hybrid exporter
-is rewritten to the live address, a slot into its code, into a non-hybrid module or outside every module is not; an importer that was
-never noted, or was forgotten, is not touched; a copy-mode importer (in ios_jit_mappings) binds with the key off as before; the
-catalog, row, rule and fixture; CI.
 """
 from pathlib import Path
-import json, os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 SRC = (root / "build/ntdll-unix/virtual_ios.c").read_text()
@@ -50,20 +43,6 @@ def cut(sig):
 table = SRC[SRC.index("#define IOS_X64_NOCOPY_MAX 128"):]
 table = table[:table.index("/* ml1244: bind an x64 importer's DATA imports to the copy that is actually live.")]
 binder = cut("static void ios_x64_iat_bind_live_data( char *base, size_t size )")
-check("the switch is exactly \"1\", read once", 'const char *s = getenv( "MADEIRA_X64_NOCOPY_DATAIMP" );' in table
-      and "cached = (s && s[0] == '1' && !s[1]) ? 1 : 0;" in table)
-# three marking sites: MADEIRA_X64_IMAGE_NOCOPY, round 625's "the pool can never hold it" and round 707's "the pool has no room for it
-# now" (S1 S1, ios_x64_image_copy_cannot_fit_now); each notes the image only with the key on
-check("every marking site (the key, round 625's and round 707's NOCOPY fallbacks) notes the image only with the key on",
-      SRC.count("if (ios_x64_nocopy_dataimp_enabled()) ios_x64_nocopy_note( (uintptr_t)ptr, total_size );") == 3
-      and SRC.count("ios_x64_nocopy_note(") == 4)
-dv = cut("static void delete_view( struct file_view *view )")
-check("delete_view forgets a no-copy image (key on only)",
-      "if ((view->protect & VPROT_X64DATA) && ios_x64_nocopy_dataimp_enabled()) ios_x64_nocopy_forget( (uintptr_t)view->base );" in dv)
-check("the binder: a mapped importer exactly as before; an unmapped one only through the key and the table",
-      "else if (ios_x64_nocopy_dataimp_enabled() && ios_x64_nocopy_find( rs, re, &pe, &pe_size )) nocopy = 1;\n    else return;" in binder
-      and "if (ios_jit_mapping_machine( imp ) != 0x8664 || ios_jit_mapping_is_hybrid( imp )) return;" in binder
-      and "|| (size_t)lfanew + sizeof(nt) > pe_size" in binder and "ios_jit_mappings[imp]" in binder)
 
 HARNESS = r'''
 #include <stdint.h>
@@ -165,24 +144,5 @@ if cc and sys.platform == "darwin":
 else:
     print("note: not on macOS or no C compiler; the binder was not run")
 
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the catalog documents it, off by default",
-      re.search(r'key: "env\.MADEIRA_X64_NOCOPY_DATAIMP"[^\n]*kind: \.bool, defaultValue: "0"', cat) is not None)
-recs = json.loads((root / "recommended/recommendations.json").read_text())
-carriers = sorted(r["id"] for r in recs["rules"] if "MADEIRA_X64_NOCOPY_DATAIMP" in json.dumps(r["config"]))
-pp = next((r for r in recs["rules"] if r["id"] == "poppy-playtime"), None)
-# Round 630 (agent G1 S4): the REDlauncher of The Witcher 3 and Cyberpunk 2077 (7Q6RTY) stops the same way; their rows carry it too.
-check("only Poppy Playtime's, (round 630) Cyberpunk 2077's and The Witcher 3's rows set it, Poppy Playtime's from build 626",
-      carriers == ["cyberpunk-2077", "poppy-playtime", "the-witcher-3"] and pp is not None
-      and {"line": "env.MADEIRA_X64_NOCOPY_DATAIMP = 1", "minBuild": 626} in pp["config"], carriers)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-r = rules[rules.index('"id": "x64-nocopy-unbound-data-import"'):] if '"id": "x64-nocopy-unbound-data-import"' in rules else ""
-r = r[:r.index("\n    },")] if r else ""
-check("auto-tune adds the line after the launcher's read of std::cout's PE copy",
-      '"lines": ["env.MADEIRA_X64_NOCOPY_DATAIMP = 1"]' in r and "mapped without a pool copy" in r and "msvcp140.dll+0xe" in r, r[:400])   # round 630: any stream object
-exp = root / "tests/fixtures/autotune/poppy-playtime-nocopy-cout-2026-10-31.expect"
-check("the fixture is there and expects the line", exp.is_file() and json.loads(exp.read_text()).get("next") == ["env.MADEIRA_X64_NOCOPY_DATAIMP = 1"])
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-x64-nocopy-dataimp.py" in wf)
 print("PASS: no-copy data imports" if ok else "FAILED: no-copy data imports")
 sys.exit(0 if ok else 1)

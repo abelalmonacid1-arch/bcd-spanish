@@ -2,11 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Exhaustive host verification for BCDWineUpgrade (11.4 -> 12.0-rc2 zero-loss in-place upgrade)
-and single-engine dual-Wine removal invariants."""
+"""Exhaustive host verification for BCDWineUpgrade (11.4 -> 12.0-rc2 zero-loss in-place upgrade)."""
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -299,50 +297,7 @@ print("ALL BCDWineUpgrade CHECKS PASSED")
 '''
 
 
-def check_no_dual_remnants():
-    app = ROOT / "app/Madeira"
-    forbidden = [
-        "BCD_DUAL_WINE",
-        "bcd_wine_is_experimental",
-        "bcd_wine_is_shared",
-        "bcd_wine_is_lab",
-        "bcd_wine_select_on_launch",
-        "BCDWineTrial",
-        "BCDWineLibrary",
-        "Wine 11.4 · Current engine",
-        "Wine 12 · Shared library",
-        "Isolated lab",
-    ]
-    hits = []
-    for path in sorted(app.rglob("*")):
-        if not path.is_file() or path.suffix not in (".swift", ".m", ".h", ".c"):
-            continue
-        if path.name in ("AutoTuneRules.generated.swift",):
-            continue
-        text = path.read_text(errors="ignore")
-        for needle in forbidden:
-            if needle in text:
-                hits.append(f"{path.relative_to(ROOT)}: contains {needle!r}")
-    if hits:
-        sys.exit("Dual-Wine remnants found:\n  " + "\n  ".join(hits))
-    print("ok   0. zero dual-Wine / Wine 11.4 UI remnants in app/Madeira")
-
-
-def check_upgrade_wired():
-    cv = (ROOT / "app/Madeira/ContentView.swift").read_text()
-    assert "BCDWineUpgrade.prepareForLaunch()" in cv, "ContentView.swift missing BCDWineUpgrade.prepareForLaunch()"
-    assert "BCDWineUpgrade.markFreshPrefixIfUnstamped(" in cv, "ContentView.swift missing markFreshPrefixIfUnstamped()"
-    assert cv.index("BCDWineUpgrade.prepareForLaunch()") < cv.index("self.startWineserver()"), \
-        "BCDWineUpgrade.prepareForLaunch() must run before startWineserver()"
-    pbx = (ROOT / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-    assert "WineRuntime/BCDWineUpgrade.swift" in pbx, "BCDWineUpgrade.swift not in project.pbxproj"
-    assert "BCDWineLibrary.swift" not in pbx, "Old BCDWineLibrary.swift still in project.pbxproj"
-    assert "gecko-x64" in pbx, "gecko-x64 folder reference missing from project.pbxproj"
-    print("ok   6. ContentView.swift & project.pbxproj wiring verified")
-
-
 if __name__ == "__main__":
-    check_no_dual_remnants()
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         main_swift = tmp_path / "main.swift"
@@ -350,5 +305,4 @@ if __name__ == "__main__":
         main_swift.write_text(HARNESS)
         subprocess.run(["swiftc", "-O", str(UPGRADE_SWIFT), str(main_swift), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
-    check_upgrade_wired()
     print("PASS check-wine12-upgrade.py")

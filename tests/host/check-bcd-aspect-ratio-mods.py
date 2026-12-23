@@ -17,31 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app/Madeira"
 ITCH = APP / "SwiftItch"
 
-# 1. Static repo/packaging integrity checks.
 catalog_path = APP / "aspect-ratio-catalog.json"
-assert catalog_path.is_file(), "Missing app/Madeira/aspect-ratio-catalog.json"
-catalog_bytes = catalog_path.read_bytes()
-catalog_sha = hashlib.sha256(catalog_bytes).hexdigest()
-core_swift = (APP / "BCDAspectRatioMods.swift").read_text()
-assert f'pinnedCatalogSHA256 = "{catalog_sha}"' in core_swift, f"Catalog SHA mismatch with BCDAspectRatioMods.swift: {catalog_sha}"
-catalog = json.loads(catalog_bytes.decode("utf-8"))
-assert catalog["schema_version"] == 3 and len(catalog["mods"]) == 208
 
-pbx = (ROOT / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-for name in [
-    "BCDAspectRatioMods.swift",
-    "BCDAspectRatioInstaller.swift",
-    "BCDAspectRatioModsLive.swift",
-    "aspect-ratio-catalog.json in Resources",
-]:
-    assert name in pbx, f"Missing from project.pbxproj: {name}"
-
-assert "BCDAspectRatioModsLive.installedModsPreventMove(" in (APP / "ExternalDrives.swift").read_text()
-assert (ROOT / "LICENSES/MIT-SteamAnyAspectRatioMods.txt").is_file()
-assert "SteamAnyAspectRatioMods" in (ROOT / "THIRD-PARTY-NOTICES.md").read_text()
-print(f"ok static packaging, pinned SHA ({catalog_sha[:12]}), license and GameMover guard verified")
-
-# 2. Build fixture ZIPs and compile+run the Swift host test suite on Darwin.
+# Build fixture ZIPs and compile+run the Swift host test suite on Darwin.
 with tempfile.TemporaryDirectory(prefix="bcd-aspect-ratio-") as directory:
     work = Path(directory)
     archives = work / "archives"

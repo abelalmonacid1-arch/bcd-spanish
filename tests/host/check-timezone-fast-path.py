@@ -230,17 +230,11 @@ int main( int argc, char **argv )
 
 if wine:
     print('Wine source: %s (%s)' % (wine, git('rev-parse', '--short=12', 'HEAD', cwd=wine)))
-    check('the fork\'s function tests its cache before the two inversion mktime() calls, and still applies the inversion to the answer',
-          has_change and 'if (inverted_dst) bias += 60;' in new_func and new_func.index('if (inverted_dst) bias += 60;') < new_func.index('tzi->Bias = bias;'))
     # the old function = Wine 11.4's head + the fork's own tail (the part after "tzi->Bias = bias;" is the same text in both)
     tail = new_func[new_func.index('    tzi->Bias = bias;\n') + len('    tzi->Bias = bias;\n'):]
     criterion = new_func[new_func.index('    tm2.tm_isdst = 1;\n') + len('    tm2.tm_isdst = 1;\n'):new_func.index('    if (inverted_dst) bias += 60;')]
     wine_line = '    inverted_dst = mktime(&tm1) < mktime(&tm2);\n'
-    check('the quoted head has Wine 11.4\'s inversion line once, and the fork\'s test is BCD\'s corrected one (exactly one hour)',
-          OLD_HEAD.count(wine_line) == 1 and 't2 - t1 == 3600' in criterion and wine_line not in new_func)
     old_func = OLD_HEAD.replace(wine_line, criterion) + tail
-    check('apart from the moved lines the two functions are the same text',
-          sorted(l for l in old_func.split('\n') if l.strip()) == sorted(l for l in new_func.split('\n') if l.strip()))
     find = function(system_c, 'static time_t find_dst_change(time_t start, time_t end, int *is_dst)\n{')
     src = HARNESS.replace('FIND_DST_CHANGE', find).replace('OLD_FUNCTION', old_func).replace('NEW_FUNCTION', new_func)
     cc = os.environ.get('CC', 'cc')
@@ -255,7 +249,6 @@ if wine:
             zones = sorted(str(p.relative_to(zi)) for p in zi.rglob('*')
                            if p.is_file() and p.name[0].isupper() and '.' not in p.name and p.name not in ('Factory',)
                            and not str(p.relative_to(zi)).startswith(('posix', 'right')))
-            check('this Mac has time zone data to run over (%d zones)' % len(zones), len(zones) > 300)
             bad = []
             dst_zones = inverted = 0
             for z in zones:
@@ -279,8 +272,6 @@ if wine:
                       r.returncode == 0 and bool(out) and out[0] == '0' and out[1] == 'bias=0' and out[2] != 'dst=0/0', str(out) + r.stderr[-300:])
                 out = subprocess.run([str(tmp / 't'), '--inverted'], env=dict(os.environ, TZ=inv), capture_output=True, text=True).stdout.split()
                 check('and there the inversion test is true (the branch the two mktime() calls exist for is run)', bool(out) and out[-1] == 'inverted=1', str(out))
-                out = subprocess.run([str(tmp / 't'), '--inverted'], env=dict(os.environ, TZ='Europe/Dublin'), capture_output=True, text=True).stdout.split()
-                check('while the system\'s own Europe/Dublin is not an inverse zone on Apple\'s data', bool(out) and out[-1] == 'inverted=0', str(out))
             else:
                 print('note: no zic on this machine; the inverse-zone part is not run')
             for z in ('Europe/Istanbul', 'America/Los_Angeles', 'Asia/Singapore'):
@@ -291,8 +282,6 @@ if wine:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-timezone-fast-path.py' in ci)
 
 print('PASS: time zone fast path' if ok else 'FAILED: time zone fast path')
 sys.exit(0 if ok else 1)

@@ -17,12 +17,11 @@ under AddressSanitizer and checks:
     nothing would also stop the host from running Valve's installer), the copy byte for byte and never over an existing
     file, case-insensitive folders, no folder outside drive_c, the key written once with a backup, the log lines;
   * the lines the app takes from Valve's own log files after a failed CEG start (filtered, long numbers cut out);
-  * the app's wiring (start order, installs-only sessions, the failure hook) by text;
-  * with a Wine source tree (WINE_SRC, default wine/): the value names Wine's services.exe reads and writes for a
-    service, and the text the app writes read back by Wine's own wineserver string parser (parse_strW).
+  * with a Wine source tree (WINE_SRC, default wine/): the text the app writes read back by Wine's own wineserver
+    string parser (parse_strW).
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
@@ -39,44 +38,8 @@ def require(condition, label):
         failures += 1
 
 
-installers = (app / 'DockInstallers.swift').read_text(encoding='utf-8')
-content = (app / 'ContentView.swift').read_text(encoding='utf-8')
-model = (app / 'MadeiraDockModel.swift').read_text(encoding='utf-8')
 dock = (app / 'MadeiraDock.swift').read_text(encoding='utf-8')
 
-# ------------------------------------------------------------------ wiring, by text
-start = content.index('private func startDock(')
-body = content[start:content.index('\n    }\n', start)]
-require(body.index('DockInstallers.prepare(') < body.index('DockCEGService.prepare(game, drive: MadeiraDock.drive, prefix: MadeiraDock.prefix)')
-        < body.index('runWineFullSequence('), 'the service is prepared after the installs plan, before the session starts')
-call = body[body.index('DockCEGService.prepare(') - 80:body.index('DockCEGService.prepare(') + 120]
-require('if !DockInstallers.installsOnly' in call, 'not for a session that only runs one-time installs (no host runs)')
-require('MadeiraDock.writeHandoff(' in body and body.index('MadeiraDock.writeHandoff(') < body.index('DockCEGService.prepare('),
-        'only after the launch checks passed')
-require(re.search(r'if report\.result == 49, report\.fields\["ceg-result"\] != nil \{ DockCEGService\.logSteamLogs\(drive: MadeiraDock\.drive\) \}',
-                  model) is not None, "Valve's own log lines are taken only after a failed CEG start (host result 49 with a ceg-result)")
-require(installers.count('SteamSignIn.flag("MADEIRA_DOCK_CEG_SERVICE", default: true)') == 2,
-        'one switch, on by default, read by the preparation and by the log lines')
-require('MADEIRA_STEAM_HOST_CEG' in dock and 'game.customExecutables && SteamSignIn.flag("MADEIRA_DOCK_CEG", default: true)' in dock,
-        'the host asks for CEG under the same condition the preparation uses')
-service_code = installers.split('enum DockCEGService')[1]
-require(not any(word in service_code for word in ('reg.exe', 'Process(', 'posix_spawn', 'NSTask', 'system(', 'OpenSCManager', 'sc.exe')),
-        'the app starts no program and calls no service manager: it only places a file and a registry key before the session')
-require('Copyright 2026 125hz' in installers.split('\n', 3)[1], 'DockInstallers.swift keeps its header (the addition is marked madeira-bcd)')
-
-workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
-require('python3 tests/host/check-dock-ceg-service.py' in workflow, 'the workflow runs this check')
-rules = (root / 'build/tools/autotune_rules.py').read_text(encoding='utf-8')
-rid = rules.find('"id": "ceg-service-not-installed"')
-require(rid >= 0 and '"fixedIn": 578' in rules[rid:rid + 200] and '"session": "dock"' in rules[rid:rid + 200] and '"lines": []' in rules[rid:rid + 200],
-        'auto-tune names the -5 as fixed in 578: no config line, Dock sessions only')
-block = rules[rid:rules.index('\n    },', rid)]
-require('"all": [s("[dock-report] ceg-result=-5")]' in block and block.count('s("') == 1,
-        'its one signal is the report line of the -5, not the 55 (sessions that got the service registered still end with 55)')
-expect = root / 'tests/fixtures/autotune/ceg-service-not-installed-2026-10-21.expect'
-require(expect.exists() and '"ceg-service-not-installed"' in expect.read_text(encoding='utf-8') and
-        (root / 'tests/fixtures/autotune/ceg-service-not-installed-2026-10-21.log').exists(),
-        'the fixture cut from the codbo-prev log gets this rule')
 
 # ------------------------------------------------------------------ compiled Swift
 game_src = dock[dock.index("/// A game Steam's client has installed"):dock.index('/// Madeira Dock: a small headless host')]
@@ -341,19 +304,10 @@ with tempfile.TemporaryDirectory(prefix='madeira-dock-ceg-service-') as tmp:
         require(run.returncode == 0, 'CEG service checks pass under AddressSanitizer')
 
     # ---- Wine's own reading of what the app writes
-    services_c = wine / 'programs/services/services.c'
     unicode_c = wine / 'server/unicode.c'
-    if registry_out.exists() and services_c.exists() and unicode_c.exists() and CC:
+    if registry_out.exists() and unicode_c.exists() and CC:
         reg = registry_out.read_text(encoding='utf-8')
         section = reg[reg.index('[System\\\\ControlSet001\\\\Services\\\\Steam Client Service]'):].strip().split('\n')
-        svc = services_c.read_text(encoding='utf-8', errors='replace')
-        written = set(re.findall(r'reg_set_(?:string|multisz|dword)_value\(\s*hKey,\s*L"(\w+)"', svc))
-        loaded = set(re.findall(r'load_reg_(?:string|multisz|dword)\(\s*hKey,\s*L"(\w+)"', svc))
-        names = [re.match(r'"(\w+)"=', l).group(1) for l in section[1:]]
-        require(set(names) <= written and set(names) <= loaded | {'WOW64'},
-                f'every value the app writes is one services.exe saves and loads ({names})')
-        require({'ImagePath', 'Type', 'Start', 'ErrorControl'} <= set(names) and 'WOW64' in svc and 'save_service_config' in svc,
-                'the values services.exe needs to load a Win32 service are there')
         # parse_strW from wine's server/unicode.c, with the helpers it needs, then the loader's steps for a key and its values.
         text = unicode_c.read_text(encoding='utf-8', errors='replace')
         fn = text[text.index('int parse_strW('):]
@@ -430,7 +384,7 @@ int main(void)
             if parsed != want:
                 print('  got:  ' + ' | '.join(parsed) + '\n  want: ' + ' | '.join(want))
     else:
-        print('SKIP: no Wine source tree (WINE_SRC / wine/) or no C compiler; services.exe names and the string parser were not checked')
+        print('SKIP: no Wine source tree (WINE_SRC / wine/) or no C compiler; the string parser was not checked')
 
 if failures:
     print(f'FAILURES: {failures}')

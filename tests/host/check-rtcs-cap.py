@@ -12,19 +12,6 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
 
-# Wiring: slot 2 of the unix-call table (dbg_write) asks the cap first, and a
-# line it keeps still goes through the unchanged wrapper and write().
-wrap = loader[loader.index('static NTSTATUS ios_wrap_2(void *a)\n{'):]
-wrap = wrap[:wrap.index('\n}\n') + 3]
-assert wrap.index('if (!ios_rtcs_admit( p->str, p->len ))') < wrap.index(
-    'return ios_wrap_unix_call(2, a, unixcall_wine_dbg_write);')
-assert 'return p->len;' in wrap and 'g_wine_unix_call_count++;' in wrap
-assert loader.count('static NTSTATUS ios_wrap_2(') == 1
-table = loader[loader.index('static const unixlib_entry_t unix_call_funcs[] =\n{\n    ios_wrap_0'):]
-assert table.index('ios_wrap_0, ios_wrap_1, ios_wrap_2, ios_wrap_3,') < table.index('};')
-assert '#include <time.h>' in loader
-assert 'memmem' not in loader, 'builds with -Wno-implicit-function-declaration: keep to declared libc'
-
 start = loader.index('#define IOS_RTCS_SLOTS 64')
 end = loader.index('static NTSTATUS ios_wrap_2(void *a)')
 block = loader[start:end]
@@ -65,15 +52,6 @@ PRE = ('{tid}:err:seh:prepare_exception_arm64ec [rtcs] pre: code=c0000005 addr=0
 POST = '{tid}:err:seh:prepare_exception_arm64ec [rtcs] post: code=c0000005 addr=0000000133BED10C'
 OTHER = '{tid}:err:seh:dispatch_exception [ki-path] code=c0000005 ctx=0 -> direct dispatch'
 
-
-def slot(tid):
-    h = 2166136261
-    for c in tid.encode()[:16]:
-        h = ((h ^ c) * 16777619) & 0xFFFFFFFF
-    return h % 64
-
-
-assert slot('00f4') != slot('0420') and slot('00f4') != slot('03e0')
 
 with tempfile.TemporaryDirectory() as tmp:
     source = os.path.join(tmp, 'rtcs.c')

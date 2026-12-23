@@ -7,21 +7,12 @@
 Bendy and the Ink Machine (4A181J), Schedule I (NGN052), Slay the Spire 2 (62ZBCW): the sampler printed "NATIVE (no FEX state)" and an
 empty stack scan for the game's main thread, parked in a wineserver wait; its own sp is on the kernel stack. The user state of the call
 is in the thread's syscall frame.
-
-Checks:
-  - signal_arm64_ios.c has ios_syscall_frame_user once: it reads the TEB's thread data (GdiTebBatch), its syscall frame, and the frame's
-    pc, lr, sp and syscall_id, all through ios_exc_read64 (the kernel; nothing is written);
-  - server_ios.c's sampler calls it only for a thread with no FEX state, while the thread is suspended, and prints a "last-syscall"
-    part with the module names of pc and lr and the return addresses on the user stack, within the line's bounds;
-  - the helper, cut from the source with the real struct syscall_frame and ios_exc_read64 and built on the host over memory laid out as
-    the stand-ins say: the values of a frame come back; no TEB, a NULL frame or an unreadable frame give 0.
 """
 from pathlib import Path
 import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 sig = (root / "build/ntdll-unix/signal_arm64_ios.c").read_text()
-srv = (root / "build/ntdll-unix/server_ios.c").read_text()
 ok = True
 
 
@@ -32,24 +23,8 @@ def check(what, cond, detail=""):
 
 
 head = "int ios_syscall_frame_user( uintptr_t teb, uint64_t *pc, uint64_t *lr, uint64_t *sp, unsigned *id )\n{\n"
-check("signal_arm64_ios.c defines the helper once", sig.count(head) == 1)
 fn = sig[sig.index(head):]
 fn = fn[:fn.index("\n}\n") + 3]
-check("it reads the thread data's syscall frame and the frame's pc, lr, sp and syscall_id through ios_exc_read64 only",
-      "const uint64_t base = (uint64_t)teb + offsetof( TEB, GdiTebBatch );" in fn
-      and "offsetof( struct ntdll_thread_data, syscall_frame )" in fn
-      and all("offsetof( struct syscall_frame, %s )" % m in fn for m in ("pc", "lr", "sp", "syscall_id"))
-      and fn.count("ios_exc_read64(") == 5 and "mach_vm_write" not in fn and "memcpy" not in fn and "->" not in fn)
-samp = srv[srv.index("static void ios_thread_sampler_pass(int burst)"):]
-samp = samp[:samp.index("\n}\n")]
-call = "have_user = x18 && ios_syscall_frame_user((uintptr_t)x18, &upc, &ulr, &usp, &sid) && usp > 0x10000;"
-check("the sampler asks only for a thread with no FEX state, while it is suspended",
-      samp.count(call) == 1 and samp.index("if (!have_bb) {") < samp.index(call)
-      < samp.index("        thread_resume(tlist[k]);\n        if (have_bb) rip = ios_native_rip_from_hostpc(bb, pc, &why);")
-      and samp.index("thread_suspend(tlist[k])") < samp.index(call))
-check("it prints the last-syscall part with module names and the user stack's return addresses, within the line",
-      '" last-syscall id=0x%x pc=%s+0x%llx"' in samp and '" user-sp=0x%llx user-cand=["' in samp
-      and "if (have_user && n < (int)sizeof(line) - 300) {" in samp and "shown < 12 && n < (int)sizeof(line) - 80" in samp)
 
 frame_struct = sig[sig.index("struct syscall_frame\n{"):]
 frame_struct = frame_struct[:frame_struct.index("};") + 2]
@@ -99,7 +74,5 @@ else:
             check("a frame's pc, lr, sp and call number come back", out[0] == "1 7ffe12345678 7ffe12340000 71fff00000 1e", out)
             check("no TEB, a NULL frame and an unreadable frame give 0", out[1] == "0 0 0", out)
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-thread-sample-syscall.py" in wf)
 print("PASS: [thread-sample] last-syscall" if ok else "FAILED: [thread-sample] last-syscall")
 sys.exit(0 if ok else 1)

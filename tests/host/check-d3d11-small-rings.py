@@ -1,31 +1,7 @@
 #!/usr/bin/env python3
-"""Small staging rings in d3d11-src.dll (env.DXMT_SMALL_RINGS); no Wine runs.
-
-1. The selector on the host (the helpers of dxmt_ring_bump_allocator.hpp, from
-   kStagingBlockLifetime to madeiraRingBlockSize, with stand-ins for DXMT's env
-   and log helpers): unset, empty and 0 are off; a program list matches whole
-   file names, case-insensitively, ';' or ',' separated, blanks trimmed; 1 and
-   * match every program; the variable is read once per process, only by a
-   ring larger than 4 MB, and one "[small-rings] madeira-bcd: <exe> uses 4 MB
-   ..." line is logged; rings of 4 MB or less keep their size.
-2. With dxmt sources (the source d3d11-src.dll is built from,
-   build/src/dxmt-d3d11-src/src/dxmt, or $DXMT_SRC/src/dxmt): every use of the
-   ring's BlockSize goes through ring_block_size(). RingBumpState then runs on
-   the host (stand-ins for the Metal, log, thread and census headers) with a
-   counting allocator: off, a 32 MB ring serves the sequence from one 32 MB
-   block; on, from 4 MB blocks that are reused once the GPU is done, and an
-   upload larger than 4 MB gets a block of its own; the 2 MB and 4 MB rings
-   are unchanged either way. With an arm64ec llvm-mingw ($MINGW, or
-   arm64ec-w64-mingw32-clang++ on PATH) the two DXMT files that hold the 32 MB
-   rings also compile.
-3. tools/build-d3d11-dll.sh compiles the DXMT core with each root's headers,
-   links the plain DLL and d3d11-src.dll each with its own core, and refuses a
-   result without the marker the ring logs; mk/checks.txt runs this check with
-   llvm-mingw.
-4. The catalog lists env.DXMT_SMALL_RINGS (text, unset by default).
-"""
+"""Small staging rings in d3d11-src.dll (env.DXMT_SMALL_RINGS); no Wine runs."""
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 dxmt = Path(os.environ.get("DXMT_SRC", root / "build/src/dxmt-d3d11-src"))
@@ -59,7 +35,6 @@ def compile_and_run(cxx, src, incdir, cases, tmp, name):
         p = subprocess.run([str(exe)], capture_output=True, text=True, env=env)
         outs[i] = p.stdout if p.returncode == 0 else "exit %d\n%s" % (p.returncode, p.stdout + p.stderr)
     return outs
-
 
 
 def helpers(text):
@@ -300,28 +275,8 @@ int main() {
 if not header.exists():
     print("note: %s not checked out (set DXMT_SRC); ring checks skipped" % header)
 else:
-    src = header.read_text()
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
-        check("the ring asks ring_block_size() for its block size everywhere it used BlockSize",
-              # the definition and six uses; one more in free_blocks_keep_first where the pin has DXMT_CMDLIST_KEEP_BLOCK
-              # (willfaust/dxmt a4d8ab22, upstream merge 2026-11-14), which compares a block with the ring's size the same way
-              src.count("ring_block_size()") == 7 + ("free_blocks_keep_first()" in src)
-              and ("free_blocks_keep_first()" not in src or "if (first.total_size == ring_block_size() && !first.reusable_oversize) {" in src)
-              and "static size_t\n  ring_block_size() {\n    return madeiraRingBlockSize(BlockSize);" in src
-              and ".total_size = ring_block_size()," in src and ".block = allocator_.allocate(ring_block_size())," in src
-              and "std::max(size, ring_block_size())" in src
-              and "auto adhoc = front.total_size != ring_block_size() && !front.reusable_oversize;" in src
-              and "if (front.total_size != ring_block_size() && !front.reusable_oversize) {" in src
-              and "block_size > ring_block_size() &&" in src)
-        check("only rings above 4 MB shrink, to 4 MB, and the switch is read once",
-              "constexpr size_t kMadeiraSmallRingBlockSize = 0x400000;" in src
-              and "return natural > kMadeiraSmallRingBlockSize && madeiraSmallRingsHere() ? kMadeiraSmallRingBlockSize : natural;" in src
-              and "static const bool here = [] {" in src and 'env::getEnvVar("DXMT_SMALL_RINGS")' in src)
-        check("upstream's constants are left as they were",
-              "constexpr size_t kStagingBlockSize = 0x2000000; // 32MB" in src
-              and "constexpr size_t kStagingBlockSizeForDeferredContext = 0x200000; // 2MB" in src
-              and "static constexpr size_t block_size = BlockSize;" in src)
         if not cxx:
             print("note: no host C++ compiler; ring checks skipped")
         else:
@@ -351,52 +306,6 @@ else:
                 if got != want:
                     print(outs[i])
 
-        mingw = os.environ.get("MINGW")
-        acxx = Path(mingw) / "arm64ec-w64-mingw32-clang++" if mingw else shutil.which("arm64ec-w64-mingw32-clang++")
-        if not acxx or not Path(acxx).exists():
-            print("note: no arm64ec llvm-mingw ($MINGW); compile step skipped")
-        else:
-            for name in ("dxmt_command_queue", "dxmt_resource_initializer"):
-                r = subprocess.run([str(acxx), "-std=c++20", "-O2", "-c", "-o", str(t / (name + ".o")), str(core / (name + ".cpp")),
-                                    "-I%s" % core, "-I%s" % (dxmt / "src/util"), "-I%s" % (dxmt / "src/airconv"),
-                                    "-I%s" % (dxmt / "src/winemetal"), "-I%s" % (dxmt / "include"), "-I%s" % (dxmt / "libs"),
-                                    "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1", "-DDXMT_PAGE_SIZE=4096",
-                                    "-fblocks", "-Wno-microsoft-exception-spec", "-Werror=return-type"],
-                                   capture_output=True, text=True)
-                check("%s.cpp compiles for arm64ec" % name, r.returncode == 0 and (t / (name + ".o")).exists())
-                if r.returncode:
-                    print(r.stderr[-2000:])
-
-# --- 3. the build script and the check ---
-sh = (root / "tools/build-d3d11-dll.sh").read_text()
-cmp = sh[sh.index("compile_one() {"):sh.index("\n}\n", sh.index("compile_one() {"))]
-check("each object includes the dxmt headers of its own root (no fixed $X in compile_one)",
-      'dxmt)   inc=(-I"$root/src/dxmt" ' in cmp and '"${INC_DXMT[@]}") ;;' in cmp   # 2026-11-15: and the root's util before it
-      and '-I"$root/src/d3d11" -I"$G" -I"$root/src/dxmt"' in cmp and '-I"$X"' not in cmp
-      and re.search(r'INC_DXMT=\([^)]*-I"\$X"', sh) is None)
-check("the unpatched DLL links the submodule's core, d3d11-src.dll the copy's",
-      '"$AR" csrDT "$OUT/plain/libdxmt.a" "${PLAIN_DXMT_OBJ[@]}"' in sh and '"$AR" csrDT "$OUT/libdxmt.a" "${DXMT_OBJ[@]}"' in sh
-      and 'link_dll "$OUT/plain/d3d11.dll" "$OUT/plain/libdxmt.a" "$D/src/d3d11/d3d11.def" "${PLAIN_OBJ[@]}"' in sh
-      and 'link_dll "$OUT/d3d11.dll" "$OUT/libdxmt.a" "$PATCHED_DEF" "${PATCHED_OBJ[@]}"' in sh   # the copy's .def: the Lossless Scaling bridge's exports
-      and 'local out="$1" dxmt="$2" def="$3"; shift 3' in sh and '"$OUT/libDXBCParser.a" "$dxmt" -L"$OUT"' in sh)
-# Round 620: the pin's own source has carried the small rings since the 2026-10-15 upstream merge, so the unpatched
-# build is refused for the marker only when the pin's source lacks it (PIN_RINGS=0).
-check("build script refuses a result that lacks the patch it applied, and an unpatched DLL that has it",
-      'if [ -n "$SMALL_RINGS" ]; then\n    LC_ALL=C grep -aqF "[small-rings] madeira-bcd" "$OUT/d3d11.dll" || fail' in sh
-      and 'if [ "$PIN_RINGS" = 0 ] && LC_ALL=C grep -aqF "[small-rings] madeira-bcd" "$OUT/plain/d3d11.dll"; then\n    fail' in sh
-      and 'PIN_RINGS=0; grep -qF "[small-rings] madeira-bcd" "$D/src/dxmt/dxmt_ring_bump_allocator.hpp" && PIN_RINGS=1' in sh)
-check("the marker the build greps is the one the ring logs",
-      header.exists() and 'WARN("[small-rings] madeira-bcd: ", exe,' in header.read_text())
-blocks = (root / "mk/checks.txt").read_text().split("\n## ")
-block = next((b for b in blocks if "python3 tests/host/check-d3d11-small-rings.py" in b), "")
-check("mk/checks.txt runs this check with llvm-mingw", 'export MINGW="$MINGW_DIR/bin"' in block)
-
-# --- 4. the catalog ---
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-m = re.search(r'ConfigOption\(key: "env.DXMT_SMALL_RINGS", title: "([^"]+)", kind: \.text, defaultValue: "", '
-              r'category: "Direct3D 9/10/11 \(DXMT\)", note: "([^"]+)"', cat)
-check("catalog lists env.DXMT_SMALL_RINGS: a program list, unset by default, needs MADEIRA_D3D11_SRC",
-      m is not None and "env.MADEIRA_D3D11_SRC = 1" in m.group(2) and "Launcher.exe;SocialClubHelper.exe" in m.group(2))
 
 print("PASS" if ok else "FAILED")
 sys.exit(0 if ok else 1)

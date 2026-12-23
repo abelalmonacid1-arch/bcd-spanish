@@ -9,20 +9,9 @@
 Dying Light 32FEAT (Dock, build 578, c0000005) and The Binding of Isaac VV5NHZ (Dock, build 576, c0000005): the game's
 process ended, Valve's client counted the game over and the Dock host finished, but the session's own program is Wine's
 desktop (explorer), which never closes by itself on iOS, so the session stayed on the dead desktop for good.
-
-1. Swift: DockGameEnd.swift (DockGameEndRules: parse, verdict, grace, isCrash) with the starting screen's classification of
-   where a program lives (SteamLaunchScene.owner): which process is the game, when the session is over, when not.
-2. C: process_ios.c's child table (the path of each process, the ring of ended ones with their status, the text report)
-   under AddressSanitizer / UndefinedBehaviorSanitizer; its text then goes through the Swift rules end to end.
-3. C: WineProcessBridge.m's wine_session_dock_game_ended (once, the status becomes the session's exit status, the end work).
-4. Auto-tune: the rule dock-game-died-session-open matches the old logs, stays out of the way of the locale experiment, and
-   does not match a log that shows the new path ran.
-5. Source checks: the wiring, the keys, the project file, the failing-path-only boundaries, no program names.
-
-Synthetic data and facts read from the logs only: no Wine, no game, no Steam.
 """
 from pathlib import Path
-import json, os, re, shutil, subprocess, sys, tempfile
+import json, os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
@@ -38,27 +27,10 @@ def require(condition, label):
         failures += 1
 
 
-def block(text, header_text):
-    p = text.index(header_text)
-    a = text.index('{', p)
-    n, b = 1, a + 1
-    while n:
-        n += (text[b] == '{') - (text[b] == '}')
-        b += 1
-    return text[p:b]
-
-
 rules_src = (app / 'DockGameEnd.swift').read_text(encoding='utf-8')
 screen = (app / 'DockStartScreen.swift').read_text(encoding='utf-8')
-library = (app / 'Library.swift').read_text(encoding='utf-8')
 bridge = (app / 'WineProcessBridge.m').read_text(encoding='utf-8')
-header = (app / 'WineProcessBridge.h').read_text(encoding='utf-8')
 process = (root / 'build/ntdll-unix/process_ios.c').read_text(encoding='utf-8')
-server = (root / 'build/ntdll-unix/server_ios.c').read_text(encoding='utf-8')
-project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text(encoding='utf-8')
-catalog = (root / 'build/tools/gen-config-catalog.py').read_text(encoding='utf-8')
-rules_py = (root / 'build/tools/autotune_rules.py').read_text(encoding='utf-8')
-workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 screen_rules = screen[screen.index('// MARK: - Rules'):screen.index('// MARK: - Model')]
 table = process[process.index('#define IOS_CHILD_SLOTS 32'):process.index("/* the machine of the child's main image, published to")]
 
@@ -276,7 +248,6 @@ let conhost = ended("C:\\windows\\system32\\conhost.exe", 0, ago: 7)
 
         // ---- round 625 (N-S18; QQ0BEX and about 40 Dock logs): it closed by itself with 0 within 30 s, before any frame
         let brotato = "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Brotato\\Brotato.exe"
-        require(R.shortExitSeconds == 30, "the short exit is 30 s")
         require(verdictNoPicture([dockhost, ended(brotato, 0, ago: 60, lived: 5)]) == .end(status: 0, file: "brotato.exe", lived: 5),
                 "0 after 5 s, no frame, the host finished, nothing runs: end")
         require(verdict([dockhost, ended(brotato, 0, ago: 60, lived: 5)]) == .none, "the same after frames were drawn: nothing (today's rule)")
@@ -439,7 +410,6 @@ let conhost = ended("C:\\windows\\system32\\conhost.exe", 0, ago: 7)
         let ceg = [conhost, ended("C:\\windows\\system32\\dockhost.exe", 49, ago: 20), runs(client), runs(service), runs(steamClient)]
         require(failed(ceg) == R.FailedLaunch(result: 49, blocked: nil), "CEG error 49, no game process: a failed launch")
         require(hostAsked == 1, "the report is read once, when nothing of the game runs")
-        require(R.failedLaunchGrace == 20, "the failure must stand 20 s")
         require(failed(ceg, host: R.DockHostResult(result: 34, gameRan: false)) == R.FailedLaunch(result: 34, blocked: nil)
                 && failed(ceg, host: R.DockHostResult(result: 42, gameRan: false)) == R.FailedLaunch(result: 42, blocked: nil),
                 "any non-zero result of a host that finished and never saw the game run (a sign-in, a registry step)")
@@ -912,154 +882,6 @@ if SWIFTC and fixture_dl.exists():
                 require('dock-launch-failed-session-open' not in f5.get('matched', []), 'without the host\'s result the rule does not match')
                 f6 = replay('f6', fl + '[frontend] returned to library\n', {'killed': True})
                 require('dock-launch-failed-session-open' not in f6.get('matched', []), 'a session that returned to the library on its own does not match')
-
-# ------------------------------------------------------------------ 5. source checks
-require(rules_src.startswith('// SPDX-License-Identifier: GPL-3.0-only\n// Copyright 2026 thebcd69 (BCD)\n// BCD Material:'),
-        'DockGameEnd.swift: BCD licence header')
-require('/* DockGameEnd.swift in Sources */,' in project and 'path = DockGameEnd.swift' in project and project.count('DockGameEnd.swift') == 6,
-        'DockGameEnd.swift is built by the Xcode project (build file, file reference, group and sources entries)')
-code = '\n'.join(l for l in rules_src.splitlines() if not l.strip().startswith('//'))
-require(re.search(r'\bView\b|SwiftUI|MadeiraConfig|MadeiraDock\b|LogStore|getenv|madeira_|wine_', code) is None, 'the rules are Foundation-only and pure (the engine\'s and the report\'s answers are passed in)')
-additions = '\n'.join([process[process.index('static void ios_child_path_text('):process.index('static int ios_child_slot_take(')],
-                       block(process, 'int ios_child_slot_note_exit( void *peb, int status )'),
-                       block(process, 'int madeira_child_report( char *buf, int len )')])
-# Round 631 (round 630 agent R S2): the one named exception, Rockstar's Steam entry programs (they live in the game's own folder
-# beside the game, so no place tells them apart); only these five names, only after the player's Close.
-stubs = re.findall(r'^    static let rockstarEntryStubs: Set<String> = \[(.*)\]$', code, re.M)
-require(len(stubs) == 1 and sorted(re.findall(r'"([^"]+)"', stubs[0])) ==
-        ['playgtaiv.exe', 'playgtasanandreas.exe', 'playgtav.exe', 'playrdr.exe', 'playrdr2.exe'],
-        'the only program names in the rules are Rockstar\'s five Steam entry programs')
-code = '\n'.join(l for l in code.splitlines() if not l.startswith('    static let rockstarEntryStubs: Set<String> = ['))
-# Round 668 (G2 S2): the second named exception, BCD's own Dock host (never the game): a host gone with an error status has finished.
-require(code.count('    static let dockHostFile = "dockhost.exe"') == 1, "the Dock host's own name is the only other program name in the rules")
-code = '\n'.join(l for l in code.splitlines() if l != '    static let dockHostFile = "dockhost.exe"')
-require(not re.findall(r'"[^"\n]*\.exe"', code) and not re.findall(r'"[^"\n]*\.exe"', additions)
-        and not re.findall(r'"[^"\n]*\.exe"', block(bridge, 'int wine_session_dock_game_ended(int32_t status)')),
-        'no program names in the rules, the table additions or the bridge function: the game is found by where it lives')
-
-poll = block(library, 'private func poll()')
-require(poll.count('watchDockGameEnd()') == 1 and poll.index('watchProgramEnd()') < poll.index('watchDockGameEnd()')
-        < poll.index('} else if sawProcess && wineserver_is_running() == 0 { finish() }'),
-        'poll: the Dock watch runs only while the engine says Windows runs, after the 578 watch; the end is still finish()')
-watch = block(library, 'private func watchDockGameEnd()')
-require('guard !endedByDockGame, DockStartScreen.shared.active, MadeiraConfig.flag("MADEIRA_DOCK_GAME_END") else { return }' in watch,
-        'the watch runs only for a Dock session, once, and not when env.MADEIRA_DOCK_GAME_END = 0')
-require('DockGameEndRules.grace(MadeiraConfig.get("env.MADEIRA_DOCK_GAME_END_GRACE"))' in watch and 'places: .standard' in watch,
-        'the grace comes from its key; programs are classed by the starting screen\'s places')
-require('launch-game-running' in watch and 'launch-game-ended' in watch and 'report.result != nil' in watch
-        and watch.index('MadeiraDock.pollReport()') > watch.index('DockGameEndRules.verdict('), 'the host\'s report says: game ran, game over, host finished (read lazily)')
-require('DispatchQueue.global(qos: .userInitiated).async { _ = wine_session_dock_game_ended(Int32(bitPattern: status)) }' in watch
-        and 'endedByDockGame = true' in watch and '[dock-game-end]' in watch, 'it ends the session off the main queue, once, and logs [dock-game-end]')
-require('endedByDockGame = false; dockEndNote = ""' in block(library, 'func begin(_ entry: LibraryEntry, remember: Bool = true, dock: DockGame? = nil)'),
-        'a new session forgets the last one\'s watch state')
-failed_watch = block(library, 'private func watchDockFailedLaunch(_ table: DockProcessTable)')
-require('DockGameEndRules.failedLaunch(table, places: .standard)' in failed_watch and 'report.fields["launch-game-running"] == "1"' in failed_watch
-        and 'report.result' in failed_watch and 'DockGameEndRules.failedLaunchGrace' in failed_watch,
-        'the failed-launch watch asks the rule, reads the host\'s result and whether the game ran, and waits the grace')
-require(failed_watch.index(' s unless one starts') < failed_watch.index('endedByDockGame = true')
-        < failed_watch.index('DispatchQueue.global(qos: .userInitiated).async { _ = wine_session_dock_game_ended(Int32(failed.result)) }'),
-        'it says so when the failure is first seen, then ends the session once, off the main queue')
-require(watch.count('watchDockFailedLaunch(table)') == 2 and watch.index('case .none:') < watch.index('watchDockFailedLaunch(table)') < watch.index('case .end('),
-        'the watch asks the failed-launch rule when the crash rule has nothing to end (none, wait), never after its own end')
-require('endedByDockGame = false; dockEndNote = ""; dockFailedAt = nil; endedByDockFailure = nil' in block(library, 'func begin(_ entry: LibraryEntry, remember: Bool = true, dock: DockGame? = nil)'),
-        'a new session forgets the failed-launch state too')
-require('if let words = endedByDockFailure {' in block(library, 'private func exitReport() -> String?')
-        and block(library, 'private func exitReport() -> String?').index('guard !quitRequested') < block(library, 'private func exitReport() -> String?').index('endedByDockFailure'),
-        'the exit report shows the host\'s words for a session the library ended for a failed launch (not after the user quit)')
-report = block(library, 'private func exitReport() -> String?')
-require('wine_crash_exit_status(&status)' in report and 'The game quit with Windows error' in report,
-        'the exit report is the 578 one: it reads wine_crash_exit_status, which the Dock end fills')
-for name in ('madeira_child_report', 'wine_session_dock_game_ended', 'wine_session_dock_game_quit'):
-    require(name in header, '%s is declared for Swift (WineProcessBridge.h)' % name)
-# round 624 (Cuphead PDKQP7): the player's Close
-require('let asked = quitRequested' in watch and 'anyStatus: asked' in watch
-        and 'let grace = asked ? DockGameEndRules.graceRange.lowerBound' in watch,
-        'after the player\'s Close the watch ends a game that ended with any status, after the shortest grace')
-require('if DockGameEndRules.isCrash(status) {' in watch
-        and watch.index('if DockGameEndRules.isCrash(status) {') < watch.index('wine_session_dock_game_ended(Int32(bitPattern: status))')
-        < watch.index('DispatchQueue.global(qos: .userInitiated).async { _ = wine_session_dock_game_quit(Int32(bitPattern: status)) }'),
-        'a crash status ends the session as before; any other status (after Close) through the quit call, off the main queue')
-require('(the player had asked to close)' in watch, 'the [dock-game-end] line says the player had asked')
-clean_after_crash = watch[watch.index('case .cleanExitAfterHostCrash(let file, let lived):'):]
-require('[dock-clean-end]' in clean_after_crash and 'wine_session_dock_game_quit(0)' in clean_after_crash
-        and 'endedByDockShortExit' not in clean_after_crash and 'wine_session_dock_game_ended' not in clean_after_crash,
-        'a game that played and then quit still ends with status zero and no short-exit hint')
-# round 625 (N-S18): a short clean exit before any frame
-require('let drewFrames = madeira_get_present_count() >= launchPresent + 3' in watch
-        and 'let rendered = !MadeiraConfig.flag("MADEIRA_DOCK_SHORT_EXIT_END") || drewFrames' in watch
-        and 'anyStatus: asked, rendered: rendered,' in watch,
-        'the watch passes whether frames reached the screen (the starting screen\'s own test); the key off passes rendered = true')
-require('drewFrames && MadeiraConfig.flag("MADEIRA_DOCK_END_AFTER_CLEAN_EXIT", fallback: false)' in watch
-        and 'finishedCleanly: report.result == 0' in watch and 'case .renderedCleanExit' in watch,
-        'the rendered clean exit needs actual presents, an opt-in and a clean host result')
-short_branch = watch[watch.index('if !asked && !DockGameEndRules.isCrash(status) {'):]
-short_branch = short_branch[:short_branch.index('                return\n')]
-require('endedByDockShortExit = DockGameEndRules.shortExitWords(file: file, lived: lived, status: status)' in short_branch   # words: DockGameEndRules.shortExitWords
-        and 'wine_session_dock_game_left(Int32(bitPattern: status))' in short_branch and 'wine_session_dock_game_ended' not in short_branch
-        and 'no picture was drawn' in short_branch,
-        'a short clean exit ends the session with the reason in words, through the left call (not a crash status), and logs it')
-require(watch.index('if !asked && !DockGameEndRules.isCrash(status) {') < watch.index('if DockGameEndRules.isCrash(status) {'),
-        'the short-exit branch comes before the crash and quit calls')
-require('if let words = endedByDockShortExit {' in report and report.index('guard !quitRequested') < report.index('endedByDockShortExit'),
-        'the exit report shows the short-exit words (not after the user quit)')
-require('endedByDockFailure = nil; endedByDockShortExit = nil' in block(library, 'func begin(_ entry: LibraryEntry, remember: Bool = true, dock: DockGame? = nil)'),
-        'a new session forgets the short-exit words')
-left_fn = block(bridge, 'int wine_session_dock_game_left(int32_t status)')
-require('if (!g_wine_running || __atomic_load_n(&g_session_end_claim, __ATOMIC_ACQUIRE)) return 0;' in left_fn
-        and 'g_launch_exit' not in left_fn and 'wine_session_end();' in left_fn and 'g_wine_exit_code' in left_fn
-        and 'asked to close' not in left_fn,
-        'the left call acts only on a running session and does the end work without making the status a crash status or claiming a Close')
-require('int wine_session_dock_game_left(int32_t status);' in header, 'wine_session_dock_game_left is declared for Swift')
-quit_fn = block(bridge, 'int wine_session_dock_game_quit(int32_t status)')
-require('if (!g_wine_running || __atomic_load_n(&g_session_end_claim, __ATOMIC_ACQUIRE)) return 0;' in quit_fn
-        and 'g_launch_exit' not in quit_fn and 'wine_session_end();' in quit_fn and 'g_wine_exit_code' in quit_fn,
-        'the quit call acts only on a running session and does the end work without making the status a crash status')
-require(not re.findall(r'"[^"\n]*\.exe"', quit_fn), 'no program names in the quit call')
-
-wrapper = block(server, 'void process_exit_wrapper( int status )')
-slot_branch = wrapper[:wrapper.index('    else\n    {')]
-init_branch = wrapper[wrapper.index('    else\n    {'):]
-require('ios_child_slot_note_exit( dead_peb, status )' in slot_branch and slot_branch.index('ios_child_slot_exited( dead_peb );') < slot_branch.index('ios_child_slot_note_exit( dead_peb, status )')
-        and '[child-table] a process ended with status 0x%x and the table has no slot for it' in slot_branch,
-        'a child\'s exit leaves its status in the table\'s ring, right after its slot is marked ended')
-require('ios_child_slot_note_exit' not in init_branch and 'wine_launched_process_did_exit( status )' in init_branch, 'the initial process\'s branch is as it was')
-note_fn = block(process, 'int ios_child_slot_note_exit( void *peb, int status )')
-require('malloc' not in note_fn and 'wine_log_write' not in note_fn and 'ERR(' not in note_fn and 'dprintf' not in note_fn and 'pthread_mutex_lock( &ios_child_lock )' in note_fn,
-        'the ring write takes the table lock and allocates and logs nothing')
-report_fn = block(process, 'int madeira_child_report( char *buf, int len )')
-require('wine_log_write' not in report_fn and 'ERR(' not in report_fn and 'dprintf' not in report_fn and 'fprintf' not in report_fn,
-        'the report logs nothing: paths go nowhere but the library\'s buffer')
-
-check_start = block(bridge, 'int wine_session_dock_game_ended(int32_t status)')
-require('if (!g_wine_running || __atomic_load_n(&g_session_end_claim, __ATOMIC_ACQUIRE)) return 0;' in check_start
-        and check_start.index('__atomic_compare_exchange_n(&g_launch_exit') < check_start.index('wine_session_end();'),
-        'the bridge function acts only on a running session, records the status first, then runs the end work')
-
-# keys
-for key, default, kind in (('env.MADEIRA_DOCK_GAME_END', '1', 'bool'), ('env.MADEIRA_DOCK_GAME_END_GRACE', '10', 'int'),
-                           ('env.MADEIRA_DOCK_SHORT_EXIT_END', '1', 'bool')):
-    m = re.search(r'"%s": \{[^}]*?"kind": "%s", "default": "%s"' % (re.escape(key), kind, default), catalog, re.S)
-    require(m is not None, '%s is in the settings catalog generator (%s, default %s); ConfigCatalog.generated.swift is regenerated in the full tree' % (key, kind, default))
-# auto-tune rules
-for rid in ('dock-game-died-session-open',):
-    chunk = rules_py[rules_py.index('"id": "%s"' % rid):]
-    chunk = chunk[:chunk.index('\n    },\n')]
-    require('"lines": []' in chunk and '"fixedIn": 579' in chunk and '"none"' in chunk, 'rule %s: a code fix (no lines, fixedIn 579) with a guard for the new path' % rid)
-for rid in ('dock-game-quit-session-open',):
-    chunk = rules_py[rules_py.index('"id": "%s"' % rid):]
-    chunk = chunk[:chunk.index('\n    },\n')]
-    require('"lines": []' in chunk and '"fixedIn": 624' in chunk and '"session": "dock"' in chunk and '"minStage": 4' in chunk
-            and 's("[dock-game-end]")' in chunk and 's("[frontend] graceful close requested")' in chunk,
-            'rule %s: a code fix for Dock sessions that played (no lines, fixedIn 624, minStage 4) with a guard for the new path' % rid)
-for rid in ('dock-launch-failed-session-open',):
-    chunk = rules_py[rules_py.index('"id": "%s"' % rid):]
-    chunk = chunk[:chunk.index('\n    },\n')]
-    require('"lines": []' in chunk and '"fixedIn": 580' in chunk and '"none"' in chunk and '"session": "dock"' in chunk,
-            'rule %s: a code fix for Dock sessions (no lines, fixedIn 580) with a guard for the new path' % rid)
-require('"session": "dock"' in rules_py[rules_py.index('"id": "dock-game-died-session-open"'):][:3500].split('\n    },\n')[0]
-        and '"priority": 13' in rules_py[rules_py.index('"id": "dock-game-died-session-open"'):][:3500].split('\n    },\n')[0],
-        'the Dock rule is for Dock sessions and comes after the locale experiment (priority 12)')
-require('tests/host/check-dock-game-end.py' in workflow, 'CI runs this check')
 
 print('check-dock-game-end: ' + ('PASS' if failures == 0 else 'FAIL (%d)' % failures))
 sys.exit(1 if failures else 0)

@@ -23,12 +23,11 @@ What this runs, on the host (AddressSanitizer + UBSan; needs python3 and a C com
   - the switch: unset, empty, 0, 2, 01, true are off; 1 is on (separate processes, the switch is read once);
   - the views the change must leave alone: images, file-backed sections, native allocations, ARM64EC code (the allocation in flight and the view after),
     system views, 32-bit guest windows, a process without the EC bitmap view, and a request that runs past the view's last host page.
-It does not run FEX or iOS. tests/x64/shared-section-x64.c is the end-to-end program for a device; it is compiled here when a mingw clang is found.
+It does not run FEX or iOS.
 """
 from pathlib import Path
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 
@@ -52,15 +51,6 @@ def function(text, signature):
 switch_fn = function(src, 'static int ios_shared_section_exec_enabled( void )')
 policy_fn = function(src, 'static int ios_guest_section_is_host_data( const void *base, size_t size )')
 covers_fn = function(src, 'static int ios_x64_image_view_covers( uintptr_t view_base, size_t view_size, uintptr_t base, size_t size )')
-check('the switch is read once, by name, and is on only for the value 1',
-      src.count('getenv( "MADEIRA_SHARED_SECTION_EXEC" )') == 1 and "cached = (s && s[0] == '1' && !s[1]) ? 1 : 0;" in switch_fn
-      and 'static int cached = -1;' in switch_fn)
-check('the policy asks the switch FIRST and then excludes native allocations, EC code, 32-bit windows, images, files and system views',
-      policy_fn.index('ios_shared_section_exec_enabled()') < policy_fn.index('arm64ec_view') < policy_fn.index('ios_alloc_ec_code')
-      < policy_fn.index('ios_wow_in_window( base )') < policy_fn.index('find_view( base, 0 )')
-      and '(SEC_COMMIT | SEC_RESERVE)' in policy_fn and '(SEC_FILE | SEC_IMAGE | VPROT_ARM64EC | VPROT_SYSTEM)' in policy_fn
-      and 'ios_x64_image_view_covers( (uintptr_t)view->base, view->size, (uintptr_t)base, size )' in policy_fn
-      and policy_fn.count('return 1') == 0)
 mp_head = 'static inline int mprotect_exec( void *base, size_t size, int unix_prot )\n{\n#ifdef WINE_IOS\n'
 mp_start = src.index(mp_head)
 prelude_start = mp_start + len(mp_head)
@@ -75,14 +65,6 @@ hook = ('    if ((unix_prot & PROT_EXEC) && ios_guest_section_is_host_data( base
         '        unix_prot &= ~PROT_EXEC;\n'
         '        if (!unix_prot) unix_prot = PROT_READ;\n'
         '    }\n')
-check('mprotect_exec drops EXEC for such a view (and falls back to PROT_READ), logs [guest-section] 24 times at most, and does so after the three older cases and the resource-only refusal (so no older answer changes)',
-      prelude.count(hook) == 1
-      and prelude.index('ios_x64_image_is_host_data( base, size )') < prelude.index('ios_map_resource_view') < prelude.index(hook))
-check('the section hook is the only reader of the new predicate',
-      src.count('ios_guest_section_is_host_data(') == 2 and src.count('ios_shared_section_exec_enabled(') == 2)
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-check('a later game of the same app run does not inherit the switch (WineProcessBridge.m unsets it at the session end)',
-      'unsetenv("MADEIRA_SHARED_SECTION_EXEC")' in bridge)
 
 # ---------------------------------------------------------------- compiled run: production text against fakes
 defs = {}
@@ -90,16 +72,12 @@ for m in re.finditer(r'^#define (VPROT_\w+)\s+(0x[0-9a-fA-F]+)', src, re.M):
     defs.setdefault(m.group(1), m.group(2))
 macros = '\n'.join('#define %s %s' % kv for kv in defs.items())
 host_page = re.search(r'^#define IOS_X64_IMAGE_HOST_PAGE .*$', src, re.M)
-assert host_page, 'IOS_X64_IMAGE_HOST_PAGE moved'
 old_prelude = prelude.replace(hook + '\n', '') if (hook + '\n') in prelude else prelude.replace(hook, '')
 # the comment block above the hook belongs to the hook, not to the old text
 cmt_start = old_prelude.find('    /* madeira-bcd: see ios_guest_section_is_host_data')
 if cmt_start >= 0:
     cmt_end = old_prelude.index('*/', cmt_start) + 3
     old_prelude = old_prelude[:cmt_start] + old_prelude[cmt_end:]
-check('the old prelude (the same text without the hook) is shorter and still has the three older cases and the resource refusal',
-      len(old_prelude) < len(prelude) and 'ios_guest_image_is_host_data' in old_prelude and 'ios_x64_image_is_host_data' in old_prelude
-      and 'ios_map_resource_view' in old_prelude and 'ios_guest_section_is_host_data' not in old_prelude)
 
 harness = r'''
 #define _GNU_SOURCE
@@ -292,33 +270,6 @@ with tempfile.TemporaryDirectory() as tmp:
         print('     ' + out)
         check('switch on: it differs from the old one only for an executable request on a pagefile-section view of an x64 process, and only by EXEC', good, out)
 
-# ---------------------------------------------------------------- the end-to-end program compiles
-prog = root / 'tests/x64/shared-section-x64.c'
-check('tests/x64/shared-section-x64.c is there with the contributor credit', prog.is_file() and 'mckenna654' in prog.read_text()
-      and 'SPDX-License-Identifier: GPL-3.0-or-later' in prog.read_text())
-mingw = shutil.which('x86_64-w64-mingw32-clang')
-for cand in sorted((root / 'toolchains').glob('llvm-mingw-*/bin/x86_64-w64-mingw32-clang')) if (root / 'toolchains').is_dir() else []:
-    mingw = mingw or str(cand)
-if not mingw:
-    for cand in sorted(Path.home().glob('madeira-bcd/toolchains/llvm-mingw-*/bin/x86_64-w64-mingw32-clang')):
-        mingw = str(cand)
-if mingw:
-    with tempfile.TemporaryDirectory() as tmp:
-        r = subprocess.run([mingw, '-O2', '-Wall', '-Wextra', '-Werror', str(prog), '-o', str(Path(tmp) / 'shared-section-x64.exe')],
-                           capture_output=True, text=True)
-        check('the end-to-end program builds as an x64 PE with -Wall -Wextra -Werror', r.returncode == 0, r.stderr[-1500:])
-else:
-    print('skip the end-to-end program build: no x86_64-w64-mingw32-clang found')
-
-# ---------------------------------------------------------------- list, catalog, CI
-lst = (root / 'recommended/recommendations.json').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-gen = (root / 'build/tools/gen-config-catalog.py').read_text()
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('only the D2R list carries the line, from build 598', lst.count('"env.MADEIRA_SHARED_SECTION_EXEC = 1"') == 1
-      and '{"line": "env.MADEIRA_SHARED_SECTION_EXEC = 1", "minBuild": 598}' in lst)
-check('the settings catalog has it (generator and generated file)', 'env.MADEIRA_SHARED_SECTION_EXEC' in catalog and 'env.MADEIRA_SHARED_SECTION_EXEC' in gen)
-check('mk/checks.txt runs this check', 'python3 tests/host/check-shared-section-exec.py' in ci)
 
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

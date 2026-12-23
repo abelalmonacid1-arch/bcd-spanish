@@ -14,13 +14,6 @@ change answers the games that run today have only ever seen the old way:
   - MADEIRA_QUERY_CLIP = 1: VirtualQuery reports memory no allocation can land in (below the map floor, host mappings that are
     not Wine views, the JIT pool) as reserved, not MEM_FREE. A walker that looked for a free block near the exe tried to
     allocate at an address iOS can never map.
-
-Checks (the functions are cut out of virtual_ios.c and run on the host):
-  1. the switches: unset, empty, 0, anything but 1: off, nothing logged; 1: on; the low-alias table holds 16 entries off, 48 on;
-  2. ios_query_first_blocked (the first part of a host range that is not inside a Wine reserved area) and ios_query_pool_fix
-     (no answer ends inside the JIT pool; one that reaches into it covers it) on small cases;
-  3. the source: the registration, the retire and the clip all return at once without their switch; the query hook runs only
-     for a range the view tree calls free; the unmap hook only for an image view; no list and no rule sets either switch.
 """
 from pathlib import Path
 import os
@@ -45,12 +38,16 @@ def cut(signature):
     return src[a:src.index("\n}\n", a) + 3]
 
 
+def cut_line(start):
+    a = src.index("\n" + start) + 1
+    return src[a:src.index("\n", a) + 1]
+
+
 sw = cut("static int ios_image_lowalias_switch(void)\n{")
-cap = "static int ios_lowalloc_capacity(void) { return ios_image_lowalias_switch() ? IOS_LOWALLOC_MAX : IOS_LOWALLOC_PLAIN; }\n"
+cap = "".join(cut_line(s) for s in ("#define IOS_LOWALLOC_MAX ", "#define IOS_LOWALLOC_PLAIN ", "static int ios_lowalloc_capacity(void) {"))
 clip = cut("static int ios_query_clip_enabled(void)\n{")
 blocked = cut("static int ios_query_first_blocked( char *lo, char *hi, char **bs, char **be )\n{")
 poolfix = cut("static void ios_query_pool_fix( char *base, char *end, char **region_end, BOOL *fake_reserved )\n{")
-check("the low-alias table size is chosen by the switch", cap in src and "#define IOS_LOWALLOC_PLAIN 16" in src and "#define IOS_LOWALLOC_MAX   48" in src[:src.index("IOS_LOWALLOC_PLAIN") + 40])
 
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if not cc:
@@ -65,8 +62,6 @@ else:
 typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
-#define IOS_LOWALLOC_MAX 48
-#define IOS_LOWALLOC_PLAIN 16
 static int lines;
 #define dprintf(fd, ...) (lines++)
 struct list { struct list *next, *prev; };
@@ -144,18 +139,6 @@ int main(int argc, char **argv)
             r = run("cases")
             check("the pure parts of the clip", r.returncode == 0, r.stdout + r.stderr)
 
-# ---- the source
-reg = cut("static void ios_image_lowalias_register( unsigned long long pref_base, unsigned long long real_base,\n                                         unsigned long long size, const char *why )\n{")
-ret = cut("static void ios_image_lowalias_retire( unsigned long long real_base )\n{")
-check("the registration and the retire return at once without the switch",
-      "if (!ios_image_lowalias_enabled()) return;" in reg and "if (!ios_image_lowalias_switch()) return;" in ret)
-check("the clip returns at once without the switch", "if (!ios_query_clip_enabled()) return;" in cut("static void ios_query_clip_free( char *base, char **region_start, char **region_end,\n                                 BOOL *fake_reserved )\n{"))
-check("the query hook runs only for a range the view tree calls free",
-      "if (!view && !fake_reserved) ios_query_clip_free( base, &alloc_base, &alloc_end, &fake_reserved );" in src)
-check("the unmap hook runs only for an image view", "if (view->protect & SEC_IMAGE) ios_image_lowalias_retire( (unsigned long long)(uintptr_t)view->base );" in src)
-check("the switches are read once each", src.count('getenv( "MADEIRA_IMAGE_LOW_ALIAS" )') == 1 and src.count('getenv( "MADEIRA_QUERY_CLIP" )') == 1)
-text = (R / "recommended/recommendations.json").read_text() + (R / "build/tools/autotune_rules.py").read_text()
-check("no recommended list and no auto-tune rule sets either", "MADEIRA_IMAGE_LOW_ALIAS" not in text and "MADEIRA_QUERY_CLIP" not in text)
 
 print("PASS: query clip and image low alias" if ok else "FAIL: query clip and image low alias")
 sys.exit(0 if ok else 1)

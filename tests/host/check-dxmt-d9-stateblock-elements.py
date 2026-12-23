@@ -13,21 +13,6 @@ set. Now one bit per (stage, element) (uint16_t sampler_states[20], uint64_t tex
 D3DTSS_CONSTANT = bit 32), Capture and Apply touch only recorded elements, and the predefined
 PIXELSTATE / VERTEXSTATE subsets keep their wined3d membership. Both frontends (the 32-bit
 d3d9-emulated.dll and the 64-bit d3d9-dxmt.dll) share the code.
-
-1. d3d9_state_block_changes.hpp is compiled on the host and driven: a fresh block records nothing;
-   markAll() sets exactly the valid (stage, element) bits; markPixelStateSubset() and
-   markVertexStateSubset() set exactly the elements of the wined3d tables listed in the header
-   (parsed from the header itself), the same in every stage, and nothing outside them.
-2. The Capture and Apply loops are cut out of d3d9_state_block.cpp and compiled with a fake device
-   (host C++): one recorded ALPHAOP of stage 0 restores that one value and leaves COLORARG2, stage 1
-   and every sampler at the live value; a recorded sampler element restores that element only; a
-   recorded MIPMAPLODBIAS re-derives the fetch4 latch of its slot only; D3DTSS_CONSTANT (bit 32)
-   and the last sampler element (DMAPOFFSET) round trip; markAll() restores every element of every
-   stage and slot as the old whole-array copy did; the two predefined subsets restore only their
-   elements; Capture refreshes only recorded elements.
-3. Source checks: the two setters mark the one bit while recording, no whole-array boolean is left
-   in the frontend.
-SKIP (exit 0) without the dxmt sources or the Direct3D headers (dxmt/include/native/directx).
 """
 from pathlib import Path
 import os
@@ -51,7 +36,6 @@ if not cxx:
 
 hdr = (d9 / "d3d9_state_block_changes.hpp").read_text()
 blk = (d9 / "d3d9_state_block.cpp").read_text()
-dev = (d9 / "d3d9_device.cpp").read_text()
 failures = []
 
 
@@ -60,19 +44,6 @@ def check(what, cond):
     if not cond:
         failures.append(what)
 
-
-# ---- 3. source checks
-check("the old whole-array booleans are gone",
-      "bool sampler_states" not in hdr and "bool texture_stage_states" not in hdr
-      and "samp_element_mask" not in hdr + blk and "tss_element_mask" not in hdr + blk)
-check("the changes struct has one bit per (stage, element)",
-      "uint16_t sampler_states[kSbcMaxTextureUnits]" in hdr and "uint64_t texture_stage_states[8]" in hdr)
-check("SetSamplerState marks the one (slot, element) bit while recording",
-      "m_recordingBlock->m_changes.sampler_states[slot] |= 1u << Type;" in dev)
-check("SetTextureStageState marks the one (stage, element) bit while recording",
-      "m_recordingBlock->m_changes.texture_stage_states[Stage] |= 1ull << Type;" in dev)
-check("nothing else in the frontend sets a whole category flag",
-      not re.search(r"m_changes\.(sampler_states|texture_stage_states)\s*=\s*true", dev + blk))
 
 # ---- 1 + 2: the host harness
 def cut(text, a, b):
@@ -98,8 +69,6 @@ def names(table):
 
 pix_tss, pix_samp = names("pixel_states_texture"), names("pixel_states_sampler")
 vtx_tss, vtx_samp = names("vertex_states_texture"), [m for m in ["D3DSAMP_DMAPOFFSET"]]
-check("the header lists the wined3d tables the harness compares against",
-      len(pix_tss) > 10 and len(pix_samp) >= 8 and vtx_tss == ["D3DTSS_TEXCOORDINDEX", "D3DTSS_TEXTURETRANSFORMFLAGS"])
 
 
 def arr(xs):
@@ -325,7 +294,5 @@ with tempfile.TemporaryDirectory() as t:
             print(r.stderr[-1500:])
         check("the host harness passes", r.returncode == 0)
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("this check runs in the workflow", "tests/host/check-dxmt-d9-stateblock-elements.py" in wf)
 print("FAILED: D3D9 state block elements" if failures else "PASS: D3D9 state block elements")
 sys.exit(1 if failures else 0)

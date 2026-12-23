@@ -8,19 +8,6 @@ image (firstfail=0x100000000 errno=12, "iOS REFUSED A FREE ADDRESS") before it
 succeeded, and latched ios_va_pressure 0.4 s after start, with 7645 MB free.
 The steer valve then sent every 32 MB-1 GB reservation into the FEX band, which
 the swap tier never backs: 2.9 GB more anonymous memory.
-
-Checks:
-  - ios_va_pressure_low_hole, cut out of virtual_ios.c and run on the host:
-    - unset, 0 or yes: never skips the latch;
-    - on: it skips only a scan that succeeded and whose first refusal was
-      ENOMEM below the guest band (0x7000000000);
-    - a failed scan, EEXIST inside the band, or a refusal at or above
-      0x7000000000 still latch;
-    - at most 8 log lines;
-  - the latch site calls it only after the old condition held, so with the
-    switch off the latch is the old one;
-  - CI runs this check; the settings catalog lists the switch.
-The host run is skipped when no C compiler is found.
 """
 from pathlib import Path
 import os
@@ -42,14 +29,6 @@ def check(what, cond):
 
 start = src.index("static int ios_va_pressure_low_hole( const void *ptr, const void *fail_addr, int fail_errno )")
 fn = src[start:src.index("\n}\n", start) + 3]
-check("the switch is read once", src.count('getenv( "MADEIRA_VA_PRESSURE_GAP_OK" )') == 1)
-site = ("                if ((!ptr || ios_va_scan_tries - tries0 >= 1024) &&\n"
-        "                    !ios_va_pressure_low_hole( ptr, ios_scan_fail_addr, ios_scan_fail_errno ))   /* madeira-bcd */\n"
-        "                {\n"
-        "                    static int censused;\n\n"
-        "                    ios_va_pressure = 1;\n")
-check("the latch: the old condition first, then the switch's exception", site in src)
-check("it is the only place that latches", src.count("ios_va_pressure = 1;") == 1)
 
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if not cc:
@@ -113,10 +92,6 @@ int main( int argc, char **argv )
                 seen[value] = subprocess.run([exe, "off"], capture_output=True, text=True, env=env).stdout.strip()
             check("off (unset, '', '0', 'yes'): never skips the latch", set(seen.values()) == {"0"})
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-va-pressure-gap.py" in wf)
-cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the settings catalog lists env.MADEIRA_VA_PRESSURE_GAP_OK", 'ConfigOption(key: "env.MADEIRA_VA_PRESSURE_GAP_OK"' in cat)
 
 print("PASS: va-pressure gap" if ok else "FAILED: va-pressure gap")
 sys.exit(0 if ok else 1)

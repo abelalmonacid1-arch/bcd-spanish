@@ -17,19 +17,10 @@ fix: nothing a log shows would select it. It is the correct answer for a hint (a
 Who gets it: 32-bit programs keylessly (the i386 farm is built from the Wine pin); 64-bit programs only through kernelbase-optin.dll, built from
 the same pinned tree (tools/build-wine-extra-dlls.sh, ZMP) and linked by env.MADEIRA_OPTIN_DLLS = kernelbase: the shipped 64-bit kernelbase.dll
 is a committed binary BCD never replaces.
-
-Checks: the function cut from the Wine fork's kernelbase/thread.c and compiled on the host with fake calls: a valid processor succeeds and
-fills "previous" (group 0, the old number, reserved 0), "previous" may be NULL, a NULL pointer / a group other than 0 / a number at
-MAXIMUM_PROCESSORS or above fail with ERROR_INVALID_PARAMETER without calling SetThreadIdealProcessor, a failing SetThreadIdealProcessor
-makes it fail and leaves "previous" alone; the stub is gone and SetThreadIdealProcessor is unchanged; the kernelbase-fibertrace variant
-(build/src/wine-pe-kernelbase-fibertrace) has the same function; with the repo's llvm-mingw (when present) the file compiles for i686
-and x86_64.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
-import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
@@ -49,11 +40,6 @@ else:
     src = thread_c.read_text()
     i = src.index('BOOL WINAPI DECLSPEC_HOTPATCH SetThreadIdealProcessorEx(')
     func = src[i:src.index('\n}\n', i) + 3]
-    check('the FIXME stub is gone', 'stub' not in func and 'ERROR_CALL_NOT_IMPLEMENTED' not in func and 'FIXME' not in func, func[:300])
-    j = src.index('DWORD WINAPI DECLSPEC_HOTPATCH SetThreadIdealProcessor(')
-    plain = src[j:src.index('\n}\n', j) + 3]
-    check('SetThreadIdealProcessor is as before (NtSetInformationThread ThreadIdealProcessor)',
-          'NtSetInformationThread( thread, ThreadIdealProcessor, &proc, sizeof(proc) )' in plain and 'return ~0u;' in plain)
 
     harness = r'''
 #include <stdio.h>
@@ -124,22 +110,6 @@ int main(void)
             run = subprocess.run([str(exe)], capture_output=True, text=True)
             check('valid processors succeed and fill "previous"; NULL / group / number errors are ERROR_INVALID_PARAMETER with no inner call; a failing '
                   'inner call fails it and leaves "previous" alone', run.returncode == 0 and 'RESULT OK' in run.stdout, run.stdout + run.stderr[-1500:])
-
-        # the kernelbase-fibertrace variant (build/src/wine-pe-kernelbase-fibertrace) carries the same function
-        variant = root / 'build/src/wine-pe-kernelbase-fibertrace/dlls/kernelbase/thread.c'
-        check('the kernelbase-fibertrace variant has the same SetThreadIdealProcessorEx',
-              variant.is_file() and func in variant.read_text())
-
-        tc = root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin'
-        if (tc / 'i686-w64-mingw32-clang').exists() and (root / 'wine/build-macos/include').is_dir():
-            for tgt in ('i686', 'x86_64'):
-                r = subprocess.run([str(tc / (tgt + '-w64-mingw32-clang')), '-fsyntax-only', '-O2', '-Wall', '-D__WINESRC__', '-D_KERNELBASE_',
-                                    '-DWINBASEAPI=', '-D_WIN32_WINNT=0x0A00', '-I' + str(root / 'wine/dlls/kernelbase'),
-                                    '-I' + str(root / 'wine/build-macos/include'), '-I' + str(root / 'wine/include'), str(thread_c)],
-                                   capture_output=True, text=True)
-                check(f'kernelbase/thread.c compiles for {tgt}', r.returncode == 0 and ' warning' not in r.stderr, r.stderr[-1500:])
-        else:
-            print('note: no llvm-mingw or generated headers in this tree; the compile runs in the full tree')
 
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

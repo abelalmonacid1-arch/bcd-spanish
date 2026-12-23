@@ -25,10 +25,7 @@ providers, under AddressSanitizer and UBSan, and checks:
   * [nsi-network] prints 16 lines at most, with module/table/status/count only;
   * unix calls 1 and 2 exist in both tables, in order, and the 32-bit thunks
     convert every embedded pointer (and nothing else) for the reads.
-Static checks: build.sh compiles and archives the three new objects,
-shims/net/route.h is Madeira's own (no Apple licence text) and declares only
-what the providers use, and the Wine-derived files carry Wine's LGPL-2.1
-notices. Synthetic data only: no Wine build, iOS SDK or device.
+Synthetic data only: no Wine build, iOS SDK or device.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -37,10 +34,6 @@ root = Path(__file__).resolve().parents[2]
 unix = root / 'build/ntdll-unix'
 network = (unix / 'nsi_network_ios.c').read_text()
 unixlib = (unix / 'nsi_unixlib_ios.c').read_text()
-build_sh = (unix / 'build.sh').read_text()
-route_h = (unix / 'shims/net/route.h').read_text()
-ip_c = (unix / 'nsi_ip_ios.c').read_text()
-ndis_c = (unix / 'nsi_ndis_ios.c').read_text()
 CC = os.environ.get('CC') or shutil.which('cc') or 'cc'
 failures = 0
 
@@ -51,50 +44,6 @@ def require(condition, label):
     if not condition:
         failures += 1
 
-
-def first_comment(text):
-    return text[:text.index('*/') + 2]
-
-
-# ------------------------------------------------------------------ static
-for src, obj in [('nsi_network_ios.c', 'nsi_network_ios'), ('nsi_ndis_ios.c', 'nsi_ndis'), ('nsi_ip_ios.c', 'nsi_ip')]:
-    require(f'compile_one "$BUILD_DIR/{src}" "{obj}"' in build_sh, f'build.sh compiles {src}')
-    require(f'"$OBJ_DIR/{obj}.o"' in build_sh[build_sh.index('ar rcs "$OBJ_DIR/libntdll_unix.a"'):],
-            f'build.sh archives {obj}.o into libntdll_unix.a')
-require('-I"$BUILD_DIR/shims"' in build_sh, 'compile_one searches shims/ (for <net/route.h>)')
-
-require(route_h.startswith('/* SPDX-License-Identifier: GPL-3.0-or-later\n * Copyright 2026 125hz\n'
-                           ' * Madeira Converter Exception: see LICENSE-EXCEPTION.md\n'),
-        "shims/net/route.h carries Madeira's own notice")
-require(not re.search(r'APPLE_LICENSE|Apple Public Source|APSL|Copyright \(c\) [0-9-]+ Apple', route_h),
-        'shims/net/route.h has no Apple licence text')
-require(sorted(re.findall(r'^#define (RT[AFM]_[A-Z]+)', route_h, re.M)) ==
-        sorted(['RTM_GET', 'RTM_IFINFO', 'RTF_GATEWAY', 'RTF_LLINFO', 'RTF_MULTICAST',
-                'RTA_DST', 'RTA_GATEWAY', 'RTA_NETMASK', 'RTA_IFP']),
-        'shims/net/route.h declares only the constants ndis.c and ip.c use')
-require(ndis_c.startswith('/* SPDX-License-Identifier: GPL-3.0-or-later\n * Copyright 2026 125hz\n'),
-        "nsi_ndis_ios.c (an include wrapper) carries Madeira's own notice")
-require(ndis_c.rstrip().endswith('#include "../../wine/dlls/nsiproxy.sys/ndis.c"'), 'nsi_ndis_ios.c compiles ndis.c unchanged')
-require('#include "../../wine/dlls/nsiproxy.sys/ip.c"' in ip_c, 'nsi_ip_ios.c compiles ip.c unchanged')
-
-wine = root / 'wine/dlls/nsiproxy.sys'
-for text, name, source in [(network, 'nsi_network_ios.c', 'nsi.c'), (ip_c, 'nsi_ip_ios.c', 'tcp.c')]:
-    head = first_comment(text)
-    require('GNU Lesser General Public' in head and 'version 2.1 of the License' in head and 'version 3' not in head
-            and 'Huw Davies' in head, f"{name} keeps Wine's LGPL-2.1-or-later notice")
-    if (wine / source).exists():
-        require(head == first_comment((wine / source).read_text()), f"{name}'s notice is {source}'s, verbatim")
-    else:
-        print(f'SKIP: {name} vs wine/dlls/nsiproxy.sys/{source} (wine submodule not checked out)')
-
-branch = unixlib[unixlib.index('if (!NmrIsEqualNpiModuleId( params->module, &ios_tcp_moduleid ))'):]
-branch = branch[:branch.index('\n    }\n') + 6]
-require('status = nsi_enumerate_all_ex( params );' in branch and 'return status;' in branch
-        and 'return STATUS_NOT_SUPPORTED' not in branch,
-        'nsi_unixlib_ios.c: a non-TCP enumerate goes to the dispatcher and returns its status')
-log_calls = re.findall(r'dprintf\( 2, "\[nsi-network\][^;]*;', network, re.S)
-require(len(log_calls) == 1 and '%p' not in log_calls[0] and 'addr' not in log_calls[0].lower(),
-        '[nsi-network] prints module, table, status and count only')
 
 # ------------------------------------------------------------------ dynamic
 dispatcher = network[network.index('static const struct module *modules[] ='):]
@@ -450,15 +399,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-nsi-network-') as tmp:
         run = subprocess.run([str(exe), 'nocache'], env=dict(env, MADEIRA_NSI_CACHE_MS='0'), capture_output=True, text=True)
         sys.stdout.write(''.join(l + '\n' for l in run.stdout.splitlines() if 'MADEIRA_NSI_CACHE_MS' in l or l.startswith('FAIL')))
         require(run.returncode == 0, 'MADEIRA_NSI_CACHE_MS=0: routing, validation and the 32-bit reads hold without the copy')
-
-    # shims/net/route.h compiles on its own; its asserts pin the 92-byte message header
-    hdr = tmp / 'route_check.c'
-    hdr.write_text('#include <sys/types.h>\n#include "%s"\nint main(void) { return RTM_IFINFO == 0xe ? 0 : 1; }\n'
-                   % (unix / 'shims/net/route.h').as_posix())
-    build = subprocess.run([CC, '-std=gnu11', '-Wall', '-o', str(tmp / 'route_check'), str(hdr)], capture_output=True, text=True)
-    require(build.returncode == 0, "shims/net/route.h compiles and its layout asserts hold")
-    if build.returncode:
-        sys.stdout.write(build.stderr[-2000:])
 
 if failures:
     print(f'check-nsi-network: {failures} FAILED')

@@ -25,20 +25,15 @@ writer (seen at once after dircache_changed, within the trust window otherwise, 
 cannot be listed or is not a directory (left to the scan), a flush past the cache's size limit, and four threads looking up while a fifth creates
 and deletes files. A second harness checks the switch: unset, "", "0", "00", "11" and "true" leave it off with no log line and no generation
 count; "1" turns it on with the banner and the trust window.
-
-In the source: find_file_in_dir asks the cache only for root lookups that may ignore case and are not short names, before its own shortcut, and
-only when the switch is on; the cache locks with pthread_mutex_lock (process_exiting is shared by every pseudo-process); open_unix_file and every
-delete, mkdir, rename and link in the iOS wineserver report changes; the catalog lists both switches with default 0; the two Source-engine rows that exist (Counter-Strike: Source, No More Room in Hell) turn it on from build 632.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 if not (root / "wine/dlls/ntdll/unix/file.c").is_file():
     print("SKIP: no wine sources (check out the submodule)")
     sys.exit(0)
 src = (root / "wine/dlls/ntdll/unix/file.c").read_text()
-fd = (root / "build/wineserver/fd_ios.c").read_text()
 ok = True
 
 
@@ -53,66 +48,6 @@ def check(what, cond, detail=None):
 start = src.index("/* Madeira: directory listings kept in memory for case-insensitive lookups.")
 end = src.index("#endif /* WINE_IOS */", start)
 cut = src[start:end]
-check("cache found in file.c", "static int dircache_find(" in cut and "void madeira_dircache_changed(void)" in cut)
-check("locked with pthread_mutex_lock only",
-      cut.count("pthread_mutex_lock( &dircache_mutex )") == 3 and not re.search(r"(?<!pthread_)mutex_lock\(", cut))
-
-# the real find_file_in_dir: the [file-census] timing wrapper of the same name comes before it in file.c
-ffd = ""
-i = src.find("static NTSTATUS find_file_in_dir(")
-while i >= 0:
-    body = src[i:]
-    body = body[:body.index("\n}\n")]
-    if "/* try a shortcut for this directory */" in body:
-        ffd = body
-        break
-    i = src.find("static NTSTATUS find_file_in_dir(", i + 1)
-check("find_file_in_dir (the one with the shortcut) is found", bool(ffd))
-hook = ffd.index("dircache_find( unix_name, pos, name, length, unix_name + pos + 1 )")
-check("find_file_in_dir asks the cache before its shortcut, for root lookups that ignore case, and tests the switch first",
-      hook < ffd.index("/* try a shortcut for this directory */")
-      and "dircache_enabled() && !check_case && root_fd == AT_FDCWD && pos > 1 && unix_name[0] == '/'" in ffd[:hook])
-check("short names (PROGRA~1) skip the cache",
-      "!(length >= 8 && name[4] == '~' && is_legal_8dot3_name( name, length ))" in ffd[:hook])
-sw = cut[cut.index("static BOOL dircache_enabled(void)"):]
-sw = sw[:sw.index("\n}\n")]
-check("the switch is opt-in: only MADEIRA_DIRCACHE=1 turns it on, the banner prints only then",
-      "dircache_on = v && v[0] == '1' && !v[1];" in sw and "if (dircache_on)\n            ERR( \"[dircache] on," in sw and "[dircache] off" not in cut)
-chg = cut[cut.index("static void dircache_changed(void)"):]
-chg = chg[:chg.index("\n}\n")]
-check("dircache_changed() does nothing while the cache is off", "if (dircache_on <= 0) return;" in chg and chg.index("return;") < chg.index("__atomic_add_fetch"))
-
-ouf = src[src.index("NTSTATUS open_unix_file("):]
-ouf = ouf[:ouf.index("\n}\n")]
-check("open_unix_file reports a create", "disposition != FILE_OPEN && disposition != FILE_OVERWRITE) dircache_changed();" in ouf)
-
-check("server declares the hook weak", "extern void madeira_dircache_changed(void) __attribute__((weak));" in fd)
-def follows(call, within=200):
-    """every occurrence of call is followed by dircache_changed() soon after"""
-    spots = [m.start() for m in re.finditer(re.escape(call), fd)]
-    return bool(spots) and all("dircache_changed();" in fd[s:s + within] for s in spots)
-check("server reports delete on close", follows("else unlink( fd->unix_name );", 60))
-check("server reports the read-only link replacement", follows("if (unlink( name ) == -1) goto keep;", 60))
-check("server reports mkdir", follows("if (mkdir( name, *mode ) == -1)", 300))
-check("server reports renames and links",
-      follows("if (rename( fd->unix_name, reparse_name ))", 200)
-      and follows("if (rename( fd->unix_name, base_name ) < 0)", 160)
-      and follows("if (link( fd->unix_name, name ))", 160)
-      and follows("    if (rename( fd->unix_name, name ))\n", 200))
-
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-for key in ("env.MADEIRA_DIRCACHE", "env.MADEIRA_DIRCACHE_TTL_MS"):
-    i = gen.find('"%s": {' % key)
-    check("the catalog generator describes %s with its default (0, resp. 1000)" % key, i >= 0 and ('"default": "0"' if key.endswith("DIRCACHE") else '"default": "1000"') in gen[i:i + 900])
-import json
-rec = json.loads((root / "recommended/recommendations.json").read_text())
-rows = {r["id"]: r for r in rec["rules"]}
-for rid in ("counter-strike-source", "no-more-room-in-hell"):
-    lines = [l for l in rows[rid]["config"] if isinstance(l, dict)]
-    check("the %s row turns the cache on from build 632" % rid, {"line": "env.MADEIRA_DIRCACHE = 1", "minBuild": 632} in lines)
-check("no other row sets it", sorted(r["id"] for r in rec["rules"] if "MADEIRA_DIRCACHE" in json.dumps(r["config"])) == ["counter-strike-source", "no-more-room-in-hell"])
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the workflow runs this check", "python3 tests/host/check-dircache.py" in wf)
 
 harness = r'''
 #include <stdio.h>

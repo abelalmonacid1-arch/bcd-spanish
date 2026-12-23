@@ -358,7 +358,7 @@ import UniformTypeIdentifiers
                       [("", "None")] + BCDPostFXLive.listLUTs().map { ($0, $0) },
                       note: "Optional Adobe .cube color grading file imported in Settings › Graphics."),
         ]
-        // MetalFX frame interpolation needs iOS 26; below it the switch is not offered (check-frame-gen-ios26.py).
+        // MetalFX frame interpolation needs iOS 26; below it the switch is not offered.
         if #available(iOS 26.0, *) {
             settings.append(Self.toggle("framegen", "Frame generation (experimental)", profile.get("env.MADEIRA_FRAMEGEN") == "1",
                                         note: "MetalFX makes up a frame between every two the game draws: twice the frames, for GPU time, a little delay and some smearing at edges and the HUD. The frame-rate limit is ignored while it is on. Turn it off if the game runs below about 40 FPS without it: it waits for screen buffers and can hold such a game at 20 FPS."))

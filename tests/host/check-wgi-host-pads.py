@@ -3,20 +3,10 @@
 
 Horizon Zero Dawn (build 471, 2026-10-09 15:01) reads its controller only
 through Windows.Gaming.Input.Gamepad, which Wine feeds from HID devices alone.
-provider.c adds a provider per connected XInput slot. Checks:
-  - main.c polls once with the HID providers and waits through
-    madeira_host_pads_wait; without MADEIRA_WGI_HOST_PADS=1 that wait is the
-    old INFINITE one and nothing else runs;
-  - compiled: provider.c's XINPUT_STATE conversion followed by Wine's own
-    gamepad.c reading code gives the GamepadReading Windows gives for the same
-    XInput state (buttons, d-pad, both sticks with up positive, triggers);
-  - the Wine 12 PE build (build/wine12/modules.tsv) ships the arm64ec
-    windows.gaming.input.dll built from the wine submodule.
-Needs python3 and a C compiler.
+provider.c adds a provider per connected XInput slot.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -33,31 +23,6 @@ def function(source, signature, closing='\n}\n'):
 with tempfile.TemporaryDirectory(prefix='madeira-wgi-') as directory:
     temporary = Path(directory)
     provider = (wgi / 'provider.c').read_text()
-    main = (wgi / 'main.c').read_text()
-
-    init = function(main, 'static void initialize_providers( void )')
-    assert init.rstrip().endswith('SetupDiDestroyDeviceInfoList( set );\n    madeira_host_pads_poll();\n}'), \
-        'the first poll runs with the HID providers, before DllGetActivationFactory returns'
-    assert '} while (madeira_host_pads_wait());' in main and 'INFINITE, QS_ALLINPUT' not in main
-    wait = function(provider, 'BOOL madeira_host_pads_wait( void )')
-    assert 'on ? 500 : INFINITE' in wait, 'without the switch the monitor thread waits as before'
-    assert 'return ret == WAIT_OBJECT_0 || (on && ret == WAIT_TIMEOUT);' in wait, \
-        'the loop ends on what ended it before'
-    enable = function(provider, 'static BOOL WINAPI madeira_host_pads_init(')
-    assert 'GetEnvironmentVariableW( L"MADEIRA_WGI_HOST_PADS"' in enable and 'wcscmp( value, L"1" )' in enable, \
-        'opt-in: exactly MADEIRA_WGI_HOST_PADS=1'
-    assert enable.index('wcscmp( value, L"1" )') < enable.index('LoadLibraryW( L"xinput1_4.dll" )'), \
-        'nothing is loaded without the switch'
-    poll = function(provider, 'void madeira_host_pads_poll( void )')
-    assert poll.index('if (!madeira_host_pads_enabled()) return;') < poll.index('madeira_xget('), \
-        'no XInput call without the switch'
-    assert 'manager_on_provider_created( &impl->IGameControllerProvider_iface );' in poll
-    assert 'manager_on_provider_removed( &impl->IGameControllerProvider_iface );' in poll
-    assert '*value = WineGameControllerType_Gamepad;' in provider
-    vibration = function(provider, 'static HRESULT WINAPI host_provider_put_Vibration(')
-    assert 'struct madeira_xvibration motors = { value.rumble, value.buzz };' in vibration and 'madeira_xset(' in vibration
-    print('PASS: opt-in (MADEIRA_WGI_HOST_PADS=1), first poll with the HID providers, a poll every 500 ms, '
-          'Gamepad type, rumble to XInputSetState')
 
     # The conversion, followed by Wine's own reading code from gamepad.c.
     xstate = function(provider, 'struct madeira_xstate          /* XINPUT_STATE */', '\n};\n')
@@ -166,7 +131,3 @@ int main( void )
         subprocess.run([str(binary)], check=True)
     else:
         print('SKIP: no C compiler')
-
-rows = [l.split('\t') for l in (root / 'build/wine12/modules.tsv').read_text().splitlines() if l and not l.startswith('#')]
-assert ['arm64ec', 'windows.gaming.input.dll', 'dlls/windows.gaming.input/arm64ec-windows/windows.gaming.input.dll'] in rows
-print('PASS: the Wine 12 PE build (build/wine12/modules.tsv) ships the arm64ec windows.gaming.input.dll built from the wine submodule')

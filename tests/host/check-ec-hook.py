@@ -20,17 +20,7 @@ def check(cond, what):
 start = native.index('static int ios_ec_hook_peek(')
 report_start = native.index('static void ios_ec_hook_report(', start)
 report = native[start:native.index('\n}', report_start) + 2] + '\n'
-check('virtual_check_buffer_for_read(' not in report and report.count('ios_ec_hook_peek(') == 3,
-      'the report reads jump slots and targets only through the fault-free peek')
-check('mach_vm_read_overwrite( mach_task_self(), (mach_vm_address_t)addr, size,' in report,
-      'the peek is a kernel copy (an unreadable address returns an error, never a SIGBUS)')
 
-sync = native.index('/* Compare code before any copy overwrites .hexpthk changes.')
-copy = native.index('memcpy(jit_rw_dest, base, size);', sync)
-block = native[sync:copy]
-check('ios_ec_hook_report( idx,' in block and 'code_ranges[r]' in block,
-      'all executable sections are compared before synchronization, including thunks')
-check('ios_patch_length <= rgn_end - requested' in block, 'requested byte ranges are bounds checked')
 
 harness = r'''
 #include <stdio.h>
@@ -192,8 +182,6 @@ with tempfile.TemporaryDirectory() as tmp:
             check('jump -> 0 ' in out[1], 'jmp [rip+x] through an unreadable slot: no target')
             check(f'jump -> {far + 0xc0:#x} ' in out[2], 'jmp [rip+0] to an unreadable target: the target is named')
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('python3 tests/host/check-ec-hook.py' in wf, 'the CI workflow runs this check')
 
 print('%d failure(s)' % len(failures))
 sys.exit(1 if failures else 0)

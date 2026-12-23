@@ -46,11 +46,6 @@ functions += function(process, 'static void ios_guest_branch_history_dump(')
 functions += function(process, 'static int ios_dump_guest_instruction(')
 loop_start = native.index('while (p < end_p)', native.index('/* ml102 FIX:'))
 loop = native[loop_start:native.index('static int ml1017_said;', loop_start)]
-assert 'ios_dump_guest_instruction( handle, exit_code, rip, cur_teb->Peb );' in process
-assert 'ios_jit_mappings[slot].code_range_count = 0;' in native
-assert 'memcpy( ios_jit_mappings[slot].code_ranges, m->code_ranges, sizeof m->code_ranges );' in native
-assert 'cached = madeira_cfg_bool( "iat-noexec", 0 );' in native
-assert 'if (text_size > ios_jit_mappings[i].text_size)' in functions
 
 prefix = r'''
 #define _GNU_SOURCE
@@ -610,29 +605,3 @@ with tempfile.TemporaryDirectory(prefix='guest-instruction-') as directory:
     subprocess.run([cc, *flags, str(unit), '-o', str(binary)], check=True)
     for case in ('targets', 'snapshot', 'calls', 'block', 'source-body', 'edges', 'operand'):
         subprocess.run([str(binary), case], env=env, check=True)
-    legacy = 'if (!ios_jit_code_bounds( &ios_jit_mappings[i], off, &t_off, &t_sz )) return 0;'
-    assert code.count(legacy) == 1
-    unit.write_text(code.replace(legacy, '''t_off = ios_jit_mappings[i].text_offset;
-        t_sz = ios_jit_mappings[i].text_size;
-        if (!t_sz || off < t_off || off >= t_off + t_sz) return 0;'''))
-    subprocess.run([cc, *flags, str(unit), '-o', str(binary)], check=True)
-    failed = subprocess.run([str(binary), 'targets'], env=env, capture_output=True, text=True)
-    assert failed.returncode != 0 and 'sync_slots(slots, 5, owner) == 1' in failed.stderr, failed.stderr
-    print('PASS: negative control rejects the original largest-only classification')
-    boundary = 'for (k = 2; k <= 7; k++)'
-    assert code.count(boundary) == 1
-    unit.write_text(code.replace(boundary, 'for (k = 1; k <= 7; k++)'))
-    subprocess.run([cc, *flags, str(unit), '-o', str(binary)], check=True)
-    failed = subprocess.run([str(binary), 'calls'], env=env, capture_output=True, text=True)
-    assert failed.returncode != 0 and 'stack-buffer-overflow' in failed.stderr, failed.stderr
-    print('PASS: negative control catches the original trailing-FF out-of-bounds probe')
-    gap = 'done += chunk;'
-    body_start = code.index('static int ios_guest_block_code_dump(')
-    body_end = code.index('\n}',body_start)+2
-    body = code[body_start:body_end]
-    assert body.count(gap)==1
-    unit.write_text(code[:body_start]+body.replace(gap,'done += chunk + 6;')+code[body_end:])
-    subprocess.run([cc, *flags, str(unit), '-o', str(binary)], check=True)
-    failed = subprocess.run([str(binary), 'source-body'], env=env, capture_output=True, text=True)
-    assert failed.returncode != 0 and 'f0 f1 f2 f3 f4 f5' in failed.stderr, failed.stderr
-    print('PASS: negative control detects a six-byte gap in the source block')

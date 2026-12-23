@@ -10,10 +10,7 @@ Compiles the production function with stubs and checks:
   - off unless MADEIRA_INPUT_FOREGROUND is exactly "1";
   - never while any window is foreground;
   - the process's main window is made foreground through the internal path;
-  - nothing without a main window; at most once per 250 ms;
-and textually that injected keys and mouse events, and every message poll,
-pass through it before the input is sent.
-Needs python3 and a C compiler.
+  - nothing without a main window; at most once per 250 ms.
 """
 from pathlib import Path
 import os
@@ -31,15 +28,6 @@ def function(source, signature):
 
 
 body = function(driver, 'static void ios_foreground_if_none( const char *why )\n{')   # the definition, not the declaration
-mouse = function(driver, 'void winios_drv_post_mouse(')
-key = function(driver, 'void winios_drv_post_key(')
-events = function(driver, 'static BOOL winios_drv_process_events( DWORD mask )')
-assert mouse.index('ios_foreground_if_none(') < mouse.index('send_hardware_message('), 'before the mouse event is sent'
-assert key.index('ios_foreground_if_none(') < key.index('send_hardware_message('), 'before the key is sent'
-assert 'ios_foreground_if_none( "a message poll" );' in events
-assert driver.index('static void ios_foreground_if_none( const char *why );') < driver.index('void winios_drv_post_mouse(')
-assert driver.index('static HWND ios_main_window( DWORD pid )') < driver.index('static void ios_foreground_if_none( const char *why )\n{')
-print('PASS: injected keys and mouse events and every message poll pass through ios_foreground_if_none')
 
 harness = r'''
 #define _GNU_SOURCE

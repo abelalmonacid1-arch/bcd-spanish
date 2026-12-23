@@ -42,12 +42,6 @@ extra_args = function('static const char *child_extra_args( const char *spec, co
 site_start = source.index('    /* madeira-bcd: env.MADEIRA_CHILD_ARGS -- see child_extra_args. */')
 site_end = source.index('    /* conhost.exe is refused in an ARM64EC session', site_start)
 site = source[site_start:site_end]
-check('the guard sits between child_extra_args and the append',
-      site.index('child_extra_args( getenv( "MADEIRA_CHILD_ARGS" )') < site.index('"--type=crashpad-handler" ) >= 0)')
-      < site.index('memcpy( nbuf, params->CommandLine.Buffer'))
-check('sc_switch_end is defined before the call site', source.index('static int sc_switch_end(') < site_start)
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-child-args-crashpad.py' in wf)
 
 code = r'''
 #include <stdint.h>

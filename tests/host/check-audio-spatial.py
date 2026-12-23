@@ -5,7 +5,7 @@ Compiles ios_audio_spatial_off, ios_audio_is_spatial_probe and ios_is_format_sup
 stubs. With the switch, exactly the probe Wine's SpatialAudioClient_Create makes (shared render,
 WAVE_FORMAT_IEEE_FLOAT, mono, 48 kHz, 32-bit) gets AUDCLNT_E_UNSUPPORTED_FORMAT, so no
 ISpatialAudioClient is made and the game renders through a plain stream; every other format is
-accepted as before, and without the switch the probe is accepted too. create_stream is untouched.
+accepted as before, and without the switch the probe is accepted too.
 """
 from pathlib import Path
 import os, subprocess, sys, tempfile
@@ -81,11 +81,5 @@ with tempfile.TemporaryDirectory() as d:
                 check("  ...said once, and the refusal is logged",
                       "spatial audio is left out" in out.stderr and "refused spatial audio's mono-float probe" in out.stderr)
 
-create = body("static NTSTATUS ios_create_stream(void *args) {")
-check("create_stream refuses nothing (build 533's 12-channel refusal is gone)",
-      "0x88890008" not in create and "MADEIRA_AUDIO_MAX_CHANNELS" not in src)
-catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("settings catalog lists env.MADEIRA_AUDIO_SPATIAL, not the old key",
-      'ConfigOption(key: "env.MADEIRA_AUDIO_SPATIAL"' in catalog and "MADEIRA_AUDIO_MAX_CHANNELS" not in catalog)
 print("FAILED" if bad else "PASS: audio spatial switch")
 sys.exit(bad)

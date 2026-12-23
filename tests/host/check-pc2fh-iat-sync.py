@@ -13,13 +13,12 @@ trampoline at 0x99d60..0x99d80, .hexpthk at 0xa0000, VirtualProtect hook on
 NtQueryFullAttributesFile at 0x993a0 rounded to 0x98000..0x9c000), and verifies:
   1. ios_patch_rtl_pc_to_file_header patches the pool copy and records
      pc2fh_tramp_end == 0x99d80 on the matching ios_jit_mappings entry.
-  2. Calling ios_patch_rtl_pc_to_file_header a second time is idempotent and
-     preserves pc2fh_tramp_end.
-  3. Running the real iat-sync partial memcpy on [0x98000, 0x9c000) preserves
-     every byte of the [pc2fh] trampoline at 0x99d60..0x99d80 instead of
-     clobbering it with 0xCC padding from the PE image.
-  4. A non-ntdll mapping (pc2fh_tramp_end == 0) keeps exact original behavior
-     and still copies bytes after text_offset + text_size.
+  2. Calling ios_patch_rtl_pc_to_file_header a second time returns 0 and
+     records pc2fh_tramp_end again.
+  3. The iat-sync partial memcpy on [0x98000, 0x9c000) preserves every byte of
+     the [pc2fh] trampoline at 0x99d60..0x99d80 and copies the bytes past it.
+  4. A mapping with pc2fh_tramp_end == 0 still gets the bytes after
+     text_offset + text_size copied.
 """
 from pathlib import Path
 import shutil
@@ -47,9 +46,6 @@ sync_start = native.index("/* Determine .text section bounds within THIS region.
 sync_end = native.index("/* Re-apply DIR64 relocations within the synced region.", sync_start)
 sync_block = native[sync_start:sync_end]
 
-assert "pc2fh_tramp_end" in struct_def, "struct ios_jit_mapping missing pc2fh_tramp_end"
-assert "pc2fh_tramp_end" in patch_fn, "ios_patch_rtl_pc_to_file_header must record pc2fh_tramp_end"
-assert "pc2fh_tramp_end" in sync_block, "iat-sync .text skip must consult pc2fh_tramp_end"
 
 harness = f"""
 #include <assert.h>

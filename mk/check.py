@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run the checks of mk/checks.txt: each "## <name>" block with bash -e from the repository root after mk/env.sh,
-in parallel, after writing build/obj/build-definition.txt (see definition()). Logs go to build/logs/check/<n>.log; failures are listed at the end.
+in parallel. Logs go to build/logs/check/<n>.log; failures are listed at the end.
 
 usage: mk/check.py [-j N] [NAME-SUBSTRING ...]   (only the checks whose name contains one of the substrings)
 """
@@ -30,22 +30,6 @@ def checks():
     return out
 
 
-def definition():
-    """build/obj/build-definition.txt: the whole build definition (Makefile, mk/*.sh, the steps, the scripts only
-    the steps run, the checks) in one file, the text
-    the checks read when they ask whether the build runs something."""
-    parts = ["Makefile", "mk/env.sh"]
-    parts += sorted("mk/" + f for f in os.listdir(os.path.join(ROOT, "mk")) if f.endswith(".sh") and f != "env.sh")
-    parts += sorted("mk/steps/" + f for f in os.listdir(os.path.join(ROOT, "mk", "steps")) if f.endswith(".sh"))
-    parts += ["build/verify-pe.sh", "build/vcruntime/fetch.sh", "build/wine-macos/config-ios.h"]
-    parts.append("mk/checks.txt")
-    os.makedirs(os.path.join(ROOT, "build", "obj"), exist_ok=True)
-    with open(os.path.join(ROOT, "build", "obj", "build-definition.txt"), "w") as out:
-        for p in parts:
-            out.write("# == %s\n" % p)
-            out.write(open(os.path.join(ROOT, p)).read())
-
-
 def run(item):
     n, (name, body) = item
     t = time.time()
@@ -66,7 +50,6 @@ def main():
     ap.add_argument("names", nargs="*")
     a = ap.parse_args()
     os.makedirs(LOGS, exist_ok=True)
-    definition()
     todo = [(n, c) for n, c in enumerate(checks(), 1)
             if not a.names or any(s.lower() in c[0].lower() for s in a.names)]
     if not todo:

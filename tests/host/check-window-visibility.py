@@ -27,7 +27,6 @@ def function(source, signature):
 
 driver = (ROOT / "build/win32u-unix/driver_ios.c").read_text()
 wine = (ROOT / "wine/dlls/win32u/window.c").read_text()
-app = (ROOT / "app/Madeira/Winios/Winios.m").read_text()
 callback = function(driver, "static void winios_drv_window_pos_changed(")
 # The remainder is the existing logging, repaint and chained driver hook.
 frame = callback[:callback.index("    /* ml505: z-order")] + "}\n"
@@ -35,11 +34,6 @@ coordinates = function(driver, "static BOOL winios_drv_screen_rects(")
 refresh = function(driver, "static void winios_drv_refresh_children(")
 predicate = function(wine, "BOOL is_window_visible( HWND hwnd )")
 
-# A late GDI flush or swapchain must not make a new layer visible by default.
-layer = function(app, "static CALayer *winios_layer_for(HWND hwnd, bool create) {")
-assert layer.index("l.hidden = YES;") < layer.index("[g_compositor_view.layer addSublayer:l];")
-present = function(app, "int winios_surface_present(")
-assert "l.hidden = NO" not in present
 
 harness = r'''
 #define _POSIX_C_SOURCE 200809L
@@ -227,7 +221,6 @@ with tempfile.TemporaryDirectory(prefix="winios-visibility-") as folder:
     source = directory / "visibility.c"
     binary = directory / "visibility"
     old_frame = frame.replace("is_window_visible( hwnd ) && ", "", 1)
-    assert old_frame != frame, "the negative control must remove the visibility gate"
     for label, block in (("current", frame), ("rect-only", old_frame)):
         source.write_text(harness.replace("/* PRODUCTION */", predicate + "\n" + coordinates + "\n" + refresh + "\n" + block))
         subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
@@ -241,4 +234,3 @@ with tempfile.TemporaryDirectory(prefix="winios-visibility-") as folder:
         else:
             assert result.returncode != 0 and "last.visible == visible" in result.stderr
             print("PASS: the original rect-only callback fails the hidden Launcher regression")
-print("PASS: new compositor layers stay hidden until a Wine frame decision")

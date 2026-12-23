@@ -1,18 +1,5 @@
 #!/usr/bin/env python3
-"""[guest-log] mirror in wine's dlls/ntdll/unix/file.c (the wine submodule, or $WINE_SRC); no Wine runs.
-
-1. NtWriteFile hands the bytes to ios_guest_log_mirror() after `err:` and
-   before the fd is closed, and the mirror is defined before NtWriteFile.
-2. Compiles the helper region (between the guest-log-test markers) on its own
-   (Linux: the fd's path comes from /proc/self/fd instead of Darwin's
-   F_GETPATH) and writes real files:
-   default mode mirrors error/GPU/display lines of *.log files only, names the
-   file once, skips binary writes and other text files, dedups a repeated
-   line and honours the line budget; MADEIRA_GUEST_LOG=all mirrors every line;
-   MADEIRA_GUEST_LOG=0 and MADEIRA_GUEST_LOG_ERRORS=0 turn it off;
-   errno is preserved. UTF-16 LE/BE (including a separately written BOM) is
-   decoded; malformed UTF-16 and control-containing writes are refused.
-"""
+"""[guest-log] mirror in wine's dlls/ntdll/unix/file.c (the wine submodule, or $WINE_SRC); no Wine runs."""
 from pathlib import Path
 import os, re, subprocess, sys, tempfile
 
@@ -23,9 +10,6 @@ real = wine / "dlls/ntdll/unix/file.c"
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     patched = real.read_text()
-    tail = patched[patched.index("err:\n#ifdef WINE_IOS"):]
-    assert tail.index("ios_guest_log_mirror( unix_handle, buffer, total )") < tail.index("close( unix_handle )")
-    assert patched.index("static void ios_guest_log_mirror") < patched.index(" *              NtWriteFile   (NTDLL.@)")
 
     region = patched[patched.index("/* guest-log-test:begin"):patched.index("/* guest-log-test:end */")]
     wide_writes = {
@@ -178,5 +162,5 @@ int main( int argc, char **argv )
     assert len([l for l in run({"MADEIRA_GUEST_LOG_LIMIT": "2"}, "wide") if re.match(r"\[guest-log\] #\d+", l)]) == 2
     assert len(run({"MADEIRA_GUEST_LOG": "0"}, "wide")) == 1
 
-print("PASS: hooked before close; UTF-8 and UTF-16 LE/BE logs including separate BOM, Unicode "
+print("PASS: UTF-8 and UTF-16 LE/BE logs including separate BOM, Unicode "
       "and bounded prefixes; malformed/binary/non-log writes refused; budget, dedup, modes, bytes and errno preserved")

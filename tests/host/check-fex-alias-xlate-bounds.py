@@ -3,9 +3,8 @@
 
 Needs the fex-xtajit64 source worktree (tools/src.sh fex-xtajit64) and a host
 C++ compiler; no Wine, FEX build or game.
-1. Source/Windows/ARM64EC/IosJitAlias.cpp widens the JIT bounds on each
-   registration (WidenJitBounds) and returns an address outside them unchanged
-   before the walk.
+1. Source/Windows/ARM64EC/IosJitAlias.cpp returns an address outside the JIT
+   bounds unchanged before the walk.
 2. The real BTCpu64IosAddAliasMapping and IosJitReverseTranslate, compiled on
    the host as they are and with the bounds test disabled (a full walk), are
    fed the same 4000 random registrations (new images, re-registrations, PE
@@ -40,7 +39,6 @@ current = (src_dir / ALIAS).read_text()
 # 1. The bounds in the committed source.
 GUARD = ('  if (Addr < __atomic_load_n(&g_JitLow, __ATOMIC_ACQUIRE) || Addr >= __atomic_load_n(&g_JitHigh, __ATOMIC_ACQUIRE)) {\n'
          '    return Addr;\n  }\n')
-assert 'WidenJitBounds(JitBase, Size);' in ev.body(current, 'void BTCpu64IosAddAliasMapping(uint64_t PeBase, uint64_t JitBase, uint64_t Size) {')
 assert ev.body(current, 'uint64_t IosJitReverseTranslate(uint64_t Addr) {').count(GUARD) == 1, 'the bounds test before the walk'
 full_walk = current.replace(GUARD, '', 1)
 

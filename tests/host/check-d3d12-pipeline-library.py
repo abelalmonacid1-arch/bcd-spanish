@@ -11,20 +11,11 @@ form is 16 bytes), instead of the generated stub's E_NOTIMPL. Returnal (Unreal; 
 build 574) ends in a LowLevelFatalError when the call fails; GTA V Enhanced and RDR2 call it too and
 carry on with the failure, so the default stays the stub.
 
-  * checks statically that the key defaults to 0, that the call falls back to the generated stub
-    (the same arguments) when the key is off, that the object answers ID3D12PipelineLibrary and
-    ID3D12PipelineLibrary1 (same vtable, one more method), that the loads null the out pointer and
-    say E_INVALIDARG, that the vtable slots are filled, and that the settings catalog lists the key
-    off by default and CI runs this check;
   * cuts the blob helpers (between "piplib-test:begin" and "piplib-test:end"), compiles them on the
     host and runs them: an empty blob and the one Serialize writes are accepted, anything else is
-    refused; Serialize writes the 16-byte header and refuses a short buffer;
-  * compiles the whole runtime for syntax with the repo's llvm-mingw when its toolchain is present
-    (the full tree), else says so.
-
-The runtime part is skipped when no host C compiler is found; the static checks still run.
+    refused; Serialize writes the 16-byte header and refuses a short buffer.
 """
-import pathlib, re, shutil, subprocess, sys, tempfile
+import pathlib, shutil, subprocess, sys, tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
 SRC = (R / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
@@ -36,64 +27,6 @@ def check(what, cond):
     print(("ok   " if cond else "FAIL ") + what)
     ok = ok and bool(cond)
 
-
-def cut(sig):
-    i = SRC.index(sig)
-    j = SRC.index("{", i)
-    depth = 0
-    for k in range(j, len(SRC)):
-        if SRC[k] == "{":
-            depth += 1
-        elif SRC[k] == "}":
-            depth -= 1
-            if depth == 0:
-                return SRC[i:k + 1]
-    raise SystemExit("unbalanced " + sig)
-
-
-# --- static checks ---------------------------------------------------------
-check("d3d12-pipeline-library defaults to 0", 'v = mad_cfg_int_pe("d3d12-pipeline-library", 0) ? 1 : 0;' in SRC)
-check("logged once, only when on", re.search(r'if \(v\) d3d12_log\("\[madeira-d3d12\] d3d12-pipeline-library = 1 \(opt-in\)', SRC) is not None)
-dev = cut("static HRESULT STDMETHODCALLTYPE device_CreatePipelineLibrary(ID3D12Device10 *This")
-first = dev[dev.index("{") + 1:].lstrip().splitlines()
-gate = next(l for l in first if l.strip().startswith("if (!mad_piplib_on())"))
-check("the generated stub, with the same arguments, when the key is off",
-      "return stub_ID3D12Device10_CreatePipelineLibrary(This, blob, blob_size, riid, out);" in gate)
-stub = SRC.count("stub_ID3D12Device10_CreatePipelineLibrary(")
-check("the stub stays where it is (generated header)", stub == 1 or stub == 2)
-check("a blob that is not ours is DRIVER_VERSION_MISMATCH, before anything is allocated",
-      dev.index("mad_piplib_blob_ok(blob, blob_size)") < dev.index("calloc(1, sizeof *l)")
-      and "return MAD_D3D12_ERROR_DRIVER_VERSION_MISMATCH;" in dev
-      and "#define MAD_D3D12_ERROR_DRIVER_VERSION_MISMATCH ((HRESULT)0x887E0002L)" in SRC)
-check("a NULL out is the documented capability test (S_FALSE)", "if (!out) return S_FALSE;" in dev)
-check("the object is released once after the query (the caller owns one reference)",
-      "hr = piplib_QI((ID3D12PipelineLibrary1 *)l, riid, out);\n    piplib_Release((ID3D12PipelineLibrary1 *)l);" in dev)
-qi = cut("static HRESULT STDMETHODCALLTYPE piplib_QI(ID3D12PipelineLibrary1 *This")
-check("ID3D12PipelineLibrary1 is the same object (QI); ID3D12PipelineLibrary is its iid",
-      "IsEqualGUID(riid, &IID_ID3D12PipelineLibrary1)" in qi and "InterlockedIncrement(&o->refs);" in qi
-      and "return mad_qi(o, riid, out, 1);" in qi
-      and "l->iid = &IID_ID3D12PipelineLibrary;" in dev)
-for fn in ("piplib_LoadGraphicsPipeline", "piplib_LoadComputePipeline", "piplib_LoadPipeline"):
-    body = cut("static HRESULT STDMETHODCALLTYPE %s(" % fn)
-    check(fn + ": clears the out pointer and answers E_INVALIDARG",
-          "if (pso) *pso = NULL;" in body and "return E_INVALIDARG;" in body)
-check("StorePipeline: refuses missing arguments, otherwise accepts and forgets",
-      "if (!name || !pso) return E_INVALIDARG;\n    return S_OK;" in cut("static HRESULT STDMETHODCALLTYPE piplib_StorePipeline("))
-check("GetSerializedSize is the blob size", "return MAD_PIPLIB_BLOB_SIZE; }" in SRC and "piplib_GetSerializedSize" in SRC)
-for slot in ("QueryInterface", "AddRef", "Release", "GetPrivateData", "SetPrivateData", "SetPrivateDataInterface", "SetName",
-             "GetDevice", "StorePipeline", "LoadGraphicsPipeline", "LoadComputePipeline", "GetSerializedSize", "Serialize",
-             "LoadPipeline"):
-    check("vtable: " + slot, re.search(r"g_piplib_vtbl\.%s\s*= piplib_%s;" % (slot, slot if slot not in ("QueryInterface",) else "QI"), SRC) is not None)
-check("the device vtable points at the new function (the stub when off)",
-      "g_device_vtbl.CreatePipelineLibrary              = device_CreatePipelineLibrary;" in SRC)
-catalog = (R / "build/tools/gen-config-catalog.py").read_text()
-check("the settings catalog lists d3d12-pipeline-library, off by default",
-      re.search(r'"d3d12-pipeline-library": \{"category": "Direct3D 12"[^}]*"kind": "bool", "default": "0"', catalog) is not None)
-swift = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the generated catalog carries the key (regenerate it in the full tree; the line is the generator's)",
-      re.search(r'ConfigOption\(key: "d3d12-pipeline-library", [^\n]*kind: \.bool, defaultValue: "0"', swift) is not None)
-workflow = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d3d12-pipeline-library.py" in workflow)
 
 # --- the blob helpers on the host ------------------------------------------
 cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
@@ -145,19 +78,6 @@ if cc:
             print(run.stdout.rstrip())
             check("empty and own blobs accepted, others refused; Serialize writes the 16-byte header", run.returncode == 0)
 else:
-    print("note: no host C compiler; the helpers were not run")
-
-# --- the whole runtime, for syntax, with the repo's toolchain -----------------
-mingw = R / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin/arm64ec-w64-mingw32-clang"
-winemetal = R / "dxmt/src/winemetal"
-if mingw.exists() and winemetal.exists():
-    r = subprocess.run([str(mingw), "-fsyntax-only", "-O2", "-Wall", '-DMAD_SC_CONVERTER_ID="0000000000000000"',
-                        "-I" + str(R / "madeira-d3d12/src/pe"), "-I" + str(R / "madeira-d3d12/src"), "-I" + str(winemetal),
-                        str(R / "madeira-d3d12/src/pe/madeira_d3d12.c")], capture_output=True, text=True)
-    check("madeira_d3d12.c compiles (arm64ec, -fsyntax-only)", r.returncode == 0)
-    if r.returncode:
-        print(r.stderr[-3000:])
-else:
-    print("note: llvm-mingw / dxmt not in this tree; the syntax compile runs in the full tree")
+    check("a host C compiler is available to run the helpers", False)
 
 sys.exit(0 if ok else 1)

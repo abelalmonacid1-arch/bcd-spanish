@@ -457,12 +457,9 @@ lines alternate inside the functions BCD took.
 | `tests/host/check-place-proof.py` | portions | 7 | `8deb759` 125hz 7 |
 | `tests/host/check-rusage-sdk.py` | whole file | 83 | #399 Jelly-RayTian 83 |
 | `tests/host/check-sc-helper-binary.py` | whole file | 265 | #559 125hz 265 |
-| `tests/host/check-sc-ipc-rebind.py` | portions | 13 | #559 125hz 13 |
 | `tests/host/check-sc-ipc-split.py` | portions | 257 | #559 125hz 247; `fb9158d` 125hz 10 |
 | `tests/host/check-sc-render-handler.py` | portions | 95 | #559 125hz 95 |
 | `tests/host/check-sc-render-loop.py` | portions | 253 | #559 125hz 247; `fb9158d` 125hz 6 |
-| `tests/host/check-sc-runstate.py` | portions | 7 | #559 125hz 7 |
-| `tests/host/check-sc-ui-close.py` | portions | 11 | #559 125hz 11 |
 | `tests/host/check-session-object-alignment.py` | whole file | 50 | #377 alantangok 50 |
 | `tests/host/check-startup-cwd-layout.py` | whole file | 100 | #471 Jelly-RayTian 100 |
 | `tests/host/check-steam-cloud.py` | portions | 16 | #237 125hz 16 |
@@ -597,7 +594,6 @@ Madeira Converter Exception; BCD's section 7 terms do not apply to these lines. 
 | `tests/host/check-vk-surface-query.py` | whole file | 124 | #462 intraducine and #353 125hz 124 |
 | `tests/host/check-vkd3d-fx2-effects.py` | portions | 37 | #575 125hz 37 |
 | `tests/host/check-vulkan-layer-geometry.py` | whole file | 62 | #400 Jelly-RayTian 62 |
-| `tests/host/check-vulkan-opt-in.py` | portions | 61 | #400 Jelly-RayTian and #462 intraducine 61 |
 | `tests/host/check-vulkan-surface.py` | portions | 89 | #400 Jelly-RayTian and #462 intraducine 89 |
 | bcd-wine commit `45ed483b88e` on `bcd/main` | portions | 23 | Madeira's Wine commit df1c5ea5 (#353) 125hz 23 |
 
@@ -689,7 +685,7 @@ fails to initialize (`dlls/mf/session.c`), the sync reader reads compressed samp
 call wrote through a NULL array: `dlls/winegstreamer/wm_reader.c`), and the copy into a Direct3D 9 surface buffer locks the surface with `D3DLOCK_DISCARD`
 (`dlls/mfplat/buffer.c`). They are not commits of BCD's Wine fork: BCD writes them into the Wine tree at build time with the scripts below, so the
 **LGPL-2.1-or-later** lines are wenze-allen's like Wine's, and Wine's own notices stay in those files (BCD's section 7 terms do not apply to those lines;
-the scripts and their check, `tests/host/check-wine-mf-patches.py`, are BCD's). The same pull request's fourth commit (`1f0f5075e9`, DXVA2 render targets)
+the scripts are BCD's). The same pull request's fourth commit (`1f0f5075e9`, DXVA2 render targets)
 and the Madeira pull request #631 that pins it were not taken. Counted as above (48 lines in 3 files: wenze-allen 48):
 
 | File | Taken | Lines | Source, author, lines |
@@ -740,9 +736,6 @@ Taken on 2026-12-08 from Madeira's open pull requests and recent commits (`willf
 | `tests/host/check-d3d12-perf-window.py` | whole file | 86 | #638 TimmyTurner51 86 |
 | `tests/host/check-proc-socket-reuse.py` | whole file | 151 | #609 SirDank 151 |
 | `tests/host/check-replay-split.py` | portions | 89 | #640 TimmyTurner51 89 |
-| `tests/host/check-reset-latency.py` | whole file | 94 | #640 TimmyTurner51 94 |
-| `tests/host/check-sh-functions-defined-first.py` | whole file | 205 | #661 TimmyTurner51 205 |
-| `tests/host/check-wineserver-sendport-cache.py` | portions | 179 | #656 TimmyTurner51 (test wrapper BCD) 179 |
 | `tests/host/test-audio-clock-guard.c` | whole file | 89 | #655 TimmyTurner51 89 |
 | `tests/host/test-audio-clock-guard.sh` | whole file | 9 | #655 TimmyTurner51 9 |
 | bcd-wine commit `45ed483b88e` on `bcd/main` | portions | 91 | #656 TimmyTurner51 (Wine `server/thread.c` hunk) 91 |
@@ -835,7 +828,6 @@ Far Cry 3, Far Cry 4 and Ubisoft Connect. Counted from the pull request's own di
 
 | File | Taken | Lines | Source, author, lines |
 |---|---|---|---|
-| `tests/host/check-dxdiagn-optin.py` | whole file | 122 | #46 rbarton124 122 |
 | `tests/host/check-fex-split-lock.py` | whole file | 364 | #46 rbarton124 364 |
 | `tests/host/check-gl-empty-extensions.py` | whole file | 199 | #46 rbarton124 199 |
 | `tests/host/check-kill-reap.py` | whole file | 85 | #46 rbarton124 85 |
@@ -873,9 +865,6 @@ Far Cry 3, Far Cry 4 and Ubisoft Connect. Counted from the pull request's own di
 | `build/tools/autotune_rules.py` | portions | 10 | #46 rbarton124 10 |
 | `build/tools/gen-config-catalog.py` | portions | 103 | #46 rbarton124 103 |
 | `recommended/recommendations.json` | portions | 77 | #46 rbarton124 77 |
-| `tests/host/bcd_padmodel_checks.swift` | portions | 8 | #46 rbarton124 8 |
-| `tests/host/check-bcd-padmodel.py` | portions | 18 | #46 rbarton124 18 |
-| `tests/host/check-d3d9-x64.py` | portions | 5 | #46 rbarton124 5 |
 | `tests/host/check-desktop-exit.py` | portions | 3 | #46 rbarton124 3 |
 | `tests/host/check-dock-contract.py` | portions | 5 | #46 rbarton124 5 |
 | `tests/host/check-dock-game-end.py` | portions | 21 | #46 rbarton124 21 |
@@ -887,7 +876,6 @@ Far Cry 3, Far Cry 4 and Ubisoft Connect. Counted from the pull request's own di
 | `tests/host/check-log-redaction.py` | portions | 2 | #46 rbarton124 2 |
 | `tests/host/check-pool-code-exit.py` | portions | 10 | #46 rbarton124 10 |
 | `tests/host/check-pool-startup-budget.py` | portions | 8 | #46 rbarton124 8 |
-| `tests/host/check-session-switches.py` | portions | 12 | #46 rbarton124 12 |
 | `tests/host/check-thin-reserve.py` | portions | 2 | #46 rbarton124 2 |
 | `tests/host/check-zero-mitigation-policy.py` | portions | 2 | #46 rbarton124 2 |
 | `tools/build-wine-extra-dlls.sh` | portions | 29 | #46 rbarton124 29 |
@@ -920,7 +908,7 @@ Each file below also carries the author's "Portions copyright" line in its heade
 | #51, 2026-11-13 | pauloec (Paulo Eduardo Correa) | C-style comments in Lua: the commits `6bacd2c8` and `b5185362` of BCD's LuaJIT fork (MIT), `build/luajit-x64/build.sh` (the two variants), `build/wineserver/luajit_compat.c` (`env.MADEIRA_LUAJIT_C_COMMENTS`), `mapping_ios.c` (a comment), `app/Madeira/MadeiraDock.swift` (Grim Dawn's compatibility launch), the rule `luajit-c-style-comments` of `build/tools/autotune_rules.py` with its three fixtures, `tests/host/check-luajit-compat.py` (parts), the catalog entry |
 | #50, 2026-11-13 | pauloec (Paulo Eduardo Correa) | The rule `bgfx-opengl-no-context` of `build/tools/autotune_rules.py` and its fixture (Heroes of Hammerwatch II) |
 | #49, 2026-11-13 | pauloec (Paulo Eduardo Correa) | The SteamOS/Linux compatibility advice and the current-launch condition of the rules `steamworks-interface-missing-box` and `steamworks-interface-missing` (`build/tools/autotune_rules.py`; the rules themselves were BCD's) and the fixture `grim-dawn-steamworks-dialog-2026-11-13` |
-| #43, 2026-11-04 | pauloec (Paulo Eduardo Correa) | The native iPhone Duo interface: `app/Madeira/BCDFrontEnd.swift` (`BCDDuoFrontEnd`), `BCDLibraryView.swift` (`BCDDuoLibraryView`), `BCDSettings.swift` (`BCDDuoSettingsRoot`), `BCDHomeView.swift` (Windows desktop card, controller navigation), `BCDDownloadsView.swift`, `BCDFocus.swift` (navigators, layer ownership), `BCDFoldable.swift` (`BCDDuoFeatures`, `BCDDuoPageOwner`), `BCDFoldableSettings.swift`, `BCDFoldableUI.swift`, `BCDGamePage.swift` (embedded page), `BCDLiveFrontEnd.swift` (system prompts as menus), `BCDLiveStore.swift`, `BCDMenu.swift`, `BCDSessionLive.swift`, `BCDStyle.swift` (Liquid Glass), `BCDArt.swift`, `BCDSectionKit.swift`, `BCDSettingsCore.swift`, `BCDSettingsSections.swift`, `BCDStore.swift`, `BCDGyroLive.swift`, `BCDInputLive.swift`, `ContentView.swift`, `GamepadInput.swift`, `HardwareInput.swift`, `Library.swift`; the Windows desktop's quit and background compositor: `WineProcessBridge.m/.h`, `WineServerBridge.m/.h`, `Winios/Winios.m/.h`, `build/wineserver/fd_ios.c`, `mach_ios.c`; bcd-dxmt commit `546cfd6639` on `bcd/main`; host checks `check-duo-controller-navigation.py`, `check-duo-download-session.py`, `check-desktop-quit.py`, `check-dxmt-metal-atomics.py` and edits to six existing checks |
+| #43, 2026-11-04 | pauloec (Paulo Eduardo Correa) | The native iPhone Duo interface: `app/Madeira/BCDFrontEnd.swift` (`BCDDuoFrontEnd`), `BCDLibraryView.swift` (`BCDDuoLibraryView`), `BCDSettings.swift` (`BCDDuoSettingsRoot`), `BCDHomeView.swift` (Windows desktop card, controller navigation), `BCDDownloadsView.swift`, `BCDFocus.swift` (navigators, layer ownership), `BCDFoldable.swift` (`BCDDuoFeatures`, `BCDDuoPageOwner`), `BCDFoldableSettings.swift`, `BCDFoldableUI.swift`, `BCDGamePage.swift` (embedded page), `BCDLiveFrontEnd.swift` (system prompts as menus), `BCDLiveStore.swift`, `BCDMenu.swift`, `BCDSessionLive.swift`, `BCDStyle.swift` (Liquid Glass), `BCDArt.swift`, `BCDSectionKit.swift`, `BCDSettingsCore.swift`, `BCDSettingsSections.swift`, `BCDStore.swift`, `BCDGyroLive.swift`, `BCDInputLive.swift`, `ContentView.swift`, `GamepadInput.swift`, `HardwareInput.swift`, `Library.swift`; the Windows desktop's quit and background compositor: `WineProcessBridge.m/.h`, `WineServerBridge.m/.h`, `Winios/Winios.m/.h`, `build/wineserver/fd_ios.c`, `mach_ios.c`; bcd-dxmt commit `546cfd6639` on `bcd/main`; host checks `check-duo-controller-navigation.py`, `check-duo-download-session.py`, `check-desktop-quit.py` and edits to six existing checks |
 | #31, 2026-10-27 | iqui27 (Henrique Rocha) | The tabletop pose: `app/Madeira/ContentView.swift` (`FoldTabletop`, the game surface, touch mapping and touch controls below the fold), `BCDFoldable.swift` (`BCDTabletop`), `tests/host/check-bcd-touch.py` |
 | #27, 2026-10-27 | creeper4004 | Colour profiles: `app/Madeira/BCDThemeCore.swift`, `BCDTheme.swift`, `BCDThemes.json`, `BCDSettingsAppearance.swift`, `docs/color-profiles.md`, `tests/host/check-bcd-themes.py`; one-line colour changes in `BCDStyle.swift`, `BCDSettings.swift`, `BCDSettingsCore.swift`, `BCDAccounts.swift`, `BCDComponents.swift`, `BCDControllerScreen.swift`, `BCDFrontEnd.swift`, `BCDGamePage.swift`, `BCDHomeView.swift`, `BCDInGameMenu.swift`, `BCDSectionKit.swift`, `BCDSession.swift`, `BCDSetupView.swift`, `BCDStartingScreen.swift`, `BCDTouchControls.swift`, `BCDTouchEditor.swift`, `MadeiraApp.swift`, `tools/ui-preview.py` |
 | netheritenee's fork, 2026-11-15 | netheritenee | The child-process condition of `ios_jit_heal_aux_iat` in `build/ntdll-unix/virtual_ios.c`; the RDR2 settings of `recommended/recommendations.json` (rdr2-steam v16, rdr2-other v7) |

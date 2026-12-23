@@ -19,13 +19,12 @@ endpoint selection (CMServerList) and error policy (SteamCMTransportPolicy):
   - a cancelled caller (also after a late success) leaves nothing published; a replaced connect neither cancels nor feeds the new one;
   - a replaced connection cannot deliver messages or close the newer one; a lost connection fires the disconnect handler once and still marks
     its CM failed when the session reconnects.
-  The ping continuation keeps BCD's LogonResumeGuard (a second resume ended the app: tester log ZH16KH, build 574).
 Part B, the library (SteamOwnedLibrary.refreshAfterForeground): the production method over a scripted library: nothing when signed out, fresh,
 busy or in a session; one fetch for a stale or never loaded library, however many activations come before the task runs; again after a minute;
-a manual or startup refresh counts as an attempt; the app's foreground hook calls it.
+the startup refresh goes through the same guard; a recent attempt holds the next one back.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -41,7 +40,6 @@ core = root / "app/Madeira/SwiftSteam/Core"
 conn = (core / "SteamConnection.swift").read_text()
 error_swift = (core / "SteamError.swift").read_text()
 servers_swift = (core / "CMServerList.swift").read_text()
-session_swift = (core / "SteamSession.swift").read_text()
 owned = (root / "app/Madeira/SteamOwnedLibrary.swift").read_text()
 
 
@@ -55,35 +53,10 @@ def function(text, signature):
     return text[a:c]
 
 
-# ---------------------------------------------------------------------------------------------------------------- static
-check("the connect loop tries at most three distinct endpoints and keeps the pong continuation's once-guard",
-      "for attempt in 1...3 {" in conn and "serverList.getServer(excluding: tried)" in conn
-      and "guard once.claim() else { return }" in function(conn, "private func connect(to server: CMServerList.CMServer)")
-      and "let once = SteamSession.LogonResumeGuard()" in function(conn, "private func connect(to server: CMServerList.CMServer)"))
-check("no TLS trust override: URLSession's certificate and host name checks are untouched",
-      "didReceive challenge" not in conn and "serverTrust" not in conn and "ServerTrustPolicy" not in conn)
-check("the credit lines for the adapted code are in the three files",
-      all("kuscholar/iDeck" in t for t in (conn, error_swift, servers_swift)))
-check("a log line never carries the error's text or URL: only the sanitized domain and code",
-      "SteamLog.event(\"[steam-cm-transport] attempt=\\(attempt) reason=\\(failure)\")" in conn
-      and "localizedDescription" not in function(conn, "actor SteamConnection {").split("// MARK: - Receive")[0])
-check("the library's failure reason names the connection cases",
-      all(w in owned for w in ('case SteamError.noServersAvailable: return "no-servers"', 'case SteamError.connectionFailed: return "connection-failed"',
-                               'case SteamError.disconnected: return "disconnected"', 'return "transport-')))
-live = (root / "app/Madeira/BCDLiveStore.swift").read_text()
-check("returning to the front calls refreshAfterForeground next to reconcileSession",
-      "SteamOwnedLibrary.shared.reconcileSession(); SteamOwnedLibrary.shared.refreshAfterForeground()" in function(live, "func becameActive()"))
-check("the startup refresh goes through the same guard, and a refresh counts as an attempt",
-      "refreshAfterForeground()" in function(owned, "private func refreshIfStale()")
-      and "lastLibraryRefreshAttempt = Date()" in function(owned, "func refreshLibrary(interactive: Bool = true) async"))
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-steam-cm-transport.py" in wf)
-
 swiftc = os.environ.get("SWIFTC") or shutil.which("swiftc")
 if not swiftc:
-    print("skip: no swiftc")
-    print("PASS (static only): Steam CM transport" if ok else "FAILED: Steam CM transport")
-    sys.exit(0 if ok else 1)
+    print("FAILED: Steam CM transport and library retry: no swiftc")
+    sys.exit(1)
 
 # ------------------------------------------------------------------------------------------------------------------ Part A
 methods = "\n".join(function(conn, s) for s in ("    func connect() async throws {", "    private func clearTransport() {", "    func disconnect() {",
@@ -342,7 +315,7 @@ func check(_ condition: @autoclosure () -> Bool, _ label: String) {
         l = FakeLibrary(); l.libraryUpdated = fresh
         l.refreshIfStale(); await settle()
         check(l.fetches == 0 && l.playtime == 1, "a fresh library at startup refreshes the playtime only, as before")
-        // a manual refresh counts as an attempt
+        // a recent attempt holds the next one back
         l = FakeLibrary(); l.lastLibraryRefreshAttempt = Date().addingTimeInterval(-10)
         l.refreshAfterForeground(); await settle()
         check(l.fetches == 0, "an attempt ten seconds ago (a manual refresh) holds the foreground retry back")

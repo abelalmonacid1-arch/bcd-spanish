@@ -865,7 +865,7 @@ RULES = [
                      "pes2013 4GQK0Y, 853B78, 7Y599P, B39EXN, KF01JG, TYAKAG; Dead Space DVXWGA, E05X42; Stick Fight KDY8E6; "
                      "Terraria 9VGQVC; Yume Nikki E69NBH; You Have 10 Seconds TTHVRF; speed.exe BFRJ1Z; S67X5G",
                      "docs/research/ios18-2026-10-18/runtime.md section 3.4 (PE images may execute in place on iOS 18)",
-                     "tests/host/check-wow-cpu-pool.py, tests/host/check-fex-wow-threads-ctor.py (build 576)"],
+                     "tests/host/check-wow-cpu-pool.py (build 576)"],
     },
     {
         "id": "pool-section-reach-clamp-image-copy",
@@ -1245,8 +1245,7 @@ RULES = [
                  s("[ntprotect-armed] build1006", since_launch=True)],
         "reason": "A later BCD protection call tried to write its result to an already read-only BASS library page. Fixed from build 1006: update BCD.",
         "evidence": ["ntprotect-bass-armed-page-host-store-2026-11-29 (Send Log 8QVEA9, build 721; also 7M0G5Q)",
-                     "pvz-ntprotect-armed-bass-2026-12-10 (Send Logs FZ475S, HA5NDR, HD3A9Q, builds 1000-1005)",
-                     "tests/host/check-ntprotect-early-store.py"],
+                     "pvz-ntprotect-armed-bass-2026-12-10 (Send Logs FZ475S, HA5NDR, HD3A9Q, builds 1000-1005)"],
     },
     {
         "id": "bass-loaded-guest-image-store-after-protect",
@@ -1260,12 +1259,12 @@ RULES = [
         "any": [s("Load module bass.dll (", since_launch=True), s("Load module BASS.dll (", since_launch=True)],
         "reason": "The game loaded BASS and the protection call completed. A later guest write to a read-only image page was refused, "
                   "then the game reported that BASS was missing. Replacing BASS will not explain this write; send a fresh start log.",
-        "evidence": ["Peggle Nights DNHPQ2 (1012); compare VRTQK6; tests/host/check-ntprotect-early-store.py"],
+        "evidence": ["Peggle Nights DNHPQ2 (1012); compare VRTQK6"],
     },
     {
         "id": "wow-rwx-plain-host-store",
         # Round 668 (G2 S7; FTL MYQWVW, build 659, BASS.dll): the engine fix is in: NtProtectVirtualMemory writes an out-parameter that lies
-        # inside the range it changes before the change ("[ntprotect-early] ml668"; tests/host/check-ntprotect-early-store.py). The rule names it.
+        # inside the range it changes before the change ("[ntprotect-early] ml668"). The rule names it.
         "lines": [],
         "fixedIn": 668,
         "maxBuild": 667,
@@ -1284,7 +1283,7 @@ RULES = [
         "reason": "The game changes the protection of a page that also holds the place it asked BCD to write the old protection to, and BCD's own "
                   "store faulted. Fixed from build 668: update BCD.",
         "evidence": ["peggle-deluxe-ntprotect-host-store-2026-11-09 (Send Log METSK8, build 634)", "peggle-deluxe-srw-hang-2026-11-07 (SF5ZDS: the same fault, then the lock hang)",
-                     "ftl-ntprotect-host-store-2026-11-16 (Send Log MYQWVW, build 659)", "tests/host/check-ntprotect-early-store.py"],
+                     "ftl-ntprotect-host-store-2026-11-16 (Send Log MYQWVW, build 659)"],
     },
     {
         "id": "ori-wow-atomic-smc-loop",
@@ -1467,8 +1466,8 @@ RULES = [
         # in the first scene, 4:28 in, iOS closed it at 8187 of 8191 MB; render targets grew 611 -> 712 MB in 30 s ("ml1057 live GPU
         # backing ... tex-RT"), buffers stood alone at 1.5 GB, and the picture was wrong (faces black, walls missing): with 0 every placed
         # resource stands alone, so memory the game shares between placed resources is neither shared nor seen. Build 652's
-        # heap-backing = 2 backs buffer and render-target/depth heaps and leaves texture heaps standalone
-        # (tests/host/check-heap-backing-mode2.py). Before build 652, 2 means 1 (every DEFAULT heap backed).
+        # heap-backing = 2 backs buffer and render-target/depth heaps and leaves texture heaps standalone.
+        # Before build 652, 2 means 1 (every DEFAULT heap backed).
         "all": [s("ml1145 heap-backing = 0"), s("[footprint] rev=ml358 phys=")],
         "reason": "iOS closed the game at its memory limit while every placed resource of the game had memory of its own; the line "
                   "lets resources that share a heap share its memory again (build 652 or later), except for textures.",
@@ -1602,7 +1601,7 @@ RULES = [
         "whenPlayed": True,
         "priority": 10,
         # .NET 10+ (e.g. RimWorld F3435E) clips the 240-char OutputDebugStringA assert before jitinterfaceamd64.cpp and spawns
-        # createdump.exe (spinning into outcome=ran). Keep dotnet-wx-off verbatim for check-dotnet-wx.py and suggest the fix here.
+        # createdump.exe (spinning into outcome=ran). The fix is suggested here.
         "all": [s("CLR: Assert failure", "m_pRegionToGenTableImmediate"), s("createdump.exe")],
         "none": [s("[madeira-env] game DOTNET_EnableWriteXorExecute=0"), s("jitinterfaceamd64.cpp")],
         "reason": "The game's .NET runtime keeps its code in two views of one memory section and spun its crash dumper; "
@@ -1716,13 +1715,13 @@ RULES = [
         # Round 620: F1 2020 (F1_2020_dx12.exe; 4W6WMV, G1WB9T, build 614, iPad17,4): about 20 s in, DXMT's encode thread faults in the
         # CopyStructureCount encoder lambda ("[mach_exc] pc PE: d3d11.dll+0x8af18", `ldr x20,[x8,#8]` with x8 = 0: an empty destination or
         # counter buffer), then 2,001 "AV EXEC of 0" until the redelivery guard ends the process; the same in both logs. Build 620 skips
-        # such a call (tools/patch-dxmt-copy-structure-count.py; tests/host/check-dxmt-copy-structure-count.py), but the CI compiles only
+        # such a call (tools/patch-dxmt-copy-structure-count.py), but the CI compiles only
         # the 32-bit d3d11.dll: a 64-bit game gets the patch from d3d11-src.dll (tools/build-d3d11-dll.sh), which env.MADEIRA_D3D11_SRC = 1
         # selects. The offset is that of upstream's committed 64-bit d3d11.dll (builds 611 and later); d3d11-src.dll has other offsets.
         "all": [s("[mach_exc] pc PE: d3d11.dll+0x8af18")],
         "reason": "Direct3D 11's CopyStructureCount was given a resource with no buffer behind it and the renderer crashed; "
                   "the source-built d3d11.dll skips such a call.",
-        "evidence": ["f1-2020-copy-structure-count-2026-10-27 (4W6WMV, build 614)", "tests/host/check-dxmt-copy-structure-count.py (build 620)"],
+        "evidence": ["f1-2020-copy-structure-count-2026-10-27 (4W6WMV, build 614)"],
     },
     {
         "id": "dxmt-update-subresource-staging-null",
@@ -1732,15 +1731,15 @@ RULES = [
         "outcomes": ["crashed"],
         # Night round 2026-11-11 (G4 S12; FIFA 23, HPM5D7 and KAXT96, one session, build 626, iPhone19,4): about 22 s in, DXMT's encode thread
         # faults in the UpdateSubresource1 buffer lambda ("[term-stack] ... d3d11.dll+0x98818", `ldr x19,[x8,#8]` with x8 = 0: a STAGING buffer
-        # has no Metal buffer) and the process ends with c0000005. Build 652 skips such a call (tools/patch-dxmt-update-subresource-staging.py;
-        # tests/host/check-dxmt-update-subresource-staging.py); the CI compiles only the 32-bit d3d11.dll, so a 64-bit game gets the patch from
+        # has no Metal buffer) and the process ends with c0000005. Build 652 skips such a call (tools/patch-dxmt-update-subresource-staging.py);
+        # the CI compiles only the 32-bit d3d11.dll, so a 64-bit game gets the patch from
         # d3d11-src.dll, which env.MADEIRA_D3D11_SRC = 1 selects. The offset is that of upstream's committed 64-bit d3d11.dll (builds 611 and
         # later); the source-built d3d11-src.dll has other offsets (the tree's own build puts the same lambda's load at +0x9adc0: add it as a
         # second signal if a log of a game that already has the line shows it).
         "all": [s("[term-stack] ml660", "d3d11.dll+0x98818")],
         "reason": "Direct3D 11's UpdateSubresource was given a staging buffer, which has no GPU buffer behind it, and the renderer crashed; "
                   "the source-built d3d11.dll skips such a call, as Direct3D 11 does.",
-        "evidence": ["fifa-23-update-subresource-staging-2026-11-03 (HPM5D7, KAXT96, build 626)", "tests/host/check-dxmt-update-subresource-staging.py (build 652)"],
+        "evidence": ["fifa-23-update-subresource-staging-2026-11-03 (HPM5D7, KAXT96, build 626)"],
     },
     {
         "id": "dxmt-d3d11-swapchain-rotation-abort",
@@ -1847,7 +1846,7 @@ RULES = [
         "none": [s("S_OK with no view (env.MADEIRA_BUFFER_RTV_EMPTY)")],
         "reason": "The game asked Direct3D 11 for a render target view on a buffer, which BCD's renderer does not have, and stopped with "
                   "a DirectX error; this answers it without a view, as other Direct3D translators do.",
-        "evidence": ["need-for-speed-the-run-buffer-rtv-2026-10-28 (Discord log, build 614)", "tests/host/check-dxmt-buffer-rtv.py (build 620)"],
+        "evidence": ["need-for-speed-the-run-buffer-rtv-2026-10-28 (Discord log, build 614)"],
     },
     {
         "id": "wow-map-explicit-base-refused",
@@ -3453,7 +3452,7 @@ RULES = [
         # The Last of Us Part I (the owner's start of 2026-11-09 11:25, build 647, iPhone18,2): "[madeira-d3d12]
         # ClearUnorderedAccessViewUint on texture 'Texture' (view format 54, 1 samples, values 0 0 0 0) is not supported; skipped",
         # 8 times: a clear to zero through a view whose texel size differs from the texture's was skipped, and the texture kept the
-        # last frame's data. Build 648 fills such a clear in the texture's own texel size (tests/host/check-uav-zero-clear.py).
+        # last frame's data. Build 648 fills such a clear in the texture's own texel size.
         "all": [s("is not supported; skipped", "values 0 0 0 0")],
         "reason": "The game clears one of its textures to zero every frame in a way BCD skipped, so old picture data stayed in it. "
                   "Update BCD: build 648 does that clear.",
@@ -3487,7 +3486,7 @@ RULES = [
         # low byte, so the new game's job 0xe5 left 0xe5e5e5e5 in the guards ("[rb-trace] copy #1 finished ... +0: e5e5e5e5", the
         # assertion's R15) and the game stopped: "Invalid result data for ray 0". The earlier starts' "per-run fill bytes" (fe, cb,
         # 1a, cd, fd, a6, 02) were the same counter's low byte. Build 650 copies such a value from a pattern buffer of its own (texture
-        # clears past the 32nd value, which were dropped, too; tests/host/check-uav-clear-oneoff.py).
+        # clears past the 32nd value, which were dropped, too).
         "all": [s("exact pattern buffer 32 of 32"), s("MeshRayCaster::HandleResultsInGameFrame")],
         "reason": "The game clears its ray-cast results to a new value every time, and after 32 different values BCD wrote only one byte "
                   "of the value, so the game found its own markers wrong and stopped. Update BCD: build 650 writes every value exactly.",
@@ -4058,8 +4057,7 @@ RULES = [
         "all": [s("MTLTextureDescriptor has width of zero")],
         "reason": "The game asked for a texture with no size and Metal ended the program; from this build on BCD "
                   "answers that request with an error, as Windows does.",
-        "evidence": ["spider-man-remastered-2026-10-21 (T3EXJB)", "Miles Morales X1TNT2",
-                     "tests/host/check-d3d12-zero-extent.py (build 580)"],
+        "evidence": ["spider-man-remastered-2026-10-21 (T3EXJB)", "Miles Morales X1TNT2"],
     },
     {
         "id": "d3d12-texture-beyond-metal-limits",
@@ -4500,8 +4498,7 @@ RULES = [
         "none": [s("MADEIRA_OPTIN_DLLS: dxdiagn.dll -> dxdiagn-optin.dll")],
         "reason": "The game asked Windows' DirectX Diagnostics for the display devices, BCD does not ship that library for every 64-bit game, and the "
                   "game then used the empty answer; the line gives this game Wine's dxdiagn.dll (and ddraw, which it needs).",
-        "evidence": ["watch-dogs-dxdiagn-2026-11-08 (Send Log 8B1TQH, build 634)", "T5YTAR, 24JAE9, MS7CF5, BSZ1W2, 1R4J10, 59QP5Y (build 574)",
-                     "tests/host/check-dxdiagn-optin.py"],
+        "evidence": ["watch-dogs-dxdiagn-2026-11-08 (Send Log 8B1TQH, build 634)", "T5YTAR, 24JAE9, MS7CF5, BSZ1W2, 1R4J10, 59QP5Y (build 574)"],
     },
     {
         "id": "dxdiagn-dll-optin-null-read",
@@ -5203,7 +5200,7 @@ RULES = [
         "all": [s('Assertion failed: (0 && "unhandled geometry shader input")')],
         "reason": "BCD's shader converter stopped on a declaration in one of the game's geometry shaders (its instance id) and that ended "
                   "the game; from this build on it accepts that declaration.",
-        "evidence": ["robobeat-gs-input-assert-2026-10-23 (HH0KNF, build 592)", "tests/host/check-airconv-gs-instance-id.py (build 598)"],
+        "evidence": ["robobeat-gs-input-assert-2026-10-23 (HH0KNF, build 592)"],
     },
     {
         "id": "anon-cas-flush",
@@ -5632,7 +5629,7 @@ RULES = [
         "outcomes": ["crashed"],
         # Night round 2026-11-11 (agent G1 S1; 1000xRESIST 63G9QV, build 634, and 0DA164, build 614): the race of il2cpp-gc-klass-race-lost with only the
         # OBJECT in a register (RCX = this, its klass word clean again) and no register holding the table: passes 0-2 found nothing and the game
-        # died. Build 652 has a fourth pass that proves the table from the object's klass word (signal_arm64_ios.c, tests/host/check-il2cpp-gc-vtable.py).
+        # died. Build 652 has a fourth pass that proves the table from the object's klass word (signal_arm64_ios.c).
         # The old rule needs NtRaiseException "Unhandled exception code c0000005", which these two logs do not print. "none": a pass-2/3 repair ran.
         "all": [s("repaired odd vtable", "[il2cpp-gc-vtable] #"), s("d352fd8b [f86b794a]", "[mach_exc] insn_stream PC-12..PC+8:"),
                 s("[exit-report] status=0xc0000005")],
@@ -5640,7 +5637,7 @@ RULES = [
         "reason": "A Unity game read its own method table while the garbage collector was marking it; BCD repaired that until the collector had "
                   "already finished and no register held the table any more, and then the game stopped. From build 652 BCD repairs that case "
                   "too. Update BCD.",
-        "evidence": ["1000xresist-il2cpp-object-race-lost-2026-11-07 (Send Log 63G9QV, build 634; 0DA164, build 614)", "tests/host/check-il2cpp-gc-vtable.py"],
+        "evidence": ["1000xresist-il2cpp-object-race-lost-2026-11-07 (Send Log 63G9QV, build 634; 0DA164, build 614)"],
     },
     {
         "id": "dock-registry-machine-key",
@@ -5827,7 +5824,7 @@ RULES = [
         "all": [s("Unknown ALU Op: 0x1"), s('loader_init "uplay_r1_loader.dll" failed to initialize')],
         "reason": "The game's Ubisoft loader uses an x86 instruction form (opcode 0x82) that BCD's 32-bit emulation could not translate, "
                   "and it stopped. This build translates it.",
-        "evidence": ["ubisoft-uplay-loader-op82-2026-10-27 (XSSVTQ, build 600: uplay_r1_loader.dll)", "tests/host/check-fex-op82-alias.py",
+        "evidence": ["ubisoft-uplay-loader-op82-2026-10-27 (XSSVTQ, build 600: uplay_r1_loader.dll)",
                      "tests/x86/op82-alias-x86.c (device test)"],
     },
     {
@@ -5863,7 +5860,7 @@ RULES = [
         # store handed to FEX in 2,035 logs is this one.
         "all": [s("[unaligned-atomic] mach-path", "handed to FEX as 80000002", "emu=0"), s("[unaligned-guest] REFUSED-OTHER")],
         "reason": "BCD's own code made an unaligned store that it did not recognise as its own (LiveContainer); this build does.",
-        "evidence": ["livecontainer-app-text-unaligned-2026-10-29 (Send Log BTHD1F, build 622)", "tests/host/check-app-text-dladdr.py"],
+        "evidence": ["livecontainer-app-text-unaligned-2026-10-29 (Send Log BTHD1F, build 622)"],
     },
     {
         "id": "bad-pool-window-not-held",
@@ -5980,8 +5977,7 @@ RULES = [
         "reason": "A second 32-bit program of this session was started in a window that still held an earlier one, so BCD's shared start-up "
                   "table pointed the first program's exceptions at the wrong address and BCD ended it.",
         "evidence": ["battle-net-wow-initblock-overwritten-2026-10-29 (Send Log Y0HFHB, build 614)",
-                     "garrys-mod-wow-initblock-overwritten-2026-10-27 (9RRBCX; MD7Z5X the same); 9Z35CW, DHBA30 (600), NYPGH6 (611)",
-                     "tests/host/check-wow-slot-owner.py"],
+                     "garrys-mod-wow-initblock-overwritten-2026-10-27 (9RRBCX; MD7Z5X the same); 9Z35CW, DHBA30 (600), NYPGH6 (611)"],
     },
     {
         "id": "mono-chunk-reloc-walk",
@@ -6258,8 +6254,7 @@ RULES = [
         "none": [s("write-buffer-immediate = 1 (opt-in)")],
         "reason": "The game waits for a value it asks the GPU to write (WriteBufferImmediate), which BCD did not write; the line "
                   "turns that write on for this game.",
-        "evidence": ["spider-man-remastered-wbi-2026-10-23 (owner, build 592)",
-                     "tests/host/check-write-buffer-immediate.py (build 593)"],
+        "evidence": ["spider-man-remastered-wbi-2026-10-23 (owner, build 592)"],
     },
     {
         "id": "d3d12-dxbc-texture2d-array-view-below-apple10",
@@ -6280,7 +6275,7 @@ RULES = [
         "reason": "On this GPU the game's older shaders read their textures through the wrong kind of view, so the picture came out "
                   "as one colour; from this build on BCD gives them the right view on GPUs older than Apple10.",
         "evidence": ["spider-man-remastered-dxbc-flat-views-2026-11-04 (Send Log BZQMTZ, build 626, A18)",
-                     "6NN9D6, 92W7NF (build 626)", "PD7S1E (Miles Morales, iPad Pro M4)", "tests/host/check-sm5-flat-views.py"],
+                     "6NN9D6, 92W7NF (build 626)", "PD7S1E (Miles Morales, iPad Pro M4)"],
     },
     # ajan11/wow64stack ------------------------------------------------------------------------------------------------------------------
     {
@@ -6341,7 +6336,7 @@ RULES = [
         "none": [s("[wow-reap]")],
         "reason": "A 32-bit program could not start because threads of programs that had already exited still held their memory "
                   "windows; from this build BCD ends those leftover threads and gives the windows back.",
-        "evidence": ["battlenet-agent-window-slots-2026-10-23 (build 592, explorer.exe session)", "tests/host/check-wow-reap.py (build 593)"],
+        "evidence": ["battlenet-agent-window-slots-2026-10-23 (build 592, explorer.exe session)"],
     },
     {
         "id": "wow-storm-end-worker-teb",
@@ -6354,7 +6349,7 @@ RULES = [
         "all": [s("[redeliv] ending only the Windows process"), s("Madeira`ios_fdt_note_close")],
         "reason": "A helper program of the launcher went wrong and BCD meant to close only that program, but the closing step itself ended "
                   "the app; from this build it closes only the helper.",
-        "evidence": ["battlenet-storm-end-parked-threads-2026-10-23 (build 593)", "tests/host/check-wow-reap.py (build 594)"],
+        "evidence": ["battlenet-storm-end-parked-threads-2026-10-23 (build 593)"],
     },
     {
         "id": "wow-window-held-by-unterminable-threads",
@@ -6368,7 +6363,7 @@ RULES = [
         "none": [s("parked, suspended for good")],
         "reason": "A 32-bit program could not start because threads of programs that had exited still held their memory windows and "
                   "could not be ended; from this build BCD parks them and gives the windows back.",
-        "evidence": ["battlenet-storm-end-parked-threads-2026-10-23 (build 593)", "tests/host/check-wow-reap.py (build 594)"],
+        "evidence": ["battlenet-storm-end-parked-threads-2026-10-23 (build 593)"],
     },
     # ajan19 (log round 2026-10-24: GTA, RDR2, Halo, Control, Hitman) ---------------------------------------------------------------------
     {
@@ -6669,8 +6664,7 @@ RULES = [
                   "in the game's Graphics menu to its lowest value (MSAA and reflection MSAA off, Post FX, shadows, grass and all the rest "
                   "at the minimum).",
         "evidence": ["gta-v-legacy-gpu-reset-2026-10-23 (Discord tester, build 592; Very High settings, lower ones played)",
-                     "gta-v-legacy-2026-10-15-12-35-46 (owner, build 546: the same recovery at Story Mode)",
-                     "tests/host/check-gta5l-gpu-reset.py"],
+                     "gta-v-legacy-2026-10-15-12-35-46 (owner, build 546: the same recovery at Story Mode)"],
     },
     # lead/sberrix, ajan15/d3d9-x64 (2026-10-23) --------------------------------------------------------------------------------------
     {
@@ -6719,7 +6713,7 @@ RULES = [
         "none": [s("MADEIRA_D3D9_X64=dxmt: d3d9.dll -> d3d9-dxmt.dll"), s("[wow-window]"), s("wow64cpu")],
         "reason": "This 64-bit Direct3D 9 game ran on Wine's Direct3D 9, which could not start OpenGL in this session. The line gives it BCD's "
                   "Direct3D 9 for 64-bit games (DXMT, drawing through Metal).",
-        "evidence": ["darksiders-2-d3d9-64bit-2026-10-23 (Discord tester, build 592, iPad16,5, Send Log 3F3TYX)", "tests/host/check-d3d9-x64.py (build 595)",
+        "evidence": ["darksiders-2-d3d9-64bit-2026-10-23 (Discord tester, build 592, iPad16,5, Send Log 3F3TYX)",
                      "docs/OPENGL.md", "counter-strike-source-d3d9-64bit-2026-10-23 (38S4C1, build 592, iPad17,2)"],
     },
     {
@@ -6809,8 +6803,7 @@ RULES = [
         "none": [s("MADEIRA_D3D9_X64=dxmt: d3d9.dll -> d3d9-dxmt.dll"), s("[wow-window]"), s("wow64cpu")],
         "reason": "This 64-bit Direct3D 9 game ran on Wine's Direct3D 9, which could not start OpenGL in this session. The game then used the "
                   "empty result and crashed. The line gives it BCD's Direct3D 9 for 64-bit games (DXMT, drawing through Metal).",
-        "evidence": ["mudrunner-d3d9-64bit-2026-10-23 (96X0F0, build 580)", "indivisible-d3d9-64bit-2026-10-23 (YE8TT0, build 592)",
-                     "tests/host/check-d3d9-x64.py (build 595)", "docs/OPENGL.md"],
+        "evidence": ["mudrunner-d3d9-64bit-2026-10-23 (96X0F0, build 580)", "indivisible-d3d9-64bit-2026-10-23 (YE8TT0, build 592)", "docs/OPENGL.md"],
     },
     {
         "id": "d3d9-64bit-dxmt-ex-crash",
@@ -8304,8 +8297,7 @@ RULES = [
                 s('[hlsl-fail]', 'E7002: Instruction "texld"', 'is not supported for the current target', since_launch=True),
                 s("[msgbox-origin]", "Pixel Shaders v1.1 or higher required", since_launch=True)],
         "reason": "Clear Sky's Shader Model 1.1 pixel shader failed to compile its texture instruction. Fixed from build 1006: update BCD.",
-        "evidence": ["clear-sky-ps11-texture-instruction-2026-11-29 (Send Log V6914V, build 721)", "11PC6B, S314FX (build 1005)",
-                     "tests/host/check-vkd3d-sm1-texld.py"],
+        "evidence": ["clear-sky-ps11-texture-instruction-2026-11-29 (Send Log V6914V, build 721)", "11PC6B, S314FX (build 1005)"],
     },
     {
         "id": "morrowind-d3d8-render-creation",
@@ -8741,11 +8733,11 @@ RULES = [
                 s("[madeira-d3d12] D3D12CreateDevice(")],
         # Night round 2026-11-11 (Discord S3; GY47CH, YT825Q build 634, 1CFEH7 630, HNEF49, ZY0345, PRHX5X 626): the method is
         # CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_BUNDLE): "[madeira-d3d12] FAILED CreateCommandAllocator type -> 0x80004001 (1, 0)",
-        # then the launcher calls Reset on the NULL allocator. Build 652 implements bundles (list_ExecuteBundle; check-d3d12-bundles.py).
+        # then the launcher calls Reset on the NULL allocator. Build 652 implements bundles (list_ExecuteBundle).
         "reason": "The game's launcher asked BCD's Direct3D 12 layer for a command bundle, which BCD did not support, and stopped on the empty "
                   "object it got. From build 652 bundles are supported. Update BCD.",
         "evidence": ["kingdom-hearts-launcher-d3d12-2026-10-29 (8X1X2V, build 622; 7EHABT, S5EPGT)",
-                     "kingdom-hearts-bundle-allocator-2026-11-07 (GY47CH, build 634)", "tests/host/check-d3d12-bundles.py"],
+                     "kingdom-hearts-bundle-allocator-2026-11-07 (GY47CH, build 634)"],
     },
     {
         "id": "digimon-next-order-decoder-missing-before-crash",
@@ -9562,11 +9554,11 @@ RULES = [
         # Round 626 (agent U2 S10; Sable, Send Log PVTSYM, build 623, iPhone17,4): the game played ~1,100 frames, then BCD's own rumble code
         # (-[MadeiraRumble push], PadOutput.m) called stopAtTime: on the player of a haptic engine iOS had already stopped; CoreHaptics raised
         # NSException 'com.apple.CoreHaptics' and the uncaught exception ended the app. From build 626 every CoreHaptics call is guarded
-        # (MadeiraHapticTry) and a stopped engine is rebuilt on the next rumble (tests/host/check-pad-output-haptics-guard.py).
+        # (MadeiraHapticTry) and a stopped engine is rebuilt on the next rumble.
         "all": [s("Terminating app due to uncaught exception 'com.apple.CoreHaptics'")],
         "reason": "BCD's own controller-rumble code called a vibration player whose engine iOS had already stopped, and iOS ended the app. "
                   "From build 626 the call is guarded and a stopped engine is restarted on the next rumble. Update BCD.",
-        "evidence": ["sable-corehaptics-uncaught-2026-10-30 (Send Log PVTSYM, build 623, iPhone17,4)", "tests/host/check-pad-output-haptics-guard.py"],
+        "evidence": ["sable-corehaptics-uncaught-2026-10-30 (Send Log PVTSYM, build 623, iPhone17,4)"],
     },
     {
         "id": "hinted-reserve-storm",
@@ -9645,13 +9637,12 @@ RULES = [
         # GetThreadContext(handle, NULL) in its Demonware lookup; Windows answers STATUS_ACCESS_VIOLATION, the shipped ARM64EC ntdll's
         # NtGetContextThread wrapper read CONTEXT.ContextFlags at address 0x30 itself (`ldr w8, [x20, #0x30]`, host pc ...3ba4) and the
         # process ended with exit code 3. The ARM64EC NtGetContextThread / NtSetContextThread wrappers answer like Windows (the wine fork's
-        # dlls/ntdll/signal_arm64ec.c, tests/host/check-ctx-null.py).
+        # dlls/ntdll/signal_arm64ec.c).
         # The three logs above are the archive's only ones with this signal.
         "all": [s("[av-detail]", "p0=READ p1=0x30 hostpc=", "ba4 hinsn=0xb9403288")],
         "reason": "The game asked for a thread's state without giving a place to put it; Windows answers that the pointer is invalid, but "
                   "BCD's system library crashed on it. From build 626 BCD answers like Windows. Update BCD.",
-        "evidence": ["thps12-getcontext-null-2026-10-30 (Send Log HSDNPN, build 623)", "NK0SRY (build 623), NZECAK (build 578)",
-                     "tests/host/check-ctx-null.py"],
+        "evidence": ["thps12-getcontext-null-2026-10-30 (Send Log HSDNPN, build 623)", "NK0SRY (build 623), NZECAK (build 578)"],
     },
     {
         "id": "fex-exports-stale-image-read",
@@ -9885,7 +9876,7 @@ RULES = [
         "none": [s("[xaudio2-cb] MADEIRA_XAUDIO2_CALLBACK_ORDER=1")],
         "reason": "The game's sound engine (XAudio2) stopped the game at the start: its sound thread could read the list of the game's "
                   "callbacks before the list was ready. The line makes the list ready before it is counted.",
-        "evidence": ["skyrim-xaudio2-callbacks-null-2026-11-03 (Send Log 93EMSH, build 626)", "tests/host/check-xaudio2-callbacks.py"],
+        "evidence": ["skyrim-xaudio2-callbacks-null-2026-11-03 (Send Log 93EMSH, build 626)"],
     },
     {
         "id": "hlsl-point-keyword-name",
@@ -9930,7 +9921,7 @@ RULES = [
         "all": [s("Reservation shader target")],
         "reason": "One of the game's shaders reserves a register for a named shader type, which BCD's shader compiler refused, so the "
                   "shader did not compile and the game stopped. From build 652 the compiler accepts it. Update BCD.",
-        "evidence": ["stalker-clear-sky-register-target-2026-11-05 (Send Log N8E3WW, build 630)", "tests/host/check-vkd3d-register-target.py"],
+        "evidence": ["stalker-clear-sky-register-target-2026-11-05 (Send Log N8E3WW, build 630)"],
     },
     {
         "id": "wineserver-suspend-window-deadlock",
@@ -9942,7 +9933,7 @@ RULES = [
         # halt, read a setting (getenv, madeira.cfg) or wrote a line. Wine's threads are threads of this one process, so when the
         # halted thread held the C library's lock the server waited for it for ever and the game froze: every [main-stall] dump of
         # the round shows the server thread in getenv under ios_fill_thread_context and a halted thread inside libc. From build 660
-        # the switches are read before the halt and the lines printed after it (tests/host/check-suspend-windows.py cuts the window).
+        # the switches are read before the halt and the lines printed after it.
         "all": [s("[main-stall]", "every thread's stack"), s("Madeira`ios_fill_thread_context+")],
         "any": [s("libsystem_c.dylib`getenv+"), s("Madeira`madeira_cfg_get+"), s("libsystem_c.dylib`flockfile+"),
                 s("libsystem_c.dylib`vfprintf")],
@@ -9950,8 +9941,7 @@ RULES = [
                   "pause while that thread held a lock the read needed, and both waited for ever (the game froze). From build 660 "
                   "the server reads its settings before the pause. Update BCD.",
         "evidence": ["requiem-wineserver-suspend-getenv-2026-11-11 (Send Log 643J42, build 653; also 66HCT0, AJEJWV)",
-                     "csnz-wineserver-suspend-getenv-2026-11-13 (Send Log YK0CTE, build 653)",
-                     "tests/host/check-suspend-windows.py"],
+                     "csnz-wineserver-suspend-getenv-2026-11-13 (Send Log YK0CTE, build 653)"],
     },
     {
         "id": "vulkan-stand-in-in-system32",
@@ -9963,7 +9953,7 @@ RULES = [
         # in sysx64 only ("2 Vulkan DLL links in sysx64; x64 programs only"), and the game's x64 process found the farm's 122,880-byte
         # vulkan-1.dll stand-in in system32 first: every probe got VK_ERROR_INCOMPATIBLE_DRIVER, no winevulkan line, and skate. ended
         # with "Failed to create surface for any enabled backend" (Blood fell back to OpenGL). From build 660 system32 gets the links
-        # in every session (WineProcessBridge.m bcd_vulkan_session_setup, tests/host/check-vulkan-bcd.py). An ARM64EC session's line
+        # in every session (WineProcessBridge.m bcd_vulkan_session_setup). An ARM64EC session's line
         # says "system32 + sysx64" and is not matched.
         "all": [s("Vulkan is on for this session (", "Vulkan DLL links in sysx64;")],
         # A 32-bit program found no vulkan-1.dll at all (c0000135): that is vulkan-32bit-program's case (The Sims Legacy Collection), not
@@ -9971,8 +9961,7 @@ RULES = [
         "none": [s("Load module winevulkan"), s("err:module:load_dll [dll-missing]", "vulkan-1.dll", "status=c0000135")],
         "reason": "The game's Vulkan line was on, but the game found a placeholder Vulkan library first and got no Vulkan at all. "
                   "From build 660 BCD puts the real one where the game looks first. Update BCD.",
-        "evidence": ["skate-vulkan-stand-in-2026-11-12 (Send Log EBRECM, build 653; Blood GP8RY2 ran on its OpenGL fallback, so no rule speaks)",
-                     "tests/host/check-vulkan-bcd.py"],
+        "evidence": ["skate-vulkan-stand-in-2026-11-12 (Send Log EBRECM, build 653; Blood GP8RY2 ran on its OpenGL fallback, so no rule speaks)"],
     },
     {
         "id": "d3d12-dual-source-blend-refused",
@@ -10874,7 +10863,7 @@ RULES = [
         "all": [s("[map-sec] virtual_map_section", "size=0x40000000 -> 0xc0000018", count=8)],
         "reason": "The program asks for one large block of memory at an exact address (it tries 4 GB, 8 GB, 16 GB, 32 GB and so on in "
                   "turn) and none of those addresses is available on this device, so it cannot start here. No setting changes it.",
-        "evidence": ["splatterhouse-rexglue-fixed-window-2026-10-31 (Send Log YWX9P5, build 623, iPhone17,2)", "tests/host/check-map-beyond-limit.py"],
+        "evidence": ["splatterhouse-rexglue-fixed-window-2026-10-31 (Send Log YWX9P5, build 623, iPhone17,2)"],
     },
     {
         "id": "ue-transient-heap-misaligned-va",
@@ -10908,8 +10897,7 @@ RULES = [
         "none": [s("[graphics-pso-skip]", since_launch=True)],
         "reason": "Metal rejected a Direct3D 11 graphics pipeline. Build 724 skips draws that depend on the rejected "
                   "pipeline in the source-built Direct3D 11 renderer. Send the new log if the scene still fails to render.",
-        "evidence": ["risk-of-rain-2-ordinary-graphics-pso-2026-11-30 (Send Log 72XNM6, build 712)",
-                     "tests/host/check-dxmt-d11-graphics-pso-failed.py"],
+        "evidence": ["risk-of-rain-2-ordinary-graphics-pso-2026-11-30 (Send Log 72XNM6, build 712)"],
     },
     {
         "id": "tessellation-mesh-pso-failed",
@@ -10925,7 +10913,7 @@ RULES = [
         "none": [s("[mesh-skip] ml870")],
         "reason": "A tessellation shader of the game does not fit Metal's mesh size limit on this GPU; the draw went out without its "
                   "pipeline and the graphics driver stopped the game. From build 626 such a draw is skipped. Update BCD.",
-        "evidence": ["batman-arkham-city-tess-pso-2026-10-31 (Send Logs 9AGR39, AE9TXK, build 623, iPad17,2)", "tests/host/check-dxmt-tess-pso-failed.py"],
+        "evidence": ["batman-arkham-city-tess-pso-2026-10-31 (Send Logs 9AGR39, AE9TXK, build 623, iPad17,2)"],
     },
     {
         "id": "unity-video-no-media-source-64bit",
@@ -11815,8 +11803,7 @@ RULES = [
                   "did not: the game stopped when the first controller was listed. Build 669 fixes it. Until then, choose Controller: Its own "
                   "support for this game.",
         "evidence": ["the-wolf-among-us-dinput-cdecl-2026-11-17 (Send Log 4VHH72, build 665)",
-                     "kotor-zero-execute-not-dinput-2026-12-15 (Send Log FPM9CY, build 1012; must not match)",
-                     "tests/host/check-dinput-cdecl-callbacks.py"],
+                     "kotor-zero-execute-not-dinput-2026-12-15 (Send Log FPM9CY, build 1012; must not match)"],
     },
     {
         "id": "x86-wild-fault-diag",
@@ -12990,7 +12977,7 @@ RULES = [
         # Round 630 (agent O2 S2; Mighty No. 9 DT9961 build 626, Outlast 92JTXE 614 and KT2K8F 623, Satisfactory GEZ8HT 614): the program
         # calls ReadProcessMemory on a bad source in a loop; each call's fault is answered by NtReadVirtualMemory's __TRY (the call fails,
         # as on Windows), but BCD's loop guards counted the repeats: "[fault-stuck] BREAKING LOOP" ended the thread, "SEGV LOOP FATAL"
-        # corrupted the call. From build 630 both guards leave such faults alone (signal_arm64_ios.c, tests/host/check-syscall-fault-loop.py).
+        # corrupted the call. From build 630 both guards leave such faults alone (signal_arm64_ios.c).
         "all": [s("_platform_memmove", "NtReadVirtualMemory")],
         "any": [s("[fault-stuck] BREAKING LOOP"), s("SEGV LOOP FATAL")],
         # Broforce (5P0SQQ, build 724): the syscall probe was handled. A later fatal loop was at another PC.
@@ -12998,8 +12985,7 @@ RULES = [
                    since_launch=True)],
         "reason": "The game probes memory in a loop the way Windows allows, and BCD's own loop guard ended its thread. From build 630 such a "
                   "probe simply fails, as on Windows. Update BCD.",
-        "evidence": ["mighty-no-9-readprocessmemory-2026-11-02 (Send Log DT9961, build 626; Outlast 92JTXE, KT2K8F; Satisfactory GEZ8HT)",
-                     "tests/host/check-syscall-fault-loop.py", "broforce-guarded-probe-unrelated-fault-2026-12-02 (Send Log 5P0SQQ)"],
+        "evidence": ["mighty-no-9-readprocessmemory-2026-11-02 (Send Log DT9961, build 626; Outlast 92JTXE, KT2K8F; Satisfactory GEZ8HT)", "broforce-guarded-probe-unrelated-fault-2026-12-02 (Send Log 5P0SQQ)"],
     },
     {
         "id": "bus-handler-wild-lr",
@@ -13257,16 +13243,15 @@ RULES = [
         # Round 630 (agent O1 S3; Alan Wake A6232G build 625, W5XXV1 build 614): 67 pipelines a run failed with AGX's "Fragment input(s)
         # `user(TANGENT0),user(BINORMAL0),user(NORMAL0)` mismatching vertex shader output type(s) or not written by vertex shader": DXMT's
         # SM3 vertex-output walk dropped every usage but Color, Texcoord and Fog, so those draws were skipped and the lit surfaces missing
-        # ("very dark"); the game itself ran. Build 630 emits them (tools/patch-dxmt-d9-sm3-vs-interface.py,
-        # tests/host/check-dxmt-d9-sm3-vs-interface.py). The point-size pipelines of the same log are not part of this fix.
+        # ("very dark"); the game itself ran. Build 630 emits them (tools/patch-dxmt-d9-sm3-vs-interface.py).
+        # The point-size pipelines of the same log are not part of this fix.
         "all": [s("d3d9: failed to create pipeline state", "not written by vertex shader")],
         "any": [s("not written by vertex shader", "user(" + n + "0)") for n in ("NORMAL", "TANGENT", "BINORMAL", "BLENDWEIGHT", "BLENDINDICES", "DEPTH")],
         "reason": "Some of the game's lit surfaces use a shader output that the game's own vertex shader does not write (or that BCD's Direct3D 9 "
                   "layer did not pass on before build 630), so those draws are skipped and the picture can be darker than it should be. It is a "
                   "side effect, not what stopped the game.",
         "evidence": ["alan-wake-d3d9-vs-ps-interface-2026-10-31 (Send Log A6232G, build 625)", "W5XXV1 (614)",
-                     "amazing-spider-man-shader-rule-ranonly-2026-11-04 (Send Log 645788, build 630: a crash keeps its own verdict)",
-                     "tests/host/check-dxmt-d9-sm3-vs-interface.py"],
+                     "amazing-spider-man-shader-rule-ranonly-2026-11-04 (Send Log 645788, build 630: a crash keeps its own verdict)"],
     },
     {
         "id": "dxmt-d3d9-psize-triangle",
@@ -13687,12 +13672,12 @@ RULES = [
         "priority": 3,
         # Round 630 (agent G3 S11; Hearts of Iron IV's Paradox launcher stub dowser.exe TM3HCY, build 614): FEX's ProcessorID op (RDTSCP, RDPID)
         # ended the process at translation time on a host without a CPU number in TPIDRRO_EL0 ("A <tid> Unsupported"; the only FEX assertion
-        # line in the archive). From build 630 it reports processor 0 (tools/patch-fex-ios-processorid.py, tests/host/check-fex-processorid.py).
+        # line in the archive). From build 630 it reports processor 0 (tools/patch-fex-ios-processorid.py).
         "all": [s(" Unsupported", "A ")],
         "any": [s("dowser.exe")],
         "reason": "A program of the game used an instruction that asks for the processor number, and the emulator stopped instead of answering. "
                   "From build 630 it answers. Update BCD.",
-        "evidence": ["hearts-of-iron-iv-dowser-processorid-2026-11-02 (Send Log TM3HCY, build 614)", "tests/host/check-fex-processorid.py"],
+        "evidence": ["hearts-of-iron-iv-dowser-processorid-2026-11-02 (Send Log TM3HCY, build 614)"],
     },
     {
         "id": "il2cpp-gc-klass-race-lost",
@@ -13703,14 +13688,14 @@ RULES = [
         "outcomes": ["crashed"],
         # Round 630 (agent U S8; Lonely Mountains: Snow Riders F6JNBQ, build 626): BCD repaired seven virtual calls that read their vtable slot
         # one byte off while the collector marked the klass word, then the collector cleared the mark before the eighth fault and the repair
-        # found no odd pointer; the game died. From build 630 a third pass repairs it from the clean table (signal_arm64_ios.c,
-        # tests/host/check-il2cpp-gc-vtable.py). "none": the third pass already ran.
+        # found no odd pointer; the game died. From build 630 a third pass repairs it from the clean table (signal_arm64_ios.c).
+        # "none": the third pass already ran.
         "all": [s("repaired odd vtable", "[il2cpp-gc-vtable] #"), s("d352fd8b [f86b794a]", "[mach_exc] insn_stream PC-12..PC+8:"),
                 s("NtRaiseException Unhandled exception code c0000005")],
         "none": [s("repaired even vtable")],
         "reason": "A Unity game read its own method table while the garbage collector was marking it; BCD repaired that until the collector had "
                   "already finished, and then the game stopped. From build 630 BCD repairs that case too. Update BCD.",
-        "evidence": ["lonely-mountains-gc-race-lost-2026-10-31 (Send Log F6JNBQ, build 626)", "tests/host/check-il2cpp-gc-vtable.py"],
+        "evidence": ["lonely-mountains-gc-race-lost-2026-10-31 (Send Log F6JNBQ, build 626)"],
     },
     {
         "id": "fex-inval-null-thread",
@@ -13721,12 +13706,12 @@ RULES = [
         # Round 630 (agent O2 S7; Outlast Y09766, build 623): FEX's walk over every registered thread, dropping the cached code of a freed
         # range, faulted on a thread state without a decoder (ContextImpl::InvalidateThreadCachedCodeRange, `stp xzr,xzr,[x8,#0x68]`) with its
         # locks held, and every game thread waited for ever. From build 630 such a thread is skipped ("[inval-null]";
-        # tools/patch-fex-ios-inval-null-thread.py, tests/host/check-fex-inval-null-thread.py). The instruction words are the function's, the
+        # tools/patch-fex-ios-inval-null-thread.py). The instruction words are the function's, the
         # same in the 623 and 626 modules.
         "all": [s("insn_stream PC-12..PC+8: f9401668 aa0203e1 aa0303e2 [a906fd1f]"), s("[reclaim-census] rev=ml329 at=fatal-segv fault=0x68 ")],
         "reason": "The emulator walked its thread list to drop cached code, found a thread whose caches were missing and faulted while it held its "
                   "locks, so every game thread waited for ever. From build 630 such a thread is skipped. Update BCD.",
-        "evidence": ["outlast-fex-inval-null-thread-2026-10-31 (Send Log Y09766, build 623)", "tests/host/check-fex-inval-null-thread.py"],
+        "evidence": ["outlast-fex-inval-null-thread-2026-10-31 (Send Log Y09766, build 623)"],
     },
     {
         "id": "fex-notify-no-cpu-area",
@@ -13776,8 +13761,7 @@ RULES = [
         "reason": "A helper program that a game or installer started (a setup step or a command window) was ended by a defect in BCD's exception "
                   "handling, which turned its first error into an endless loop. The line runs BCD's rebuilt 64-bit libraries, which have the fix; "
                   "the helper may still fail for its own reason.",
-        "evidence": ["mrx800-ec-session-32bit-child-rtcs-storm-2026-11-05 (Send Log MRX800, build 634)", "KT9K9S (634)", "tur626 R S6: 28 child starts in ARM64EC sessions",
-                     "tests/host/check-ntdll-rtcs-null-area.py"],
+        "evidence": ["mrx800-ec-session-32bit-child-rtcs-storm-2026-11-05 (Send Log MRX800, build 634)", "KT9K9S (634)", "tur626 R S6: 28 child starts in ARM64EC sessions"],
     },
     {
         "id": "fex-exit-teardown-noise",
@@ -13820,12 +13804,12 @@ RULES = [
         # Night round 2026-11-11 (W-FEX; A4 S4; Need for Speed: Underground C86TQF, build 634): a 32-bit program without NX_COMPAT (DEP off) ran code
         # from a page it had freed and allocated again; the emulator remembered the page as "promoted" but no longer as executable and refused the jump
         # ("[dep-off] DEP disabled for this process", "NoExec instruction in entry block", "[noexec-who] ... now: a view ... (VirtualAlloc)"). From build 652
-        # a freed page is forgotten and a stale record is promoted again (tools/patch-fex-ios-dep-promote-stale.py, tests/host/check-fex-dep-promote-stale.py).
+        # a freed page is forgotten and a stale record is promoted again (tools/patch-fex-ios-dep-promote-stale.py).
         "all": [s("[dep-off] DEP disabled for this process"), s("[iOS-noexec] status=NOEXEC"), s("[noexec-who]", "now: a view", "(VirtualAlloc)")],
         "none": [s("+0..+15: ?? ??")],
         "reason": "A 32-bit program ran code from memory it had freed and allocated again, and the emulator refused it. From build 652 BCD handles "
                   "that case. Update BCD.",
-        "evidence": ["nfs-underground-dep-off-stale-promotion-2026-11-10 (Send Log C86TQF, build 634)", "tests/host/check-fex-dep-promote-stale.py"],
+        "evidence": ["nfs-underground-dep-off-stale-promotion-2026-11-10 (Send Log C86TQF, build 634)"],
     },
     {
         "id": "x86-repne-bsf-invalid",
@@ -13834,12 +13818,12 @@ RULES = [
         "priority": 1,
         # Night round 2026-11-11 (W-FEX; G2 S9; Blur 43HNJX, build 634): the game's obfuscated start-up stub executes `f2 0f bc ee` (BSF with a redundant REPNE
         # prefix, which an x86 processor ignores) and the emulator's decoder called 0F BB..BF with F2 invalid. From build 652 REPNE/REP-prefixed BTC, BSF,
-        # BSR, MOVSX and CMOVcc decode like the unprefixed instructions (tools/patch-fex-ios-repne-bit-ops.py, tests/host/check-fex-repne-bit-ops.py).
+        # BSR, MOVSX and CMOVcc decode like the unprefixed instructions (tools/patch-fex-ios-repne-bit-ops.py).
         "all": [s("Invalid instruction in entry block"), s("[entry-fail]", "invalid instruction (hlt thunk)")],
         "any": [s("+0..+15: f2 0f bb"), s("+0..+15: f2 0f bc"), s("+0..+15: f2 0f bd"), s("+0..+15: f2 0f be"), s("+0..+15: f2 0f bf")],
         "reason": "The game's own start-up code used a valid x86 instruction that BCD's processor emulation did not accept (a bit-scan with a "
                   "redundant prefix). From build 652 it does. Update BCD.",
-        "evidence": ["blur-repne-bsf-2026-11-08 (Send Log 43HNJX, build 634, iPad16,1)", "tests/host/check-fex-repne-bit-ops.py"],
+        "evidence": ["blur-repne-bsf-2026-11-08 (Send Log 43HNJX, build 634, iPad16,1)"],
     },
     {
         "id": "fex-threadterm-stale-state",
@@ -13849,11 +13833,11 @@ RULES = [
         # Night round 2026-11-11 (W-FEX; X1 S5; Splinter Cell Conviction 2QWXFW, build 634): after a thread's emulator state was destroyed
         # ("[thr-term] rev=ml435 deinit") an exception on the same thread reached ResetToConsistentState, found the CPU area still naming the freed state
         # and read it ("[fex-fault] pc=...+0x1d1e4 (CPUBackend::IsAddressInCodeBuffer)"), the redelivery of the engine's own fault in exit_thread. From
-        # build 652 ThreadTerm clears the area's slots (tools/patch-fex-ios-threadterm-clear-area.py, tests/host/check-fex-threadterm-clear-area.py).
+        # build 652 ThreadTerm clears the area's slots (tools/patch-fex-ios-threadterm-clear-area.py).
         "all": [s("[thr-term] rev=ml435 deinit"), s("[fex-fault] pc=", "fault-addr=0x97fff5da")],
         "reason": "When a game thread ended, the emulator read the state of that thread after it had been freed and crashed. From build 652 BCD "
                   "clears it first. Update BCD.",
-        "evidence": ["splinter-cell-conviction-threadterm-stale-state-2026-11-10 (Send Log 2QWXFW, build 634)", "tests/host/check-fex-threadterm-clear-area.py"],
+        "evidence": ["splinter-cell-conviction-threadterm-stale-state-2026-11-10 (Send Log 2QWXFW, build 634)"],
     },
     {
         "id": "fex-allocwatch-clear-tls",
@@ -13871,7 +13855,7 @@ RULES = [
         "all": [s("[x86_seg] State.gs_cached=", "TEB[0x58]=0x0"), s("[fex-fault] pc=", "fault-addr=0x0 ", " teb=0x0 ")],
         "reason": "The emulator read thread-local data before the game's first thread had any, in a helper step that does nothing any more. From "
                   "build 652 BCD skips that step. Update BCD.",
-        "evidence": ["gta-v-legacy-child-allocwatch-clear-tls-2026-11-08 (Send Log ZDWTFF, build 634)", "tests/host/check-fex-allocwatch-clear.py"],
+        "evidence": ["gta-v-legacy-child-allocwatch-clear-tls-2026-11-08 (Send Log ZDWTFF, build 634)"],
     },
     {
         "id": "fex-wow-window-arena-overlap",
@@ -15058,7 +15042,7 @@ RULES = [
         "none": [s("MADEIRA_D3D9_X64=dxmt: d3d9.dll -> d3d9-dxmt.dll"), s("[wow-window]"), s("wow64cpu")],
         "reason": "This 64-bit Direct3D 9 game ran on Wine's Direct3D 9, which needs OpenGL, and the game's own fallback needs Vulkan; the line gives it BCD's "
                   "Direct3D 9 for 64-bit games (DXMT, drawing through Metal).",
-        "evidence": ["baba-is-you-d3d9-64bit-2026-11-06 (Send Log 70PP89, build 634)", "tests/host/check-d3d9-x64.py"],
+        "evidence": ["baba-is-you-d3d9-64bit-2026-11-06 (Send Log 70PP89, build 634)"],
     },
     {
         "id": "d3d8-null-adapter-crash",
@@ -16660,8 +16644,7 @@ RULES = [
                 s("System.ComponentModel.Win32Exception")],
         "reason": "A WPF/Mono program queried battery power status through Wine's macOS IOKit path, which crashed on iOS. Build 1002 returns "
                   "STATUS_NOT_IMPLEMENTED safely.",
-        "evidence": ["spiderman-launcher-battery-crash-2026-12-07 (Send Log DQH5TE, build 712)",
-                     "tests/host/check-wine-battery-ios.py"],
+        "evidence": ["spiderman-launcher-battery-crash-2026-12-07 (Send Log DQH5TE, build 712)"],
     },
     {
         "id": "re4-gamebar-optin",
@@ -16918,8 +16901,7 @@ RULES = [
         "all": [s("unhandled dxbc instruction 202"),
                 s("dxbc_instructions.cpp")],
         "reason": "DXMT's shader converter aborted on a float-to-double DXBC opcode (202). Build 1006 returns a clean shader error instead of aborting the process. Update BCD.",
-        "evidence": ["dmc5-dxbc-unhandled-ftod-2026-12-09 (Send Log 00T7G1, build 1005)",
-                     "tests/host/check-dxmt-airconv-unhandled-op.py"],
+        "evidence": ["dmc5-dxbc-unhandled-ftod-2026-12-09 (Send Log 00T7G1, build 1005)"],
     },
     {
         "id": "balatro-cloud-different-roaming-profile",

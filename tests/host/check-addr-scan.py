@@ -19,10 +19,6 @@ change that pmax is the running maximum of the ends, and that every lookup
 returns what a brute-force search returns (the newest live resource holding the
 address) and the same as the old walk (addr-scan = 0). It also prints how much
 faster the lookups got.
-
-In the source: pmax is kept by insert, remove and rebuild inside the aidx_ver
-bracket; both walks (lock-free and locked) use it; the switch is read once,
-before any lock; the catalog lists addr-scan, on by default.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -44,25 +40,6 @@ cut = src[start:src.index("\n}\n", lk) + 3]
 entry = re.search(r"struct mad_addr_entry \{[^}]*\}", src).group(0)
 grow = src[src.index("static int mad_grow(void **arr, unsigned *cap, unsigned need, size_t elem) {"):]
 grow = grow[:grow.index("\n}\n") + 3]
-check("index code found", "static void mad_aidx_pmax(struct mad_device *d, unsigned from)" in cut and "static struct mad_resource *mad_resolve_address(" in cut)
-check("entries carry pmax", "UINT64 pmax;" in entry)
-def body(name):
-    b = cut[cut.index(name):]
-    return b[:b.index("\n}\n")]
-ins, rem, reb = body("static void mad_addr_index_insert("), body("static void mad_addr_index_remove("), body("static void mad_addr_index_rebuild(")
-check("insert, remove and rebuild keep pmax inside the aidx_ver bracket",
-      ins.index("mad_aidx_begin(d);") < ins.index("mad_aidx_pmax(d, lo);") < ins.rindex("mad_aidx_end(d);")
-      and rem.index("mad_aidx_begin(d);") < rem.index("mad_aidx_pmax(d, i);") < rem.rindex("mad_aidx_end(d);")
-      and reb.index("qsort(") < reb.index("mad_aidx_pmax(d, 0);") < reb.rindex("mad_aidx_end(d);"))
-look, lock = body("static struct mad_resource *mad_resolve_address(struct mad_device *d"), body("static struct mad_resource *mad_resolve_address_locked(struct mad_device *d, UINT64 addr, UINT64 *off) {")
-check("both walks stop on pmax (the old bound kept for addr-scan = 0)",
-      "(pm ? MAD_LD(ax[i].pmax) > addr : MAD_LD(ax[i].lo) + maxsz > addr)" in look
-      and "(g_addr_scan > 0 ? d->aidx[i].pmax > addr : d->aidx[i].lo + d->aidx_maxsize > addr)" in lock)
-check("switch read once with mad_cfg_int_pe, on by default, before any lock",
-      'g_addr_scan = mad_cfg_int_pe("addr-scan", 1) ? 1 : 0;' in cut
-      and look.index("pm = mad_addr_scan_on();") < look.index("mad_resolve_address_locked(d, addr, off)"))
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("catalog lists addr-scan, on by default", re.search(r'key: "addr-scan".*kind: \.bool, defaultValue: "1"', cat) is not None)
 
 harness = r'''
 #include <stdio.h>

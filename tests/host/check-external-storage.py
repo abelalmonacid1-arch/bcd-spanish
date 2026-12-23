@@ -1,23 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Madeira Converter Exception: see LICENSE-EXCEPTION.md
-# Adapted by BCD (build 635) from upstream Madeira's tests/host/check-external-storage.py: BCD's Xcode ids, BCD's source rules (part 1)
-# and BCD's own cases (the earlier External SSD folder, its games' move) beside Madeira's native harness.
+# Adapted by BCD (build 635) from upstream Madeira's tests/host/check-external-storage.py: BCD's own cases
+# (the earlier External SSD folder, its games' move) beside Madeira's native harness.
 # Copyright 2026 thebcd69 (BCD) for the adaptation.
 # Portions copyright 2026 intraducine and David Brookes: code taken from https://github.com/willfaust/Madeira (pull request #464)
 # under GPL-3.0-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
 """External drives (Settings › Storage › External drives; ExternalDrives.swift and ExternalStorage.swift, from Madeira #464).
 
-Part 1 reads the sources (any host):
-  - Both files are in the Xcode project once; the bookmarks are full ones (no .minimalBookmark anywhere: a minimal bookmark is
-    what iOS refused with -2001 after a replug in builds 600 to 634), and they resolve with the default options.
-  - Each saved drive is opened and linked at the app's start and again right before the wineserver starts (Windows lists
-    its drive letters then).
-  - BCD's earlier single-folder class is gone; the folder it saved becomes a drive once (migrateLegacyFolder), which removes
-    only BCD's own link and moves the library's games only then.
-  - The library, the program browser, BCD Dock's Steam list, Steam downloads, uninstall, the game page and Settings use the
-    drives as Madeira does; a GOG, Epic, itch.io or EA game is never moved.
-Part 2 (macOS with swift; --require-swift makes it mandatory, as CI does) compiles production code against temporary folders
+Compiles (macOS with swift; --require-swift makes it mandatory) production code against temporary folders
 under AddressSanitizer: Madeira's guards (registrations, mappings, identity markers, paths, libraryfolders.vdf, install
 targets, uninstall), BCD's legacy decision (legacyPlan) and the library's move of the earlier folder's games (rebaseExternal).
 Host checks do not prove a physical drive.
@@ -25,7 +16,6 @@ Run: python3 tests/host/check-external-storage.py [--require-swift]
 """
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -51,209 +41,15 @@ def read(path):
     return (root / path).read_text(encoding="utf-8")
 
 
-def body(src, start, end="\n    }\n"):
-    """The text from `start` to the first `end` after it (a function's body at one indentation)."""
-    i = src.index(start)
-    return src[i:src.index(end, i) + len(end)]
-
-
 def slice_(src, start, end):
     i = src.index(start)
     return src[i:src.index(end, i)]
 
 
 drives = read("app/Madeira/ExternalDrives.swift")
-storage = read("app/Madeira/ExternalStorage.swift")
-project = read("app/Madeira.xcodeproj/project.pbxproj")
 library = read("app/Madeira/Library.swift")
 
-# ---------------------------------------------------------------- part 1: the sources
-
-for object_id in ["A1E46401", "A2E46401", "A1E46402", "A2E46402"]:
-    check(f"one Xcode definition for {object_id}",
-          len(re.findall(r"^\s*" + object_id + r" /\*.*?\*/ = ", project, re.M)) == 1)
-check("both files are in the app target's sources",
-      "A1E46401 /* ExternalDrives.swift in Sources */,\n" in project and "A1E46402 /* ExternalStorage.swift in Sources */,\n" in project)
-check("ExternalStorage.swift keeps Madeira's header (David Brookes)",
-      storage.startswith("// SPDX-License-Identifier: GPL-3.0-or-later\n// Copyright 2026 David Brookes\n"))
-check("ExternalDrives.swift credits #464's authors and #501's",
-      drives.startswith("// SPDX-License-Identifier: GPL-3.0-or-later\n// Copyright 2026 Connor Gow, intraducine, David Brookes, Jelly-RayTian\n"))
-
-sources = {p: p.read_text(encoding="utf-8") for p in app.rglob("*.swift")}
-check("no minimal bookmark anywhere in the app (iOS refused them with -2001 after a replug)",
-      not any(".minimalBookmark" in text for text in sources.values()))
-check("bookmarks are made with the default options", drives.count("url.bookmarkData()") >= 2 and "bookmarkData(options:" not in drives)
-check("bookmarks resolve with the default options (no .withoutUI)",
-      "URL(resolvingBookmarkData: folder.bookmark, bookmarkDataIsStale: &stale)" in drives and ".withoutUI" not in drives)
-check("the earlier single-folder class is gone", not any("ExternalGameStorage" in text for text in sources.values()))
-
-main_app = read("app/Madeira/MadeiraApp.swift")
-check("the app opens the saved drives when it appears", main_app.count("ExternalDrives.shared.mountAll()") == 1)
-content = read("app/Madeira/ContentView.swift")
-sequence = content[content.index("    private func runWineFullSequence("):content.index("    private func startWineserver() {")]
-before_queue, _, launch = sequence.partition("DispatchQueue.global(qos: .userInitiated).async {")
-after_mount = before_queue.partition("ExternalDrives.shared.mountAll()")[2]
-check("the drives are linked on the main thread before the launch sequence goes to the background and starts the wineserver",
-      sequence.count("ExternalDrives.shared.mountAll()") == 1 and "ExternalDrives.shared.mountAll()" in before_queue
-      and not after_mount.strip() and "self.startWineserver()" in launch
-      and "self.startWineserver()" not in before_queue
-      and "mountAll" not in body(content, "    private func startWineserver() {"))
-check("the Wine 12 zero-loss prefix upgrade runs after the main-thread mount and before Wine starts",
-      "let upgrade = try BCDWineUpgrade.prepareForLaunch()" in launch
-      and launch.index("BCDWineUpgrade.prepareForLaunch()") < launch.index("self.startWineserver()"))
-mount = body(drives, "    @MainActor func mountAll() {")
-check("mountAll does nothing while a game runs", "guard loadFailure == nil, wine_process_is_running() == 0 else { return }" in mount)
-check("mountAll first takes the earlier folder over (until it opens)", mount.index("migrateLegacyFolder()") < mount.index("var next = folders"))
-check("a drive that does not open is unlinked (only its links)", "unlink(folder)" in mount
-      and "if (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil { try? FileManager.default.removeItem(atPath: path) }" in drives)
-
-migrate = body(drives, "    @MainActor private func migrateLegacyFolder() {")
-check("the migration reads the earlier key and forgets it once the drive is registered (or was added by hand)",
-      'private static let legacyKey = "bcd.external-games.bookmark"' in drives
-      and 'for key in [Self.legacyKey, Self.legacyKey + ".path", Self.legacyNameKey, Self.legacyMovesKey] { defaults.removeObject(forKey: key) }' in migrate
-      and migrate.index("_ = try register(url, bookmark: try url.bookmarkData(), owned: false, name: name)") < migrate.rindex("forget()")
-      and "if folders.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { forget(); return }" in migrate)
-check("the migration is written down before anything changes, and every later step can run again (an interrupted start resumes)",
-      migrate.index("defaults.set(plan.moveGames ? LibraryModel.shared.legacyExternalEntries() : [:], forKey: Self.legacyMovesKey)")
-      < migrate.index("defaults.set(name, forKey: Self.legacyNameKey)") < migrate.index("try fm.removeItem(at: link)")
-      < migrate.index("LibraryModel.shared.rebaseExternal(moves, to: name)")
-      and "if let savedPath, let destination = try? fm.destinationOfSymbolicLink(atPath: link.path), destination == savedPath {" in migrate
-      and "guard let moved = LibraryModel.shared.rebaseExternal(moves, to: name) else { return }\n            defaults.removeObject(forKey: Self.legacyMovesKey)" in migrate)
-check("the migration removes only BCD's own link (it leads to the saved folder), never a folder",
-      re.findall(r"removeItem\(at: (\w+)\)", migrate) == ["link"]
-      and "if let savedPath, let destination = try? fm.destinationOfSymbolicLink(atPath: link.path), destination == savedPath {" in migrate)
-check("the games move only when C:\\External was BCD's own link", "plan.moveGames ? LibraryModel.shared.legacyExternalEntries() : [:]" in migrate)
-check("nothing else reads the earlier keys", not any("bcd.external-games" in text for path, text in sources.items() if path.name != "ExternalDrives.swift"))
-
-owned = read("app/Madeira/SteamOwnedLibrary.swift")
-mover_src = slice_(drives, "@MainActor final class GameMover", "extension URL {")
-check("Library: relativeToDrive maps the opened drives, their own folder included (#536)",
-      'if path == root.path { return "External/" + root.name }' in library and "for root in ExternalDrives.openedRoots {" in library)
-check("Library: a program is started and added through relativeToDrive",
-      "guard relativeToDrive(url) != nil, programExtensions.contains(url.pathExtension.lowercased())," in library
-      and "guard let relative = relativeToDrive(url) else {" in library)
-check("Play: a game on a drive is checked by what it needs (a Dock-started Steam game its install folder), the drive reopened once",
-      "if !ExternalDrives.reachable(entry) { ExternalDrives.shared.mountAll() }\n            if !ExternalDrives.reachable(entry) {" in content
-      and "if entry.steamAppID != nil, !entry.startsSteamGameDirectly {" in body(drives, "    static func reachable(_ entry: LibraryEntry) -> Bool {"))
-check("a game whose path changes keeps its settings: a move and the earlier folder's games carry them before saving",
-      mover_src.index("BCDGameRekey.carry(from: oldWindowsPath, to: entry.windowsPath)") < mover_src.index("LibraryModel.shared.save(entry)")
-      and "for (old, new) in moved { BCDGameRekey.carry(from: old, to: new) }" in library)
-rekey = read("app/Madeira/LibraryBCD.swift")
-rekey = rekey[rekey.index("enum BCDGameRekey {"):]
-owners = {
-    '"madeira.recommended.applied"': ("app/Madeira/GameRecommendationsApply.swift", 'private static let appliedKey = "madeira.recommended.applied"'),
-    '"bcd.lowGraphicsTip.shown"': ("app/Madeira/GameRecommendationsApply.swift", 'private static let shownKey = "bcd.lowGraphicsTip.shown"'),
-    '"bcd.saves.lastSession"': ("app/Madeira/BCDSaveBackups/GameSaveWork.swift", 'forKey: "bcd.saves.lastSession"'),
-    '"bcd.gyro"': ("app/Madeira/BCDGyroLive.swift", 'private static let key = "bcd.gyro"'),
-}
-for name in ["inDesktop", "avx", "wineVCRT", "nvidia", "safeSync", "screen"]:
-    owners[f'"madeira.library.{name}"'] = ("app/Madeira/LibraryPrefs.swift", f'= "madeira.library.{name}"')
-for literal, (path, needle) in owners.items():
-    check(f"BCDGameRekey's key {literal} is still its owner's ({path.split('/')[-1]})", literal in rekey and needle in read(path))
-check("BCDGameRekey moves the game's config file and Auto-tune's state, and overwrites nothing",
-      "(GameProfile(windowsPath: old).url, GameProfile(windowsPath: new).url)" in rekey and "(AutoTune.stateURL(old), AutoTune.stateURL(new))" in rekey
-      and "!fm.fileExists(atPath: to.path)" in rekey and "all[new] == nil" in rekey and "AutoTune.gamesKey" in rekey)
-check("a move takes the game's Workshop items and record, its working folder and arguments",
-      'for part in ["workshop/content/\\(appID)", "workshop/appworkshop_\\(appID).acf"] {' in mover_src
-      and "entry.workingDirectory = to + folder.dropFirst(from.count)" in mover_src
-      and "entry.arguments = entry.arguments.replacingOccurrences(of: from, with: to, options: .caseInsensitive)" in mover_src)
-check("a removed drive's download places are forgotten; a stop while its drive is unplugged forgets its place",
-      "SteamOwnedLibrary.shared.forgetTargets(onDrive: folder.name)" in drives and "} catch ExternalStorageError.unavailable {" in owned
-      and "func forgetTargets(onDrive name: String) {" in owned and "|| !SteamWorkshopModel.shared.jobs.isEmpty" in owned)
-check("a folder in or around BCD's Windows drive, and iOS's temporary copy, are refused",
-      "guard chosen != local, !chosen.hasPrefix(local + \"/\"), !local.hasPrefix(chosen + \"/\") else {" in drives
-      and '$0.hasSuffix("-Inbox")' in drives)
-check("a drive without an identity file is reopened by name only on a read-only volume",
-      "return readOnly && folder.name.caseInsensitiveCompare(name) == .orderedSame" in drives)
-check("nothing is created while no drive was ever added", "guard !folders.isEmpty else { return }" in mount
-      and mount.index("guard !folders.isEmpty else { return }") < mount.index("try? fm.createDirectory(at: Self.linkRoot"))
-check("Library: a drive itself is never a game's installation (its size is not the drive's)",
-      library.count("ExternalDrives.isDriveRoot(LibraryModel.relativeToDrive(") == 2)
-add_game = read("app/Madeira/BCDAddGameLive.swift")
-check("Add a game lists what relativeToDrive accepts, the drives by path",
-      "private func inside(_ url: URL) -> Bool { LibraryModel.relativeToDrive(url) != nil }" in add_game
-      and "FileManager.default.contentsOfDirectory(atPath: base.path)" in add_game)
-dock = read("app/Madeira/MadeiraDock.swift")
-check("BCD Dock's Steam list reads the drives' libraries", "let external = ExternalDrives.steamLibraries" in dock
-      and 'guard isExternal || folder.resolvingSymlinksInPath().path.hasPrefix(drive.resolvingSymlinksInPath().path + "/"),' in dock)
-check("the drives' libraries are listed for Valve's client", "ExternalSteamLibraries.add(paths: paths, to: existing)" in drives)
-owned = read("app/Madeira/SteamOwnedLibrary.swift")
-run = body(owned, "    private func run(_ appID: Int) async {")
-check("a download goes to its own library and fails rather than fill the device when the drive is gone",
-      "throw SteamDriveMissing(name: missing)" in run and "let steamApps = try ExternalDrives.nativeURL(library, write: true)" in run
-      and "library: library, installed: true," in run)
-check("a download keeps BCD's DLC and version steps", "await dlc.request(for: info, steamApps: steamApps)" in run
-      and "fetcher.applyBranch(&info, branch: branchToDownload(appID)" in run)
-check("install picks the paused, installed, chosen, then default library",
-      "ExternalInstallTarget.select(existing: targets[appID], installed: installed, requested: library, fallback: Self.installLibrary)" in owned)
-check("uninstall deletes through the drive's checked path and keeps the record when it fails",
-      "try SteamInstallFiles.delete(appID: game.id, folderName: game.installDir, steamApps: apps)" in owned
-      and owned.count('"The install could not be removed: "') == 1)
-live_store = read("app/Madeira/BCDLiveStore.swift")
-check("the game page's External drive install goes to the drive's SteamLibrary",
-      "guard let target = ExternalDrives.shared.externalInstallTarget else {" in live_store
-      and "download(appID, library: target.library)" in live_store and "download(appID, library: SteamInstallPaths.libraryRelative)" in live_store)
-page = read("app/Madeira/BCDGamePage.swift")
-check("only a Steam game and (2026-11-20) an Epic game offer the drive; only Steam's goes there first",
-      "let drive = game.store.installsOnDrive ? system.externalDriveName : nil" in page
-      and "let external = drive != nil && system.installsToExternal && game.store == .steam" in page
-      and "var installsOnDrive: Bool { self == .steam || self == .epic }" in read("app/Madeira/BCDStore.swift"))
-page_live = read("app/Madeira/BCDGamePageLive.swift")
-location = body(page_live, "    private func locationGroup(")
-check("Move to is offered for Steam games and games from Files only (a store's records name its folder)",
-      "guard game.store == .local || (steam && game.store == .steam) else { return nil }" in location)
-check("Move to asks first", 'question: BCDGameQuestion(title: "Move \\(entry.title) to \\(target.name)?"' in location)
-check("a move runs through GameMover",
-      "GameMover.shared.move(entry, toSteamLibrary: steam ? target : nil, toRoot: steam ? nil : target)" in page_live)
-mover = slice_(drives, "@MainActor final class GameMover", "extension URL {")
-check("a move deletes the original only after the whole copy is checked",
-      mover.index("// Check the whole copy before anything is deleted.") < mover.index("do { try fm.removeItem(at: item.from) }"))
-check("a failed move removes only its copy", "for item in items { try? fm.removeItem(at: item.to) }" in mover)
-
-# Settings.
-sections = read("app/Madeira/BCDSettingsSections.swift")
-group = slice_(sections, "    private var externalGames: some View {", "    private var games: [BCDGame] {")
-check("the folder picker is presented from UIKit by chooseExternalFolder, not by a SwiftUI .fileImporter (which never opened for a tester: "
-      "only `picker opened` in the log)",
-      'chooseExternalFolder("opened")' in group and "BCDFolderPicker.present(" in group and ".fileImporter(" not in group)
-check("the picker asks for folders only and reads in place (asCopy: false: no copy to the device)",
-      sections.count("UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)") == 1
-      and sections.count("forOpeningContentTypes:") == 1)
-check("a chosen folder goes to addExternalDrive, and Reconnect opens the same picker",
-      "backend.addExternalDrive(url)" in group.split("BCDFolderPicker.present(")[1].split("closed:")[0]
-      and 'chooseExternalFolder("opened (after reconnect)")' in group)
-saves_group = slice_(sections, 'BCDSettingsGroup(title: "Saves",', "if let tools = backend.prefixToolsView")
-check("the saves backup's importer and share sheet are on the Saves group, and it is the only importer in the file",
-      saves_group.count(".fileImporter(isPresented: $choosingBackup, allowedContentTypes: [.zip])") == 1
-      and saves_group.count(".sheet(item: $backup") == 1 and sections.count(".fileImporter(") == 1)
-page_tail = slice_(sections, "struct BCDStorageSettings<Backend: BCDStorageBackend>: View {", "    private var room: some View {").split("        .onAppear { backend.refresh() }")[-1]
-check("no importer or sheet is attached to the Storage page's own stack: SwiftUI does not present a .fileImporter that sits below another one "
-      "(BCDPrefixToolsGroup's importer, below the page, never opened)",
-      ".fileImporter(" not in page_tail and ".sheet(" not in page_tail)
-check("the group is shown only where the backend supports it", "if backend.supportsExternalGames { externalGames }" in sections)
-check("the picker's open, answer and close are logged (a silent Open shows in the log)",
-      "backend.noteExternalPicker(reason)" in group and 'noteExternalPicker("answered")' in group and 'noteExternalPicker("closed")' in group)
-check("Reconnect tries the saved bookmark before the picker", "backend.reconnectExternalDrive(drive.id) {" in group)
-check("Remove asks first and says the drive's files stay", "The files on the drive are kept." in group)
-code_lines = "\n".join(line for line in sections.splitlines() if not line.lstrip().startswith("//"))
-check("the settings screen (also built in the preview) names no engine type",
-      not re.search(r"\bExternalDrives\b|\bGameMover\b", code_lines))
-live = read("app/Madeira/BCDSettingsLive.swift")
-check("drive changes wait for a running game and a move; removing a drive also for downloads, cloud syncs and Workshop jobs",
-      "wine_process_is_running() == 0 && LibraryModel.shared.current == nil && GameMover.shared.moving == nil" in live
-      and "!SteamOwnedLibrary.shared.hasStorageWork, !BCDContentQueue.shared.hasWork else {" in body(drives, "    @MainActor func remove(_ id: UUID) {")
-      and "BCDEpic.forgetTargets(onDrive: folder.name)" in body(drives, "    @MainActor func remove(_ id: UUID) {"))
-check("the picker's in-place identity fix is still armed around the picker",
-      "BCDExternalPickerFix.shared.beginSession()" in live and "BCDExternalPickerFix.shared.endSession()" in live)
-check("picking a drive again opens its registration (its games keep their place)",
-      "if let earlier = try reopen(url, bookmark: bookmark) {" in drives
-      and "if let id = folder.libraryID { return (try? ExternalStorageIdentity.verify(id, root: url)) != nil }" in drives)
-
-# CI.
-ci = read("build/obj/build-definition.txt")
-check("CI runs this check", "python3 tests/host/check-external-storage.py --require-swift" in ci)
-
-# ---------------------------------------------------------------- part 2: production code against temporary folders
+# ---------------------------------------------------------------- production code against temporary folders
 
 native_main = r'''
 var failures = 0
@@ -461,7 +257,6 @@ name = slice_(drives, "    static func folderName(_ url: URL) -> String {", "\n 
 mover_copy = slice_(drives, "    /// Copies one file in 8 MB pieces", "\n}\n\nextension URL {")
 mover_copy = mover_copy.replace("nonisolated private static func", "static func")
 rebase = slice_(library, "    func legacyExternalEntries() -> [String: String] {", "\n    @discardableResult\n    private func persist(")
-check("the harness found the production pieces", all(len(x) > 50 for x in [folder, validate, legacy, name, mover_copy, rebase]))
 fixtures = (
     "import Foundation\n" + folder
     + "\nenum RegistrationFixture {\n" + validate + "\n}\n"

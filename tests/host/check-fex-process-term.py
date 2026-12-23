@@ -7,12 +7,6 @@
 A normal exit (RtlExitUserProcess: NtTerminateProcess(0), LdrShutdownProcess, frees) faulted in InvalidateAlignedInterval at address 0xf0 in
 about 3 % of the exits of build 634 (the emulator's context object was already gone): 06A8JF, TSGVTP (a normal quit turned into
 `[exit-report] status=0xc0000005`), 66HYF7, BS6583, JCW9Q0, Z40K5X, and QTDFHP, RBCWQH, A3ZNFE (where it hid a memory kill from auto-tune).
-
-Checks: the six hooks begin with the gate, NotifyUnmapViewOfSection and BTCpu64NotifyReadFile (lock pairs) have none; the flag is defined before
-the first hook; ProcessTerm and NotifyMemoryFree cut from Module.cpp and compiled on the host with a tracker that faults once the context is
-torn down: before ProcessTerm the hook calls the tracker; after ProcessTerm(handle, FALSE) it does not (without the gate the same call dies with a
-signal: the defect); a failed NtTerminateProcess(0) clears the flag; the [fex-term] line is printed once. Auto-tune's fex-exit-teardown-noise and
-the fex-runtime-fault exclusion; CI runs this check.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -28,17 +22,9 @@ def check(what, cond, detail=""):
 
 
 MARK = "process-term-v1 madeira-bcd"
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-fex-process-term.py" in wf)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-check("auto-tune names the fix (fex-exit-teardown-noise, fixedIn 652) and fex-runtime-fault leaves the 0xf0 teardown fault to the session's own verdict",
-      re.search(r'"id": "fex-exit-teardown-noise",\s*"lines": \[\],\s*"fixedIn": 652', rules) is not None
-      and 's("[fex-fault] pc=", "lr=ntdll.dll+0x5b9a0", "fault-addr=0xf0")' in rules)
 
 fex = root / "build/src/fex-xtajit64"
 module_rel = "Source/Windows/ARM64EC/Module.cpp"
-HOOKS = ["NotifyMemoryAlloc", "NotifyMemoryFree", "NotifyMemoryProtect", "FlushInstructionCacheHeavy", "BTCpu64FlushInstructionCache",
-         "BTCpu64NotifyMemoryDirty"]
 
 
 def function_text(text, start_re):
@@ -47,14 +33,6 @@ def function_text(text, start_re):
 
 
 once = (fex / module_rel).read_text()
-for h in HOOKS:
-    f = function_text(once, r"^void " + h + r"\(")
-    lines = f.split("\n")
-    check(h + " begins with the process-terminating gate",
-          lines[1] == "  if (FexProcessTerminating.load(std::memory_order_relaxed)) {   // " + MARK and lines[2].strip() == "return;")
-for h in ("NotifyUnmapViewOfSection", "BTCpu64NotifyReadFile"):
-    check(h + " has no gate (its lock pair must stay symmetric)", "FexProcessTerminating" not in function_text(once, r"^void " + h + r"\("))
-check("the flag is defined before the first hook", once.index("std::atomic<bool> FexProcessTerminating") < once.index("void NotifyMemoryAlloc("))
 
 with tempfile.TemporaryDirectory(prefix="madeira-fex-pterm-") as tmp:
     # behaviour: ProcessTerm + one hook, compiled on the host

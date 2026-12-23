@@ -7,23 +7,6 @@ review I10; opt-in MADEIRA_FEX_EC_EXIT_POOL=1).
 
 The change is in the ARM64EC module's source, build/src/fex-xtajit64 (tools/src.sh fex-xtajit64); the FEX submodule (bcd/main,
 or FEX_SRC) is the same source without it. Needs both and a host C++ compiler; no Wine, FEX build or game.
-1. Module.S: against the FEX submodule's, only the define and the new stub are added (ExitFunctionECJit and everything else is
-   the same); the new stub's counting, CPU area and doorbell part is ExitFunctionECJit's word for word, its PE walk too; it
-   reads x28 only at the IOS_FRAME_* offsets, writes no register but x4, x16, x17 and x23, and branches only inside itself,
-   into ExitFunctionEC's tail or to the suspend point.
-2. CoreState.h compiled on the host for iOS ARM64EC: IosAliasPoolHint is at 4104, right after IosAliasHint, every other
-   field (x87_exact_int and x87_exact_valid included) keeps the offset it has in the FEX submodule's and the frame its size;
-   Module.cpp asserts the offset; without FEX_IOS_HOST and ARCHITECTURE_arm64ec the field does not exist.
-3. Both stubs, ExitFunctionECJit and ExitFunctionECJitPool, run from the same states (unicorn where it is installed, else
-   tests/host/a64mini.py): PE targets under every pair of hints, targets inside a pool copy (no hint, the right one, a
-   wrong one, a retired one), targets in neither, the first byte of a neighbouring copy, aligned and misaligned stacks,
-   exit-thunk returns, the doorbell: same stop, registers (x4 aside where ExitFunctionEC's tail leaves it), NZCV and memory
-   apart from the pool hint; the pool hint is set by a pool target only and then skips the walks; the PE hint is never
-   taken away; 130 calls are counted alike.
-4. The frontend: IosEcExitLean becomes 2 only with the lean exit on and MADEIRA_FEX_EC_EXIT_POOL exactly "1"; ThreadInit
-   installs ExitFunctionECJitPool for 2, ExitFunctionECJit for 1, ExitFunctionEC for 0, after the CPU area store and before
-   it publishes the frame.
-5. The workflow refuses a module without its marker; the settings catalog documents the key (default off).
 """
 from pathlib import Path
 import importlib.util
@@ -54,59 +37,13 @@ if not (fex / MODULE).exists():
     sys.exit('FAIL: the FEX submodule (or FEX_SRC) has no ' + MODULE)
 ec = Path(subprocess.run(['bash', str(root / 'tools/src.sh'), 'fex-xtajit64'], check=True, capture_output=True,
                          text=True).stdout.strip().splitlines()[-1])
-before = {rel: (fex / rel).read_text() for rel in FILES}
+before = {CORE_STATE: (fex / CORE_STATE).read_text()}
 patched = {rel: (ec / rel).read_text() for rel in FILES}
-assert 'ec-exit-pool-v1 madeira-bcd' in patched[MODULE]
 
-# 1. The stub's text.
-asm, old_asm = patched[ASM], before[ASM]
-pool_define, = re.findall(r'^#define IOS_FRAME_ALIAS_POOL_HINT \d+\n', asm, re.M)
-stub_start = asm.index('\n\n  // madeira-bcd ec-exit-pool-v1')
-stub_end = asm.index('\n#endif\n', asm.index('\nExitFunctionECJitPool:\n'))
-assert asm[:stub_start].replace(pool_define, '', 1) + asm[stub_end:] == old_asm, \
-    'only the define and the new stub are added'
+asm = patched[ASM]
 DEFINES = dict((m.group(1), int(m.group(2), 0)) for m in re.finditer(r'#define (IOS_FRAME_\w+) (\w+)', asm))
-assert DEFINES['IOS_FRAME_ALIAS_POOL_HINT'] == DEFINES['IOS_FRAME_ALIAS_HINT'] + 8
 
-
-def body(text, label):
-    start = text.index(f'\n{label}:\n')
-    end = min(i for i in (text.find('\n.global ', start + 1), text.find('#endif\n', start)) if i > 0)
-    lines = [l.split('//')[0].strip() for l in text[start:end].split('\n')[2:]]
-    return [l for l in lines if l]
-
-
-jit, pool = body(asm, 'ExitFunctionECJit'), body(asm, 'ExitFunctionECJitPool')
-door = 'cbnz w17, ExitFunctionSuspendPoint'
-assert pool[:pool.index(door) + 1] == jit[:jit.index(door) + 1], 'counting, CPU area and doorbell as ExitFunctionECJit'
-pe_walk = jit[jit.index('ios_ec_jit_xlate_walk:') + 1:]
-pool_walk = pool[pool.index('ios_ec_pool_xlate_walk:') + 1:pool.index('ios_ec_pool_jit_walk:')]
-assert [l.replace('ios_ec_jit_xlate_loop', 'L').replace('ios_ec_xlate_done', 'END') for l in pe_walk] == \
-    [l.replace('ios_ec_pool_xlate_loop', 'L').replace('ios_ec_pool_jit_walk', 'END') for l in pool_walk], \
-    'the PE walk is ExitFunctionECJit\'s (its end goes on to the pool walk)'
-labels = {l[:-1] for l in pool if l.endswith(':')}
-code = [l for l in pool if not l.endswith(':')]
-assert not any(re.search(r'\b(fpcr|tpidrro_el0|x30|lr)\b', l, re.I) for l in code)
-for l in code:
-    op, _, args = l.partition(' ')
-    regs = re.findall(r'\b([xw])(\d+)\b', args)
-    if 'x28' in args:
-        m = re.fullmatch(r'\w+ [xw]\d+, \[x28, #(IOS_FRAME_\w+)\]', l)
-        assert m and m.group(1) in DEFINES, f'x28 used other than as the frame base: {l}'
-    if op in ('ldr', 'add', 'sub', 'and', 'mov', 'ubfx', 'adrp') and regs:
-        assert regs[0][1] in ('4', '16', '17', '23'), f'writes a register outside the clobber set: {l}'
-    if op == 'ldadd':
-        assert regs[1][1] in ('4', '16', '17', '23'), l
-    if op.startswith('b') or op in ('cbz', 'cbnz'):
-        target = args.split(',')[-1].strip()
-        assert target in labels or target in ('2f', '3f', 'ios_ec_xlate_hit', 'ios_ec_xlate_done', 'ExitFunctionSuspendPoint'), l
-writes = [l for l in code if l.startswith('str x16, [x28')]
-assert writes == ['str x16, [x28, #IOS_FRAME_XP_COUNT]', 'str x16, [x28, #IOS_FRAME_ALIAS_HINT]',
-                  'str x16, [x28, #IOS_FRAME_ALIAS_POOL_HINT]'], writes   # the frame words it writes, nothing else
-assert pool.index('str x16, [x28, #IOS_FRAME_ALIAS_POOL_HINT]') > pool.index('ios_ec_pool_jit_loop:'), \
-    'the pool hint is written by the pool walk only'
-
-# 2. The frame layout, compiled on the host.
+# 1. The frame layout, compiled on the host.
 FIELDS = ('State', 'State.rip', 'SuspendDoorbell', 'Pointers', 'Pointers.ExitFunctionEC', 'IosEcCodeBitMap', 'IosCpuArea',
           'IosXpCallCount', 'IosAliasHint', 'x87_exact_int', 'x87_exact_valid')
 layout = r'''
@@ -138,13 +75,8 @@ assert results['old'] == results['new'][:len(FIELDS) + 1], 'a field moved or the
 offsets = dict(zip(FIELDS, results['new']))
 frame_pool_offset = results['new'][-1]
 assert frame_pool_offset == offsets['IosAliasHint'] + 8 == DEFINES['IOS_FRAME_ALIAS_POOL_HINT'], frame_pool_offset
-assert (f'static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosAliasPoolHint) == {frame_pool_offset}, '
-        '"IOS_FRAME_ALIAS_POOL_HINT in Module.S");') in patched[MODULE]
-ev = load('fexpatch_eval', root / 'tests/host/fexpatch_eval.py')
-for macros in ({'FEX_IOS_HOST': 1}, {'ARCHITECTURE_arm64ec': 1}, {}):
-    assert 'IosAliasPoolHint' not in ev.preprocess(ev.strip_comments(patched[CORE_STATE]), macros)
 
-# 3. Both stubs from the same states.
+# 2. Both stubs from the same states.
 emu = load('fexstub_emu', root / 'tests/host/fexstub_emu.py')
 engine = None if emu.Uc is not None else 'mini'
 TEXT, DATA, FRAME, CPUAREA, TEB, TSD, STACK, JIT, NATIVE = (emu.TEXT, emu.DATA, emu.FRAME, emu.CPUAREA, emu.TEB, emu.TSD,
@@ -303,26 +235,11 @@ def calls(entry, n):
 
 assert calls(symbols['ExitFunctionECJit'], 130) == calls(symbols['ExitFunctionECJitPool'], 130)
 
-# 4. The frontend.
+# 3. The frontend.
 module = patched[MODULE]
 block = module[module.index('    const char* LeanOpt = getenv("MADEIRA_FEX_EC_EXIT_LEAN");'):]
 block = block[:block.index('    LogMan::Msg::IFmt("FEX: ec-exit-pool-v1 madeira-bcd')]
 block = block.replace('    LogMan::Msg::IFmt("FEX: ec-exit-lean-v1 madeira-bcd enabled={} afp={}", IosEcExitLean != 0, HostFeatures.SupportsAFP);\n', '')
-init = module.index('NTSTATUS ProcessInit() {')
-assert init < module.index('    const char* PoolOpt = getenv("MADEIRA_FEX_EC_EXIT_POOL");') < module.index('  CTX->InitCore();', init)
-thread = module[module.index('NTSTATUS ThreadInit() {'):]
-area = '  Thread->CurrentFrame->IosCpuArea = reinterpret_cast<uint64_t>(CPUArea.Area);\n'
-pick = ('  Thread->CurrentFrame->Pointers.ExitFunctionEC = reinterpret_cast<uintptr_t>(IosEcExitLean == 2 ? &ExitFunctionECJitPool\n'
-        '                                                                               : IosEcExitLean ? &ExitFunctionECJit : &ExitFunctionEC);\n')
-assert thread.index(area) < thread.index(pick) < thread.index('  CPUArea.StateFrame() = Thread->CurrentFrame;')
-uses = [l.strip() for l in ev.strip_comments(module).splitlines() if 'IosEcExitLean' in l]
-assert uses == ['static uint32_t IosEcExitLean = 0;',
-                'IosEcExitLean = !HostFeatures.SupportsAFP && !(LeanOpt && strcmp(LeanOpt, "0") == 0);',
-                'LogMan::Msg::IFmt("FEX: ec-exit-lean-v1 madeira-bcd enabled={} afp={}", IosEcExitLean != 0, HostFeatures.SupportsAFP);',
-                'if (IosEcExitLean && PoolOpt && strcmp(PoolOpt, "1") == 0) {', 'IosEcExitLean = 2;',
-                'LogMan::Msg::IFmt("FEX: ec-exit-pool-v1 madeira-bcd enabled={}", IosEcExitLean == 2);',
-                'Thread->CurrentFrame->Pointers.ExitFunctionEC = reinterpret_cast<uintptr_t>(IosEcExitLean == 2 ? &ExitFunctionECJitPool',
-                ': IosEcExitLean ? &ExitFunctionECJit : &ExitFunctionEC);'], uses   # no other reader of the flag
 switch = r'''
 #include <cstdint>
 #include <cstdio>
@@ -353,14 +270,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 expect = '0' if not lean_on else ('2' if value == '1' else '1')
                 assert got == expect, (afp, lean, value, got)
 
-# 5. Wiring.
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-assert "b'ec-exit-pool-v1 madeira-bcd' not in module" in workflow and 'python3 tests/host/check-fex-ec-exit-pool.py' in workflow
-catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
-assert re.search(r'"env\.MADEIRA_FEX_EC_EXIT_POOL": \{[^}]*"default": "0"', catalog, re.S)
-assert 'key: "env.MADEIRA_FEX_EC_EXIT_POOL"' in (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 
-print(f'pool-target exit hint: stub text, frame offset '
+print(f'pool-target exit hint: frame offset '
       f'{frame_pool_offset} (no field moved) checked; {emulated} states run through ExitFunctionECJit and ExitFunctionECJitPool agree '
       f'({"unicorn" if engine is None else "a64mini"}), 130 calls counted alike; only with the lean exit and '
       f'MADEIRA_FEX_EC_EXIT_POOL=1')

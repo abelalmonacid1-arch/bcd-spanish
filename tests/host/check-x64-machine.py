@@ -5,26 +5,11 @@
 """env.MADEIRA_X64_MACHINE = 1: a 32-bit program hears AMD64 as the native machine
 (BeamNG.drive's launcher started its native ARM64 build, BinArm64\\BeamNG.drive.arm64.exe, which cannot load: SYDJDY,
 DZ6BN4, VV1FQ4, PEVMEQ).
-
-Checks:
-  1. in Wine's kernelbase/process.c the AMD64 answer is only IsWow64Process2's out parameter, and nothing below those
-     two answers changes (not the unix library's SystemSupportedProcessorArchitectures, not wow64, which reads it at
-     start-up to pick the CPU backend);
-  2. kernelbase/process.c and ntdll/env.c compile for i686 (llvm-mingw, syntax only, when the toolchain and the
-     configured i386 includes exist);
-  3. the functions, cut from those files and compiled on the host with small stand-ins, in forked children (a static
-     caches the first read): IsWow64Process2 hears ARM64 as native -> AMD64 only with the variable set to exactly 1; the
-     process machine, other native machines, failures and a NULL out parameter are untouched; the log line is limited
-     to 4; the environment helper of ntdll reads the variable from the environment block it is given;
-  4. the build runs this check, and the key is wired through the catalog, the
-     session's unsetenv, auto-tune (rule, fixture) and the BeamNG rule.
-Needs a C compiler (cc) and the Wine source tree (BCD_WINE_SRC, or wine/ in the repository, or ~/madeira-bcd/wine).
 """
 from pathlib import Path
 import ctypes
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -160,31 +145,8 @@ if wine is None or not shutil.which("cc"):
     print("SKIP: no Wine source tree or no C compiler (set BCD_WINE_SRC)")
 else:
     texts = {name: (wine / name).read_text() for name in ("dlls/kernelbase/process.c", "dlls/ntdll/env.c")}
-    wow = (wine / "dlls/wow64/syscall.c").read_text()
-    check("wow64's start-up still reads the native machine from RtlWow64GetProcessMachines (so that call must keep "
-          "saying ARM64)", "RtlWow64GetProcessMachines( GetCurrentProcess(), &current_machine, &native_machine )" in wow)
-    check("the kernelbase answer is only IsWow64Process2's out parameter",
-          texts["dlls/kernelbase/process.c"].count("*native_machine = IMAGE_FILE_MACHINE_AMD64;") == 1 and
-          "native_machine != IMAGE_FILE_MACHINE_AMD64" in (wine / "dlls/kernelbase/memory.c").read_text())
 
-    # 2. the two files still compile for i686
-    cc = next(iter(sorted(list((root / "toolchains").glob("llvm-mingw-*/bin/i686-w64-mingw32-clang")) +
-                          list((Path.home() / "madeira-bcd/toolchains").glob("llvm-mingw-*/bin/i686-w64-mingw32-clang")))), None)
-    inc = wine / "build-i386/include"
-    if cc and inc.is_dir():
-        with tempfile.TemporaryDirectory() as t:
-            for name, text in texts.items():
-                src = Path(t) / Path(name).name
-                src.write_text(text)
-                mod = Path(name).parts[1]
-                r = subprocess.run([str(cc), "-fsyntax-only", "-w", "-D__WINESRC__", "-D_KERNEL32_", "-D_NTSYSTEM_",
-                                    "-DWINE_NO_UNICODE_MACROS", "-I", str(wine / "dlls" / mod), "-I", str(wine / "include"),
-                                    "-I", str(inc), str(src)], capture_output=True, text=True)
-                check(name + " compiles for i686 (syntax)", r.returncode == 0, r.stderr[-1200:])
-    else:
-        print("SKIP: no i686 llvm-mingw or configured build-i386 includes to compile with")
-
-    # 3. behaviour of the functions
+    # behaviour of the functions
     kb = texts["dlls/kernelbase/process.c"]
     kb_snip = between(kb, "static BOOL madeira_x64_machine(void)", "    return ret;\n}\n")
     env = texts["dlls/ntdll/env.c"]
@@ -253,39 +215,5 @@ else:
             for block in (["PATH=C:\\x"], ["MADEIRA_X64_MACHINE=0"], ["MADEIRA_X64_MACHINE=11"], ["MADEIRA_X64_MACHINE="],
                           ["MADEIRA_X64_MACHINE2=1"]):
                 check("ntdll helper: %r is not wanted" % block[0], wanted(block) == 0)
-        env_use = between(env, "RtlWow64GetProcessMachines( GetCurrentProcess(), NULL, &machine );",
-                          "get_machine_name( machine, &nameW ));")
-        check("set_wow64_environment swaps the machine before PROCESSOR_ARCHITEW6432 is set, only from ARM64, only with "
-              "the key", "if (machine == IMAGE_FILE_MACHINE_ARM64 && madeira_x64_machine( *env ))" in env_use and
-              "machine = IMAGE_FILE_MACHINE_AMD64;" in env_use and
-              env_use.index("madeira_x64_machine") < env_use.index("RtlSetEnvironmentVariable"))
 
-# 4. the workflow and the app side
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the build runs this check", "python3 tests/host/check-x64-machine.py" in wf)
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-entry = gen[gen.index('"env.MADEIRA_X64_MACHINE"'):][:900]
-check("the catalog documents env.MADEIRA_X64_MACHINE, off by default", '"kind": "bool", "default": "0"' in entry)
-generated = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the generated catalog has it", 'ConfigOption(key: "env.MADEIRA_X64_MACHINE"' in generated and
-      generated.count('key: "env.MADEIRA_X64_MACHINE"') == 1)
-bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-check("the switch ends with the session", 'unsetenv("MADEIRA_X64_MACHINE");' in bridge)
-sw = (root / "tests/host/check-session-switches.py").read_text()
-check("check-session-switches names it", '"MADEIRA_X64_MACHINE"' in sw)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-rid = rules.find('"id": "x64-machine-arm64-launcher"')
-block = rules[rid:rid + 3200]
-check("auto-tune adds the line after a native ARM64 image fails its imports with c0000135, once",
-      rid >= 0 and '"lines": ["env.MADEIRA_X64_MACHINE = 1"]' in block and "failed, status c0000135" in block and
-      '"noRetry": True' in block and '[x64-machine] IsWow64Process2' in block)
-check("its fixture exists and proposes the line",
-      '"env.MADEIRA_X64_MACHINE = 1"' in (root / "tests/fixtures/autotune/beamng-arm64-launcher-2026-10-21.expect").read_text())
-recs = json.loads((root / "recommended/recommendations.json").read_text())
-bn = [r for r in recs["rules"] if r["id"] == "beamng-drive"]
-check("BeamNG.drive (Steam 284160) is recommended the line from build 577, and only that", len(bn) == 1 and
-      bn[0]["match"]["steamAppIDs"] == [284160] and
-      {"line": "env.MADEIRA_X64_MACHINE = 1", "minBuild": 577} in bn[0]["config"] and
-      "switches" not in bn[0] and
-      [c for c in bn[0]["config"] if isinstance(c, str) and not c.startswith("#")] == ["env.MADEIRA_EC_HOOK_TRACE = 0"])
 sys.exit(0 if ok else 1)

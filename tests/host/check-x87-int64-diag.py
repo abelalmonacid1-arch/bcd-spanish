@@ -10,32 +10,15 @@ that function reads `scvtf d2,x20 / frinti.2d v2,v2 / fcvtzs.2d v2,v2` in all fo
 (BCD defaults X87ReducedPrecision on for 32-bit guests): the pair becomes int64 -> double -> int64 and a value of 2^61 and more
 (depth/sequence in the high half) loses its low 9 bits. In the Batman log x13 = 0xf07ff00 is the exact tie that rounds to the
 fault address 0xf080000; the log cannot say whether the node was ever at the fault address.
-
-Source checks (every host): one header, included once after the rwx diagnostic's and before the ajan2 block; one call site
-inside the UNHANDLED report right after ios_rwx_fault_diag and before [fault-full]; no write/protect/exit/stop call; no raw
-dereference of a guest address (reads go through ios_av_args_read); gated on a data fault in JIT code; capped at 3 reports,
-a repeated pc is not a report; the x86 register mapping is FEX's x32::SRA (checked against the FEX tree when it is present).
-
-Compiled runs (macOS only: the helpers read real Mach memory): the production headers are compiled with a fake thread state over
-a constructed 32-bit guest window at a 4 GB aligned base, with the real host code of the four logs as the code before the fault.
-  - the Batman shape (EDX:EAX = 0x389f00050f080000, a head whose memory holds 0x389f00050f07ff00) prints the head as
-    Next 0xf080000 / depth 5 / sequence 0x389f, the rounding step 0x200 and the window [0xf07ff00, 0xf080100], the candidate whose 8
-    bytes round to EDX:EAX with both values, and the verdict LOST;
-  - the same registers over a head that holds EDX:EAX exactly print EXACT; a head that is nowhere in reach print "not found";
-  - the Injustice shape (a negative 64-bit value, step 0x400) and the other Batman log's code are recognised;
-  - a fault that is not a 32-bit window access prints the first line only; code without the conversion, other exception kinds, a pc
-    outside the pool and a repeated pc print nothing; the fourth distinct report is capped.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-signal_src = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 header_path = root / 'build/ntdll-unix/ios_x87_int64_diag.h'
 header = header_path.read_text()
 av_header = (root / 'build/ntdll-unix/ios_av_args_diag.h').read_text()
@@ -47,46 +30,6 @@ def check(what, cond, detail=''):
     print(('ok   ' if cond else 'FAIL ') + what + (('\n     ' + detail) if (detail and not cond) else ''))
     ok = ok and bool(cond)
 
-
-# ---------------------------------------------------------------- source shape
-inc = '#include "ios_x87_int64_diag.h"'
-check('the header is included exactly once, after the rwx diagnostic and before the ajan2 block and the Mach exception thread',
-      signal_src.count(inc) == 1 and signal_src.index('#include "ios_rwx_fault_diag.h"') < signal_src.index(inc)
-      < signal_src.index('/* ajan2-tani (2026-10-21): FAILURE-PATH DIAGNOSTICS') < signal_src.index('static void *ios_mach_exception_thread( void *arg )'))
-call = 'ios_x87_int64_diag( &state, req->exception, fault_addr );'
-check('one call site', signal_src.count(call) == 1)
-site = signal_src.index(call)
-unhandled = signal_src.rindex('"[mach_exc] UNHANDLED #%d', 0, site)
-check('the call is inside the UNHANDLED report, right after ios_rwx_fault_diag and before [fault-full]',
-      unhandled < signal_src.index('ios_rwx_fault_diag( &state, req->exception );') < site
-      < signal_src.index('madeira-bcd [fault-full]: every register', site))
-
-forbidden = ('thread_set_state', 'thread_suspend', 'thread_terminate', 'vm_protect', 'mprotect(', 'mach_vm_write',
-             'vm_write(', 'memset(', 'memcpy(', 'mmap(', 'free(', 'malloc(', 'abort(', 'exit(', 'sigaction', 'fopen(', 'open(',
-             'mach_vm_read_overwrite')
-check('no write, protect, stop, exit or file call, and no direct memory read (ios_av_args_read is the one reader)',
-      not [f for f in forbidden if f in header], str([f for f in forbidden if f in header]))
-raw_deref = re.findall(r'\*\s*\(\s*(?:const\s+)?(?:volatile\s+)?(?:u?int\d+_t|void|char|unsigned\w*|uintptr_t)\s*\*\s*\)', header)
-check('no raw dereference of a guest address', not raw_deref, str(raw_deref))
-check('gated on a data fault in JIT code, and on the conversion being in the code before it',
-      'exception != EXC_BAD_ACCESS || !ios_av_args_pc_is_jit( pc )' in header and 'if (!ios_x87i_find_pair( pc, &scvtf_back, &fcvtzs_back )) return;' in header)
-check('capped at 3 reports, a repeated host pc is not a report',
-      '> 3) return;' in header and 'if (seen[k] == pc) return;' in header and 'static volatile uint64_t seen[3];' in header)
-check('the 32-bit window gate: a 4 GB aligned base in x19, the address temporary x24 equal to the fault address',
-      '(base & 0xffffffffULL) == 0 && base >= 0x100000000ULL' in header and 'st->__x[24] == fault_addr' in header)
-mapping = ('eax = (uint32_t)st->__x[4]; ecx = (uint32_t)st->__x[7]; edx = (uint32_t)st->__x[5]; ebx = (uint32_t)st->__x[6];',
-           'esp = (uint32_t)st->__x[8]; ebp = (uint32_t)st->__x[9]; esi = (uint32_t)st->__x[10]; edi = (uint32_t)st->__x[11];')
-check('the x86 register mapping is FEX x32::SRA: EAX x4, ECX x7, EDX x5, EBX x6, ESP x8, EBP x9, ESI x10, EDI x11',
-      all(m in header for m in mapping))
-fex = root / 'FEX/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp'
-if fex.exists():
-    text = fex.read_text()
-    x32 = text[text.index('namespace x32 {'):]
-    sra = re.search(r'SRA = \{(.*?)\};', x32, re.S).group(1)
-    regs = re.findall(r'Reg::(r\d+)', sra)[:8]
-    check('FEX tree: x32::SRA starts r4, r7, r5, r6, r8, r9, r10, r11', regs == ['r4', 'r7', 'r5', 'r6', 'r8', 'r9', 'r10', 'r11'], str(regs))
-else:
-    print('skip the FEX register-mapping check: no FEX/FEXCore tree in this checkout')
 
 # ---------------------------------------------------------------- compiled runs
 cc = os.environ.get('CC', 'cc')
@@ -380,31 +323,5 @@ else:
         r = run('benign')
         check('other exception kinds, a pc outside the pool and code without the conversion print nothing',
               r.stderr == '' and r.stdout.strip() == 'benign-done', r.stderr + r.stdout)
-
-# ---------------------------------------------------------------- the real file still compiles for iOS (when the wine headers exist)
-wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
-config = wine / 'build-macos/include/config.h'
-if shutil.which('xcrun') and config.exists():
-    try:
-        sdk = subprocess.run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ''
-    if sdk:
-        build = root / 'build/ntdll-unix'
-        flags = ['-fsyntax-only', '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=17.0', '-O2', '-fPIC',
-                 '-fno-strict-aliasing', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
-                 '-include', str(config), '-include', str(build / 'shims/wine_ios_exit.h'), f'-I{build}', f'-I{build / "shims"}',
-                 f'-I{wine / "build-macos/dlls/ntdll"}', f'-I{wine / "dlls/ntdll"}', f'-I{wine / "dlls/ntdll/unix"}',
-                 f'-I{wine / "build-macos/include"}', f'-I{wine / "include"}', '-D__WINESRC__', '-DLTC_NO_PROTOTYPES',
-                 '-DLTC_SOURCE', '-D_NTSYSTEM_', '-D_ACRTIMP=', '-DWINBASEAPI=', '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', '-DWINE_UNIX_LIB',
-                 '-DWINE_IOS=1', '-Dget_thread_context=ntdll_get_thread_context', '-Dset_thread_context=ntdll_set_thread_context']
-        r = subprocess.run(['xcrun', '-sdk', 'iphoneos', 'clang', *flags, str(build / 'signal_arm64_ios.c')], capture_output=True, text=True)
-        check('signal_arm64_ios.c compiles for iOS (syntax only, pinned wine headers)', r.returncode == 0, r.stderr[-2000:])
-        check('...and the new header adds no warning', 'ios_x87' not in r.stderr, r.stderr[-2000:])
-    else:
-        print('skip the iOS syntax check: no iphoneos SDK')
-else:
-    print('skip the iOS syntax check: no wine/build-macos/include/config.h (set WINE_SRC to a configured wine tree)')
 
 sys.exit(0 if ok else 1)

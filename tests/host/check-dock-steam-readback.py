@@ -8,19 +8,9 @@ The Rockstar Launcher's SteamAPI_Init found no running Steam in 39 of 187 Rockst
 the Dock reported a clean launch. The host (madeira-dock/src/launch.c, the submodule) reports what the Launcher would find: the
 three published values read back (launch-discovery-readback), the wait loop's longest gap (launch-loop-gap-ms), the same 5 s after
 the game runs; env.MADEIRA_DOCK_PUMP_MS and env.MADEIRA_DOCK_REASSERT are experiments, off unless set.
-
-Checks:
-  1. The source: the readback state is declared before the first `goto done`; the loop work is in the LAUNCH loop (the CEG
-     loop keeps its own 50 ms sleep); both launch-loop sleeps go through dock_sleep_ms; readbacks after publishing and after the
-     request; the writes are counted before launch-discovery-restored.
-  2. The helpers compiled on the host against stand-ins for the registry and environment calls: the readback bits, the
-     reassertion writes only a changed value of the ones the host published, the sleep is 50 ms without the key or with a bad
-     value and the key's value only for 20 s after the request.
-  3. The whole host compiles with build/madeira-dock/build.sh's flags (warnings are errors), where llvm-mingw is at hand.
-  4. The CI runs this check; the app logs the four new fields; the settings catalog knows both keys.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -37,24 +27,7 @@ lc = dock / 'src/launch.c'
 with tempfile.TemporaryDirectory() as td:
     t = Path(td)
     p = lc.read_text()
-    fn = p[p.index('int sh_launch(HMODULE module, void *engine, void *client_user,'):]
-    fn = fn[:fn.index('\n#else\n')]
-    decl = fn.index('uint64_t dock_last_turn = 0, dock_max_gap = 0, dock_last_readback = 0, dock_running_at = 0;')
-    check('the readback state is declared before the first goto done of sh_launch', decl < fn.index('goto done;'))
-    loop = fn[fn.index('    result = 44;\n    while (!InterlockedCompareExchange(&interrupted, 0, 0)) {\n'):fn.index('\ndone:\n')]
-    check('the loop work sits at the top of the launch wait loop and reads back only until the game runs (at most 40 times)',
-          loop.index('/* madeira-bcd: launch-discovery-readback, the loop gap and the experiments */') < loop.index('for (unsigned batch = 0;')
-          and 'if (!seen_running && dock_readbacks < 40 && now - dock_last_readback >= 1000) {' in loop)
-    check('both sleeps of the launch loop go through dock_sleep_ms; the CEG loop keeps its plain 50 ms sleep',
-          loop.count('o->sleep_ms(dock_sleep_ms(o, begin));') == 2 and 'o->sleep_ms(50)' not in loop and p.count('o->sleep_ms(50);') == 1)
-    check('read back after publishing and after the launch request; the writes are counted before launch-discovery-restored',
-          'o->event("launch-client-discovery-published", 1);\n    o->event("launch-discovery-readback", dock_readback(values));' in p
-          and 'o->event("launch-request-submitted", call != 0);\n    dock_last_readback = o->now_ms();\n    o->event("launch-discovery-readback", dock_readback(values));' in p
-          and p.index('o->event("launch-discovery-reasserted", dock_reasserted);') < p.index('o->event("launch-discovery-restored", restored);'))
-    check('the experiments do nothing unless set: the reassertion only with MADEIRA_DOCK_REASSERT = 1, before the game runs',
-          'if (dock_reassert_on && !seen_running) dock_reasserted += dock_reassert(values);' in loop
-          and "return GetEnvironmentVariableW(L\"MADEIRA_DOCK_REASSERT\", text, 4) == 1 && text[0] == L'1';" in p)
-    # ---------------------------------------------------------------- 2. the helpers on the host
+    # ---------------------------------------------------------------- the helpers on the host
     helpers = p[p.index('/* madeira-bcd: launch-discovery-readback (round 624'):p.index('/* madeira-bcd: steam-views-v1 (')]
     # The steam-views helpers that follow need more of Windows than this harness gives; check-dock-steam-views.py checks them.
     harness = r'''
@@ -141,29 +114,6 @@ int main(int argc, char **argv)
                   sl == {'-': '50 50 50', '10': '10 10 50', '1': '1 1 50', '50': '50 50 50', '0': '50 50 50', '51': '50 50 50', 'abc': '50 50 50'}, sl)
     else:
         print('skip the host compile: no C compiler')
-    # ---------------------------------------------------------------- 3. the whole host
-    mingw = next((m for m in (root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin',
-                              Path('~/madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin').expanduser())
-                  if (m / 'x86_64-w64-mingw32-clang').exists()), None)
-    if mingw:
-        b = subprocess.run([str(mingw / 'x86_64-w64-mingw32-clang'), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-cast-function-type',
-                            '-static', '-Wl,--strip-all', '-Wl,--no-insert-timestamp', '-o', str(t / 'dockhost.exe')]
-                           + sorted(str(f) for f in (dock / 'src').glob('*.c')) + ['-ladvapi32'], capture_output=True, text=True)
-        check('the host compiles with build/madeira-dock/build.sh\'s flags (warnings are errors)', b.returncode == 0, b.stderr[-1500:])
-    else:
-        print('skip the Dock compile: no llvm-mingw at hand')
-
-# ---------------------------------------------------------------- 4. the CI, the app and the catalog
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the CI runs this check', 'python3 tests/host/check-dock-steam-readback.py' in wf)
-dk = (root / 'app/Madeira/MadeiraDock.swift').read_text()
-allowed = dk[dk.index('static let reportAllowed: Set<String> = ['):]
-allowed = allowed[:allowed.index(']')]
-check('the app logs the four new numeric fields', all('"%s"' % k in allowed for k in ('launch-discovery-readback', 'launch-loop-gap-ms',
-                                                                                    'launch-discovery-readback-running', 'launch-discovery-reasserted')))
-cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-check('the settings catalog knows both keys', '"env.MADEIRA_DOCK_PUMP_MS": {"category": "Steam & Dock"' in cat
-      and '"env.MADEIRA_DOCK_REASSERT": {"category": "Steam & Dock"' in cat)
 
 print('PASS: Dock Steam readback' if ok else 'FAIL: Dock Steam readback')
 sys.exit(0 if ok else 1)

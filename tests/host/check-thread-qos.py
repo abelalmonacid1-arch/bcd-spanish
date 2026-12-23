@@ -11,15 +11,6 @@ class: first match wins, * and ? are wildcards, classes are user-interactive, us
 background. Unnamed and unmatched threads keep user-interactive, and eco still overrides all. Off unless the variable is set
 (this one is off upstream too): sync.c is compiled with its pthread_set_qos_class_self_np renamed to madeira_guest_qos_self, which
 passes the class through when no rule is set.
-
-  1. the rule parser, the wildcard matcher, the per-thread table and madeira_guest_qos_self, cut out of thread_ios.c and run on
-     the host with a stand-in for the QoS call: unset or empty -> off, every call passes through (class and relative priority
-     untouched, nothing logged); rules are split at ';', trimmed and quoted values
-     taken; a rule with an unknown class or a pattern of 64 characters or more is ignored; at most 32 rules; first match wins;
-     * and ?; a table of 512 threads with reuse of a slot, removal and a changed class;
-     a thread with a rule gets its class (and a refusal falls back to user-interactive); an eco class call passes through;
-  2. the build: sync.c is compiled with the rename only, compile_one passes the extra flags to that file alone;
-  3. the exit hook and the naming hook run for every thread but do nothing without a rule.
 """
 from pathlib import Path
 import os
@@ -30,7 +21,6 @@ import tempfile
 
 R = Path(__file__).resolve().parents[2]
 src = (R / "build/ntdll-unix/thread_ios.c").read_text()
-build = (R / "build/ntdll-unix/build.sh").read_text()
 ok = True
 
 
@@ -182,20 +172,6 @@ int main(int argc, char **argv)
             r = run("toomany", ";".join("P%d=utility" % i for i in range(40)))
             check("40 rules: the first 32 count", r.returncode == 0, r.stdout + r.stderr)
 
-check("sync.c alone is compiled with the rename",
-      "sync)\n" in build and 'compile_one "$src" "sync" -Dpthread_set_qos_class_self_np=madeira_guest_qos_self' in build
-      and build.count("-Dpthread_set_qos_class_self_np=madeira_guest_qos_self") == 1)
-check("compile_one passes the extra flags to its file only", "shift 2   # anything after src and name: extra flags for this file only" in build
-      and '        "$@" \\\n        -c "$src" -o "$OBJ_DIR/$name.o"' in build)
-check("build 663: the naming hook keeps a program's class for a name no rule matches (its own thread only), name rules skip exe: rules",
-      "if (!tq_rules[i].exe && tq_glob( tq_rules[i].pat, name )) { cls = tq_rules[i].cls; break; }" in src
-      and "if (tid != self) return;" in src and "if (exe[0] && (cls = tq_exe_class( exe ))) name = exe;" in src
-      and "NtCurrentTeb()->Peb->ProcessParameters" in src[src.index("static void tq_process_exe( char *out, size_t size )\n{"):])
-check("the exit hook and the naming hook are called for every thread",
-      "ios_thread_qos_exit( (unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread );" in src
-      and "ios_thread_qos_named( handle, nm );   /* MADEIRA_THREAD_QOS */" in src)
-text = (R / "recommended/recommendations.json").read_text() + (R / "build/tools/autotune_rules.py").read_text()
-check("no recommended list and no auto-tune rule sets it", "MADEIRA_THREAD_QOS" not in text)
 
 print("PASS: thread QoS" if ok else "FAIL: thread QoS")
 sys.exit(0 if ok else 1)

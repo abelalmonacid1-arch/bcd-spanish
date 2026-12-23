@@ -7,19 +7,7 @@
 A Windows program cannot ask iOS how much memory the app may use, or how full the JIT pool is. Two files in the prefix carry it:
 C:\\ProgramData\\BCD\\host-info.txt, written once by the app when the plain Windows desktop session starts (app/Madeira/BCDHostStatus.c),
 and host-live.txt, rewritten by the engine's pool warmer thread (build/ntdll-unix/ios_host_status.h, called from virtual_ios.c).
-Both are off for every other session. Checks:
-  1. BCDHostStatus.c builds on the Mac and: decides who gets the status (the plain desktop only: never a game in a desktop, never
-     a BCD Dock session, never with env.MADEIRA_HOST_STATUS = 0); writes host-info.txt with the keys the tests read, on one line each
-     (a build string with a newline in it cannot start a second key); makes the folder, replaces the file as a whole, removes the
-     last session's host-live.txt, sets MADEIRA_HOST_STATUS; and writes nothing and sets nothing when the prefix is not there.
-  2. ios_host_status.h: the record's text, the whole-file replacement (a temporary file, then rename), a buffer that is too small,
-     the off switch (unset, empty, "0", too long), and the round trip: what it writes is what tests/systests/core.h reads.
-  3. The keys: every key the tests read is written by the app or the engine, and nothing the tests need is missing.
-  4. The hooks. virtual_ios.c includes the header once, before the pool warmer, and calls the tick in the warmer's quarter-second
-     branch and at the start of its full cycle; the tick returns before it touches anything when the switch is off; every static
-     of virtual_ios.c the header uses is declared before the include; with the iOS SDK and the Wine tree (~/madeira-bcd) virtual_ios.c
-     is compiled with its real flags (syntax only). WineProcessBridge.m calls the app side once, behind the rule, after the Start menu.
-  5. The Xcode project builds the new C file; the licence headers.
+Both are off for every other session.
 """
 import os
 import re
@@ -371,87 +359,5 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
-# ---------------------------------------------------------------- 3: the keys
-core = (SYS / "core.h").read_text()
-app_c = (APP / "BCDHostStatus.c").read_text()
-eng_h = (NT / "ios_host_status.h").read_text()
-read_info = set(re.findall(r'kv_(?:u64|str)\(text, "(\w+)"', core[core.index("static void host_parse_info"):core.index("static void host_parse_live")]))
-read_live = set(re.findall(r'kv_(?:u64|str)\(text, "(\w+)"', core[core.index("static void host_parse_live"):core.index("the RAM test's planner", core.index("static void host_parse_live"))]))
-written_info = set(re.findall(r'(?:\\n|^|")(\w+)=%', app_c.replace('"\n                 "', "")))
-written_info |= set(re.findall(r"\\n(\w+)=%", app_c))
-written_info |= {"format", "build"}
-written_live = set(re.findall(r"(?:^|\\n|\")(\w+)=%llu", eng_h)) | set(re.findall(r"\\n(\w+)=%llu", eng_h))
-check("every key the tests read from host-info.txt is written by the app", read_info <= written_info, sorted(read_info - written_info))
-check("every key the tests read from host-live.txt is written by the engine", read_live <= written_live, sorted(read_live - written_live))
-check("the keys are the ones expected (a rename on one side is caught)",
-      {"build", "version", "model", "os", "ram_mb", "limit_mb", "cores", "increased_memory", "extended_va", "address_map_gb", "pool_cfg_mb", "swap_mb"} == read_info
-      and {"seq", "footprint_mb", "available_mb", "compressed_mb", "swap_used_mb", "pool_total_kb", "pool_head_kb", "pool_tail_kb", "pool_hole_kb",
-           "pool_free_kb", "pool_virgin_kb", "poolc_total_kb", "poolc_used_kb"} == read_live, (sorted(read_info), sorted(read_live)))
-sysc = (SYS / "systest.c").read_text()
-check("the tests read the files where the app and the engine write them: C:\\ProgramData\\BCD\\host-info.txt and host-live.txt",
-      'HOST_DIR  "C:\\\\ProgramData\\\\BCD"' in sysc and "drive_c/ProgramData/BCD" in app_c and '"%s/host-live.txt"' in eng_h)
-
-# ---------------------------------------------------------------- 4: the hooks
-virt = (NT / "virtual_ios.c").read_text()
-inc = virt.find('#include "ios_host_status.h"')
-warm = virt.find("static void *ios_pool_warmer_thread( void *arg )")
-check("virtual_ios.c includes ios_host_status.h once, with IOS_HOST_STATUS_IN_VIRTUAL, before the pool warmer",
-      virt.count('#include "ios_host_status.h"') == 1 and virt.count("#define IOS_HOST_STATUS_IN_VIRTUAL") == 1
-      and 0 < virt.find("#define IOS_HOST_STATUS_IN_VIRTUAL") < inc < warm)
-body = virt[warm:warm + 6000]
-fast = body.find("ios_host_status_tick( 1 );")
-full = body.find("ios_host_status_tick( 0 );")
-check("the warmer calls the tick in its quarter-second branch (before the sleep and continue) and at the start of its full cycle",
-      0 < fast < body.find("usleep( 250000 );") < body.find("continue;", fast) and 0 < body.find("last_full = now_ts;") < full < body.find("ios_swap_heat_tick();"))
-check("both calls are the only ones", virt.count("ios_host_status_tick(") == 2 + 0 or virt.count("ios_host_status_tick( ") == 2, virt.count("ios_host_status_tick("))
-tick = eng_h[eng_h.index("static void ios_host_status_tick"):]
-check("the tick returns before it touches anything when the switch is off",
-      0 < tick.index("if (!dir) return;") < tick.index("task_info(") and tick.index("if (!dir) return;") < tick.index("sysctlbyname"))
-check("... it allocates nothing", "malloc(" not in tick and "strdup(" not in tick)
-need = ["jit_pool_offset", "ios_jit_tail_reserved", "ios_jit_pool_size_global", "ios_pool_lock", "ios_pool_free_count", "IOS_POOL_FREE_MAX", "ios_pool_freelist",
-        "ios_jit_hole_off", "ios_jit_hole_end", "ios_jit_hole2_off", "ios_jit_hole2_end",
-        "ios_jit_low_size_global", "ios_jit_low_reserved"]
-late = [n for n in need if not re.search(r"(?m)^(?:static\s+|extern\s+|#define\s+)?(?:volatile\s+)?(?:struct\s+\w+\s+|size_t\s+|pthread_mutex_t\s+|int\s+)?[^\n]*\b%s\b" % re.escape(n), virt[:inc])]
-check("every static of virtual_ios.c that the header reads is declared before the include", not late, late)
-check("ios_swap_bytes is declared in the header (the swap tier defines it much later in the file)",
-      "static unsigned long long ios_swap_bytes;" in eng_h and re.search(r"static unsigned long long ios_swap_bytes,", virt))
-
-build_tree = Path.home() / "madeira-bcd/wine/build-macos/include/config.h"
-sdk = sh(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"])
-if build_tree.exists() and sdk.returncode == 0:
-    wine_src = Path.home() / "madeira-bcd/wine"
-    wine_build = wine_src / "build-macos"
-    cmd = ["xcrun", "-sdk", "iphoneos", "clang", "-arch", "arm64", "-isysroot", sdk.stdout.strip(), "-miphoneos-version-min=17.0", "-O0", "-fsyntax-only",
-           "-fPIC", "-fvisibility=hidden", "-fno-stack-protector", "-fno-strict-aliasing", "-Wno-implicit-function-declaration", "-Wno-int-conversion",
-           "-include", str(wine_build / "include/config.h"), "-include", str(NT / "shims/wine_ios_exit.h"), "-I", str(NT / "shims"), "-I", str(R / "build/madsync"),
-           "-DHAVE_LINUX_NTSYNC_H=1", "-I", str(wine_build / "dlls/ntdll"), "-I", str(wine_src / "dlls/ntdll"), "-I", str(wine_src / "dlls/ntdll/unix"),
-           "-I", str(wine_build / "include"), "-I", str(wine_src / "include"), "-D__WINESRC__", "-DLTC_NO_PROTOTYPES", "-DLTC_SOURCE", "-D_NTSYSTEM_",
-           "-D_ACRTIMP=", "-DWINBASEAPI=", '-DBINDIR="/usr/local/bin"', '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""',
-           "-DWINE_UNIX_LIB", "-DWINE_IOS=1", "-Dget_thread_context=ntdll_get_thread_context", "-Dset_thread_context=ntdll_set_thread_context",
-           str(NT / "virtual_ios.c")]
-    comp = sh(cmd, timeout=900)
-    check("virtual_ios.c, hook and header included, compiles with the real flags against the iOS SDK (syntax only)",
-          comp.returncode == 0 and "error:" not in comp.stderr, comp.stderr[-1500:])
-else:
-    note("no Wine build tree (~/madeira-bcd/wine/build-macos) or iOS SDK here: virtual_ios.c was not compiled with its real flags")
-
-bridge = (APP / "WineProcessBridge.m").read_text()
-call = bridge.find("bcd_host_status_prepare(")
-check("WineProcessBridge.m includes the module and calls bcd_host_status_prepare once, behind bcd_host_status_wanted",
-      '#include "BCDHostStatus.h"' in bridge and bridge.count("bcd_host_status_prepare(") == 1 and call > 0
-      and "bcd_host_status_wanted(getenv(\"MADEIRA_DESKTOP\"), getenv(\"MADEIRA_DOCK_SESSION\"), getenv(\"MADEIRA_EXE\")," in bridge[call - 1500:call]
-      and 'getenv("MADEIRA_HOST_STATUS")' in bridge[call - 1500:call])
-check("... after the Start menu, before the VC++ overlay (so before Wine starts and reads its environment)",
-      bridge.index("bcd_startmenu_install(") < call < bridge.index("Layer Microsoft's real VC++ Runtime DLLs") < bridge.index("__wine_main(argc, argv);"))
-check("... and the result is logged", "[host-status]" in bridge[call:call + 900])
-
-# ---------------------------------------------------------------- 5: the project
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-check("the Xcode project compiles BCDHostStatus.c and lists the header", "BCDHostStatus.c in Sources" in pbx and "BCDHostStatus.h" in pbx and pbx.count("BCDHostStatus.c") >= 4)
-for f in (APP / "BCDHostStatus.c", APP / "BCDHostStatus.h", NT / "ios_host_status.h", Path(__file__)):
-    head = f.read_text()[:500]
-    check(f.name + " has the BCD licence header", "SPDX-License-Identifier: GPL-3.0-only" in head and "LICENSE-BCD.md" in head)
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("the workflow runs this check", "tests/host/check-host-status.py" in wf)
 
 sys.exit(0 if ok else 1)

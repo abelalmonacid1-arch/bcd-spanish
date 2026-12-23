@@ -25,8 +25,6 @@ def check(name, cond, detail=''):
 
 
 lib = (root / 'app/Madeira/Library.swift').read_text()
-check('inspect refuses a file without "MZ" with the helper\'s words, as before otherwise',
-      'guard dos.count == 64, dos[0] == 0x4d, dos[1] == 0x5a else { throw LibraryError.message(Self.notWindowsProgramText(dos)) }' in lib)
 start = lib.index('    static func notWindowsProgramText(_ head: Data) -> String {')
 end = lib.index('\n    }\n', start) + len('\n    }\n')
 fn = lib[start:end]
@@ -62,7 +60,5 @@ print("other=" + t([0x7f, 0x45, 0x4c, 0x46] + pad))
             check('anything else: damaged or partly downloaded', 'damaged or only partly downloaded' in out['other'], out['other'])
             check('every answer still says it is not a Windows program (or empty / too short)',
                   all(('not a Windows program' in v) or ('empty' in v) or ('too short' in v) for v in out.values()), out)
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-not-windows-program.py' in wf)
 print('PASS: not a Windows program' if ok else 'FAILED: not a Windows program')
 sys.exit(0 if ok else 1)

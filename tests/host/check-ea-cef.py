@@ -11,10 +11,6 @@ one (jumbo#2, #4). The old path gave #1/#2 real 16 GB views at 0x7800000000 / 0x
 on those very views (0x7400000000, 0x77ffff0000): two live pools on the same pages, a commit of size 0 at
 0x780020d000 (c000000d) and PartitionAlloc's int3; EACefSubProcess.exe found no slot for its own four (c0000018).
 
-Source (textual) checks: where the EA code is hooked into shared code, and that every hook is gated by
-env.MADEIRA_EA_CEF = 1 (read before anything else) -- the only lines outside the EA block that mention it are the
-five listed here, so Social Club (layout 1 and 2), Steam's webhelper, Battle.net and every game run the code they ran
-before; nothing in the recommended lists, the policy for downloaded lists or the other launcher sets the switch.
 Behaviour (a C harness that compiles the PRODUCTION functions; AddressSanitizer/UBSan):
   - ios_ea_classify: the four asks of the 13:54 log become R1, B1, R2, B2 in that order; a fifth is refused; a
     process that finds a slot taken is refused whole (no half-formed second browser); the unhinted 32 GB - 64 KB
@@ -44,7 +40,6 @@ Behaviour (a C harness that compiles the PRODUCTION functions; AddressSanitizer/
 Needs python3 and a C compiler.
 """
 from pathlib import Path
-import hashlib
 import os
 import re
 import subprocess
@@ -73,101 +68,15 @@ def defines(prefix):
     return ''.join(m.group(0) + '\n' for m in re.finditer(r'^#define ' + prefix + r'\w+\s+\S+', native, re.M))
 
 
-# ---- the EA block and the lines that hook it into shared code ---------------------------------------------
+# ---- the EA block and the allocation function -------------------------------------------------------------
 begin = native.index("/***********************************************************************\n *           the EA app's Chromium")
 end = native.index('static int ios_ea_slot_busy(')
 end = native.index('\n}\n', end) + 3
 ea_block = native[begin:end]
-rest = native[:begin] + native[end:]
-# BCD modified 2026-10-26: thread retirement has its own isolated EA block;
-# check-ea-thread-reap.py runs it against stale/unmapped/reused TEBs and joins.
-reap_begin = rest.index('/* BCD modified 2026-10-26: EA 608,')
-reap_end = rest.index('/* ios-ea-thread-reap end */', reap_begin) + len('/* ios-ea-thread-reap end */')
-rest = rest[:reap_begin] + rest[reap_end:]
-
-hook_lines = []
-for line in rest.split('\n'):
-    code = re.sub(r'\s*/\*.*?\*/\s*$', '', line.strip())
-    if code.startswith('/*') or code.startswith('*') or code.startswith('//'):
-        continue
-    if re.search(r'\bios_ea_|MADEIRA_EA_CEF|\bea (==|&&)|\bint ea\b', code):
-        hook_lines.append(code)
-check(hook_lines == [
-    'static void ios_ea_grants_owner_died( void *peb );',
-    'ios_ea_grants_owner_died( peb );',
-    'const char *app = getenv( "MADEIRA_EA_CEF" );',   # round 631: MADEIRA_SC_ALIGN1G stays off beside the EA app's Chromium
-    'int ea = ios_ea_cef_app();',
-    'if (ea == 1 && ios_ea_route( hint, *size_ptr, type, protect, &pick, &sz, &st2 ))',
-    'if (ea && ios_ea_slot_busy( slot, off )) continue;',
-], 'outside the EA block, virtual_ios.c has exactly six lines that name the EA code, all of them gated', hook_lines)
 
 nt = native[native.index('static inline __attribute__((always_inline)) NTSTATUS ios_nt_impl_NtAllocateVirtualMemory( HANDLE process'):]
 nt = nt[:nt.index('static inline __attribute__((always_inline)) NTSTATUS ios_nt_impl_NtAllocateVirtualMemoryEx(')]
-order = [nt.index(x) for x in (
-    'int sc_helper = ios_sc_cef_enabled() && ios_sc_current_is_helper();',
-    'int sc2 = sc_helper && ios_sc_layout_mode == 2;',
-    'int ea = ios_ea_cef_app();',
-    'if (sc2 && ios_sc2_route( hint, *size_ptr, type, protect, &pick, &sz, &st2 ))\n                    goto sc_decided;',
-    'if (ea == 1 && ios_ea_route( hint, *size_ptr, type, protect, &pick, &sz, &st2 ))\n                    goto sc_decided;',
-    'if (!sc2 && sc_helper && *size_ptr == 0x800000000ULL',
-    'sc_decided:')]
-check(order == sorted(order), 'the EA route comes right after Social Club\'s, before every generic try; Social Club\'s lines are as they were')
-check('else if (ios_soft_n < IOS_SOFT_MAX && *size_ptr >= 0x400000000ULL && !sc_helper)' in nt
-      and "*size_ptr == 0x100000000ULL && !sc_helper)" in nt and 'st2 = ios_cage_grant( type, protect, *size_ptr, &pick, &sz, "ml433" );' in nt,
-      'the soft grant, the 4 GB cage and the 8 GB cage keep their conditions')
-soft_pos = nt.index('if (slot == ios_steer_slot) continue;')
-gate_pos = nt.index('if (ea && ios_ea_slot_busy( slot, off )) continue;')
-check(soft_pos < gate_pos < nt.index('ios_soft[ios_soft_n].base = slot;'),
-      'the EA test is in the soft loop, after the steer slot, before the grant is recorded')
-reclaim = function(native, 'void ios_jit_reclaim_process( void *peb )')
-check(reclaim.index('ios_sc_grants_owner_died( peb );') < reclaim.index('ios_ea_grants_owner_died( peb );') < reclaim.index('if (!peb || !rx_base) return;'),
-      'ios_jit_reclaim_process: the EA grants are marked right after Social Club\'s, before anything is reclaimed')
-check('if (!peb || !ios_ea_grant_n) return;' in function(ea_block, 'static void ios_ea_grants_owner_died('),
-      'with no EA grant ios_ea_grants_owner_died returns at once')
-app = function(ea_block, 'static int ios_ea_cef_app(void)')
-check(app.index('if (!ios_ea_cef_enabled() && !list) return 0;') < app.index('ios_ea_current_image_is(')
-      and app.index('if (ios_ea_cef_enabled())') < app.index('ios_ea_current_image_is(')
-      and 'const char *list = ios_cef_list();' in app and app.index('const char *list = ios_cef_list();') < app.index('ios_ea_current_image_is('),
-      'ios_ea_cef_app reads both switches (env.MADEIRA_EA_CEF, env.MADEIRA_CEF_POOL_IMAGES) before it looks at the process; the EA names count only with env.MADEIRA_EA_CEF = 1')
-en = function(ea_block, 'static int ios_ea_cef_enabled(void)')
-check('getenv( "MADEIRA_EA_CEF" )' in en and "e && e[0] == '1' && !e[1]" in en, 'the switch is exactly "1"')
-route = function(ea_block, 'static int ios_ea_route(')
-check(route.index('if (ios_sc_layout_mode != 2 || ios_sc2_rdr2)') < route.index('pthread_mutex_lock( &ios_ea_route_lock );')
-      and 'return 0;' in route[:route.index('pthread_mutex_lock( &ios_ea_route_lock );')],
-      'the route declines before it touches anything when layout 2 is not up')
 
-spawn = proc[proc.index('/* madeira-bcd: the EA app\'s Chromium -- see ea_cef_kind.'):]
-spawn = spawn[:spawn.index('#endif')]
-check(spawn.index('getenv( "MADEIRA_EA_CEF" )') < spawn.index('ea_cef_kind(')
-      and "(ea && ea[0] == '1' && !ea[1])" in spawn and ': EA_NOT_CEF;' in spawn
-      and 'return STATUS_ACCESS_DENIED;' in spawn and 'kind == EA_CHILD' in spawn and 'kind == EA_BROWSER' in spawn,
-      'the spawn block reads env.MADEIRA_EA_CEF first and looks at the image only when it is exactly 1')
-sc_spawn = proc[proc.index('/* madeira-bcd: Social Club\'s Chromium -- see sc_helper_kind. */'):proc.index('/* madeira-bcd: the EA app\'s Chromium -- see ea_cef_kind.')]
-check('MADEIRA_EA' not in sc_spawn and 'ea_cef' not in sc_spawn, 'Social Club\'s spawn block is untouched by it')
-kind_start = proc.index("/* madeira-bcd: the EA app's Chromium (env.MADEIRA_EA_CEF = 1")
-kind_block = proc[kind_start:proc.index('\n}\n', proc.index('static int ea_cef_kind('))+3]
-proc_wo = proc.replace(kind_block, '').replace(spawn, '')
-check('MADEIRA_EA_CEF' not in proc_wo and 'ea_cef' not in proc_wo and 'EA_BROWSER' not in proc_wo,
-      'process_ios.c: the switch, ea_cef_kind and the EA kinds appear only in ea_cef_kind\'s block and the spawn block')
-
-# no list or other launcher sets the switch
-recs = (root / 'recommended/recommendations.json').read_text()
-check('MADEIRA_EA_CEF' not in recs, 'no recommended list sets env.MADEIRA_EA_CEF')
-launchers = (root / 'app/Madeira/BCDLaunchers.swift').read_text()
-swift_users = sorted(p.name for p in (root / 'app/Madeira').glob('*.swift')
-                     if 'MADEIRA_EA_CEF' in p.read_text() and not p.name.startswith(('ConfigCatalog', 'AutoTuneRules')))
-check(swift_users == ['BCDLaunchers.swift'], 'in the app only the launcher table names env.MADEIRA_EA_CEF', swift_users)
-bn = launchers[launchers.index('static let battlenet = BCDLauncherSpec('):launchers.index('/// Electronic Arts\' EA app.')]
-check('MADEIRA_EA_CEF' not in bn and 'MADEIRA_SC_PA_POOLS' not in bn, 'Battle.net\'s entry has neither line')
-# Round 630 (agent A2 S9; BPAGVS, H22TJN): the installed launcher also drops a released view's alias records (MADEIRA_ALIAS_RELEASE).
-check(launchers.count('launcherOnlyConfig: ["env.MADEIRA_SC_PA_POOLS = 2", "env.MADEIRA_EA_CEF = 1", "env.MADEIRA_ALIAS_RELEASE = 1"]') == 1,
-      'the EA app\'s entry sets layout 2 and the switch, in the lines only its installed launcher gets')
-gen = (root / 'build/tools/gen-config-catalog.py').read_text()
-check(all('"env.%s"' % k in gen for k in ('MADEIRA_EA_CEF', 'MADEIRA_EA_CEF_FLAGS', 'MADEIRA_EA_CEF_CMDLINE')),
-      'the settings catalog documents env.MADEIRA_EA_CEF, _FLAGS and _CMDLINE')
-
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-check('python3 tests/host/check-ea-cef.py' in workflow, 'CI runs this check')
 
 # ---- the compiled checks -----------------------------------------------------------------------------------
 slots = native[native.index('static struct { uint64_t base, size; const char *what; } ios_sc2_slots[] ='):]
@@ -209,21 +118,6 @@ OLD_LOOP = r'''uint64_t slot;
                         break;
                     }
 '''
-# the old loop has comments and a log call; compare it without them
-def bare(text):
-    text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
-    text = re.sub(r'(?:if \(!supported_bias\)\s*)?dprintf\(\s*2,.*?\);', '', text, flags=re.S)
-    return re.sub(r'\s+', ' ', text).strip()
-
-
-ea_lines = 'if (ea && ios_ea_slot_busy( slot, off )) continue;'
-expected_loop = OLD_LOOP.replace('uint64_t slot;', 'uint64_t slot; const uint64_t bias = off ? align_unit - off : 0; '
-                                'const BOOL supported_bias = !bias || bias == 0x10000;')
-expected_loop = expected_loop.replace('slot < 0x8000000000ULL', 'supported_bias && slot < 0x8000000000ULL')
-expected_loop = expected_loop.replace('(off ? slot + off - align_unit : slot)', '(slot - bias)')
-check(bare(new_loop.replace(ea_lines, '')) == bare(expected_loop),
-      'the production soft grants keep the EA slot rules with the supported bias guard',
-      bare(new_loop.replace(ea_lines, ''))[:300])
 
 proc_enum = proc[proc.index('enum { EA_NOT_CEF = 0'):]
 proc_enum = proc_enum[:proc_enum.index(';') + 1] + '\n'

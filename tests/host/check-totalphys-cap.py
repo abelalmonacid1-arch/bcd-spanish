@@ -8,12 +8,10 @@ RDR2 on 16 GB iPads (P8H75J, 91C75Y, NKSXWK, QKWFC3): told 15,389 MB, RDR2.exe r
 
 Compiles the production block (virtual_ios.c, between "sys-cap-begin" and "sys-cap-end") against a
 stand-in madeira_cfg_int and checks: no cap or 0 leaves every report alone; a cap cuts a larger
-report to the cap and leaves a smaller or equal one alone; the result never rises; the key is in
-the settings catalog (a list line needs it) and the block sits after the jetsam clamp.
+report to the cap and leaves a smaller or equal one alone; the result never rises.
 Needs python3 and a C compiler.
 """
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 
@@ -21,9 +19,6 @@ root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 start = native.index('jetsam limit). sys-cap-begin */')
 block = native[start + len('jetsam limit). sys-cap-begin */'):native.index('/* sys-cap-end */', start)]
-clamp = native.index('info->MmHighestPhysicalPage = max( 1, cached_limit / page_size );')
-assert clamp < start < native.index('#elif defined(_SC_PHYS_PAGES)', clamp), 'the cap must follow the jetsam clamp'
-assert 'madeira_cfg_int( "totalphys-cap", 0 )' in block
 
 program = r'''
 #include <stdio.h>
@@ -70,8 +65,4 @@ with tempfile.TemporaryDirectory(prefix='totalphys-cap-') as tmp:
     out = subprocess.run([str(exe)], capture_output=True, text=True)
     assert out.returncode == 0 and out.stdout.strip() == 'ok', out.stdout + out.stderr
 
-catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
-assert '"totalphys-cap": {"category": "Memory & JIT pool", "kind": "int"' in catalog
-assert 'key: "totalphys-cap"' in (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-print('totalphys-cap: production block compiled: no cap = unchanged, a cap only lowers (15,389 -> 8191, 6143 stays); '
-      'after the jetsam clamp; in the settings catalog (game setting a list may set)')
+print('totalphys-cap: production block compiled: no cap = unchanged, a cap only lowers (15,389 -> 8191, 6143 stays)')

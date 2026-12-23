@@ -8,32 +8,9 @@ Need for Speed: Most Wanted (speed.exe, six logs of three builds and four phones
 / 0xB471AB6A, with ECX - EDI = 0xAAAAAAAA in every one; Need for Speed: Underground 2 (SPEED2.EXE, five logs) on an int3 at 0x4405A9 after the menu's
 Enter key. Neither log can show the code: the existing [rsp-trunc] line reads a guest address as a host address, and the Battle.net report of build 597
 (env.MADEIRA_INT3_X86_DUMP) is for an int3 only and for one launcher entry. This report is the same evidence behind its own switch,
-env.MADEIRA_X86_FAULT_DUMP = 1, which only those two games' recommended lists set.
-
-What this checks (the Mac has no NFS and no device log runs here):
-  1. Source shape (every host): one header, included once after the three earlier 32-bit diagnostics and before the Mach exception thread; two
-     call sites in signal_arm64_ios.c, each behind `if (ios_x86_fault_enabled()`, the int3 one in the [int3-guest] block after the Battle.net call and
-     the access-violation one in the [rsp-trunc] block, for EXC_BAD_ACCESS in JIT code only; the header writes, protects and stops nothing, reads
-     guest memory only through the existing fault-safe readers, reads one environment variable and is capped at 3 reports.
-  2. "Nothing changes when the switch is unset": the switch is env.MADEIRA_X86_FAULT_DUMP and only the value 1 turns it on; taking the include and
-     the two guarded blocks out of signal_arm64_ios.c leaves no reference; no other source sets or reads it; the bundled lists that carry it are
-     exactly Need for Speed: Most Wanted and Underground 2, each once and with minBuild 598.
-  3. Compiled runs (macOS): the production header is compiled over real memory with a 32-bit window built from the numbers of the 592 log of
-     Most Wanted (EAX 0xA6A0110, EDI 0xA6A00C0, ECX 0xB514AB6A, ESP 0x127FDDC, EBP 0x127FDF4, the block at 0x81AB75 in speed.exe): the headline names the
-     block and the module+RVA; the fault address minus each register shows -EDI=0xaaaaaaaa; the registers' objects print (EAX and EDI, not the
-     unreadable ECX); the code window holds the constructed bytes; the stack, the EBP chain and the thread facts print; the PE identity of the
-     program prints; an int3 prints its own headline; the cap, the repeat of one fault, a 64-bit guest, an address outside the window, no TEB and
-     no registers print nothing; the unset switch reads no memory.
-  4. The catalog entry, the lists and the CI step exist; the real signal_arm64_ios.c still compiles for iOS (when a wine tree is there).
-Round 624 (agents E1 S17 and D2 S8; Unreal Gold EQ6DMS/X3HYP5, Need for Speed: Underground 2 B1MR64): a second access-violation call in
-bus_handler's "BUS->AV: unreadable target" branch (the Mach thread's call reaches only the first 12 events; Unreal Gold's wall came at about
-17,400); a write to a readable page takes no report; the report adds the views around the fault and the pointers (virtual_ios.c, the lock
-only tried; a busy lock is said), the WoW64 allocations and frees before the fault (a ring of 64 kept only with the switch; compiled and
-driven here: Unreal Gold's shape, the wrap, a 64-bit process) and the places of the program's image that hold the fault address; the entry is
-never inlined, so bus_handler's own frame on the signal stack stays as it was.
+env.MADEIRA_X86_FAULT_DUMP = 1.
 """
 from pathlib import Path
-import json
 import os
 import re
 import shutil
@@ -42,7 +19,6 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-signal_src = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 header_path = root / 'build/ntdll-unix/ios_x86_fault_diag.h'
 header = header_path.read_text()
 ok = True
@@ -54,236 +30,8 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-def strip_comments(t):
-    t = re.sub(r'/\*.*?\*/', '', t, flags=re.S)
-    return re.sub(r'//[^\n]*', '', t)
-
-
-code = strip_comments(header)
-
-# ---------------------------------------------------------------- 1. source shape
-inc = '#include "ios_x86_fault_diag.h"'
-check('the header is included exactly once, after the earlier 32-bit diagnostics and before the Mach exception thread',
-      signal_src.count(inc) == 1 and signal_src.index('#include "ios_int3_x86_diag.h"') < signal_src.index(inc)
-      and signal_src.index('#include "ios_ill_guest_diag.h"') < signal_src.index(inc)
-      < signal_src.index('static void *ios_mach_exception_thread( void *arg )'))
-check('one call site for the int3, two for the access violation (round 624: the signal path\'s too) and (round 630) two for a branch where no code '
-      'is, each behind `if (ios_x86_fault_enabled()`',
-      signal_src.count('ios_x86_fault_int3(') == 1 and signal_src.count('ios_x86_fault_av(') == 2
-      and signal_src.count('ios_x86_fault_branch_nowhere(') == 2 and signal_src.count('if (ios_x86_fault_enabled()') == 5)
-# round 630 (agents O3 S10/S15, A1 S22): the Mach thread's call after the JIT-only access-violation call, for a low fault address outside JIT
-# code, from FEX's frame; and the [wow-low-rip] branch's, before the pc is moved to the dispatcher's call
-bn1 = signal_src.index('ios_x86_fault_branch_nowhere(')
-bn2 = signal_src.index('ios_x86_fault_branch_nowhere(', bn1 + 1)
-check('round 669 (SD-1): the Mach thread\'s branch-to-nowhere call comes FIRST, for EXC_BAD_ACCESS below 64 KB, with FEX\'s frame and State.rip; '
-      'the JIT access-violation call is its else (FEX\'s null-read thunk runs in the pool and took the fault before)',
-      bn1 < signal_src.index('ios_x86_fault_av( &state, xf_teb, cs[0], (uint64_t)fault_addr, -1 );')
-      and 'if (ios_x86_fault_enabled() && req->exception == EXC_BAD_ACCESS && (uint64_t)fault_addr < 0x10000)' in signal_src[bn1 - 1200:bn1]
-      and 'else if (ios_x86_fault_enabled() && req->exception == EXC_BAD_ACCESS && ios_av_args_pc_is_jit(' in signal_src[bn1:bn1 + 1500]
-      and signal_src[bn1:bn1 + 90].startswith('ios_x86_fault_branch_nowhere( &state, xf_teb, st28, cs[0], "null-call" );'))
-low = signal_src[signal_src.index('"[wow-low-rip] guest branch to %p: pc set to the dispatcher\'s call %p so the "'):]
-check('round 630: the [wow-low-rip] branch reports the caller before the pc moves, from FEX\'s frame at x28, behind the switch',
-      low.index('ios_x86_fault_branch_nowhere(') < low.index('PC_sig(context) = lp_lr - 4;')
-      and 'if (ios_x86_fault_enabled())\n                ios_x86_fault_branch_nowhere( &context->uc_mcontext->__ss, (uintptr_t)NtCurrentTeb(),\n'
-          '                                              context->uc_mcontext->__ss.__x[28], lp_pc, "wow-low-rip" );' in low)
-i3 = signal_src.index('ios_x86_fault_int3(')
-g3 = signal_src.rindex('if (ios_x86_fault_enabled()', 0, i3)
-battle = signal_src.index('ios_int3_x86_diag( &bs, i3x_teb, gregs, grip );')
-check('the int3 call is inside the [int3-guest] block, after the Battle.net call and before the TEB lookup of the access-violation path',
-      battle < g3 < i3 < signal_src.index('/* Look up per-thread TEB and trampoline for the faulting thread */', i3)
-      and signal_src[g3:i3].count('{') == 1 and signal_src[g3:i3].count('}') == 0)
-av = signal_src.index('ios_x86_fault_av(')
-ga = signal_src.rindex('if (ios_x86_fault_enabled()', 0, av)
-# round 624 (agent E1 S17): the second access-violation call, in the signal path's "BUS->AV: unreadable target" branch
-av2 = signal_src.index('ios_x86_fault_av(', av + 1)
-ga2 = signal_src.rindex('if (ios_x86_fault_enabled()', 0, av2)
-bus = signal_src[signal_src.index('static void bus_handler( int signal, siginfo_t *siginfo, void *sigcontext )'):]
-check('round 624 (E1 S17 a1): the second call is in bus_handler\'s "BUS->AV: unreadable target" branch, after [wow-null32] and before the AV is '
-      'delivered, for JIT code with FEX\'s state at x28, the guest rip read fault-safely from [x28 + 0x18]',
-      signal_src.index('"BUS->AV: unreadable target addr=%p pc=%p rw=%d rev=ml420\\n"') < signal_src.index('ios_wow_null_diag_bus( &((ucontext_t *)sigcontext)->uc_mcontext->__ss, (uintptr_t)NtCurrentTeb(), (uintptr_t)siginfo->si_addr );')
-      < ga2 < av2 < signal_src.index('goto bus_fatal;', av2) and 'ios_x86_fault_av(' in bus
-      and 'ios_av_args_pc_is_jit( __darwin_arm_thread_state64_get_pc( *xf_ss ) ) && xf_ss->__x[28] > 0x100000' in signal_src[ga2:av2]
-      and 'ios_av_args_read( xf_ss->__x[28] + 0x18, &xf_rip, 8 )' in signal_src[ga2:av2]
-      and 'vrec.ExceptionInformation[0] == 1 ? 1 : vrec.ExceptionInformation[0] == 0 ? 0 : -1' in signal_src[av2:av2 + 300])
-check('round 624: the report\'s entry is never inlined (bus_handler\'s own frame stays as it was on the 50 KB signal stack)',
-      'static __attribute__((noinline)) void ios_x86_fault_av(' in code)
-check('round 624 (E1 S17 a1): an access to a readable page is not counted as a report, and the test comes before the cap',
-      code.index('if (ios_av_args_read( base + (uint64_t)fault_addr, &probe, 1 )) return;')
-      < code.index('if ((num = __sync_add_and_fetch( &reports, 1 )) > IOS_X86F_MAX_REPORTS) return;')
-      and code.index('if (!thread_teb) return;') < code.index('if (ios_av_args_read( base + (uint64_t)fault_addr, &probe, 1 )) return;'))
-check('round 624 (E1 S17 a2, D2 S8 d2/d3): the views, the allocation ring and the image scan only for an access violation, after the objects',
-      code.index('ios_x86f_object( base, "EBP", ebp, mods, nmods );') < code.index('if (fault_addr >= 0)\n    {\n        extern void ios_x86f_alloc_ring_dump( uint32_t fault );')
-      < code.index('ios_x86f_scan_image( base, mods, nmods, (uint32_t)fault_addr );') < code.index('"[x86-fault]   end of report #%d\\n"')
-      and 'uint32_t page[0x800 / 4]' in code and 'mods[0].size > 0x4000000u' in code)
 vsrc = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-dfr = vsrc[vsrc.index('void ios_dump_fault_region( void *addr )\n{'):vsrc.index('static void ios_fault_region_lines( void *addr )\n{')]
-check('round 624: ios_dump_fault_region is as before (storm gate, the lock, the lines, unlock); the report\'s variant has no gate and only tries the lock',
-      dfr.index('if (!ios_storm_gate( &fr_storm )) return;') < dfr.index('mutex_lock( &virtual_mutex );') < dfr.index('ios_fault_region_lines( addr );')
-      < dfr.index('mutex_unlock( &virtual_mutex );')
-      and 'int ios_dump_fault_region_report( void *addr )\n{\n    if (pthread_mutex_trylock( &virtual_mutex )) return 0;\n    ios_fault_region_lines( addr );\n    pthread_mutex_unlock( &virtual_mutex );\n    return 1;\n}' in dfr)
-note = vsrc[vsrc.index('static void ios_vm_note_alloc( void *base, SIZE_T size, ULONG type, ULONG protect,'):]
-note = note[:note.index('\n}\n')]
-wow = note[note.index('    if (!log_all && !covers && is_wow64())\n    {'):note.index('    if (b < 0x100000000ull && !viol && !zbits) return;')]
-check('round 624 (E1 S17 a3): a WoW64 allocation without the switch returns as before; with it, the ring and a line (the first 400, then every 256th)',
-      wow.index('if (!ios_x86_fault_switch()) return;') < wow.index('ios_x86f_ring_note( b, size, type, protect, 0, hint );')
-      and 'if (k <= 400 || !(k % 256))' in wow and wow.rstrip().endswith('return;\n    }') and wow.count('return;') == 2)
-free_note = vsrc[vsrc.index('static void ios_vm_note_free( void *base, SIZE_T size, ULONG type )'):]
-free_note = free_note[:free_note.index('\n}\n')]
-check('round 624 (D2 S8 d2): a WoW64 free goes into the ring only with the switch on', 'if (is_wow64() && ios_x86_fault_switch()) ios_x86f_ring_note( b, size, type, 0, 1, 0 );' in free_note)
-# round 630 (agent O3 S15): WoW64 section views and unmaps into the ring, the first 100 views as [map-view] lines, only with the switch
-nv = vsrc[vsrc.index('static void ios_x86f_note_view('):]
-nv = nv[:nv.index('\n}\n')]
-check('round 630 (O3 S15): a section view of the WoW64 process itself goes into the ring and (100 at most) a [map-view] line, only with the switch; '
-      'both map calls and the unmap feed it',
-      'if (process != NtCurrentProcess() || !is_wow64() || !ios_x86_fault_switch()) return;' in nv
-      and 'if (got) ios_x86f_ring_note( got, size_ptr ? *size_ptr : 0, MEM_MAPPED, protect, 0, req );' in nv
-      and 'if ((k = __atomic_add_fetch( &views, 1, __ATOMIC_RELAXED )) > 100) return;' in nv and '"[map-view] r630 #%lu %s section=%p' in nv
-      and vsrc.count('ios_x86f_note_view( "NtMapViewOfSection') == 2
-      and 'if (!NT_ERROR( status ) && process == NtCurrentProcess() && is_wow64() && ios_x86_fault_switch())\n        ios_x86f_ring_note( (UINT64)(ULONG_PTR)addr, 0, MEM_MAPPED, 0, 1, 0 );' in vsrc)
-check('round 624: the switch reaches virtual_ios.c through one getter of signal_arm64_ios.c (the environment is read in one place)',
-      'int ios_x86_fault_switch( void ) { return ios_x86_fault_enabled(); }' in signal_src and 'MADEIRA_X86_FAULT_DUMP' not in vsrc)
-check('the access-violation call is inside the [rsp-trunc] block, for EXC_BAD_ACCESS in JIT code only',
-      signal_src.rindex('"[rsp-trunc] x28=%p guest_rip=%p', 0, ga) > 0 and ga < av
-      and 'req->exception == EXC_BAD_ACCESS && ios_av_args_pc_is_jit( __darwin_arm_thread_state64_get_pc( state ) )' in signal_src[ga:av]
-      and signal_src[ga:av].count('{') == 1 and signal_src[ga:av].count('}') == 0
-      and signal_src[ga:av + 200].count('cs[0]') >= 1)
-forbidden = ('thread_set_state', 'thread_suspend', 'thread_terminate', 'vm_protect', 'mprotect(', 'mach_vm_write', 'vm_write(',
-             'mmap(', 'free(', 'malloc(', 'abort(', 'exit(', 'sigaction', 'fopen(', 'open(', 'mach_vm_read_overwrite', 'raise(', 'kill(')
-check('no write, protect, stop, exit, file or allocation call, and no direct memory read (the fault-safe readers are the only ones)',
-      not [f for f in forbidden if f in code], str([f for f in forbidden if f in code]))
-raw_deref = re.findall(r'\*\s*\(\s*(?:const\s+)?(?:volatile\s+)?(?:u?int\d+_t|void|char|unsigned\w*|uintptr_t)\s*\*\s*\)', code)
-check('no raw dereference of a guest address', not raw_deref, str(raw_deref))
-check('only for a 32-bit guest (rip below 4 GB, a 4 GB aligned window base in x19) and with a TEB (x18 when it lies in the window, else the lookup)',
-      'if (!gregs || eip64 < 0x10000 || eip64 > 0xffffffffULL) return;' in code and 'if (!thread_teb) return;' in code
-      and code.count('(base & 0xffffffffULL) == 0 && base >= 0x100000000ULL') == 3
-      and 'st->__x[18] >= base && st->__x[18] - base < 0x100000000ULL) thread_teb = (uintptr_t)st->__x[18];' in code)
-check('capped at 3 reports per session; the repeat of the fault just reported is not a report',
-      'IOS_X86F_MAX_REPORTS  3' in header and '> IOS_X86F_MAX_REPORTS) return;' in code and 'static volatile int reports;' in code
-      and 'if (block_rip == last_rip && host_addr == last_addr) return;' in code)
-check('the switch is MADEIRA_X86_FAULT_DUMP, read once, and only the exact value 1 turns it on',
-      code.count('getenv(') == 1 and 'getenv( "MADEIRA_X86_FAULT_DUMP" )' in code and 'enabled = e && e[0] == \'1\' && !e[1];' in code
-      and 'static int enabled = -1;' in code)
-check('round 624 (A-S12): the access-violation call asks for the exact EIP from FEX\'s block table; the int3 path and the 6-argument wrapper do not',
-      'ios_x86_fault_report_ex( st, thread_teb, g, block_rip, guest_addr, write, 1 );' in code and 'ios_native_rip_from_hostpc' in code
-      and 'ios_x86_fault_report_ex( st, thread_teb, gregs, eip64, fault_addr, write, 0 );' in code
-      and code.index('if ((num = __sync_add_and_fetch( &reports, 1 )) > IOS_X86F_MAX_REPORTS) return;') < code.index('if (resolve && fault_addr >= 0)'))
-check('the access-violation call hands over the x32 register mapping (EAX x4, ECX x7, EDX x5, EBX x6, ESP x8, EBP x9, ESI x10, EDI x11)',
-      'g[0] = st->__x[4]; g[1] = st->__x[7]; g[2] = st->__x[5]; g[3] = st->__x[6];' in code
-      and 'g[4] = st->__x[8]; g[5] = st->__x[9]; g[6] = st->__x[10]; g[7] = st->__x[11];' in code)
-
-# ---------------------------------------------------------------- 2. nothing changes when the switch is unset
-stripped = signal_src
-stripped = re.sub(r'/\* ajan21-loglar \(build 598\): \[x86-fault\].*?#include "ios_x86_fault_diag\.h"\n', '', stripped, flags=re.S)
-stripped = re.sub(r'\n\n *\/\* ajan21-loglar \(build 598\): the same evidence for a game\'s own int3.*?ios_x86_fault_int3\( &bs, xf_teb, gregs, grip \);\n *\}\n', '\n', stripped, flags=re.S)
-stripped = re.sub(r'\n\n *\/\* ajan21-loglar \(build 598\): the opt-in report for a 32-bit guest\'s access violation.*?ios_x86_fault_av\( &state, xf_teb, cs\[0\], \(uint64_t\)fault_addr, -1 \);\n *\}\n', '\n', stripped, flags=re.S)
-stripped = re.sub(r'/\* round 624 \(agents E1 S17, D2 S8\): virtual_ios\.c keeps.*?\nint ios_x86_fault_switch\( void \) \{ return ios_x86_fault_enabled\(\); \}\n', '', stripped, flags=re.S)
-stripped = re.sub(r'\n *\/\* madeira-bcd \(round 624, agent E1 S17; Unreal Gold EQ6DMS, X3HYP5\): the opt-in \[x86-fault\] report on this path too\..*?vrec\.ExceptionInformation\[0\] == 0 \? 0 : -1 \);\n *\}\n', '\n', stripped, flags=re.S)
-# round 630: the branch-to-nowhere calls (agents O3 S10/S15 and A1 S22) and the call chain at a software raise (O3 S17)
-stripped = re.sub(r'\n *\/\* round 630 \(agents O3 S10/S15; Vampire ZGERG3, Jet Set Radio 2EZCT8\).*?"null-call" \);\n *\}\n', '\n', stripped, flags=re.S)
-stripped = re.sub(r'\n *\/\* round 630 \(agent A1 S22; Need for Speed: Most Wanted SGQDPG\).*?lp_pc, "wow-low-rip" \);\n', '\n', stripped, flags=re.S)
-stripped = re.sub(r'\n *\/\* round 630 \(agent O3 S17; Prototype 2 E0FWD8.*?ios_wow32_stack_dump\( "raise" \);\n *\}\n', '\n', stripped, flags=re.S)
-leftovers = re.findall(r'[^\n]*(?:x86_fault|X86_FAULT|x86-fault|xf_teb|xf_ss|xf_rip)[^\n]*', stripped)
-check('taking out the include, the getter and the guarded blocks (three, and round 630\'s three) leaves no reference to the report in signal_arm64_ios.c', not leftovers, str(leftovers[:4]))
-
-
-def tracked(rootdir):
-    try:
-        out = subprocess.run(['git', '-C', str(rootdir), 'ls-files'], capture_output=True, text=True, check=True).stdout.split('\n')
-        return [Path(rootdir) / f for f in out if f]
-    except (OSError, subprocess.CalledProcessError):
-        return [p for p in Path(rootdir).rglob('*') if p.is_file() and '.git' not in p.parts]
-
-
-allowed = {
-    'build/ntdll-unix/ios_x86_fault_diag.h', 'build/ntdll-unix/signal_arm64_ios.c', 'tests/host/check-x86-fault-diag.py',
-    'build/tools/gen-config-catalog.py', 'app/Madeira/ConfigCatalog.generated.swift', 'build/obj/build-definition.txt',
-    'recommended/recommendations.json',
-    'tests/host/check-game-recommendations.py',
-    # the int3 report's check names this switch to tell the two apart (2026-10-24)
-    'tests/host/check-int3-x86-diag.py',
-    # round 624: auto-tune's lowest-priority rule x86-null-fault-diag offers the switch after a 32-bit NULL-page fault
-    'build/tools/autotune_rules.py', 'app/Madeira/AutoTuneRules.generated.swift',
-    # round 624 (agent A S4, 7NKYWT): the EA app's sessions carry it for their installer's custom-action hosts; its launcher check pins the line
-    'app/Madeira/BCDLaunchers.swift', 'tests/host/check-bcd-launchers.py',
-    # round 630: checks that pin whole list rows or launcher lines, this switch among them: Hotline Miami's row (agent A2 S15) and
-    # Battle.net's session lines (agent A2 S5)
-    'tests/host/check-d3d8-to-d3d9.py', 'tests/host/check-wc-old-prot.py',
-    # night round 2026-11-11 (agents G8 S4, D S16, G1 S10, D S13, G3 S4): process_ios.c ([term-code]) and server_ios.c ([spin-code]) name the key in a comment where they call the
-    # header's exported switch / spin dump (neither reads the environment: getenv stays in the header, pinned above), and the checks that run those functions
-    'build/ntdll-unix/process_ios.c', 'build/ntdll-unix/server_ios.c', 'tests/host/check-w-sig-diagnostics.py', 'tests/host/check-term-stack-32.py',
-}
-# The launcher lines: the EA app's entry (round 624, 7NKYWT) and Battle.net's (round 630, agent A2 S5, 6KW9QM), one source line each.
-launch_src = (root / 'app/Madeira/BCDLaunchers.swift').read_text()
-ea_entry = launch_src[launch_src.index('static let eaApp'):]
-bn_entry = launch_src[launch_src.index('static let battlenet'):launch_src.index('static let eaApp')]
-check('the EA app and Battle.net entries carry env.MADEIRA_X86_FAULT_DUMP = 1 in their sessionConfig, once each (round 624 7NKYWT, round 630 6KW9QM)',
-      launch_src.count('"env.MADEIRA_X86_FAULT_DUMP = 1"') == 2 and ea_entry.count('"env.MADEIRA_X86_FAULT_DUMP = 1"') == 1
-      and bn_entry.count('"env.MADEIRA_X86_FAULT_DUMP = 1"') == 1)
-users = []
-for f in tracked(root):
-    rel = str(f.relative_to(root))
-    if rel in allowed or not f.is_file() or f.suffix in ('.png', '.jpg', '.ipa', '.dll', '.exe', '.a', '.dylib', '.zip', '.xz', '.gz', '.bz2', '.pdf', '.icns'):
-        continue
-    if rel.startswith('docs/') or rel.startswith('tests/fixtures/'):
-        continue
-    try:
-        if 'MADEIRA_X86_FAULT_DUMP' in f.read_text(errors='ignore'):
-            users.append(rel)
-    except OSError:
-        pass
-check('no other source, rule or test mentions the switch (docs and fixtures aside)', not users, str(users))
-recs = json.loads((root / 'recommended/recommendations.json').read_text())
-carriers = []
-for r in recs['rules']:
-    for ln in r['config']:
-        text = ln['line'] if isinstance(ln, dict) else ln
-        if 'MADEIRA_X86_FAULT_DUMP' in text:
-            carriers.append((r['id'], text, ln.get('minBuild') if isinstance(ln, dict) else None))
-# ajan22 (same round) added Chuchel and Botanicula (32-bit Adobe AIR page faults) with the same line.
-# Round 624: four diagnostic lists more (Mafia II 052WJE and Unreal Gold EQ6DMS from build 624, Overlord II QJY0A4 and Ubisoft Connect P4KC3V
-# from build 598), each to make the next log name its fault.
-# Round 624 (agent E1 S7, TS8ME1): Doki Doki Literature Club's diagnostic list (Ren'Py's exit(-1)) from build 598.
-check('the bundled lists that carry the switch are exactly Most Wanted, Underground 2, Chuchel, Botanicula and (round 624) Mafia II, osu!, Overlord II, '
-      'Ubisoft Connect, Unreal Gold and Doki Doki Literature Club, once each, as env.MADEIRA_X86_FAULT_DUMP = 1 with minBuild 598 (Mafia II and Unreal Gold 624)',
-      sorted(carriers) == sorted([('botanicula', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('chuchel', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598),
-                           ('crosscode', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598),   # round 626 (agent U1 S3, DBS8WF)
-                           ('doki-doki-literature-club', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598),
-                           ('mafia-2', 'env.MADEIRA_X86_FAULT_DUMP = 1', 624),
-                           ('nfs-most-wanted', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('nfs-underground-2', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598),
-                           ('osu', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('overlord-ii', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('ubisoft-connect', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598),
-                           ('unreal-gold', 'env.MADEIRA_X86_FAULT_DUMP = 1', 624),
-                           # round 630: the diagnostic rows of the log review (agents O1, O2, O3, A2, G1)
-                           ('aliens-colonial-marines', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630), ('bioshock', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630),
-                           ('fallout-3', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630), ('hitman-blood-money', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598),
-                           ('hotline-miami', 'env.MADEIRA_X86_FAULT_DUMP = 1', 624), ('resident-evil-5', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630),
-                           ('stalker-xray-engine', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630), ('tales-of-zestiria', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630),
-                           ('vampire-bloodlines', 'env.MADEIRA_X86_FAULT_DUMP = 1', 624)]
-                          # night round 2026-11-11 (agents G1, G3, G4, G6, G8, T1, D): the new diagnostic rows and Isaac's v2
-                          + [('assassins-creed-brotherhood', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630), ('astro-tripper', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630), ('bulletstorm', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630), ('call-of-duty-world-at-war', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630), ('far-cry-3-folder', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630), ('mafia-classic', 'env.MADEIRA_X86_FAULT_DUMP = 1', 624), ('need-for-speed-shift', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630), ('the-binding-of-isaac-rebirth', 'env.MADEIRA_X86_FAULT_DUMP = 1', 624)]
-                          # round 660 (M083, M061): the Resident Evil Requiem demo's v4 and Crash Bandicoot's v2
-                          + [('resident-evil-requiem-demo', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('crash-bandicoot-n-sane-trilogy', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598),
-                             ('unreal-tournament-goty', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598)]   # M077
-                          # round 660 M023 (agent K7R): The Witcher 3 v4, the full report of the DirectX 12 build's fault (G7), from build 652
-                          + [('the-witcher-3', 'env.MADEIRA_X86_FAULT_DUMP = 1', 652)]
-                          # owner decision 2026-11-15 (M022, M142): Football Manager 27 v4 says where its protection-layer stop is, from build 598
-                          + [('football-manager-27', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598)]
-                          # round 668: FFT v4 (G2 S13), GTA III v2 (N068), Enshrouded and The Coffin of Andy and Leyley (new rows)
-                          + [('final-fantasy-tactics-ivalice-chronicles', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('grand-theft-auto-iii', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('enshrouded', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('the-coffin-of-andy-and-leyley', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598)]
-                          # round 669: Hogwarts Legacy v3 and SWGR v3 (A S11, S2), Alice and Dead Rising 2 (A S3, S6), Sleeping Dogs (C SD-1b, from 669)
-                          + [('hogwarts-legacy', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('star-wars-galactic-racer', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('alice-madness-returns', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('dead-rising-2', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('sleeping-dogs-2012', 'env.MADEIRA_X86_FAULT_DUMP = 1', 669)]
-                          # round 669 (agent D): Digimon Time Stranger, Dumpster Gang, OutRun 2006, One Piece PW3
-                          + [('digimon-story-time-stranger', 'env.MADEIRA_X86_FAULT_DUMP = 1', 652), ('dumpster-gang', 'env.MADEIRA_X86_FAULT_DUMP = 1', 652), ('outrun-2006-coast-2-coast', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598), ('one-piece-pirate-warriors-3', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598)]
-                          # round 677 (agent A1 S11): Thief: Deadly Shadows, beside its d3d8to9 line
-                          + [('thief-deadly-shadows', 'env.MADEIRA_X86_FAULT_DUMP = 1', 624)]
-                          # round 707 (agent M3): Detroit: Become Human's new row, to make the next log name its fault
-                          + [('detroit-become-human', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598)]
-                          # round 714 (agents A1 S5, G1 S8): Dead Space 2's x87 experiment and Grim Dawn's diagnostic row
-                          + [('dead-space-2', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630), ('grim-dawn', 'env.MADEIRA_X86_FAULT_DUMP = 1', 630)]
-                          # round 1006: DmC: Devil May Cry diagnostic row (v2)
-                          + [('dmc-devil-may-cry', 'env.MADEIRA_X86_FAULT_DUMP = 1', 598)]),
-      str(carriers))
-
-# ---------------------------------------------------------------- 3. compiled runs
+# ---------------------------------------------------------------- compiled runs
 cc = os.environ.get('CC', 'cc')
 # the window base the compiled runs use (WIN in MAIN): 0x15000000000 on arm64 macOS, 0x5000000000 on Intel
 WINS = '0x15000000000' if os.uname().machine == 'arm64' else '0x5000000000'
@@ -752,7 +500,7 @@ else:
             check('an unreadable stack says so, and the code and the objects still print', any('guest stack at ESP=0x6000000 is not readable' in l for l in ls)
                   and any('code block +0:' in l for l in r.stderr.splitlines()) and not any('frame #0' in l for l in ls), r.stderr)
 
-# ---------------------------------------------------------------- 3b. virtual_ios.c's allocation ring (round 624, agents E1 S17 and D2 S8)
+# ---------------------------------------------------------------- virtual_ios.c's allocation ring (round 624, agents E1 S17 and D2 S8)
 ring_src = vsrc[vsrc.index('#define IOS_X86F_RING 64'):vsrc.index("/* Guest band only: FEX's own arenas and the JIT pool would bury the signal. */")]
 RING_MAIN = r"""
 #include <stdint.h>
@@ -837,13 +585,10 @@ if sys.platform == 'darwin' and shutil.which(cc):
                   and big[2] == '[x86-fault]   the fault address 0xb8c00000 lies in none of the recorded allocations, large allocations, jumbo reserves or outside placements (a computed address)'
                   and big[3] == '[x86-fault]   the fault address 0x70000010 lies inside allocation #71 (0x70000000+0x180000)', '\n'.join(big) + r2.stderr[-1500:])
             outl = [l for l in r2.stderr.splitlines() if l.startswith('[x86-fault]     out #')]
-            check('round 669 (B S2 d1): a placement outside the window is kept apart and a fault at its low 32 bits is named; the main path records '
-                  'it and the Ex path (VirtualAlloc2) too, with the switch',
+            check('round 669 (B S2 d1): a placement outside the window is kept apart and a fault at its low 32 bits is named',
                   big[4] == '[x86-fault]   the fault address 0xb3a40010 lies at the low 32 bits of the OUTSIDE placement out #0 (host 0x71b3a40000+0x400000, '
                             'type=0x3000): a pointer the program was handed outside its window and cut'
-                  and outl == ['[x86-fault]     out #0 alloc 0x71b3a40000+0x400000 type=0x3000 tid=009c 0 ms ago (low 32 bits 0xb3a40000)  <== the fault is inside its low 32 bits']
-                  and 'if (ios_x86_fault_switch()) ios_x86f_ring_note( (UINT64)(ULONG_PTR)*ret, *size_ptr, type, protect, 0, (UINT64)(ULONG_PTR)jumbo_hint );'
-                      in vsrc[vsrc.index('NTSTATUS ios_nt_impl_NtAllocateVirtualMemoryEx('):], '\n'.join(big) + '\n' + '\n'.join(outl))
+                  and outl == ['[x86-fault]     out #0 alloc 0x71b3a40000+0x400000 type=0x3000 tid=009c 0 ms ago (low 32 bits 0xb3a40000)  <== the fault is inside its low 32 bits'], '\n'.join(big) + '\n' + '\n'.join(outl))
             check('an empty ring says so', out[0].endswith('(0 in all, the last 0, guest addresses): none recorded'), '\n'.join(out[:3]))
             check('Unreal Gold\'s shape: the fault is 16 bytes past the texture view\'s end and inside the view released after it; an address outside the window is not kept',
                   out[1].endswith('(2 in all, the last 2, guest addresses):')
@@ -862,40 +607,6 @@ if sys.platform == 'darwin' and shutil.which(cc):
                   and not any('req=' in l for l in out if ' 0x1' in l and '#7' not in l), '\n'.join(req_rows[-4:]))
             check('a process without a 4 GB window (64-bit) adds nothing', out[-1].endswith('#74 alloc 0x06500000+0x10000 type=0x40000 prot=0x20 tid=009c 0 ms ago')
                   and '(75 in all' in [l for l in out if l.startswith('[x86-fault]   WoW64')][-1], '\n'.join(out[-3:]))
-
-# ---------------------------------------------------------------- 4. catalog, CI, iOS compile
-gen_cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-check('the config catalog (generator and generated Swift) has the entry, default off, with its sources',
-      '"env.MADEIRA_X86_FAULT_DUMP"' in gen_cat and '"sources": ["build/ntdll-unix/ios_x86_fault_diag.h", "build/ntdll-unix/signal_arm64_ios.c"]' in gen_cat
-      and 'ConfigOption(key: "env.MADEIRA_X86_FAULT_DUMP"' in catalog and 'kind: .bool, defaultValue: "0"' in catalog.split('ConfigOption(key: "env.MADEIRA_X86_FAULT_DUMP"')[1].split('\n')[0])
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('mk/checks.txt runs this check', 'python3 tests/host/check-x86-fault-diag.py' in ci and ci.count('check-x86-fault-diag.py') == 1)
-
-wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
-config = wine / 'build-macos/include/config.h'
-if shutil.which('xcrun') and config.exists():
-    try:
-        sdk = subprocess.run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ''
-    if sdk:
-        build = root / 'build/ntdll-unix'
-        flags = ['-fsyntax-only', '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=17.0', '-O2', '-fPIC',
-                 '-fno-strict-aliasing', '-Wall', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
-                 '-include', str(config), '-include', str(build / 'shims/wine_ios_exit.h'), f'-I{build}', f'-I{build / "shims"}',
-                 f'-I{wine / "build-macos/dlls/ntdll"}', f'-I{wine / "dlls/ntdll"}', f'-I{wine / "dlls/ntdll/unix"}',
-                 f'-I{wine / "build-macos/include"}', f'-I{wine / "include"}', '-D__WINESRC__', '-DLTC_NO_PROTOTYPES',
-                 '-DLTC_SOURCE', '-D_NTSYSTEM_', '-D_ACRTIMP=', '-DWINBASEAPI=', '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', '-DWINE_UNIX_LIB',
-                 '-DWINE_IOS=1', '-Dget_thread_context=ntdll_get_thread_context', '-Dset_thread_context=ntdll_set_thread_context']
-        r = subprocess.run(['xcrun', '-sdk', 'iphoneos', 'clang', *flags, str(build / 'signal_arm64_ios.c')], capture_output=True, text=True)
-        check('signal_arm64_ios.c compiles for iOS (syntax only, pinned wine headers)', r.returncode == 0, r.stderr[-2000:])
-        check('...and the new header adds no warning', 'ios_x86_fault' not in r.stderr and 'x86f' not in r.stderr, r.stderr[-2000:])
-    else:
-        print('skip the iOS syntax check: no iphoneos SDK')
-else:
-    print('skip the iOS syntax check: no wine/build-macos/include/config.h (set WINE_SRC to a configured wine tree)')
 
 print('PASS: [x86-fault]' if ok else 'FAILED: [x86-fault]')
 sys.exit(0 if ok else 1)

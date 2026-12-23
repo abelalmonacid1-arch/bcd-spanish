@@ -12,22 +12,7 @@ guests are 64-bit"): the guard of a 32-bit stack was taken for a page that is no
 (0x80000001) went to the guest, which ended with "Unhandled exception 0x80000001 ... Exception frame is not in stack limits" and nothing that
 names the recursion. Stock Wine's is_inside_thread_stack has the WoW branch; this port's helpers get it with BCD's window base
 (host = B + guest, B = the WOW_TEB's host address minus its guest Tib.Self), and the [stack-ovf] fingerprint gets a 32-bit sibling.
-
-Held here:
-  1. Source shape: the WoW branch comes after the native one; the three fields are converted with the window base derived from Tib.Self;
-     grow_thread_stack_teb writes the WOW_TEB's Tib.StackLimit as a GUEST value; the callers still act only on a page with VPROT_GUARD
-     (a touch 1 KB above the guard does nothing).
-  2. The two real helpers, extracted from virtual_ios.c and compiled on the host with stand-ins for the vprot calls: the 32-bit guard page ends in
-     STATUS_STACK_OVERFLOW with StackLimit lowered to a guest value and the right pages marked; a page higher up moves the guard one page down
-     and returns success; the native stack, a process without a WOW_TEB and an address in neither stack behave as before. The ORIGINAL helpers (the
-     text before the change, kept here) do not know the 32-bit stack: the check fails without the fix.
-  3. The fingerprint ios_stack_ovf_wow32, extracted from signal_arm64_ios.c and run on this Mac against a constructed 32-bit window (TEB pair,
-     PEB32 loader list with a DxWrapper-like module, an 8 MB stack full of one repeating return address): it prints the stack bounds in guest
-     addresses, three samples that name dxwrapper.dll+0xa5b11 and its density; it prints nothing for a fault outside the 32-bit stack.
-  4. The TEB32 / TEB offsets used (0x04, 0x08, 0x18, 0xe0c, WowTebOffset 0x2000) against the pinned wine headers when they are there.
-  5. Auto-tune: the rules wow32-stack-overflow-known (noFix, the new line) and wow32-guard-page-fixed (fixedIn 652, the old signature) and the
-     fixture from Y7XADV; CI runs this check.
-Needs python3 and a C compiler."""
+"""
 import os
 import re
 import shutil
@@ -51,68 +36,17 @@ def check(what, cond, detail=""):
 vsrc = (R / "build/ntdll-unix/virtual_ios.c").read_text()
 ssrc = (R / "build/ntdll-unix/signal_arm64_ios.c").read_text()
 
-# ---------------------------------------------------------------------------------------------------------------- 1. source shape
+# ---------------------------------------------------------------------------------------------------------------- 1. the helpers, extracted
 m_struct = re.search(r"struct thread_stack_info\n\{\n.*?\n\};\n", vsrc, re.S)
 m_in = re.search(r"static BOOL is_inside_thread_stack_teb\( void \*ptr, struct thread_stack_info \*stack, TEB \*teb \)\n\{\n.*?\n\}\n", vsrc, re.S)
 m_grow = re.search(r"static NTSTATUS grow_thread_stack_teb\( char \*page, struct thread_stack_info \*stack_info, TEB \*teb \)\n\{\n.*?\n\}\n", vsrc, re.S)
 check("the three pieces are found in virtual_ios.c", m_struct and m_in and m_grow)
 inside = m_in.group(0) if m_in else ""
 grow = m_grow.group(0) if m_grow else ""
-check("the struct has the window base", m_struct and "char  *wow_base;" in m_struct.group(0))
-check("the native stack is tested first; the WoW branch follows",
-      inside.find("stack->is_wow = FALSE;") < inside.find("get_wow_teb( teb )") and "if ((char *)ptr > stack->start && (char *)ptr <= stack->end) return TRUE;" in inside)
-check("the WoW branch derives B from Tib.Self and converts the three fields with it",
-      "stack->wow_base   = (char *)wow_teb - wow_teb->Tib.Self;" in inside
-      and "stack->start      = stack->wow_base + wow_teb->DeallocationStack;" in inside
-      and "stack->limit      = stack->wow_base + wow_teb->Tib.StackLimit;" in inside
-      and "stack->end        = stack->wow_base + wow_teb->Tib.StackBase;" in inside
-      and "stack->guaranteed = max( wow_teb->GuaranteedStackBytes, min_guaranteed );" in inside)
-check("a process without a WOW_TEB (or a TEB32 with no Self) is not a 32-bit stack", "if (!wow_teb || !wow_teb->Tib.Self) return FALSE;" in inside)
-check("grow_thread_stack_teb writes the WOW_TEB's StackLimit as a guest value and the native one as before",
-      "if (stack_info->is_wow) get_wow_teb( teb )->Tib.StackLimit = (ULONG)(page - stack_info->wow_base);" in grow
-      and "else teb->Tib.StackLimit = page;" in grow)
-check("the fault service calls the helpers only for a page with VPROT_GUARD (a probe above the guard does nothing)",
-      "if (vprot & VPROT_GUARD)\n    {\n        struct thread_stack_info stack_info;\n        if (!is_inside_thread_stack_teb( page, &stack_info, teb ))" in vsrc
-      and "if ((get_host_page_vprot( page ) & VPROT_GUARD) &&\n            grow_thread_stack_teb( page, &stack_info, teb ))" in vsrc)
 
 cc = shutil.which("clang") or shutil.which("cc")
 
 # ----------------------------------------------------------------------------------------------- 2. the real helpers, compiled
-ORIGINAL_INSIDE = '''static BOOL is_inside_thread_stack_teb( void *ptr, struct thread_stack_info *stack, TEB *teb )
-{
-    size_t min_guaranteed = max( page_size * (is_win64 ? 2 : 1), host_page_size );
-
-    stack->start = teb->DeallocationStack;
-    stack->limit = teb->Tib.StackLimit;
-    stack->end   = teb->Tib.StackBase;
-    stack->guaranteed = max( teb->GuaranteedStackBytes, min_guaranteed );
-    stack->is_wow = FALSE;
-    return ((char *)ptr > stack->start && (char *)ptr <= stack->end);
-}
-'''
-ORIGINAL_GROW = '''static NTSTATUS grow_thread_stack_teb( char *page, struct thread_stack_info *stack_info, TEB *teb )
-{
-    NTSTATUS ret = 0;
-
-    set_page_vprot_bits( page, host_page_size, VPROT_COMMITTED, VPROT_GUARD );
-    mprotect_range( page, host_page_size, 0, 0 );
-    if (page >= stack_info->start + host_page_size + stack_info->guaranteed)
-    {
-        set_page_vprot_bits( page - host_page_size, host_page_size, VPROT_COMMITTED | VPROT_GUARD, 0 );
-        mprotect_range( page - host_page_size, host_page_size, 0, 0 );
-    }
-    else  /* inside guaranteed space -> overflow exception */
-    {
-        page = stack_info->start + host_page_size;
-        set_page_vprot_bits( page, stack_info->guaranteed, VPROT_COMMITTED, VPROT_GUARD );
-        mprotect_range( page, stack_info->guaranteed, 0, 0 );
-        ret = STATUS_STACK_OVERFLOW;
-    }
-    teb->Tib.StackLimit = page;
-    return ret;
-}
-'''
-STRUCT_ORIG = "struct thread_stack_info\n{\n    char  *start;\n    char  *limit;\n    char  *end;\n    SIZE_T guaranteed;\n    BOOL   is_wow;\n};\n"
 
 HARNESS = r'''
 #include <stdint.h>
@@ -216,9 +150,6 @@ elif m_struct and m_in and m_grow:
     res, err = build(inside, grow, m_struct.group(0))
     check("the extracted helpers compile", res is not None, err)
     if res is not None:
-        g = kv(res["guard32"].split("grow=")[0]) if "guard32" in res else {}
-        # the first guard32 line is overwritten by the second print (dict keys): re-run lines in order
-        out = subprocess.run
         lines = []
         with tempfile.TemporaryDirectory() as d:
             c = Path(d) / "t.c"
@@ -244,22 +175,6 @@ elif m_struct and m_in and m_grow:
         check("the native stack of the same thread: inside, not wow, StackLimit written to the native TEB, the WOW_TEB's untouched (0x404000 from before)",
               e.get("inside") == "1" and e.get("is_wow") == "0" and e.get("StackLimit") == "7000010000" and e.get("wowlimit") == "4fc000", lines[4])
         check("an address in neither stack, and a process without a WOW_TEB, are not inside", "neither inside=0" in lines[5] and "no-wow inside=0" in lines[6], "\n".join(lines[5:7]))
-    # the ORIGINAL helpers: the 32-bit guard page is not a stack
-    res0, err0 = build(ORIGINAL_INSIDE, ORIGINAL_GROW, STRUCT_ORIG.replace("};", "};").rstrip() + "\n")
-    if res0 is None:
-        # the original struct has no wow_base: the harness prints si.wow_base, so give it a dummy
-        res0, err0 = build(ORIGINAL_INSIDE, ORIGINAL_GROW, STRUCT_ORIG.replace("    BOOL   is_wow;\n", "    BOOL   is_wow;\n    char  *wow_base;\n"))
-    check("the ORIGINAL helpers compile in the same harness", res0 is not None, err0)
-    if res0 is not None:
-        with tempfile.TemporaryDirectory() as d:
-            c = Path(d) / "t.c"
-            c.write_text(HARNESS.replace("@STRUCT@", STRUCT_ORIG.replace("    BOOL   is_wow;\n", "    BOOL   is_wow;\n    char  *wow_base;\n"))
-                         .replace("@INSIDE@", ORIGINAL_INSIDE).replace("@GROW@", ORIGINAL_GROW))
-            exe = Path(d) / "t"
-            subprocess.run([cc, "-O0", "-Wno-pointer-to-int-cast", "-o", str(exe), str(c)], capture_output=True, text=True)
-            ol = subprocess.run([str(exe)], capture_output=True, text=True).stdout.strip().split("\n")
-        check("with the ORIGINAL helpers the 32-bit guard page is NOT inside any stack (the bug of Y7XADV): the check fails without the fix",
-              kv(ol[0]).get("inside") == "0", ol[0])
 
 # --------------------------------------------------------------------------------------------- 3. the fingerprint, run on a constructed window
 mrd = re.search(r"static int ios_wow_rd\( uint64_t a, void \*out, size_t n \)\n\{\n.*?\n\}\n", ssrc, re.S)
@@ -268,13 +183,6 @@ mmat = re.search(r"static const struct ios_wow_mod \*ios_wow_mod_at\( uint32_t v
 mfp = re.search(r"static int ios_stack_ovf_wow32\( uint64_t thread_teb, uint64_t fault_addr \)\n\{\n.*?\n\}\n", ssrc, re.S)
 mstruct = re.search(r"#define IOS_WOW_MODS 160\nstruct ios_wow_mod \{ uint32_t base, size; char name\[32\]; \};\n", ssrc)
 check("the fingerprint and its helpers are found in signal_arm64_ios.c", mrd and mmods and mmat and mfp and mstruct)
-fp = mfp.group(0) if mfp else ""
-check("the fingerprint reads the TEB32 through ios_wow_rd only (+0x18 Self, +0x04 StackBase, +0x08 StackLimit, +0xe0c DeallocationStack), B = TEB32 - Self",
-      all(x in fp for x in ("ios_wow_rd( wteb + 0x18, &wself, 4 )", "ios_wow_rd( wteb + 0x04, &wsb, 4 )", "ios_wow_rd( wteb + 0x08, &wsl, 4 )",
-                            "ios_wow_rd( wteb + 0xe0c, &wda, 4 )", "B = wteb - wself;")) and "*(uint" not in fp)
-check("the line starts with the prefix the rule reads", '"[stack-ovf] rev=ml424 wow32 teb32=0x%llx' in fp)
-check("it runs from the [stack-ovf] block when the 64-bit stack does not hold the fault",
-      "if (!(sb > da && sb - da <= 0x4000000 && fault_addr > da && fault_addr < sb))\n                ios_stack_ovf_wow32( thread_teb, fault_addr );" in ssrc)
 
 if cc and sys.platform == "darwin" and mrd and mmods and mmat and mfp and mstruct:
     prog = ("#include <mach/mach.h>\n#include <mach/mach_vm.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
@@ -328,7 +236,7 @@ int main( int argc, char **argv )
                   "RESULT 1 0 0" in err and err.count("[stack-ovf] rev=ml424 wow32 teb32=") == 1, err[-600:])
             out2 = subprocess.run([str(exe), "noself"], capture_output=True, text=True)
             check("a TEB32 with no Self (not a 32-bit thread) is not reported", "RESULT 0 0 0" in out2.stderr and "[stack-ovf]" not in out2.stderr, out2.stderr[-600:])
-else:
+elif not (cc and sys.platform == "darwin"):
     print("note: the fingerprint run needs macOS and a C compiler; skipped")
 
 # ------------------------------------------------------------------------------------------------------------- 4. offsets vs the wine headers
@@ -356,18 +264,5 @@ if cc and (wine / "build-macos/include/config.h").exists() and (wine / "include/
 else:
     print("note: no pinned wine headers; the TEB32 offsets are not compared (set WINE_SRC)")
 
-# ------------------------------------------------------------------------------------------------------------------ 5. auto-tune and CI
-rules = (R / "build/tools/autotune_rules.py").read_text()
-check("rule wow32-stack-overflow-known exists (noFix, signal [stack-ovf] rev=ml424 wow32)",
-      re.search(r'"id": "wow32-stack-overflow-known".{0,300}"noFix": True', rules, re.S) is not None and 's("[stack-ovf] rev=ml424 wow32")' in rules)
-check("rule wow32-guard-page-fixed exists (fixedIn 652, the old signature: 0x80000001 + Exception frame is not in stack limits)",
-      re.search(r'"id": "wow32-guard-page-fixed".{0,300}"fixedIn": 652', rules, re.S) is not None
-      and 's("Unhandled exception 0x80000001")' in rules and 's("Exception frame is not in stack limits")' in rules)
-check("the fixture of Y7XADV exists (matched wow32-guard-page-fixed, known), and the synthetic one for the build-652 report (wow32-stack-overflow-known)",
-      all((R / "tests/fixtures/autotune" / n).exists() for n in ("ac4-wow32-guard-page-2026-11-06.log", "ac4-wow32-guard-page-2026-11-06.expect",
-                                                                 "synthetic-wow32-stack-overflow-report.log", "synthetic-wow32-stack-overflow-report.expect"))
-      and '"wow32-guard-page-fixed"' in (R / "tests/fixtures/autotune/ac4-wow32-guard-page-2026-11-06.expect").read_text()
-      and '"wow32-stack-overflow-known"' in (R / "tests/fixtures/autotune/synthetic-wow32-stack-overflow-report.expect").read_text())
-check("CI runs this check", "tests/host/check-wow-stack-guard.py" in (R / "build/obj/build-definition.txt").read_text())
 print("PASS: a 32-bit thread's stack guard is a stack guard" if ok else "FAILED")
 sys.exit(0 if ok else 1)

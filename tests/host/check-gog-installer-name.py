@@ -25,10 +25,6 @@ def check(what, cond):
 
 m = re.search(r"\n    static func isGOGInstallerName\(_ lower: String\) -> Bool \{\n.*?\n    \}\n", src, re.S)
 check("GameLibrary.swift has isGOGInstallerName", m is not None)
-check("the folder scan skips such a name next to the noise names",
-      "let lowerName = entry.lastPathComponent.lowercased()\n"
-      "                    if noiseNames.contains(lowerName) { continue }\n"
-      "                    if isGOGInstallerName(lowerName) { continue }" in src)
 swiftc = shutil.which("swiftc")
 if m and swiftc:
     cases = {

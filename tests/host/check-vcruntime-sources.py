@@ -2,26 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Where the VC++ runtime DLLs come from: Documents/vcruntime, only .dll files, and tools/fetch-vcruntime.sh.
-
-  1. madeira_vcruntime_dlls() (WineProcessBridge.m), compiled on the host with Foundation and run over temporary
-     folders:
-       - no Documents/vcruntime (nil, empty, or a folder that does not exist): exactly the build's .dll files, no
-         other file (a README, a .gitkeep or a marker is not linked into system32 and not counted any more);
-       - with it: its files shadow the build's of the same name (any letter case), names only it has are added, a
-         name outside Microsoft's fourteen (kernel32.dll, ntdll.dll, ...) is ignored, non-.dll files are ignored,
-         and the count of names taken from it is right;
-       - the build's folder does not exist: only Documents' files, or none;
-  2. the call sites: Documents/vcruntime is named only there; the two exemptions (vcruntime140.dll, msvcp140.dll),
-     MADEIRA_MFC and MADEIRA_WINE_VCRT keep working; the bundle's folder is still named only in madeira_vcruntime_dir;
-  3. tools/fetch-vcruntime.sh: bash syntax; https only; an installer that is not one makes it fail without writing
-     anything; with the build's own download (/tmp/vcr.exe, or VCRUNTIME_INSTALLER) it gives the fourteen DLLs byte for
-     byte as the build's extraction (this checkout's app/Madeira/x86_64-vcruntime, else ~/madeira-bcd's); skipped, with a
-     note, when there is no download or no cabextract;
-  4. tests/host/check-vcruntime.py on synthetic folders: no folder / no DLLs pass without --strict and fail with it, a
-     missing file, a non-PE file, a truncated certificate table and a wrong optional-header magic fail, a complete signed
-     set passes.
-"""
+"""Where the VC++ runtime DLLs come from: Documents/vcruntime, only .dll files, and tools/fetch-vcruntime.sh."""
 import os
 import re
 import shutil
@@ -117,25 +98,10 @@ int main(int argc, char **argv) {
     elif not cc:
         print("note no C compiler: part 1 skipped")
 
-    # ---------------------------------------------------------------- 2. the call sites
-    check("Documents/vcruntime is named once, at the call", bridge.count('@"vcruntime"') == 1
-          and 'stringByAppendingPathComponent:@"vcruntime"], vcrtHome, &vcrtFromDocs)' in bridge)
-    check("the bundle's x86_64-vcruntime is still named only in madeira_vcruntime_dir", bridge.count('@"x86_64-vcruntime"') == 1)
-    check("one log line says when Documents' DLLs shadow the build's",
-          "DLL(s) from Documents/vcruntime shadow the build's" in bridge)
-    ov = bridge[bridge.index("int vcrtLinked = 0, vcrtSkipped = 0;"):bridge.index("NSString *src = vcrtHome[[dll lowercaseString]];")]
-    check("the two exemptions and MADEIRA_MFC come before the link",
-          '@"vcruntime140.dll"' in ov and '@"msvcp140.dll"' in ov and "BOOL mfcOff = mfcEnv && mfcEnv[0] == '0';" in ov)
-
-    # ---------------------------------------------------------------- 3. tools/fetch-vcruntime.sh
+    # ---------------------------------------------------------------- 2. tools/fetch-vcruntime.sh
     script = R / "tools/fetch-vcruntime.sh"
-    text = script.read_text()
     check("fetch-vcruntime.sh is executable and passes bash -n",
           os.access(script, os.X_OK) and subprocess.run(["bash", "-n", str(script)], capture_output=True).returncode == 0)
-    check("  it downloads over https only (no http, no 7-Zip)", "--proto '=https'" in text and "--proto-redir '=https'" in text
-          and "http://" not in text and "7zz" not in text.replace("7-Zip", "") and "7z " not in text)
-    check("  it names the fourteen files",
-          len(re.findall(r"^    (?:concrt|msvcp|vc|mfc)\w*\.dll$", text, re.M)) == 14)
     bogus = T / "bogus.exe"
     bogus.write_bytes(b"this is not an installer\n" * 100)
     dest = T / "dest-bogus"
@@ -166,7 +132,7 @@ int main(int argc, char **argv) {
     else:
         print("note no installer download (%s) or no cabextract: the real run is skipped" % installer)
 
-    # ---------------------------------------------------------------- 4. check-vcruntime.py
+    # ---------------------------------------------------------------- 3. check-vcruntime.py
     names = ["concrt140.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll",
              "msvcp140_codecvt_ids.dll", "vcamp140.dll", "vccorlib140.dll", "vcomp140.dll", "vcruntime140.dll",
              "vcruntime140_1.dll", "vcruntime140_threads.dll", "mfc140.dll", "mfc140u.dll"]

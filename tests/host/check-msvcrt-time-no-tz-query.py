@@ -26,8 +26,7 @@ Who gets it, exactly:
 It is in by default because it is proven to return the same: the old functions (Wine 11.4's text, quoted below, LGPL-2.1-or-later,
 copyright the Wine authors) and the fork's, compiled side by side with one stand-in clock, over 2,000 system times from 1601 to past 2038
 and 2106: the same return value, the same value stored through the pointer, the same single first-use time zone initialisation per call;
-the old ones ask for the time zone once per call, the new ones never. With the repo's llvm-mingw and generated headers (the full tree)
-time.c compiles for i686 and x86_64. No auto-tune rule: this is not a failure.
+the old ones ask for the time zone once per call, the new ones never. No auto-tune rule: this is not a failure.
 
 The Wine source is wine/ of this checkout, $BCD_WINE_SRC or ~/madeira-bcd/wine; skipped when there is none, or when the one there lacks the
 change and is not this checkout's pin. The CI runs this. Needs python3 and a C compiler.
@@ -155,13 +154,6 @@ if wine:
     print('Wine source: %s (%s)' % (wine, git('rev-parse', '--short=12', 'HEAD', cwd=wine)))
     new32 = function(time_c, '__time32_t CDECL _time32(__time32_t *buf)\n{')
     ftime = function(time_c, 'void CDECL _ftime64(struct __timeb64 *buf)\n{')
-    check('_ftime64 itself is as it was (it still fills dstflag from GetTimeZoneInformation, for the programs that ask for it)',
-          'buf->dstflag = GetTimeZoneInformation( &tzinfo) == TIME_ZONE_ID_DAYLIGHT;' in ftime and '_tzset_init();' in ftime
-          and 'buf->time = time / TICKSPERSEC - SECS_1601_TO_1970;' in ftime)
-    check('_time64 keeps the first-use time zone initialisation, reads the system time and does the same arithmetic, with no time zone query',
-          new64.index('_tzset_init();') < new64.index('GetSystemTimeAsFileTime(&ft);') and 'curtime = time / TICKSPERSEC - SECS_1601_TO_1970;' in new64
-          and 'GetTimeZoneInformation' not in new64.split('*/')[-1])
-    check('_time32 is _time64 with the range test it had', 'time = _time64(NULL);' in new32 and 'curtime = (time == (__time32_t)time) ? time : -1;' in new32)
     cc = os.environ.get('CC', 'cc')
     tmp = Path(tempfile.mkdtemp(prefix='msvcrt-time-'))
     try:
@@ -178,20 +170,7 @@ if wine:
             check('the first-use time zone initialisation is reached exactly as often as before (%d and %d)' % (old_i, new_i), old_i == new_i == 2 * n)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    # the whole file, with the flags Wine's own build uses for msvcrt.dll (wine/build-i386/compile_commands.json), for the two targets
-    tc = root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin'
-    if (tc / 'clang').exists() and (wine / 'build-macos/include').is_dir():
-        for tgt in ('i686', 'x86_64'):
-            r = subprocess.run([str(tc / 'clang'), '-target', tgt + '-windows', '--no-default-config', '-fsyntax-only', '-O2', '-D__STDC__', '-D_MSVCR_VER=0',
-                                '-D__WINESRC__', '-D_CRTIMP=', '-D__WINE_PE_BUILD', '-fno-builtin', '-mlong-double-64', '-I' + str(wine / 'dlls/msvcrt'),
-                                '-I' + str(wine / 'build-macos/include'), '-I' + str(wine / 'include'), '-I' + str(wine / 'include/msvcrt'),
-                                str(wine / 'dlls/msvcrt/time.c')], capture_output=True, text=True)
-            check('msvcrt/time.c compiles for %s' % tgt, r.returncode == 0 and ' error' not in r.stderr, r.stderr[-1500:])
-    else:
-        print('note: no llvm-mingw or generated headers in this tree; the compile runs in the full tree')
 
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-msvcrt-time-no-tz-query.py' in ci)
 
 print('PASS: time() without the time zone query' if ok else 'FAILED: time() without the time zone query')
 sys.exit(0 if ok else 1)

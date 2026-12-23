@@ -12,12 +12,7 @@ minutes, YJBGY1; Harem Heaven D4SD4B, Buckshot Roulette 43BDZ0, Mewgenics ZQX5PG
 x18 still non-zero after the first store means the stored value was the TEB; zero means iOS cleared it, so the store runs once
 more (no writeback form is taken: storing twice is storing once). A slot that really holds 0 stores 0 twice and returns.
 
-Compiles the production patcher (ios_insn_x18_role*, the data map, ios_jit_x18_tramp_need, ios_jit_patch_x18) and checks:
-  1. the budget: 40 bytes for a store site, 32 for every other site, stores only for opengl32 (stores = 1);
-  2. the words of a store site, also read back by llvm-objdump when it is here (cbnz's target is the branch back);
-  3. on this arm64 Mac: the patched code runs. TPIDRRO_EL0 & ~7 is Darwin's TSD base, so a pthread key's slot stands in for the
-     TEB slot: the store writes the key's value; with the value 0 it writes 0 and returns (no loop);
-  4. an image without stores (stores = 0) leaves a `str x18` alone, as before.
+Compiles the production patcher (ios_insn_x18_role*, the data map, ios_jit_x18_tramp_need, ios_jit_patch_x18) and checks.
 """
 import os
 import platform
@@ -46,9 +41,6 @@ def function(src, signature):
 
 
 patcher = function(vi, "int ios_jit_patch_x18(char *text_rw, char *text_rx, size_t text_size,")
-check(patcher.index("else if (role == X18_ROLE_RT)") < patcher.index("/* Stores, LDP, and arithmetic: the operands must all survive")
-      and "0xB5000000 | (5 << 5) | 18" in patcher and "for (int pass = 0; pass < 2; pass++)" in patcher,
-      "the patcher has the two-try store form ahead of its generic one")
 
 cc = shutil.which(os.environ.get("CC", "cc"))
 if not cc:

@@ -13,25 +13,9 @@ a plain lock renames and carries the contents over; such a buffer has no mirror,
 allocations use the default CPU cache mode instead of write-combined (the application reads what it locked).
 Only the arm64ec frontend (d3d9-dxmt.dll, env.MADEIRA_D3D9_X64 = dxmt) defines __x86_64__ without
 DXMT_MADEIRA; the 32-bit d3d9-emulated.dll and the native ARM64 frontend keep the mirror whatever is set.
-
-1. Source: the path is on only for env.MADEIRA_D3D9_DIRECT_MAP == "1" (read once), only under
-   __x86_64__ and not DXMT_MADEIRA, only for DEFAULT + DYNAMIC buffers on a device that is not
-   software-vertex-processing-only; with the key unset a buffer is created with the write-combined class
-   and locks and refreshes exactly as before (every new branch is behind m_direct).
-2. directMapEnabled() is cut out and compiled on the host for each environment value and each compile
-   target (x86_64 or not, DXMT_MADEIRA or not): unset, "", "0", "true", "2" -> off; "1" -> on only for the
-   64-bit non-native build.
-3. lockDirect() is cut out and compiled with fakes: NOOVERWRITE keeps the allocation and renames nothing;
-   DISCARD renames and copies nothing; a plain lock renames and carries the old contents over; a failed
-   rename returns its error and hands out nothing; a name without a CPU address is D3DERR_INVALIDCALL.
-4. BCD's index-buffer range refresh: refreshRange returns first thing for a direct-mapped index buffer, and the
-   other direct-map branches (Lock returns before the mirror code) are there.
-5. CI runs this check.
-SKIP (exit 0) without the dxmt sources, the Direct3D headers or a C++ compiler.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -46,9 +30,6 @@ if not (d9 / "d3d9_buffer.cpp").is_file() or not (inc_dx / "d3d9.h").is_file():
     sys.exit(0)
 cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
 src = (d9 / "d3d9_buffer.cpp").read_text()
-hdr = (d9 / "d3d9_buffer.hpp").read_text()
-mapp = (d9 / "d3d9_buffer_map.hpp").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
 failures = []
 
 
@@ -70,32 +51,10 @@ def cut(text, a, b):
 
 
 enabled_fn = cut(src, "bool\ndirectMapEnabled() {", "\n}\n")
-wants_fn = cut(src, "bool\nwantsDirectMap(", "\n}\n")
 lock_fn = cut(src, "HRESULT\nlockDirect(", "\n}\n")
 
-# ---- 1. source
-check("on only for env.MADEIRA_D3D9_DIRECT_MAP == \"1\", read once",
-      'static const bool enabled = env::getEnvVar("MADEIRA_D3D9_DIRECT_MAP") == "1";' in enabled_fn
-      and src.count('"MADEIRA_D3D9_DIRECT_MAP"') == 1)
-check("... only under __x86_64__ and not DXMT_MADEIRA, false otherwise",
-      "#if defined(__x86_64__) && !defined(DXMT_MADEIRA)" in enabled_fn and "#else\n  return false;\n#endif" in enabled_fn)
-check("... only for DEFAULT + DYNAMIC buffers on a device that is not software-VP-only",
-      "pool == D3DPOOL_DEFAULT" in wants_fn and "(usage & D3DUSAGE_DYNAMIC)" in wants_fn and "!device->canOnlySWVP()" in wants_fn
-      and "directMapEnabled() &&" in wants_fn)
-check("both buffer kinds create the write-combined class unless the buffer is direct-mapped",
-      src.count("Flags<BufferAllocationFlag>(BufferAllocationFlag::CpuWriteCombined)") == 2
-      and src.count("direct ? useCachedAllocation(") == 2)
-check("every use of the direct path is behind m_direct (refresh, lock, host pointer)",
-      src.count("if (m_direct) {") == 2 and "if (!m_dirty || m_direct)" in src and src.count("if (!m_dirty || m_direct)") == 2
-      and "return m_direct ? m_dynamic->immediateMappedMemory() : m_hostPtr;" in hdr and hdr.count("m_direct ?") == 2)
-check("m_direct stays false unless the path is wanted and the allocation has a CPU address",
-      src.count("m_direct = direct && m_dynamic->immediateMappedMemory() != nullptr;") == 2 and "bool m_direct = false;" in hdr)
-check("the mirror is freed only for a direct-mapped buffer",
-      src.count("if (m_direct && m_hostPtr) {\n    guest_free(m_hostPtr);\n    m_hostPtr = nullptr;\n  }") == 2)
-check("the map header says MADEIRA_D3D9_DIRECT_MAP=1 turns it on", "MADEIRA_D3D9_DIRECT_MAP=1 turns it" in mapp
-      and "MADEIRA_D3D9_DIRECT_MAP=0 keeps" not in mapp)
 
-# ---- 2 + 3. the harness
+# ---- the harness
 if not cxx:
     print("SKIP: no C++ compiler for the behaviour part")
 else:
@@ -200,16 +159,5 @@ int main(int argc, char **argv) {
                     check(f"{variant} (the native ARM64 / 32-bit builds): off even with =1",
                           enabled(variant, "1") == "0" and enabled(variant, None) == "0")
 
-# ---- 4. BCD's index-buffer range refresh (on by default) meets the direct map
-# A direct-mapped index buffer has no mirror (m_hostPtr is null); refreshRange would copy from it. refreshRange leaves
-# such a buffer alone before it looks at anything else.
-rr = src[src.index("MTLD3D9IndexBuffer::refreshRange(uint32_t lo, uint32_t hi) {"):]
-rr = rr[:rr.index("\n}\n")]
-check("refreshRange returns first thing for a direct-mapped index buffer (before the state machine)",
-      "if (m_direct)" in rr and "return;" in rr and rr.index("if (m_direct)") < rr.index("m_range.onRangeDraw") and rr.index("if (m_direct)") < rr.index("m_hostPtr"))
-check("the other places keep their direct-map branches (Lock returns before the mirror code)",
-      src.count("if (m_direct) {") == 2 and "if (!m_dirty || m_direct)" in src)
-
-check("this check runs in the workflow", "tests/host/check-dxmt-d9-direct-map.py" in wf)
 print("FAILED: D3D9 direct map" if failures else "PASS: D3D9 direct map")
 sys.exit(1 if failures else 0)

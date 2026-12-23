@@ -2,25 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""The switches that came with the 2026-11-14 upstream merge of DXMT are off unless a game's file sets them.
+"""DXMT_DYN_KEEP and DXMT_TYPELESS_COMPRESSION, two switches from the 2026-11-14 upstream merge of DXMT, are off unless a game's file sets them.
 
-BCD's dxmt fork took these commits of Madeira's fork (willfaust/dxmt, branches ios-port and codex/dxmt-consolidation). Each adds a
-path behind a switch; this check reads dxmt/src (or $DXMT_SRC_DIR) and proves that with the switch unset the old lines run:
+BCD's dxmt fork took these commits of Madeira's fork (willfaust/dxmt, branches ios-port and codex/dxmt-consolidation). This check cuts
+the code that reads each switch out of dxmt/src (or $DXMT_SRC_DIR), compiles it and runs it with the switch unset and set:
 
-  96a6711f  d3d11.keepShaderIR      BCD's default is 1 (keep the shader object, no copy of the bytecode, no log); upstream's is 0
-  a4d8ab22  DXMT_CMDLIST_KEEP_BLOCK a recycled command list frees every block unless the switch is set
   dfd523ef  DXMT_DYN_KEEP           0 keeps the 64 retired names of before (dynKeepFor compiled and run for 12 settings)
-  0b28f9ff  DXMT_D9_LATE_READBACK   GetRenderTargetData waits for the GPU unless the switch is set (and, BCD: an entry another
-            device left behind starts again instead of looking in flight for ever)
   7bb5e807 + 1aab69fd  DXMT_TYPELESS_COMPRESSION  every typeless texture keeps pixelFormatView unless the switch is 1 (the
-            decision compiled and run for every setting and format class), and no view is examined without it (BCD)
-  43d07629  MADEIRA_D3D9_X64=0      only the 64-bit PE build of the Direct3D 9 frontend reads it; BCD's values (dxmt, wined3d) are not "0"
-(Not taken: 67079a57, ea19ddf4 and e0abd4d1 refer to functions of Madeira's app that BCD's app does not have; see
-tests/host/check-winemetal-weak-refs.py.)
+            decision compiled and run for every setting and format class)
+(Not taken: 67079a57, ea19ddf4 and e0abd4d1 refer to functions of Madeira's app that BCD's app does not have.)
 SKIP (exit 0) without the dxmt sources."""
 import os
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
@@ -53,16 +46,6 @@ def cut(text, start, end, what, keep_end=0):
     return text[a:b + keep_end]
 
 
-def in_order(text, *needles):
-    """True when every needle is in `text`, each after the one before."""
-    pos = -1
-    for n in needles:
-        pos = text.find(n, pos + 1)
-        if pos < 0:
-            return False
-    return True
-
-
 def run_cxx(code, runs):
     """Compile `code` and run it once per (args, env additions); True when every run exits 0."""
     cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
@@ -85,40 +68,9 @@ def run_cxx(code, runs):
     return True, ""
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-dxmt-upstream-optins.py" in wf)
-
-# --- 96a6711f + BCD: the shader object is kept unless d3d11.keepShaderIR=0
-pc = (S / "d3d11/d3d11_pipeline_cache.cpp").read_text()
-check("d3d11.keepShaderIR defaults to 1 in BCD (the object is kept)",
-      pc.count('Config::getInstance().getOption<int>("d3d11.keepShaderIR", 1) != 0;') == 1 and '"d3d11.keepShaderIR", 0)' not in pc)
-ctor = cut(pc, "CachedSM50Shader(PipelineCache *cache, sm50_shader_t shader_transfered,", "~CachedSM50Shader()", "the shader object's constructor")
-check("kept: the constructor copies no bytecode and destroys nothing (both only under !keep_ir)",
-      ctor.count("bytecode_.assign(") == 1 and ctor.count("SM50Destroy(shader);") == 1
-      and in_order(ctor, "if (!keep_ir) {", "bytecode_.assign(", "SM50Destroy(shader);"))
-handle = cut(pc, "virtual sm50_shader_t handle() {", "virtual MTL_SHADER_REFLECTION &reflection()", "the shader object's handle()")
-check("kept: handle() returns the object without parsing again (the parse needs an empty object and kept bytecode)",
-      handle.count("SM50Initialize(") == 1
-      and in_order(handle, "if (!shader && !bytecode_.empty()) {", "SM50Initialize(", "return shader;"))
-note = cut(pc, "void NoteShaderCached(size_t bytecode_length) {", "void NoteShaderReparsed", "NoteShaderCached")
-check("kept: nothing is logged ([shader-ir] only when objects are dropped)",
-      in_order(note, "if (keep_shader_ir_)", "return;", "++ir_shaders_", 'WARN("[shader-ir] ml1222 "'))
-check("the destructor frees the argument buffer whether or not the object is there",
-      re.search(r"~CachedSM50Shader\(\) \{\s*if \(shader\) \{\s*SM50Destroy\(shader\);\s*shader = nullptr;\s*\}\s*if \(arguments_info_buffer\)\s*free\(arguments_info_buffer\);", pc) is not None)
-
-# --- a4d8ab22: command lists
-ci = (S / "d3d11/d3d11_context_impl.cpp").read_text()
-check("DXMT_CMDLIST_KEEP_BLOCK: read once, on only for a non-empty value other than 0",
-      'const std::string v = env::getEnvVar("DXMT_CMDLIST_KEEP_BLOCK");' in ci and 'const bool r = !v.empty() && v != "0";' in ci)
-check("unset: Reset frees every block as before (free_blocks(~0uLL) is the else branch of the one call site)",
-      re.search(r"if \(cmdlistKeepBlock\(\)\)\s*cpu_command_allocator\.free_blocks_keep_first\(\);\s*else\s*cpu_command_allocator\.free_blocks\(~0uLL\);", ci) is not None
-      and ci.count("free_blocks_keep_first()") == 1)
-
 # --- dfd523ef: dynamic buffers
 dy = (S / "dxmt/dxmt_dynamic.cpp").read_text()
 fn = cut(dy, "static uint32_t\ndynKeepFor(uint64_t length) {", "\n}\n", "dynKeepFor", keep_end=3)
-check("DXMT_DYN_KEEP: the trim takes the new branch only for a non-zero keep count",
-      "if (const uint32_t keep = dynKeepFor(buffer ? buffer->length() : 0)) {" in dy and dy.count("dynKeepFor(") == 2)
 good, why = run_cxx(r'''
 #include <algorithm>
 #include <cassert>
@@ -141,16 +93,6 @@ int main(int argc, char **argv) {
       (["0", "1000"], {"DXMT_DYN_KEEP": "1000"}), (["256", "16384"], {"DXMT_DYN_KEEP": "99999999"})])
 check("dynKeepFor: 0 when unset, 0, negative or not a number; max(64, min(N, KB*1024/size)) otherwise (12 runs)", good, why)
 
-# --- 0b28f9ff: late readback
-d9 = (S / "d3d9/d3d9_device.cpp").read_text()
-check("DXMT_D9_LATE_READBACK: read once, on only for a non-empty value other than 0; both uses test it first",
-      'static const bool late_enabled = [] { const auto v = env::getEnvVar("DXMT_D9_LATE_READBACK"); return !v.empty() && v != "0"; }();' in d9
-      and d9.count("if (late_enabled") == 2 and d9.count("late_enabled") == 3)
-
-check("BCD: a late readback entry whose signals are above this device's sequence (left by another device) starts again",
-      in_order(d9, "if (st.bytes != total_bytes) {", "if (st.signal[0] > m_currentCmdSeq || st.signal[1] > m_currentCmdSeq) {",
-               "st.signal[0] = st.signal[1] = 0;", "st.warmup = kLateWarmup;", "if (st.backing == nullptr) {")
-      and d9.count("const uint64_t late_signal = m_currentCmdSeq;") == 1)
 
 # --- 7bb5e807 + 1aab69fd + BCD: typeless textures
 rh = (S / "d3d11/d3d11_resource_helper.cpp").read_text()
@@ -177,23 +119,9 @@ int main(int argc, char **argv) {
     + [([str(f), "1"], {"DXMT_TYPELESS_COMPRESSION": "1"}) for f in (1, 2, 4, 3)])
 check("typeless textures: pixelFormatView always, except a colour format with DXMT_TYPELESS_COMPRESSION=1 and no DXMT_TYPELESS_PFV=1 (25 runs)",
       good, why)
-tx = (S / "dxmt/dxmt_texture.cpp").read_text()
-check("BCD: views are examined for a missing pixelFormatView only with DXMT_TYPELESS_COMPRESSION=1",
-      'static const bool report_pfv_views = env::getEnvVar("DXMT_TYPELESS_COMPRESSION") == "1";' in tx
-      and "if (report_pfv_views && !(allocation->descriptor->usage() & WMTTextureUsagePixelFormatView)) {" in tx
-      and tx.count("[pfv-view]") == 1)
 
-# --- 43d07629: the 64-bit Direct3D 9 kill switch
-d3 = (S / "d3d9/d3d9.cpp").read_text()
-check("MADEIRA_D3D9_X64=0 is read by the 64-bit PE build only (the i386 and native builds answer false) and only \"0...\" disables",
-      "#if defined(_WIN32) && defined(_WIN64) && !defined(DXMT_MADEIRA)\nstatic bool madeira_d3d9_x64_disabled() {" in d3
-      and "return n > 0 && n < sizeof(v) && v[0] == '0';" in d3
-      and "#else\nstatic bool madeira_d3d9_x64_disabled() { return false; }\n#endif" in d3)
-bridge = (R / "app/Madeira/WineProcessBridge.m").read_text()
-check("BCD links d3d9-dxmt.dll only for the value dxmt: the DLL never sees a value that starts with 0",
-      'if (d3d9X64 && strcmp(d3d9X64, "dxmt") == 0) {' in bridge)
 
 if not ok:
     print("FAILED: dxmt-upstream-optins")
     sys.exit(1)
-print("PASS: the switches of the 2026-11-14 DXMT merge are off by default; the old lines run without them")
+print("PASS: DXMT_DYN_KEEP and DXMT_TYPELESS_COMPRESSION are off by default and act as described when set")

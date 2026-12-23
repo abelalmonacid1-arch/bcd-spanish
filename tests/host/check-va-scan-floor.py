@@ -14,25 +14,6 @@ SLOW window=0x10000..0x400000000 size=0x1000 ... tries=66845"). Madeira Dock's
 once-a-second process snapshot does 14 such placements a second (Wine's
 toolhelp maps a view per Process32Next); Terraria's frame loop only ran in the
 gaps (2026-11-13, iPad14,8: frame times of hundreds of ms, 1.3 ms of GPU).
-
-Checks:
-  - try_map_free_area, ios_skip_occupied and ios_va_map_floor, cut out of
-    virtual_ios.c and run on the host against a fake address map (a floor, the
-    app image at it, regions above):
-    - bottom-up and top-down scans, windows that start below, at and above the
-      floor or end below it, granules of 16 KB to 1 MB: the address returned,
-      the tries counted and the first refusal reported are the same with the
-      switch on, with it off, and when the kernel does not report a floor;
-    - on, no mapping is attempted below the floor; every attempt saved is
-      counted as below-floor;
-    - the measured case (floor 0x104e60000, window 0x10000..0x400000000, a
-      4 KB view) costs under 100 attempts instead of over 66,000;
-    - a fixed-address attempt (step 0) below the floor is still made;
-    - the floor is asked for once, and never with the switch off;
-  - in the source: the switch is read once, the jump sits before the mapping
-    attempt, and the [va-scan] line reports below-floor;
-  - the settings catalog lists the switch (when the catalog exists).
-The host run is skipped when no C compiler is found.
 """
 from pathlib import Path
 import os
@@ -65,16 +46,6 @@ scan_fn = function("static void* try_map_free_area( void *base, void *end, ptrdi
 # madeira-bcd: the scan's other jump, at the map's ceiling (tests/host/check-va-scan-ceiling.py); here it is built in and switched off
 ceiling_fns = function("static uintptr_t ios_va_map_ceiling( int refresh )") + function("static int ios_va_no_region_in( uintptr_t lo, uintptr_t hi )")
 
-check("the switch is read once", src.count('getenv( "MADEIRA_VA_SCAN_FLOOR" )') == 1 and
-      'getenv( "MADEIRA_VA_SCAN_FLOOR" )' in floor_fn)
-check("the floor is the kernel's TASK_VM_INFO.min_address", "lo = (uintptr_t)vmi.min_address;" in floor_fn)
-check("the jump comes before the mapping attempt and leaves a fixed-address attempt alone",
-      "if (step)\n        {\n            uintptr_t floor = ios_va_map_floor(), a = (uintptr_t)start;" in scan_fn and
-      scan_fn.index("ios_va_map_floor()") < scan_fn.index("anon_mmap_tryfixed( start, size, unix_prot, 0 )"))
-# madeira-bcd: both jumps leave the record of the refused mach_vm_map they stand for
-check("the jump leaves the [alloc-fail] record of a refused mach_vm_map", scan_fn.count("ios_af_set( 6, KERN_INVALID_ADDRESS, start, size );") == 2)
-check("the [va-scan] line reports below-floor",
-      'tries=%u skips=%u below-floor=%u"' in src and "ios_va_scan_below_floor - below0," in src)
 
 harness = r'''
 #include <stdio.h>
@@ -286,10 +257,6 @@ else:
             check("every attempt saved is counted as below-floor; off and unknown attempt them all", counted and saved > 1000000)
             check("the floor is asked for once, never with the switch off, and an unusable answer is ignored", fewer)
 
-catalog = R / "app/Madeira/ConfigCatalog.generated.swift"
-if catalog.exists():
-    check("the settings catalog lists env.MADEIRA_VA_SCAN_FLOOR",
-          'ConfigOption(key: "env.MADEIRA_VA_SCAN_FLOOR"' in catalog.read_text())
 
 print("PASS: va-scan floor" if ok else "FAILED: va-scan floor")
 sys.exit(0 if ok else 1)

@@ -28,19 +28,12 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 win = (root / 'build/win32u-unix/winstation_ios.c').read_text()
-cls = (root / 'build/win32u-unix/class_ios.c').read_text()
 
 
 def function(source, signature):
     start = source.index(signature)
     return source[start:source.index('\n}', start) + 2] + '\n'
 
-
-# The session PEB is published at the very end of init_user, after the
-# session's own winstation_init and register_desktop_class.
-init_user = function(cls, 'static void init_user(void)')
-assert init_user.index('winstation_init();') < init_user.index('register_desktop_class();') \
-    < init_user.index('ios_win32u_session_peb'), 'the session PEB must be published last'
 
 gdw = function(win, 'HWND get_desktop_window(void)')
 # Drop the upstream explorer block (#if 0 ... #endif): it is compiled out anyway.

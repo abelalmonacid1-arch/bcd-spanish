@@ -43,19 +43,6 @@ start = fd.index('#ifdef WINE_IOS\n/* An overwrite of a file that is a symbolic 
 helpers = fd[start:fd.index('#endif\n', start) + len('#endif\n')]
 retry_start = fd.index('    if (fd->unix_fd == -1 && is_replace_file_disposition( disposition ) &&')
 retry = fd[retry_start:fd.index('#endif\n', retry_start)]
-open_fd = fd[fd.index('struct fd *open_fd('):]
-open_fd = open_fd[:open_fd.index('\n}\n')]
-
-# ------------------------------------------------------------------ static
-require('if (fd->unix_fd == -1 && is_replace_file_disposition( disposition ) &&\n'
-        '        ios_replace_readonly_link( name, O_TRUNC, access, options ))' in open_fd,
-        'open_fd: the replacement runs only inside the failed-open branch, first')
-require(open_fd.index('ios_replace_readonly_link(') < open_fd.rindex('file_set_error();'),
-        "open_fd: upstream's error mapping follows unchanged")
-require(fd.count('ios_replace_readonly_link(') == 2 and helpers.count('unlink( name )') == 1,
-        'one caller, one unlink')
-log_line = helpers[helpers.index('fprintf( stderr, "[readonly-link]'):helpers.index(');', helpers.index('fprintf( stderr, "[readonly-link]'))]
-require('name' not in log_line.replace('MADEIRA_REPLACE_READONLY_LINK', ''), 'the log line prints no file name')
 
 harness = r'''
 #define WINE_IOS 1

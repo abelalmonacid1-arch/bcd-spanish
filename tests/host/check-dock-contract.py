@@ -10,12 +10,10 @@ Synthetic data only: no Steam, Wine or credentials. Covers the JIT pool policy
 (opt-in, Dock-only), installed-game discovery from Steam's own app manifests and
 library list, launch validation, the one-use transfer envelope, the host's
 environment (including the Dock-only image-retire switch) and launch arguments,
-the one-launch request, and static rules:
-no program-name lists, no credential in a log line, the compact pool off by
-default, bcd.cfg `pool` still winning, and no built Dock binary tracked.
+and the one-launch request.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
 SWIFTC = os.environ.get('SWIFTC') or shutil.which('swiftc') or str(Path.home() / '.local/share/swiftly/bin/swiftc')
@@ -30,88 +28,6 @@ def require(condition, label):
 
 
 dock = (app / 'MadeiraDock.swift').read_text()
-view = (app / 'MadeiraDockModel.swift').read_text()
-runtime = (app / 'SteamRuntime.swift').read_text()
-content = (app / 'ContentView.swift').read_text()
-installers = (app / 'DockInstallers.swift').read_text()
-
-# ------------------------------------------------------------------ static
-for name, text in [('MadeiraDock.swift', dock), ('MadeiraDockModel.swift', view), ('SteamRuntime.swift', runtime),
-                   ('DockInstallers.swift', installers)]:
-    literals = set(re.findall(r'"([^"\n]*?\.exe)\\?"', text)) | set(re.findall(r'\\"([^"\n]*?\.exe)\\"', text))
-    names = {l.replace('/', '\\').split('\\')[-1].lower() for l in literals}
-    # DockInstallers.swift checks the ".exe" suffix of install-script programs and whether the
-    # bundle has Windows Installer (msiexec.exe); it keys nothing on a program's name.
-    # madeira-bcd (round 578): DockCEGService names Valve's own client service program, the one path Valve's installer
-    # registers (SteamService.exe under the client's bin folder and Common Files\Steam); it is not a game's program
-    # and nothing is decided by it (tests/host/check-dock-ceg-service.py).
-    # madeira-bcd (d0f94231): DockInstallers.isDirectXSetup tells Microsoft's own DirectX End-User Runtime setup by its two file
-    # names (dxsetup.exe, dxwebsetup.exe); it is a Microsoft redistributable, not a game's program, and only a setup that already
-    # failed once in the game is acted on (tests/host/check-dock-installers.py).
-    # madeira-bcd (round 626, agent A1 S12, 1a47d821): DockInstallers.isEAAppInstaller tells the EA app's installer (EAappInstaller.exe), which
-    # a Steam game from EA runs as a one-time install, by its file name; it is EA's client installer, not a game's program, and only its
-    # install session gets msiexec in system32 (tests/host/check-dock-ea-installer.py).
-    # madeira-bcd: DockInstallScripts.sharedLauncherInstallers names Ubisoft Connect's installer (UbisoftConnectInstaller.exe), which every
-    # Ubisoft game's install script runs, and the two programs that say the launcher is already in the shared prefix (UbisoftConnect.exe,
-    # upc.exe); they are the launcher's, not a game's, and only a run of that installer is planned as provided (check-dock-installers.py).
-    # madeira-bcd (night round 2026-11-11, agent A2 S5, 5972e55e): DockInstallScripts.isCapcomCodecNotice names Capcom's codec notice
-    # (InstallerMessage.exe), a .NET program every Capcom game's install script runs that installs nothing; it is Capcom's notice, not
-    # a game's program, and it is only planned as provided (tests/host/check-dock-capcom-notice.py).
-    # madeira-bcd (night round 2026-11-11): MadeiraDock.isParadoxLauncher names Paradox's launcher stub (dowser.exe) by its file name: only that start gets
-    # msiexec in system32 and the msi DLLs (tests/host/check-dock-contract.py).
-    require(names <= {'dockhost.exe', 'explorer.exe', 'steam.exe', '.exe', 'msiexec.exe', 'steamservice.exe',
-                      'dxsetup.exe', 'dxwebsetup.exe', 'eaappinstaller.exe',
-                      'ubisoftconnectinstaller.exe', 'ubisoftconnect.exe', 'upc.exe', 'installermessage.exe', 'dowser.exe'},
-            f'{name}: no program-name list ({sorted(names)})')
-    for line in text.splitlines():
-        if re.search(r'SteamLog\.(event|trace)|LogStore|print\(|NSLog', line):
-            require(re.search(r'\\\((account|token|signIn|secret|data|url|name)\b', line) is None,
-                    f'{name}: no credential or path in "{line.strip()[:60]}"')
-require('SteamSignIn.flag("MADEIRA_DOCK_COMPACT_POOL", default: false)' in view, 'compact pool is off unless opted in')
-pool = content.index('let dockLaunch = MadeiraDock.takeLaunchRequest()')
-require(pool < content.index('if let txt = gamePool ?? MadeiraConfig.get("pool")', pool), 'bcd.cfg pool is applied after the Dock policy (explicit wins)')
-require('DockPerformancePolicy.sessionPoolMB(standard: 896, dock: dockLaunch.dock, compact: dockLaunch.compact)' in content,
-        'the standard 896 MB pool is unchanged outside a compact Dock launch')
-require(content.count('MadeiraDock.requestLaunch(') == 1, 'only the Dock launch requests the Dock pool policy')
-require('SteamSignIn.credentialsForDock()' in content, 'the launch uses the sign-in API')
-# Image retire is a Dock-session switch: only MadeiraDock.configure sets it, and
-# only the Dock launch calls configure.
-for name, text in [('ContentView.swift', content), ('MadeiraDockModel.swift', view), ('SteamRuntime.swift', runtime)]:
-    require('MADEIRA_JIT_IMAGE_RETIRE' not in text, f'{name}: does not set the image-retire switch')
-require(dock.count('setenv("MADEIRA_JIT_IMAGE_RETIRE"') == 1 and
-        dock.index('setenv("MADEIRA_JIT_IMAGE_RETIRE"') > dock.index('static func configure('),
-        'the image-retire switch is set only in the Dock launch environment')
-require(content.count('MadeiraDock.configure(') == 1, 'only the Dock launch configures the host environment')
-# The image-map guard is also a Dock-session switch, set only by MadeiraDock.configure.
-for name, text in [('ContentView.swift', content), ('MadeiraDockModel.swift', view), ('SteamRuntime.swift', runtime)]:
-    require('MADEIRA_IMAGE_MAP_GUARD' not in text, f'{name}: does not set the image-map guard')
-require(dock.count('setenv("MADEIRA_IMAGE_MAP_GUARD"') == 1 and
-        dock.index('setenv("MADEIRA_IMAGE_MAP_GUARD"') > dock.index('static func configure('),
-        'the image-map guard is set only in the Dock launch environment')
-# A Dock session publishes no fixed Steam game identity; every other launch keeps it.
-bridge = (app / 'WineProcessBridge.m').read_text()
-flag = bridge.index('const char *dock_session = getenv("MADEIRA_DOCK_SESSION");')
-require(bridge.index('unsetenv("SteamAppId");', flag) < bridge.index('} else if (direct_app', flag) <
-        bridge.index('setenv("SteamAppId",  direct_app, 1);', flag) < bridge.index('} else {', flag) <
-        bridge.index('setenv("SteamAppId",  "356400", 1);', flag),
-        "the bridge clears the fixed Steam identity only for a Dock session (a direct start publishes its game's own)")
-require(content.count('setenv("MADEIRA_DOCK_SESSION", "1", 1)') == 1 and
-        'if dockLaunch.dock && SteamSignIn.flag("MADEIRA_DOCK_CLEAR_STEAM_ID", default: true) {' in content and
-        'unsetenv("MADEIRA_DOCK_SESSION")' in content,
-        'only a Dock launch sets MADEIRA_DOCK_SESSION; every other launch clears it')
-git =subprocess.run(['git', '-C', str(root), 'rev-parse', '--git-dir'], capture_output=True, text=True)
-if git.returncode == 0:
-    tracked = subprocess.run(['git', '-C', str(root), 'ls-files', 'app/Madeira/arm64ec-windows/dockhost.exe',
-                              'app/Madeira/arm64ec-windows/dock-notices.txt'], capture_output=True, text=True).stdout.strip()
-    require(tracked == '', 'no built Dock executable or notices are tracked')
-    gitlink = subprocess.run(['git', '-C', str(root), 'ls-files', '-s', 'madeira-dock'], capture_output=True, text=True).stdout
-    fields = gitlink.split()
-    dock_head = subprocess.run(['git', '-C', str(root / 'madeira-dock'), 'rev-parse', 'HEAD'],
-                               capture_output=True, text=True)
-    require(len(fields) >= 2 and fields[0] == '160000' and dock_head.returncode == 0 and
-            fields[1] == dock_head.stdout.strip(), 'madeira-dock matches the revision pinned by Madeira')
-else:
-    print('SKIP: not a usable git checkout here; tracked-binary and submodule-pin checks not run')
 
 # ------------------------------------------------------------------ compiled
 head = dock[dock.index('enum DockPerformancePolicy {'):dock.index('enum MadeiraDock {')]

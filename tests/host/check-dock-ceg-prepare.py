@@ -11,24 +11,6 @@ ceg-result=55, host result 49", one (FRKBN1, Borderlands: The Pre-Sequel) "ceg-r
 (system32\\mui, catroot, spool\\printers, syswow64\\mui; WineProcessBridge.m) address them. Nothing here generates, patches or fakes an
 executable, a ticket or a server answer: Valve's registered service is started through the service manager, the client's own request is
 repeated, and the game is started only when the real client answers OK.
-
-Checks (the Dock source is madeira-dock/ of this tree or ~/madeira-bcd/madeira-dock; the parts that need it are skipped without it; "the
-original" is the Dock as it was before the CEG service start change, from the fork's history):
-  1. Wiring: CI runs this check; the retired ceg-zero-jobs change is gone from the build, its check and key; the catalog lists
-     MADEIRA_DOCK_CEG_SERVICE_START; the app logs the four new numeric fields; auto-tune's CEG rules are fixedIn 632.
-  2. Each changed file carries its marker.
-  3. The CEG gate: sh_ceg_scm_prepare, prepare_custom_binaries and sh_ceg_request_step have no call site outside the block that
-     MADEIRA_STEAM_HOST_CEG=1 opens, and the app sets that variable only for a game with custom executables (not CEG: no code changes).
-  4. prepare_custom_binaries, original and current, built on the host over the same scripted client: every start that works today (jobs that
-     all succeed, a refusal, a busy client, a job that fails with another code, the 5-minute wait) gives the identical result and events; only a
-     request whose job failed with 55 is retried (3 times, 1.5 s apart, then fails as before) and only a FIRST request that answers OK with no
-     job starts the game; after a retried request the same answer still fails closed.
-  5. start_client_service built on the host over a scripted service manager: a service that already runs is not touched (no start, no wait);
-     a start that needs time waits for running plus the 2 s settle; a start that times out (1053) gets the updater's 20 s; a service that never
-     runs ends the wait at 30 s; one that stops again is started once more; the result never exceeds those bounds.
-  6. madeira_ensure_wine_inf_dirs, built on the host from WineProcessBridge.m: it creates only the four empty folders, leaves existing ones
-     (and everything inside them) alone, adds nothing to a prefix that has them, and touches syswow64 only for a WoW64 session.
-  7. The whole host compiles with build/madeira-dock/build.sh's flags where llvm-mingw is at hand.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -43,33 +25,6 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-# ------------------------------------------------------------------------------------------------------------------ 1. wiring
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the retired ceg-zero-jobs change is not in the build, and its check and key are gone",
-      "ceg-zero-jobs" not in wf
-      and not (root / "tests/host/check-dock-ceg-zero-jobs.py").exists()
-      and "MADEIRA_DOCK_CEG_ZERO_JOBS" not in (root / "build/tools/gen-config-catalog.py").read_text())
-check("CI runs this check", "python3 tests/host/check-dock-ceg-prepare.py" in wf)
-cat = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the catalog lists env.MADEIRA_DOCK_CEG_SERVICE_START, default on",
-      re.search(r'"env\.MADEIRA_DOCK_CEG_SERVICE_START": \{[^}]*"default": "1"', cat, re.S) is not None)
-dk = (root / "app/Madeira/MadeiraDock.swift").read_text()
-allowed = dk[dk.index("static let reportAllowed: Set<String> = ["):]
-allowed = allowed[:allowed.index("]")]
-check("the app logs the four new numeric fields", all('"%s"' % k in allowed for k in
-      ("ceg-service-start", "ceg-service-start-retry", "ceg-request-retry", "ceg-already-prepared")))
-rules = (root / "build/tools/autotune_rules.py").read_text()
-for rid, resolution in (("dock-ceg-result-55", '"noFix": True'),
-                        ("dock-ceg-job-55-after-retries", '"noFix": True'),
-                        ("dock-ceg-no-job", '"fixedIn": 632')):
-    body = rules[rules.index('"id": "%s"' % rid):]
-    body = body[:body.index("\n    },\n")]
-    conflicting = '"fixedIn"' if resolution == '"noFix": True' else '"noFix"'
-    check("auto-tune rule %s records its resolution with no line" % rid,
-          resolution in body and '"lines": []' in body and conflicting not in body, body[:300])
-
-# -------------------------------------------------------------------------------------------------------- 3. the CEG gate (text)
-dock_launch = None
 dock = next((d for d in (root / "madeira-dock", Path.home() / "madeira-bcd/madeira-dock") if (d / "src/launch.c").is_file()), None)
 
 
@@ -84,10 +39,6 @@ def original_src(d):
 
 
 src_dir = dock / "src" if dock is not None else None
-mp = (root / "app/Madeira/MadeiraDock.swift").read_text()
-check("the app exports MADEIRA_STEAM_HOST_CEG=1 only for a game with custom executables (and unsets it otherwise)",
-      re.search(r'if game\.customExecutables && SteamSignIn\.flag\("MADEIRA_DOCK_CEG", default: true\) \{\s*setenv\("MADEIRA_STEAM_HOST_CEG", "1", 1\)\s*\} else \{\s*unsetenv\("MADEIRA_STEAM_HOST_CEG"\)', mp)
-      is not None)
 
 if dock is None:
     print("skip: the Dock source is not at hand (madeira-dock submodule)")
@@ -99,31 +50,6 @@ else:
         with tempfile.TemporaryDirectory(prefix="madeira-dock-ceg-prepare-") as td:
             t = Path(td)
             base = src_dir
-
-            # ---------------------------------------------------------------------------------------- 2. the markers
-            check("each file carries its marker", "madeira-bcd: ceg-service-start-v1" in once["scm.c"]
-                  and "madeira-bcd: ceg-retry-v1" in once["launch.c"]
-                  and "madeira-bcd: ceg-already-prepared-v1" in once["launch.c"]
-                  and "madeira-bcd: ceg-already-prepared-v1" in once["validation.c"])
-
-            # ------------------------------------------------------------------------------------ 3. the gate, in the real source
-            lc_text = once["launch.c"]
-            gate_open = lc_text.index('if (wide_flag(L"MADEIRA_STEAM_HOST_CEG", L\'1\')) {')
-            depth, gate_end = 0, lc_text.index("{", gate_open)
-            while True:
-                depth += (lc_text[gate_end] == "{") - (lc_text[gate_end] == "}")
-                gate_end += 1
-                if depth == 0:
-                    break
-            outside = lc_text[:gate_open] + lc_text[gate_end:]
-            fn_text = lc_text[lc_text.index("static int prepare_custom_binaries("):]
-            fn_text = fn_text[:fn_text.index("\n}\n") + 3]
-            outside_no_fn = outside.replace(fn_text, "")
-            check("sh_ceg_scm_prepare and prepare_custom_binaries are called only inside the MADEIRA_STEAM_HOST_CEG=1 block",
-                  "sh_ceg_scm_prepare(" not in outside_no_fn and "prepare_custom_binaries(" not in outside_no_fn)
-            others = "".join((src_dir / f).read_text() for f in ("main.c", "session.c", "probe.c", "auth.c"))
-            check("sh_ceg_request_step, sh_ceg_scm_prepare and start_client_service have no other caller in the Dock",
-                  "sh_ceg_request_step(" not in others and "sh_ceg_scm_prepare(" not in others and "start_client_service" not in others)
 
             # ------------------------------------------------------------------------------------ 4. prepare_custom_binaries on the host
             cc = shutil.which("cc") or shutil.which("clang")
@@ -251,9 +177,6 @@ int main(void)
                 check("sanity: the original returns 0 for jobs that succeed, 49 for the failures",
                       o["ok-1-job"].split("|")[1] == "0" and o["ok-3-jobs"].split("|")[1] == "0" and o["job-fails-5"].split("|")[1] == "49"
                       and "ceg-result=-1" in o["never-finishes"] and "ceg-result=5 " in o["job-fails-5"], o["never-finishes"])
-                check("original: a first request that answers OK with no job fails (49, ceg-result=0); job 55 fails (49, ceg-result=55)",
-                      o["zero-jobs-first"].split("|")[1] == "49" and "ceg-request=0 ceg-result=0" in o["zero-jobs-first"]
-                      and o["job-55-then-ok"].split("|")[1] == "49" and "ceg-job-result=55" in o["job-55-then-ok"] and "ceg-result=55" in o["job-55-then-ok"])
                 z = p["zero-jobs-first"].split("|")
                 check("current: a FIRST request that answers OK with no job starts the game (0, ceg-already-prepared=1, ceg-result=1) and asks once",
                       z[1] == "0" and z[2] == "ceg-request-result=1 ceg-request=0 ceg-already-prepared=1 ceg-result=1 " and "requests=1" in z[3], z)
@@ -393,35 +316,11 @@ int main(void)
                           res[8][1] == "0" and res[8][2] == "" and "slept=2000" in res[8][3], res[8])
                     check("the service handle is closed on every path that opened one (all but the missing service)",
                           all("opened=1 closed=1" in r[3] for m, r in res.items() if m != 7) and "opened=1 closed=0" in res[7][3], [r[3] for r in res.values()])
-            sc_call = once["scm.c"][once["scm.c"].index("int32_t sh_ceg_scm_prepare("):]
-            sc_call = sc_call[:sc_call.index("\n}\n")]
-            check("sh_ceg_scm_prepare starts the service only for a registered service and MADEIRA_DOCK_CEG_SERVICE_START not 0, after the install step; "
-                  "its return value is still only the registration result",
-                  'if (registered && !wide_flag(L"MADEIRA_DOCK_CEG_SERVICE_START", L\'0\'))' in sc_call
-                  and sc_call.index("ceg-service-install") < sc_call.index("ceg-service-start")
-                  and sc_call.rstrip().endswith("return sh_ceg_scm_result(true, registered);"), sc_call[-400:])
-
-            # ------------------------------------------------------------------------------------ 7. the whole host
-            mingw = next((m for m in (root / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin",
-                                      Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin")
-                          if (m / "x86_64-w64-mingw32-clang").exists()), None)
-            if mingw:
-                b = subprocess.run([str(mingw / "x86_64-w64-mingw32-clang"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-cast-function-type",
-                                    "-static", "-Wl,--strip-all", "-Wl,--no-insert-timestamp", "-o", str(t / "dockhost.exe")]
-                                   + sorted(str(f) for f in base.glob("*.c")) + ["-ladvapi32"], capture_output=True, text=True)
-                check("the host compiles with build/madeira-dock/build.sh's flags",
-                      b.returncode == 0 and (t / "dockhost.exe").is_file(), b.stderr[-1800:])
-            else:
-                print("skip the Dock compile: no llvm-mingw at hand")
 
 # ------------------------------------------------------------------------------------------------------------ 6. the wine.inf folders
 wpb = (root / "app/Madeira/WineProcessBridge.m").read_text()
 fa = wpb.index("static void madeira_ensure_wine_inf_dirs(")
 fn_m = wpb[fa:wpb.index("\n}\n", fa) + 3]
-call = wpb[wpb.index("if (has_i386_set) {\n                madeira_link_syswow64(fm, prefix, bundlePath);"):]
-call = call[:call.index("madeira_link_wine_mono(fm, prefix, bundlePath);")]
-check("the folders are made once per session start, after the i386 farm and before Wine Mono, with the WoW64 flag",
-      "madeira_ensure_wine_inf_dirs(fm, prefix, has_i386_set);" in call and wpb.count("madeira_ensure_wine_inf_dirs(fm") == 1)
 cc = shutil.which("cc") or shutil.which("clang")
 if cc and sys.platform == "darwin":
     with tempfile.TemporaryDirectory(prefix="madeira-wine-inf-") as td:

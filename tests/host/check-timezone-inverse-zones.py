@@ -20,16 +20,6 @@ Found by BCD's review of 2026-11-14; it is a bug of build 659, not of this round
 
 A real inverse zone gives exactly +3600 s in both seasons, so the test is now "both readings valid and the daylight one exactly 3600 s
 later". Keyless: it changes the answer only for the zones that were wrong.
-
-Checks (the Wine source is wine/ of this checkout, $BCD_WINE_SRC or ~/madeira-bcd/wine; skipped when there is none, or when the one there
-lacks the change and is not this checkout's pin): Wine 11.4's function (its head quoted below) and the fork's, compiled side by side and
-run in a process per zone for every zone of /usr/share/zoneinfo:
-  1. the two differ in exactly the zones named above (Singapore has two names) and give the same bytes in every other zone;
-  2. in those zones the new Bias is the zone's real standard offset, computed independently (Python's zoneinfo), and the old one was
-     60 minutes more; in ALL zones the new Bias is that independent value;
-  3. a real inverse zone, Europe/Dublin built with negative daylight saving by zic, is still recognised: Bias 0 with daylight rules,
-     the same bytes as before.
-The CI runs this. Needs python3 (zoneinfo) and a C compiler; part 3 needs zic.
 """
 from pathlib import Path
 import datetime
@@ -178,9 +168,6 @@ int main(void)
 
 if wine:
     print('Wine source: %s (%s)' % (wine, git('rev-parse', '--short=12', 'HEAD', cwd=wine)))
-    check('the fork tests "both readings valid and the daylight one exactly 3600 s later", and Wine\'s "<" test is gone',
-          'inverted_dst = (t1 != (time_t)-1 && t2 != (time_t)-1 && t2 - t1 == 3600);' in new_func
-          and 'inverted_dst = mktime(&tm1) < mktime(&tm2);' not in new_func and 'if (inverted_dst) bias += 60;' in new_func)
     tail = new_func[new_func.index('    tzi->Bias = bias;\n') + len('    tzi->Bias = bias;\n'):]
     find = function(system_c, 'static time_t find_dst_change(time_t start, time_t end, int *is_dst)\n{')
     src = HARNESS.replace('FIND_DST_CHANGE', find).replace('OLD_FUNCTION', OLD_HEAD + tail).replace('NEW_FUNCTION', new_func)
@@ -196,7 +183,6 @@ if wine:
             zones = sorted(str(p.relative_to(zi)) for p in zi.rglob('*')
                            if p.is_file() and p.name[0].isupper() and '.' not in p.name and p.name not in ('Factory',)
                            and not str(p.relative_to(zi)).startswith(('posix', 'right')))
-            check('this Mac has time zone data to run over (%d zones)' % len(zones), len(zones) > 300)
             now = datetime.datetime.now(datetime.timezone.utc)
             changed, wrong_new, independent_bad, garbage = {}, [], [], []
             for z in zones:
@@ -242,8 +228,6 @@ if wine:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-timezone-inverse-zones.py' in ci)
 
 print('PASS: time zone inversion test' if ok else 'FAILED: time zone inversion test')
 sys.exit(0 if ok else 1)

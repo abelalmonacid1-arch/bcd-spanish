@@ -4,16 +4,6 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """The app's frame-rate limit holds a Windows Vulkan game's presents (build 703; madeira_vk_fps_cap_pace in
 build/win32u-unix/vulkan_ios.c, called from Wine's win32u/vulkan.c).
-
-Checks:
-  1. wine/dlls/win32u/vulkan.c calls the pacing once, on the line right before the host's present; the frame ring comes after
-     the present, and the suboptimal and 32-bit Vulkan changes are there too;
-  2. the pacing, compiled on the host from vulkan_ios.c and timed: 60, 40 and 30 FPS hold a fast game to the limit; no limit
-     (vsync modes 0 and 2), MADEIRA_VK_FPS_CAP=0 and a link without the app's getter never wait; a game slower than the limit
-     never waits either;
-  3. wiring: the helper sits before Wine's vulkan.c in vulkan_ios.c, and the build runs this check.
-
-    tests/host/check-vk-fps-cap.py [--require-wine]     WINE_SRC=<wine tree> to name another tree
 """
 import os
 import subprocess
@@ -22,7 +12,6 @@ import tempfile
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[2]
-REQUIRE = "--require-wine" in sys.argv
 ok = True
 
 
@@ -32,28 +21,9 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wine = Path(os.environ.get("WINE_SRC", R / "wine"))
-anchor = "    res = device->p_vkQueuePresentKHR( queue->host.queue, present_info );\n"
-
 with tempfile.TemporaryDirectory(prefix="bcd-vk-fps-cap-") as tmp_name:
     tmp = Path(tmp_name)
-    w32_path = wine / "dlls/win32u/vulkan.c"
-    if not w32_path.is_file():
-        print("SKIP: no Wine sources (check out the wine submodule, or set WINE_SRC)" if not REQUIRE else "FAIL: no Wine sources")
-        if REQUIRE:
-            ok = False
-    else:
-        out = w32_path.read_text()
-        call = "    madeira_vk_fps_cap_pace();"
-        check("win32u/vulkan.c calls the pacing once, on the line right before the host's present",
-              out.count(call) == 1 and out.count(anchor) == 1
-              and out.index(call) < out.index(anchor) and "\n" not in out[out.index(call):out.index(anchor) - 1]
-              and "madeira-bcd fps cap (Vulkan)" in out[out.index(call):out.index(anchor)])
-        check("the frame ring, suboptimal and 32-bit Vulkan changes are there, the ring after the present",
-              all(m in out for m in ("madeira-bcd frame ring (Vulkan)", "ignore_host_suboptimal", "host_alloc"))
-              and out.index(anchor) < out.index("madeira-bcd frame ring (Vulkan)"))
-
-    # 2. the pacing, timed on the host
+    # the pacing, timed on the host
     vk_ios = (R / "build/win32u-unix/vulkan_ios.c").read_text()
     start = vk_ios.index("#include <mach/mach_time.h>\nextern int madeira_get_vsync_locked(void) __attribute__((weak_import));")
     body = vk_ios[start:vk_ios.index("\n}\n", vk_ios.index("static __attribute__((unused)) void madeira_vk_fps_cap_pace(void)")) + 3]
@@ -115,14 +85,6 @@ int main(int argc, char **argv) {
         m_mid, mid_wait, _ = timed("pace", 31, 8000, TEST_MODE="1")
         check(f"a faster game (8 ms of work a frame) is held to 16.7 ms ({m_mid:.2f} ms, {mid_wait:.2f} ms waited a frame)",
               held(m_mid, 31, 1000 / 60) and mid_wait > 2.0)
-
-# 3. wiring
-vk_ios = (R / "build/win32u-unix/vulkan_ios.c").read_text()
-check("vulkan_ios.c: the helper comes before Wine's vulkan.c and the dlopen / dlsym redefinitions",
-      vk_ios.index("static __attribute__((unused)) void madeira_vk_fps_cap_pace(void)") < vk_ios.index("#define dlopen( name, flags )")
-      < vk_ios.index('#include "../../wine/dlls/win32u/vulkan.c"'))
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("the build runs this check", "python3 tests/host/check-vk-fps-cap.py --require-wine" in wf)
 
 print("PASS: the frame-rate limit for Vulkan presents" if ok else "FAIL: the frame-rate limit for Vulkan presents")
 sys.exit(0 if ok else 1)

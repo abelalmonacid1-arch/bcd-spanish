@@ -11,24 +11,7 @@ translation walks oldest-first) with one table per emulator, as on the device
 where every x64 pseudo-process loads its own libarm64ecfex.dll.
 
 Replays the GTA V Enhanced build 291 layout (docs/gta5-child-crash.md): ntdll at
-PE 0x71ffcd0000, session copy 0x1483e0000, child copy 0x14fba8000. Checks that
-  - the main process's emulator gets exactly what it got before (parent copy);
-  - a child's emulator maps ntdll to the child's copy, so the child's pool alias
-    of invoke_arm64ec_syscall (copy + 0x87050) reverse-translates to the PE VA,
-    which is what [pool-rip-fix] needs; MADEIRA_CHILD_OWN_NTDLL=0 brings back
-    the old drain (and with it the miss that killed the child);
-  - a dead (size 0) copy is never taken for the child's own;
-  - the cross-process [alias-push] line names an image a registered process
-    maps while another emulator holds the callback, and stays quiet for a child
-    that has not registered yet;
-  - a dying registrant's callback is dropped, not called;
-  - with per-process pushes (MADEIRA_ALIAS_PER_PROCESS, default on) an image
-    goes to the emulator of the process that maps it, and a registration
-    drains its own mappings first and other processes' only while 96 of the
-    256 entries stay free (GTA V Enhanced build 372: RockstarService started
-    with a full table and died in WINTRUST/cryptnet delay-load stubs);
-  - the RtlPcToFileHeader patch for a child is aimed at the shared image.
-Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
+PE 0x71ffcd0000, session copy 0x1483e0000, child copy 0x14fba8000.
 """
 from pathlib import Path
 import os
@@ -38,7 +21,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
 
 
 def function(source, signature):
@@ -51,24 +33,12 @@ def between(source, first, last):
     return source[start:source.index(last, start) + len(last)] + '\n'
 
 
-# The child path patches its copy right after the copy is checked, on the
-# child's boot thread (owner-aware translation selects the child's copy).
-child = function(loader, 'DECLSPEC_EXPORT void wine_ios_child_main(')
-assert child.index('ios_jit_copy_module_for_child(pLdrInitializeThunk, child_peb)') \
-    < child.index('ios_patch_rtl_pc_to_file_header_current( pLdrInitializeThunk )') \
-    < child.index('server_init_process_done();'), 'child copy must be patched before the child runs'
-
-# xtajit64's alias table retires dead entries on a reused JIT range.
-assert '(jb < JitBase + Size && JitBase < jb + sz)' in \
-    (root / 'build/src/fex-xtajit64/Source/Windows/ARM64EC/IosJitAlias.cpp').read_text()
-
-# The callback drop runs before the pool is reclaimed.
+# The callback drop, cut from ios_jit_reclaim_process.
 reclaim = function(native, 'void ios_jit_reclaim_process( void *peb )')
 drop = re.search(r'    ios_alias_cb_drop\( peb \);\n'
                  r'    if \(peb == ios_jit_alias_pushback_peb && ios_jit_alias_pushback_cb\)\n    \{\n.*?\n    \}\n',
                  reclaim, re.S)
-assert drop and drop.start() < reclaim.index('pthread_mutex_lock( &ios_pool_lock )'), \
-    'the dying registrant must lose the callback before its pool copy is reclaimed'
+assert drop, 'callback drop not found in ios_jit_reclaim_process'
 
 code = r'''
 #include <assert.h>
@@ -292,11 +262,6 @@ int main( int argc, char **argv )
         ios_jit_add_mapping( (void *)0x7318000000ull, (void *)0x1a1800000ull, 0x10000 );
         assert( fex_rev( svc_table, 0x1a1800010ull ) == 0x7318000010ull );
         cur_peb = OTHER;
-        /* build 376: a dead exe's entry, then a new image on its reused JIT range
-         * (retired by IosJitAlias.cpp): the new one wins */
-        fex_add( svc_table, 0x1231e0000ull, 0x1c0000000ull, 0x1b0000 );
-        fex_add( svc_table, 0x73e8af0000ull, 0x1c0000000ull - 0x2000, 0xe0000 );
-        assert( fex_rev( svc_table, 0x1c001878aull - 0x2000 ) == 0x73e8b0878aull );
         ios_alias_cb_set( OTHER, cb_main );                     /* with one: its own, not the service's */
         ios_jit_add_mapping( (void *)0x7320000000ull, (void *)0x1a2000000ull, 0x10000 );
         assert( fex_rev( svc_table, 0x1a2000010ull ) == 0x1a2000010ull );

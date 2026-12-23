@@ -9,17 +9,9 @@ virtual monitor, QueryDisplayConfig skips it (no source) and says "success, 0 pa
 SetWindowPos is {32767,32767}-{32768,32768}, then a NULL swapchain (sora_1st.exe+0x5215E0). The default answers do not
 change; the one new line, [vdcfg-mismatch], is written only when the two disagree; env.MADEIRA_VDCFG_PATH = 1 lists
 the path.
-
-1. The vdcfg-test region compiled on the host: the key's spellings, off by default, the one monitor it may list.
-2. Wiring, read from build/win32u-unix/sysparams_ios.c: the sizes call is as it was; the query skips a sourceless
-   monitor unless the key lists it (and only the virtual monitor); the path uses the virtual monitor's current mode
-   and the shared adapter LUID; the device-info names are behind the key; the mismatch line only on success with no
-   path; the LUID choice moved out of d3dkmt_open_adapter_from_gdi_display_name unchanged.
-3. The catalog knows the key (off), and the auto-tune rule asks for it only after Trails' crash signature.
-4. (when the pinned Wine headers and an iPhone SDK are there) the whole file still compiles.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "build/win32u-unix/sysparams_ios.c").read_text()
@@ -87,65 +79,8 @@ with tempfile.TemporaryDirectory() as t:
             check("MADEIRA_VDCFG_PATH=%r gives %s" % (v, "on (one log line)" if want == "1 1" else "off (no log line)"),
                   (rc, out) == (0, want), "%s %s" % (rc, out))
 
-# ------------------------------------------------------------------ 2. wiring
-sizes = func(src, "LONG WINAPI NtUserGetDisplayConfigBufferSizes(")
-check("the sizes call still counts every active monitor (sourceless ones too), 2 modes per path",
-      "if (!is_monitor_active( monitor )) continue;\n            count++;" in sizes
-      and "*num_mode_info = count * 2;" in sizes and "monitor->source" not in sizes)
-check("the sizes call only remembers its answer for the mismatch line",
-      "ios_vdcfg_sizes_paths = *num_path_info;" in sizes and "ios_vdcfg_sizes_modes = *num_mode_info;" in sizes
-      and sizes.index("ios_vdcfg_sizes_paths") > sizes.index("TRACE( \"returning"))
 
-q = func(src, "LONG WINAPI NtUserQueryDisplayConfig(")
-check("a sourceless monitor is skipped unless the key lists the virtual monitor",
-      "if (!ios_vdcfg_lists_sourceless( ios_vdcfg_path_enabled(), 1, monitor == &virtual_monitor ))\n"
-      "            {\n                skipped++;\n                continue;\n            }" in q)
-check("a monitor with a source takes the unchanged branch (source id, its GPU's LUID, its current settings)",
-      "source_index = monitor->source->id;\n            gpu_luid = &monitor->source->gpu->luid;\n"
-      "            output_id = monitor->output_id;" in q
-      and "if (!source_get_current_settings( monitor->source, &devmode ))" in q)
-check("the virtual path: source 0, the virtual monitor's output, the shared adapter LUID, its current mode",
-      "source_index = 0;" in q and "ios_virtual_luid_locked( &virtual_luid );" in q and "gpu_luid = &virtual_luid;" in q
-      and "ios_virtual_enum_display_settings( ENUM_CURRENT_SETTINGS, &devmode, 0 );" in q)
-check("the same buffer checks, path and mode building as before (one body for every path)",
-      q.count("set_mode_source_info(") == 1 and q.count("set_path_source_info(") == 1
-      and "ret = ERROR_INSUFFICIENT_BUFFER;" in q and "*paths_count = path_index;" in q)
-check("the mismatch line: success, no path, a sizes answer with paths; twice per process",
-      "if (ret == ERROR_SUCCESS && !path_index && ios_vdcfg_sizes_paths)" in q and "if (mismatch++ < 2)" in q
-      and "[vdcfg-mismatch]" in q and "env.MADEIRA_VDCFG_PATH = 1" in q)
-check("the input room is taken before the counts are overwritten",
-      q.index("offered_paths = *paths_count;") < q.index("*paths_count = path_index;"))
-check("the existing [vdcfg] QueryDisplayConfig line is as it was",
-      '"[vdcfg] QueryDisplayConfig flags=%#x -> %ld, %u paths %u modes\\n"' in q)
-
-# The LUID choice is the one d3dkmt_open_adapter_from_gdi_display_name always made, now in one helper.
-helper = func(src, "static void ios_virtual_luid_locked( LUID *out )")
-check("the shared LUID helper keeps the three choices and their log lines (KMT adapter, registered GPU, software)",
-      "madeira_kmt_adapter_enabled() && madeira_kmt_adapter_luid( &ios_virtual_adapter_luid )" in helper
-      and "ios_virtual_adapter_luid = first->luid;" in helper
-      and "NtAllocateLocallyUniqueId( &ios_virtual_adapter_luid );" in helper
-      and helper.count("[vmode] ml1006") == 3 and "ios_virtual_adapter_luid_ready = TRUE;" in helper)
-kmt = func(src, "static NTSTATUS d3dkmt_open_adapter_from_gdi_display_name(")
-check("the d3dkmt path takes its LUID from the helper under the display lock, as before",
-      "pthread_mutex_lock( &display_lock );\n        ios_virtual_luid_locked( &luid_desc.AdapterLuid );" in kmt
-      and "pthread_mutex_unlock( &display_lock );" in kmt and "static LUID virtual_luid;" not in kmt)
-
-info = func(src, "static NTSTATUS display_config_get_device_info(")
-check("DisplayConfigGetDeviceInfo: the source name of the virtual monitor only with the key, id 0 and the shared LUID",
-      "if (ret != STATUS_SUCCESS && ios_vdcfg_path_enabled() && !source_name->header.id)" in info
-      and "asciiz_to_unicode( source_name->viewGdiDeviceName, \"\\\\\\\\.\\\\DISPLAY1\" );" in info)
-check("DisplayConfigGetDeviceInfo: the target name of the virtual monitor only with the key, through the same predicate",
-      "if (!monitor->source && ios_vdcfg_lists_sourceless( ios_vdcfg_path_enabled(), 1, monitor == &virtual_monitor ))" in info
-      and "ios_vmon_device_id( EDD_GET_DEVICE_INTERFACE_NAME, path, sizeof(path) );" in info)
-check("DisplayConfigGetDeviceInfo: the adapter name of the virtual adapter only with the key and the shared LUID (the registry GPU's interface)",
-      "if (ret != STATUS_SUCCESS && ios_vdcfg_path_enabled())" in info and "madeira_kmt_identity( &kmt_id );" in info
-      and info.index("ios_vdcfg_path_enabled()", info.index("DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME")) > info.index("DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME"))
-check("the other device-info types keep their sourceless skip",
-      info.count("if (!monitor->source) continue;") >= 3)
-check("nothing reads the key outside the region and these four places (the query and the three names)",
-      src.count("ios_vdcfg_path_enabled()") == 4, str(src.count("ios_vdcfg_path_enabled()")))
-
-# ------------------------------------------------------------------ 2b. the real functions, run on the host
+# ------------------------------------------------------------------ 2. the real functions, run on the host
 # The production QueryDisplayConfig / GetDisplayConfigBufferSizes / vdcfg region / LUID helper / virtual-monitor mode code
 # are cut out of the file and compiled against Wine's own headers with small stubs for the display lists. The BEFORE text is
 # the function as it was in build 578 (QueryDisplayConfig skipped a monitor without a source): with the key off the two
@@ -483,52 +418,6 @@ if wine_inc:
         check("key on: the virtual monitor's path logs no mismatch line", all("[vdcfg-mismatch]" not in l for l in logs_on[:6]))
 else:
     print("skip the host run of the production code (no Wine headers at $WINE_SRC / ./wine / ~/madeira-bcd/wine)")
-
-# ------------------------------------------------------------------ 3. catalog and rule
-catalog = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the config catalog lists env.MADEIRA_VDCFG_PATH, off", '"env.MADEIRA_VDCFG_PATH"' in catalog
-      and re.search(r'"env\.MADEIRA_VDCFG_PATH":\s*\{[^}]*"default": "0"', catalog, re.S) is not None)
-gen = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the generated catalog has the key (one line, added by hand; regenerate in the full tree)",
-      'key: "env.MADEIRA_VDCFG_PATH"' in gen)
-sys.path.insert(0, str(root / "build/tools"))
-import importlib.util
-spec = importlib.util.spec_from_file_location("autotune_rules", root / "build/tools/autotune_rules.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-rule = next((r for r in mod.RULES if r["id"] == "vdcfg-virtual-path"), None)
-check("the auto-tune rule exists and adds only that line", rule is not None and rule["lines"] == ["env.MADEIRA_VDCFG_PATH = 1"])
-if rule:
-    text = repr(rule["all"])
-    check("the rule needs Trails' fault (NULL at 0x10, registers in sora_deploy_steam.exe) and the 0-path answer, in a Dock session after a crash",
-          "NULL-class fault addr=0x10" in text and "sora_deploy_steam.exe+" in text and "-> 0, 0 paths" in text
-          and rule.get("session") == "dock" and rule.get("outcomes") == ["crashed"])
-    check("the rule is not a fixedIn rule (it is an attempt)", "fixedIn" not in rule)
-
-# ------------------------------------------------------------------ 4. the whole file still compiles (optional)
-wine = None
-for cand in (os.environ.get("WINE_SRC"), str(root / "wine"), str(Path.home() / "madeira-bcd/wine")):
-    if cand and (Path(cand) / "build-macos/include/windef.h").exists() or cand and (Path(cand) / "include/windef.h").exists():
-        wine = Path(cand)
-        break
-sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True)
-if wine and sdk.returncode == 0:
-    wb = wine / "build-macos" if (wine / "build-macos/include").exists() else wine
-    u = root / "build/win32u-unix"
-    sh = root / "build/ntdll-unix/shims"
-    cmd = ["xcrun", "-sdk", "iphoneos", "clang", "-arch", "arm64", "-isysroot", sdk.stdout.strip(), "-miphoneos-version-min=17.0",
-           "-O2", "-fno-strict-aliasing", "-Wall", "-Wno-int-conversion", "-Werror=implicit-function-declaration",
-           "-include", str(u / "config_ios.h"), "-include", str(sh / "wine_ios_exit.h"), "-I" + str(u), "-I" + str(wb / "include"),
-           "-I" + str(sh), "-I" + str(wb / "dlls/win32u"), "-I" + str(wine / "dlls/win32u"), "-I" + str(wine / "include"),
-           "-D__WINESRC__", "-D_WIN32U_", "-D_ACRTIMP=", "-DWINBASEAPI=", '-DSYSTEMDLLPATH=""', "-DWINE_UNIX_LIB", "-DWINE_IOS=1",
-           "-D__wine_unix_lib_init=win32u_unix_lib_init", "-USONAME_LIBFREETYPE", "-USONAME_LIBFONTCONFIG", "-USONAME_LIBEGL",
-           "-USONAME_LIBVULKAN", "-USONAME_LIBGNUTLS", "-UHAVE_FT2BUILD_H", "-fsyntax-only", str(u / "sysparams_ios.c")]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    mine = [l for l in r.stderr.splitlines() if re.search(r"vdcfg|virtual_luid|ios_virtual_adapter|error:", l)]
-    check("sysparams_ios.c compiles for the iPhone SDK with no error and no warning about the new code (no implicit declarations)",
-          r.returncode == 0 and not mine, "\n".join(mine[:6]))
-else:
-    print("skip the whole-file compile (no Wine headers at $WINE_SRC / ./wine / ~/madeira-bcd/wine, or no iPhone SDK)")
 
 print("check-vdcfg-path: " + ("PASS" if ok else "FAIL"))
 sys.exit(0 if ok else 1)

@@ -11,14 +11,6 @@ thread holds itself. The stack dump names both threads but not the fault. ios_vm
 mutex as mutex_lock did and, when it is busy, prints "[vm-fault-wait] #N a write|read|other fault at ADDR of tid=T teb=TEB waits for
 virtual_mutex" the first 16 times, before it waits. Nothing else changes.
 
-1. The source: the helper sits between its two markers, ahead of the handler; the handler calls it instead of mutex_lock( &virtual_mutex ),
-   before it reads the page's protection, and still unlocks with mutex_unlock; no other function calls it.
-2. The helper is cut out of the source and compiled on the host with stand-ins for the types it uses (a TEB, EXCEPTION_*_FAULT,
-   process_exiting): an idle mutex is taken at once and prints nothing; a busy one prints exactly one line with the address, the kind
-   and the thread, and returns only after the holder released it; the 17th and later waits print nothing; while the process exits it
-   neither locks nor prints; a recursive mutex held by the calling thread itself is taken again (the handler never runs on the thread it
-   serves, so this only shows the helper does not change the mutex's type).
-
 Needs python3 and a C compiler.
 """
 from pathlib import Path
@@ -39,24 +31,9 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-# ---------------------------------------------------------------- source shape
+# ---------------------------------------------------------------- the helper, cut out of virtual_ios.c
 BEGIN, END = '/* ios-vm-fault-wait begin */', '/* ios-vm-fault-wait end */'
-check('the helper has its two markers, once each', src.count(BEGIN) == 1 and src.count(END) == 1)
 block = src[src.index(BEGIN) + len(BEGIN):src.index(END)] if src.count(BEGIN) == 1 and src.count(END) == 1 else ''
-handler = 'NTSTATUS ios_virtual_handle_fault_for_thread( EXCEPTION_RECORD *rec, TEB *teb )'
-check('the handler is defined once, after the helper', src.count(handler) == 1 and src.index(END) < src.index(handler))
-body = src[src.index(handler):]
-body = body[:body.index('\n}\n')]
-check('the handler takes the mutex through the helper, before it reads the page protection',
-      'ios_vm_fault_lock( addr, err, teb );' in body and 'mutex_lock( &virtual_mutex )' not in body
-      and body.index('ios_vm_fault_lock(') < body.index('get_host_page_vprot( page )'))
-check('the handler still unlocks with mutex_unlock', body.count('mutex_unlock( &virtual_mutex );') == 1)
-check('no other function calls the helper', src.count('ios_vm_fault_lock(') == 2)   # its definition and the handler's call
-check('the helper uses a trylock and then the blocking lock of the same mutex, and honours process_exiting',
-      'if (process_exiting) return;' in block and 'pthread_mutex_trylock( &virtual_mutex )' in block
-      and block.index('pthread_mutex_trylock') < block.index('pthread_mutex_lock( &virtual_mutex )'))
-check('the line is the first 16 waits only, through dprintf (never a Wine log macro)',
-      'wait_logs < 16' in block and 'dprintf( 2, "[vm-fault-wait]' in block and 'TRACE(' not in block and 'WARN(' not in block)
 
 # ---------------------------------------------------------------- the helper, run on the host
 cc = shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')

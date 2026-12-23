@@ -2,9 +2,8 @@
 """Exercise the monitor's fault-safe reads against real protected/unmapped pages.
 
 On this host a signal-guarded copy models Mach's fault-safe copy. ios_alert_waiter_read, cut from
-wine/dlls/ntdll/unix/sync.c and compiled here, must reject failed/short reads without changing its output,
-and ios_alert_waiter_dump must read both monitor sites through it. Needs Python and a C compiler; no Wine
-or game binary.
+wine/dlls/ntdll/unix/sync.c and compiled here, must reject failed/short reads without changing its output.
+Needs Python and a C compiler; no Wine or game binary.
 """
 from pathlib import Path
 import os
@@ -19,12 +18,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-waiter-read-') as name:
     folder = Path(name)
     start = patched.index('static int ios_alert_waiter_read( void *out, const void *addr, size_t size )\n{')
     helper = patched[start:patched.index('\n}', start) + 2]
-    start = patched.index('void ios_alert_waiter_dump(void)')
-    dump = patched[start:patched.index('\n}', start) + 2]
-    assert 'msync(' not in dump and '*(volatile unsigned int *)' not in dump
-    assert 'ios_alert_waiter_read( w, (void *)row, sizeof(w) )' in dump
-    assert 'ios_alert_waiter_read( &w0, (void *)al, sizeof(w0) )' in dump
-    assert 'ios_alert_waiter_read( &w1, (void *)(al + 4), sizeof(w1) )' in dump
 
     code = r'''
 #define _GNU_SOURCE
@@ -112,4 +105,3 @@ int main(void)
     subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra', '-Werror',
                     '-fsanitize=address,undefined', '-g', str(driver), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
-    print('PASS: the fault-safe read protects both monitor read sites')

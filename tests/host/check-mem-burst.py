@@ -9,10 +9,6 @@ build/ntdll-unix/virtual_ios.c: the fast footprint sampler (every 250 ms between
 rose by 256 MB or more since the previous fast sample, 8 lines at most: the jump, the split (internal, compressed, other), the guest's
 commits since that sample (counted by ios_vm_note_alloc: number, MB, the biggest and its thread), the swap file's backed MB and the
 pool's head and tail. ios_vm_note_alloc also logs a single allocation of 16 MB or more past the [valloc] 3000-line budget (256 at most).
-
-Checks: the sampler block and the counting block cut from the source and compiled on the host with a fake task_vm_info and clock, driven
-(nothing under 256 MB, the line's fields at a jump, the counters reset each sample, 8 lines at most, reserves not counted); the wiring
-(the block before the plain footprint line, the counters before ios_vm_note_alloc's early returns, the 16 MB rule after them).
 """
 from pathlib import Path
 import re
@@ -36,11 +32,6 @@ burst = burst[:burst.index("                    if (mb > fast_peak + 16)")]
 note = src[src.index("static void ios_vm_note_alloc( void *base, SIZE_T size, ULONG type, ULONG protect,"):]
 note = note[:note.index("\n}\n")]
 count = note[note.index("    if (type & MEM_COMMIT)   /* round 624 (agent D2 S9)"):note.index("    /* ml959: a result ABOVE")]
-check("the burst block runs in the fast branch, before the plain footprint line",
-      src.index("ios_last_footprint_mb = mb;") < src.index("static unsigned long long burst_prev_mb;") < src.index("if (mb > fast_peak + 16)"))
-check("ios_vm_note_alloc counts commits before its early returns, and the 16 MB rule comes after them",
-      note.index("if (type & MEM_COMMIT)   /* round 624") < note.index("if (!log_all && !covers && is_wow64())\n    {")   # round 624: the WoW64 branch (E1 S17 a3)
-      < note.index("size >= 0x1000000 && ios_vm_big_logged < 256") and '(big ? "BIG" : "#")' in note)
 
 harness = r'''
 #include <stdint.h>
@@ -110,8 +101,6 @@ with tempfile.TemporaryDirectory() as tmp:
 # the Metal reader: compiled against fake dlsym results
 reader = src[src.index("static long long ios_gpu_allocated_mb( void )"):]
 reader = reader[:reader.index("\n}\n") + 3]
-check("the reader finds Metal and the Objective-C runtime by dlsym only (nothing is linked) and answers -1 when one is missing",
-      all(n in reader for n in ('"MTLCreateSystemDefaultDevice"', '"sel_registerName"', '"objc_msgSend"', '"currentAllocatedSize"')) and "return -1;" in reader)
 rh = r'''
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,7 +132,5 @@ with tempfile.TemporaryDirectory() as tmp2:
         check("no Metal (dlsym finds nothing): -1", subprocess.run([str(t2 / "r")], capture_output=True, text=True).stdout.strip() == "-1")
         check("Metal there: currentAllocatedSize (3 GB) in MB", subprocess.run([str(t2 / "r"), "x"], capture_output=True, text=True).stdout.strip() == "3072")
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-mem-burst.py" in wf)
 print("PASS: mem-burst" if ok else "FAIL: mem-burst")
 raise SystemExit(0 if ok else 1)

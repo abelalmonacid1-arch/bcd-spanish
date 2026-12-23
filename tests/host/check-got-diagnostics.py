@@ -1,49 +1,21 @@
 #!/usr/bin/env python3
 """Ghost of Tsushima smoke-square diagnostics (docs/got-corruption.md); no device.
 
-madeira-d3d12/src/pe/madeira_d3d12.c gained four switches, all OFF unless set
-in bcd.cfg or the game's file: skip-ps (+ skip-ps-cycle), dxil-dump,
-dxil-tess-patch-topology, and converter (DXIL) draws in the capture-ps walker.
-This test
+Cuts functions out of madeira-d3d12/src/pe/madeira_d3d12.c, compiles them on the
+host with stubs for the Windows and Metal calls and runs them:
 
-  * checks statically that every switch is read with a default that changes
-    nothing, that the draw hook is behind its "unset" fast path, that the patch
-    topology value reaches the converter service and both shader caches, and
-    that capture-cs still logs under its own tag after the walker was shared;
-  * cuts the skip-ps / dxil-dump functions out of the source, compiles them on
-    the host with small stubs for the Windows calls and runs them: unset means
-    nothing matches; a list matches exact pixel OR vertex entry names only;
-    skip-ps-cycle rotates "nothing", first, second, ... with the clock; the
-    dxil-dump list matches exact names.
+  * skip-ps (+ skip-ps-cycle) and dxil-dump: name matching and cycling;
+  * the SYNC DIAGNOSTICS block: fence-strict, upload-guard, desc-guard,
+    cbv-snapshot, queue-trace, ind-count, gpu-sync, pso-first-use and
+    present-min-ms, with the batch tickets and the argument ring;
+  * the sampler mapping: sampler-reduction and sampler-census.
 
-Section 8 of the document (the one-frame shapes) added five more, also OFF
-by default: fence-strict, upload-guard (+ upload-guard-bytes), desc-guard and
-cbv-snapshot. The test checks that every hook sits behind g_sd_state, that
-the verifications run before a fence advances or Present returns, that
-Queue::Wait's fast path is untouched unless fence-strict is set; then it cuts
-the whole SYNC DIAGNOSTICS block out of the source and runs it on the host:
-option clamps, batch tickets, a rewritten UPLOAD range is reported (and an
-unchanged, GPU-only or READBACK one is not), descriptor writes into slots of
-an unfinished batch are reported, root-CBV copies land 256-aligned in the
-argument slot's own ring chunk and are reused within a replay.
-
-Section 10 (round 3, the main menu's flickering grass) added ind-count (+
-ind-count-from), capture-cs by name/hash, and sampler-reduction /
-sampler-census: the test checks their defaults and hooks, runs the per-frame
-sums and the dip detection inside the sync harness, and cuts the sampler
-mapping out and runs it: unchanged by default (MIN/MAX filters are logged),
-point-sampled without comparison (1), without comparison only (2).
-
-The runtime parts are skipped when no host C compiler is found (cc, gcc or
-clang); the static checks still run.
+Each switch is off unless set. A host C compiler (cc, gcc or clang) is required.
 """
 import pathlib, re, shutil, subprocess, sys, tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
 SRC = (R / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-ABI = (R / "madeira-d3d12/src/madeira_ir_abi.h").read_text()
-UNIX = (R / "madeira-d3d12/src/unix/madeira_ir_unix.mm").read_text()
-CACHE = (R / "madeira-d3d12/src/unix/madeira_dxil_cache.h").read_text()
 ok = True
 
 
@@ -53,42 +25,9 @@ def check(what, cond):
     ok = ok and bool(cond)
 
 
-# --- static checks ---------------------------------------------------------
-check("skip-ps read as a string (unset = no names)", 'mad_cfg_str_pe("skip-ps", buf, sizeof buf)' in SRC)
-check("skip-ps-cycle defaults to 0", 'mad_cfg_int_pe("skip-ps-cycle", 0)' in SRC)
-check("dxil-dump read as a string (unset = nothing dumped)", 'mad_cfg_str_pe("dxil-dump", g_dxil_dump, sizeof g_dxil_dump)' in SRC)
-check("dxil-tess-patch-topology defaults to 0", 'mad_cfg_int_pe("dxil-tess-patch-topology", 0)' in SRC)
-check("draw hook behind the skip-ps fast path",
-      "if (g_skip_ps_state && mad_skip_ps_match(e->pso)) { MAD_SKIP(e); return; }" in SRC)
-check("draw hook after the render pass began (clears still run)",
-      SRC.index("if (g_skip_ps_state && mad_skip_ps_match(e->pso))") >
-      SRC.index("if (!exec_begin_render(e)) { MAD_SKIP(e); return; }\n    if (g_skip_ps_state"))
-check("dxil-dump hooks behind their fast path",
-      SRC.count("if (g_dxil_dump_state && ") == 2)
-check("the three tessellation stages ask mad_dtess_topology",
-      len(re.findall(r"o[vhd]\.topology = mad_dtess_topology\(\(UINT\)desc->PrimitiveTopologyType\);", SRC)) == 3)
-check("only the PATCH topology type is changed, and only when switched on",
-      "return on && topo == (UINT)D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH ? MADEIRA_IR_TOPOLOGY_PATCH_STRICT : topo;" in SRC)
-check("the geometry-shader path keeps the plain topology",
-      "ov.topology = (UINT)desc->PrimitiveTopologyType; ov.layout = L->n ? L : NULL;" in SRC)
-check("ABI value defined", re.search(r"#define MADEIRA_IR_TOPOLOGY_PATCH_STRICT 0x104u", ABI) is not None)
-check("service maps it to IRInputTopologyPatch (4)",
-      "a->input_topology == MADEIRA_IR_TOPOLOGY_PATCH_STRICT) topo = (IRInputTopology)4;" in UNIX)
-check("PE shader cache keys on input_topology", "mad_sc_feed_u64(&h, ((UINT64)a->gs_emulation << 32) | a->input_topology);" in SRC)
-check("unix DXIL cache keys on input_topology", "mad_dxc_hu32(&s, a->input_topology);" in CACHE)
-check("capture-cs keeps its log tag through the shared walker",
-      'mad_capture_rs_tables(e, benc, seq, rs, e->croot, (const UINT32 (*)[64])e->cconsts, "capture-cs");' in SRC)
-check("capture-ps walks a converter pipeline's root signature",
-      'mad_capture_rs_tables(e, benc, seq, e->rs, e->root, (const UINT32 (*)[64])e->consts, "capture-draw");' in SRC)
-check("GPU fault shaders still logged through the shared base64 writer",
-      "mad_log_b64(hash, bc, len);" in SRC and 'GPU fault shader %016llx: end of bytecode' in SRC)
-check("capture-ps matches exact names (no substring: ps_SetColor is not ps_SetColor_MultiLight)",
-      "mad_name_in_list(g_capture_ps, e->pso->ps_name)" in SRC and "strstr(g_capture_ps" not in SRC)
-
 # --- run the parsers on the host --------------------------------------------
 cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
-if not cc:
-    print("SKIP: no host C compiler for the runtime part")
+check("host C compiler found", cc)
 
 
 def cut(sig):
@@ -207,73 +146,6 @@ with tempfile.TemporaryDirectory() as t:
                 print(r.stdout[-3000:])
 
 # --- sync diagnostics (section 8: the one-frame shapes) ---------------------
-# fence-strict, upload-guard (+ upload-guard-bytes), desc-guard, cbv-snapshot.
-check("fence-strict defaults to 0", 'fs = mad_cfg_int_pe("fence-strict", 0);' in SRC)
-check("upload-guard defaults to 0", 'ug = mad_cfg_int_pe("upload-guard", 0);' in SRC)
-check("upload-guard-bytes defaults to 256", 'ub = mad_cfg_int_pe("upload-guard-bytes", 256);' in SRC)
-check("desc-guard defaults to 0", 'dg = mad_cfg_int_pe("desc-guard", 0);' in SRC)
-check("cbv-snapshot defaults to 0", 'cs = mad_cfg_int_pe("cbv-snapshot", 0);' in SRC)
-check("all off -> g_sd_state 0 and no log line",
-      "if (g_fence_strict || g_upload_guard || g_desc_guard || g_cbv_snap || g_qtrace)\n        d3d12_log(\"[sync-diag]" in SRC)
-check("every hook outside the helpers is behind g_sd_state",
-      all(h in SRC for h in (
-          "if (g_sd_state > 0 && rs && root) root = mad_sd_root(e, rs, root, sd_root, pso);",
-          "if (g_sd_state > 0 && g_upload_guard) mad_ug_note_draw(e, c);",
-          "if (g_sd_state > 0) mad_dg_write((const void *)dst.ptr, n, \"CopyDescriptorsSimple\");",
-          "if (g_sd_state > 0) mad_dg_write(e, 1, \"CreateConstantBufferView\");",
-          "if (g_sd_state > 0) mad_dg_write(e, 1, \"CreateShaderResourceView\");",
-          "if (g_sd_state > 0) mad_dg_write(e, 1, \"CreateUnorderedAccessView\");",
-          "if (g_sd_state > 0) mad_dg_write(e, 1, \"CreateSampler\");",
-          "if (g_sd_state > 0 && g_desc_guard) mad_dg_register(h);",
-          "if (cb && g_sd_state > 0 && g_fence_strict) mad_strict_cb_wait(s->queue->device, cb);",
-          "if (g_sd_state > 0 && g_fence_strict >= 2) need = (UINT64)dv->gpu_serial_committed;")))
-check("the replay's diagnostics run before the argument slot is taken (copies share its chunk)",
-      SRC.index("if (g_sd_state > 0 && rs && root) root = mad_sd_root(") <
-      SRC.index("    chunk = l->ring_used / (MAD_ARG_RING_BYTES / MAD_ARG_SLOT_BYTES);"))
-check("a batch's ticket gets its serial under fence_lock, at the commit",
-      re.search(r"q->last_serial = serial;.*\n\s*if \(q->open_ticket\) \{ mad_ticket_commit\(q->open_ticket, serial\); q->open_ticket = 0; \}.*\n\s*LeaveCriticalSection\(&sd->fence_lock\);", SRC) is not None)
-fl = cut("static void mad_queue_flush(struct mad_queue *q) {")
-check("upload-guard 2: the GPU copy is encoded into the batch before it is committed",
-      fl.index("if (g_sd_state > 0 && g_upload_guard >= 2 && q->open_ticket) mad_ug_gpu_copy(q);") <
-      fl.index("MTLCommandBuffer_commit(q->open_cb);"))
-check("tickets and the strict GPU wait only on a NEW batch command buffer",
-      "NSObject_retain(q->open_cb);\n            if (g_sd_state > 0) {" in SRC)
-check("queue-trace defaults to 0", 'qt = mad_cfg_int_pe("queue-trace", 0);' in SRC)
-check("queue-trace hooks are behind g_sd_state",
-      SRC.count("if (g_sd_state > 0 && g_qtrace) mad_qtrace(") == 3)
-check("typed-uav-atomic defaults to 0 and only adds ShaderAtomic to R32 UAV texture buffers",
-      'on = mad_cfg_int_pe("typed-uav-atomic", 0) ? 1 : 0;' in SRC and
-      "if (uav && (pf == WMTPixelFormatR32Uint || pf == WMTPixelFormatR32Sint) && mad_typed_uav_atomic())" in SRC)
-check("typed-uav-atomic: a refusal falls back to the view as before",
-      "ti.usage = (enum WMTTextureUsage)(ti.usage & ~WMTTextureUsageShaderAtomic); ti.gpu_resource_id = 0;" in SRC)
-check("upload-guard covers CopyBufferRegion / CopyTextureRegion sources",
-      SRC.count("if (g_sd_state > 0 && g_upload_guard)   /* madeira-bcd: ") == 2 and "MAD_UG_COPY, 0, 1, \"CopyBufferRegion\");" in SRC)
-check("upload-guard walks descriptor tables (CBV / SRV ranges, never UAV)",
-      "if (g_upload_guard && type == MADEIRA_IR_PARAM_TABLE)\n            mad_ug_note_table(" in SRC and
-      "if (rs->ranges[ri].range_type != MADEIRA_IR_RANGE_CBV && rs->ranges[ri].range_type != MADEIRA_IR_RANGE_SRV) continue;" in SRC)
-fw = cut("static DWORD WINAPI mad_fence_worker(void *arg) {")
-fw_old = fw.index("} else {", fw.index("if (fe && !g_upload_guard && !mad_vis_job_pending("))
-check("fence worker: upload-guard verifies BEFORE the fence advances (fence-early never runs with upload-guard)",
-      "int fe = mad_fence_early_on();" in fw and "if (fe && !g_upload_guard && !mad_vis_job_pending(" in fw and
-      fw.index("mad_ug_verify(d, job.serial);", fw_old) < fw.index("ID3D12Fence_Signal(job.fence, job.value);", fw_old))
-check("fence worker: a failed batch's serial is signalled on the CPU in strict mode",
-      "if (g_fence_strict) MTLSharedEvent_signalValue(d->gpu_event, job.serial);" in fw)
-qw = cut("static HRESULT STDMETHODCALLTYPE queue_Wait(ID3D12CommandQueue *This, ID3D12Fence *fence, UINT64 value) {")
-check("Queue::Wait: unchanged fast path when fence-strict is off, commit wait when on",
-      "if ((UINT64)f->submitted >= value) {" in qw and
-      "if (g_fence_strict && (UINT64)f->committed < value && f->value < value) {" in qw and
-      qw.index("if (g_fence_strict && (UINT64)f->committed") < qw.index("        return S_OK;\n    }\n    while (waited < 5000)"))
-sa = cut("static int mad_signal_async(struct mad_queue *q, ID3D12Fence *fence, UINT64 value) {")
-check("fence-strict 2 takes the synchronous Signal", "if (g_fence_strict >= 2) return 0;" in sa)
-sr = cut("static HRESULT mad_signal_run(struct mad_queue *q, ID3D12Fence *fence, UINT64 value) {")
-check("synchronous Signal: drain (strict 2) and verify before the fence advances",
-      sr.index("mad_strict_drain(q->device);") < sr.index("return ID3D12Fence_Signal(fence, value);") and
-      sr.index("mad_ug_verify(q->device, mad_gpu_completed(q->device));") < sr.index("return ID3D12Fence_Signal(fence, value);"))
-pr = cut("static void mad_present_run(struct mad_swapchain *s, UINT idx) {")
-check("Present: upload-guard verifies after the frame-latency wait, before returning",
-      pr.index("MTLSharedEvent_waitUntilSignaledValue(dv->gpu_event, need, 1000);") <
-      pr.index("if (g_upload_guard) mad_ug_verify(s->queue->device, mad_gpu_completed(s->queue->device));") <
-      pr.index("drawable = MetalLayer_nextDrawable(s->layer);"))
 
 SD0 = SRC.index("/* ---- madeira-bcd: SYNC DIAGNOSTICS")
 SD1 = SRC.index("static int exec_arg_slot_for(struct mad_exec *e, const struct mad_rootsig *rs, const UINT64 *root,\n"
@@ -638,7 +510,7 @@ code = SD_STUBS + "\n" + cut("static int mad_grow(void **arr, unsigned *cap, uns
 code += cut("static int exec_ring_take_z(struct mad_exec *e, unsigned n, size_t zero_bytes, obj_handle_t *buf, UINT64 *off, void **cpu, UINT64 *gpu) {") + "\n"
 code += SRC[SD0:SD1] + SD_HARNESS
 if not cc:
-    print("SKIP: no host C compiler for the sync-diagnostics harness")
+    print("no host C compiler for the sync-diagnostics harness")
 else:
     with tempfile.TemporaryDirectory() as t:
         c = pathlib.Path(t) / "sd.c"
@@ -656,41 +528,7 @@ else:
             if r.returncode:
                 print(r.stdout[-4000:])
 
-# --- round 3 (docs/got-corruption.md section 10): ind-count, capture-cs by hash, sampler reduction ----
-check("ind-count / ind-count-from default to 0",
-      'ic = mad_cfg_int_pe("ind-count", 0);' in SRC and 'icf = mad_cfg_int_pe("ind-count-from", 0);' in SRC)
-check("ind-count: the replay hook is behind g_sd_state and the key",
-      "if (g_sd_state > 0 && g_ic_frames) mad_ic_note(&e, c);   /* madeira-bcd: ind-count */" in SRC)
-check("ind-count: the copies are made when an encoder ends, after it is ended",
-      "if (e->nic) mad_ic_encode(e);" in cut("static void exec_end(struct mad_exec *e) {") and
-      cut("static void exec_end(struct mad_exec *e) {").index("if (e->cenc) { MTLCommandEncoder_endEncoding(e->cenc); e->cenc = 0; }") <
-      cut("static void exec_end(struct mad_exec *e) {").index("if (e->nic) mad_ic_encode(e);"))
-check("ind-count: batches get a ticket, Present collects",
-      "if (g_upload_guard || g_desc_guard || g_ic_frames) q->open_ticket = mad_ticket_new();" in SRC and
-      "if (g_ic_frames) mad_ic_collect(s->queue->device);" in pr)
-ie = cut("static void mad_ic_encode(struct mad_exec *e) {")
-check("ind-count: the blit waits and updates the encoder fence like every other encoder",
-      ie.index("exec_fence_blit(e, benc, 0);") < ie.index("MTLBlitCommandEncoder_encodeCommands(benc") < ie.index("exec_fence_blit(e, benc, 1);"))
-check("capture-cs: a plain name matches as before, name/hash picks one kernel",
-      "mad_cs_match(e->cpso, g_capture_cs)" in SRC and "if (!slash) return !strcmp(p->vs_name, want);" in SRC)
-check("sampler-reduction / sampler-census default to 0",
-      'v = mad_cfg_int_pe("sampler-reduction", 0);' in SRC and 'g_smp_census = mad_cfg_int_pe("sampler-census", 0) ? 1 : 0;' in SRC)
-check("gpu-sync / pso-first-use / present-min-ms default to 0",
-      'gs = mad_cfg_int_pe("gpu-sync", 0);' in SRC and 'pf = mad_cfg_int_pe("pso-first-use", 0);' in SRC and
-      'pm = mad_cfg_int_pe("present-min-ms", 0);' in SRC)
-ecl = cut("static void mad_ecl_run(ID3D12CommandQueue *This, UINT count, ID3D12CommandList *const *lists) {")
-check("gpu-sync: after the replay leaves the queue lock, commit and wait for the GPU",
-      ecl.index("if (ml1021_q) LeaveCriticalSection(&ml1021_q->submit_lock);") <
-      ecl.index("if (g_sd_state > 0 && g_gpu_sync && q) {") < ecl.index("mad_strict_drain(q->device);"))
-check("pso-first-use: the replay hook is behind g_sd_state and the key, once per pipeline",
-      "if (g_sd_state > 0 && g_pso_first && c->u.pso && !c->u.pso->first_used) mad_pso_first(c->u.pso);" in SRC and
-      "if (InterlockedExchange(&p->first_used, 1)) return;" in SRC and
-      SRC.count("p->born_present = g_presents_now; p->born_tick = mad_tick_ms();") == 2)   # build 657: the layer's own count (check-d3d12-tick-ms.py)
-check("present-min-ms: the sleep is inside Present's sync-diagnostics block",
-      pr.index("if (g_sd_state > 0) {   /* madeira-bcd: sync diagnostics") < pr.index("if (g_present_min_ms) {") <
-      pr.index("drawable = MetalLayer_nextDrawable(s->layer);"))
-check("both sampler paths (static and CreateSampler) go through mad_sampler_info",
-      SRC.count("mad_sampler_info(&si, ") == 3)
+# --- sampler reduction (docs/got-corruption.md section 10) ------------------
 
 SMP_STUBS = r"""
 #include <stdarg.h>

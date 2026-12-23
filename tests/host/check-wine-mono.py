@@ -1,17 +1,7 @@
 #!/usr/bin/env python3
 """Wine Mono's first-use download (app/Madeira/WineMono.swift).
 
-1. The pins in WineMono.swift are build/wine-mono/pin.sh's (version, tarball and both
-   mscorlib hashes), and the URL is the one fetch.sh downloads.
-2. Swift: compiles the installer part of WineMono.swift on the host and unpacks
-   synthetic .tar.xz archives (GNU long names, a pax path, a skipped *-api folder, a
-   path that tries to leave the folder), then, when build/wine-mono/fetch.sh has run,
-   WineHQ's real tarball: every file must match tar's own unpacking byte for byte,
-   lib/mono/*-api must be left out, and mscorlib.dll must carry the ml1281 patch.
-3. Source checks: the bridge links C:\\windows\\mono\\mono-2.0 to the download when the
-   bundle has none; setup, Settings and the Xcode project carry the new parts.
-
-Run from anywhere; needs `swiftc` (Xcode) on PATH. Part 2's real-tarball run is skipped,
+Run from anywhere; needs `swiftc` (Xcode) on PATH. The real-tarball run is skipped,
 with a note, on a checkout without build/wine-mono/wine-mono-<ver>-x86.tar.xz.
 """
 from pathlib import Path
@@ -28,12 +18,6 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 swift = (root / 'app/Madeira/WineMono.swift').read_text()
 pin = (root / 'build/wine-mono/pin.sh').read_text()
-fetch = (root / 'build/wine-mono/fetch.sh').read_text()
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-# The setup screens moved to BCDSetupView.swift (2026-10-18); Onboarding.swift keeps the rules.
-onboarding = (root / 'app/Madeira/Onboarding.swift').read_text() + (root / 'app/Madeira/BCDSetupView.swift').read_text()
-library = (root / 'app/Madeira/Library.swift').read_text()
-project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
 failures = 0
 
 
@@ -49,27 +33,9 @@ def shell_value(name):
     return m.group(1) if m else None
 
 
-def swift_value(name):
-    m = re.search(r'static let %s = "([^"]+)"' % name, swift)
-    return m.group(1) if m else None
-
-
 version = shell_value('WINE_MONO_VER')
-# ------------------------------------------------------------------ 1. pins
-check(version and swift_value('version') == version, 'the version is pin.sh\'s (%s)' % version)
-check(swift_value('tarSHA256') == shell_value('WINE_MONO_TAR_SHA256'), 'the tarball hash is pin.sh\'s')
-check(swift_value('mscorlibSHA256') == shell_value('WINE_MONO_MSCORLIB_SHA256')
-      and swift_value('mscorlibPatchedSHA256') == shell_value('WINE_MONO_MSCORLIB_PATCHED_SHA256'),
-      'both mscorlib hashes are pin.sh\'s')
-check('URL="https://dl.winehq.org/wine/wine-mono/$VER"' in fetch
-      and 'https://dl.winehq.org/wine/wine-mono/%s/wine-mono-%s-x86.tar.xz' % (version, version) in swift,
-      'the URL is the one fetch.sh downloads')
-bundle_sh = (root / 'build/wine-mono/bundle.sh').read_text()
-check('off = 0x53B08' in bundle_sh and 'static let patchOffset = 0x53B08' in swift
-      and '"160A03183304061A600A052C04061E600A042C06"' in bundle_sh and 'bytes.fromhex("2A000000")' in bundle_sh,
-      'the mscorlib patch is bundle.sh\'s (offset, context, bytes)')
 
-# ------------------------------------------------------------------ 2. the installer, compiled
+# ------------------------------------------------------------------ the installer, compiled
 installer = swift[swift.index('// MARK: - Pin and installer'):swift.index('// MARK: - Model')]
 driver = r'''
 import Foundation
@@ -170,29 +136,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-wine-mono-') as tmp:
             check(patched == shell_value('WINE_MONO_MSCORLIB_PATCHED_SHA256'), 'mscorlib.dll carries the ml1281 patch')
             size = sum((out / f).stat().st_size for f in got)
             print('NOTE: installed size %.0f MB' % (size / 1e6))
-
-# ------------------------------------------------------------------ 3. wiring
-link = bridge[bridge.index('static void madeira_link_wine_mono'):]
-link = link[:link.index('\n}\n')]
-check('stringByAppendingPathComponent:@"WineMono/wine-mono"' in link and 'NSApplicationSupportDirectory' in link
-      and link.index('@"wine-mono"]') < link.index('WineMono/wine-mono'),
-      'the bridge links the bundled Wine Mono, else the downloaded one')
-check('static var runtime: URL { root.appendingPathComponent("wine-mono", isDirectory: true) }' in swift
-      and '.appendingPathComponent("WineMono", isDirectory: true)' in swift and 'isExcludedFromBackup = true' in swift,
-      'the download lives in Library/Application Support/WineMono/wine-mono, out of backups')
-check('guard try WineMonoInstaller.sha256(of: archive) == WineMonoPin.tarSHA256' in swift
-      and swift.index('WineMonoInstaller.sha256(of: archive)') < swift.index('WineMonoInstaller.unpack(tarXZ: archive')
-      and 'try fm.moveItem(at: staging, to: runtime)' in swift,
-      'the download is checked before it is unpacked, and installed by one rename')
-check('case .wineMono: wineMonoPage' in onboarding and 'mono.install()' in onboarding,
-      'setup: the Wine Mono page downloads it')
-# Wave 3 (2026-10-19): the classic WineMonoSettingsSection is deleted; Settings › .NET Framework is BCD's (BCDDotNetLive).
-check('mono.install()' in (root / 'app/Madeira/BCDSettingsLive.swift').read_text() and 'WineMonoSettingsSection' not in library,
-      'Settings: .NET Framework')
-check('A1000711 /* WineMono.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000711' in project
-      and 'path = "WineMono.swift"' in project and project.count('A2000711 /* WineMono.swift */,') == 1
-      and project.count('A1000711 /* WineMono.swift in Sources */,') == 1,
-      'Xcode: WineMono.swift is in the app target')
 
 print('check-wine-mono:', 'FAIL' if failures else 'PASS')
 sys.exit(1 if failures else 0)

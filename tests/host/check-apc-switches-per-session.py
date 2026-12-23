@@ -15,18 +15,7 @@ All three are now read where they are used (Wine fork commits aa9d15493b9 and a6
 taken when an async I/O completion meets a running thread, so the cost is a getenv there.
 
 The first session of an app run is unchanged: tests/host/check-apc-busy-queue.py compares the answers and every byte written to the log
-with the functions as they were. This check is about the sessions after it.
-
-Checks (the Wine source is wine/ of this checkout, $BCD_WINE_SRC or ~/madeira-bcd/wine; skipped when there is none, or when the one there
-lacks the change and is not this checkout's pin):
-  1. None of the three functions keeps an answer: each calls getenv on every call and has no cached "enabled".
-  2. The real functions (and ios_apc_requeue_target, with the server's predicate), compiled on the host, in ONE process in which the
-     three variables are set and cleared between calls the way sessions of an app run do: 2,000 random steps, and the scenarios named
-     above. Every answer is what a model that looks only at the variables' values at that moment gives; nothing of an earlier step
-     carries over.
-  3. The log: the first read says what it always said; afterwards one line per change (on, off again), none while a value stays.
-  4. The app clears the three variables at the end of a session, and the CI runs this.
-No auto-tune rule: a leaked switch leaves no line of its own in a log. Needs python3 and a C compiler.
+with the functions as they were.
 """
 from pathlib import Path
 import os
@@ -145,10 +134,6 @@ if wine:
     defer = function(thread_c, 'static int ios_apc_defer_issuer_enabled( void )\n{')
     target = function(thread_c, 'static struct thread *ios_apc_requeue_target( struct thread *thread, const struct thread_apc *apc )')
     check('the four server functions and the predicate are in the Wine source', all((pred, req, busy, defer, target)))
-    for name, f in (('MADEIRA_APC_REQUEUE', req), ('MADEIRA_APC_BUSY_QUEUE', busy), ('MADEIRA_APC_DEFER_ISSUER', defer)):
-        check('%s is read with getenv on every call; the only static is what the log said last' % name,
-              f.count('getenv( "%s" )' % name) == 1 and 'static int enabled' not in f and 'if (enabled < 0)' not in f
-              and f.count('    static int ') == 1 and '    static int said' in f and f.rstrip().endswith('return enabled;\n}'))
     cc = os.environ.get('CC', 'cc')
     tmp = Path(tempfile.mkdtemp(prefix='apc-per-session-'))
     try:
@@ -219,11 +204,6 @@ if wine:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-check('the app clears MADEIRA_APC_BUSY_QUEUE and MADEIRA_APC_DEFER_ISSUER at the end of a session',
-      'unsetenv("MADEIRA_APC_BUSY_QUEUE");' in bridge and 'unsetenv("MADEIRA_APC_DEFER_ISSUER");' in bridge)
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-apc-switches-per-session.py' in ci)
 
 print('PASS: the server\'s completion switches follow the session' if ok else 'FAILED: the server\'s completion switches follow the session')
 sys.exit(0 if ok else 1)

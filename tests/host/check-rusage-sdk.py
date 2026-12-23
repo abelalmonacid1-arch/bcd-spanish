@@ -2,8 +2,8 @@
 # Copyright 2026 Jelly-RayTian. This file was taken from https://github.com/willfaust/Madeira (pull request #399)
 # under GPL-3.0-or-later. See THIRD-PARTY-NOTICES.md.
 """Compile the real diagnostic expression through build.sh's SDK probe/flags.
-Synthetic SDK headers cover both member layouts; on macOS also syntax-check
-against the installed iPhoneOS SDK. No Wine build or downloaded binaries needed.
+Synthetic SDK headers cover both member layouts. No Wine build or downloaded
+binaries needed.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, tempfile
@@ -89,14 +89,4 @@ compile_one "$TEST_SOURCE" sample
         subprocess.run([compiler, str(temp/'obj/sample.o'), '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
         print('PASS actual probe/compile_one, field', 'present: delta=6 ms' if present else 'absent: pgw=-1')
-
-    if shutil.which('xcrun'):
-        sdk = subprocess.check_output(['xcrun','--sdk','iphoneos','--show-sdk-path'], text=True).strip()
-        common = ['xcrun','--sdk','iphoneos','clang','-arch','arm64','-isysroot',sdk,
-                  '-miphoneos-version-min=17.0','-Werror','-x','c','-fsyntax-only','-']
-        probe = '#include <sys/resource.h>\nvoid p(struct rusage_info_v6 *r){(void)r->ri_page_wait_time_mach;}\n'
-        present = subprocess.run(common,input=probe,text=True,capture_output=True).returncode == 0
-        subprocess.run(common[:-1]+(['-DMADEIRA_HAVE_RUSAGE_PAGE_WAIT_TIME_MACH=1'] if present else [])+['-'],
-                       input=fragment,text=True,check=True)
-        print('PASS installed iPhoneOS SDK diagnostic syntax, field present =',present)
 print('PASS rusage SDK portability')

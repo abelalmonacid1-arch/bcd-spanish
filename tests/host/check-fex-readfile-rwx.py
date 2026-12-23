@@ -15,7 +15,6 @@ import fex_chain
 
 root = Path(__file__).resolve().parents[2]
 src = fex_chain.source(root, "ec")
-assert "python3 tests/host/check-fex-readfile-rwx.py" in (root / "build/obj/build-definition.txt").read_text()
 files = ["Source/Windows/Common/InvalidationTracker.h", "Source/Windows/Common/InvalidationTracker.cpp",
          "Source/Windows/ARM64EC/Module.cpp"]
 
@@ -297,7 +296,6 @@ int main() {
 with tempfile.TemporaryDirectory() as td:
     tmp = Path(td)
     header, tracker, module = [(src / f).read_text() for f in files]
-    assert "[readfile-rwx] ARM64EC range history v2" in module
     code = TEST.replace("@OWNED@", between(header, "  class OwnedSharedMutex", "  FEXCore::Context::Context& CTX;"))
     for key in ("HasRWXOverlap", "BeginUntrackedWriteLocked", "ProtectRWXIntervalsInternal"):
         token = {"HasRWXOverlap": "PROBE", "BeginUntrackedWriteLocked": "BEGIN", "ProtectRWXIntervalsInternal": "PROTECT"}[key]

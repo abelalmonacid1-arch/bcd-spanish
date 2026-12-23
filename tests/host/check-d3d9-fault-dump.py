@@ -11,20 +11,10 @@ thread's stack. The session log has the registers as numbers and 16 code bytes; 
 the function belongs to or who was meant to fill the slot. The report prints that (module+RVA, RTTI class names, the code around
 the RIP as hex, the annotated stack, the call sites behind the return addresses, the stack around registers that point into it).
 
-The owner's rule is that nothing that works today changes, so most of this file proves that the report cannot reach anything
-else:
-  - the glue is compiled by tools/build-d3d9-x64-dll.sh into d3d9-dxmt.dll and by nothing else (the i386 farm's build script,
-    the DXMT patch scripts and every other workflow step do not name it), so the 32-bit Direct3D 9 DLLs cannot contain it;
-  - it registers a handler only when MADEIRA_D3D9_LAST is 1/on/yes/true in the game's environment, the handler only observes
-    (EXCEPTION_CONTINUE_SEARCH on every path), it is capped (4 reports, one per RIP, one at a time), reads memory only after
-    VirtualQuery, writes nothing and takes no lock;
-  - Darksiders II's list line sets it (from build 597); no other list does.
-The portable core (the header) is then compiled for the host against fake memory laid out like the crash: the RIP, the 64 code
+The portable core (the header) is compiled for the host against fake memory laid out like the crash: the RIP, the 64 code
 bytes the log held, an object whose vtable has MSVC RTTI, a return address behind a call, a NULL slot on the stack.
-Set MINGW (llvm-mingw bin) and DXMT_SRC to also compile the glue for arm64ec; without them that step is skipped with a note.
 """
 from pathlib import Path
-import json
 import os
 import re
 import shutil
@@ -41,76 +31,6 @@ def check(what, cond, detail=""):
     print(("ok   " if cond else "FAIL ") + what + (("\n     " + detail) if (detail and not cond) else ""))
     ok &= bool(cond)
 
-
-hpp = (root / "tools/d3d9-x64-fault-dump.hpp").read_text()
-cpp = (root / "tools/d3d9-x64-fault-dump.cpp").read_text()
-sh = (root / "tools/build-d3d9-x64-dll.sh").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
-
-# ---------------------------------------------------------------- where it is compiled
-users = []
-for p in list((root / "tools").glob("*")) + list((root / "build").rglob("*.sh")) + [root / "build/obj/build-definition.txt"]:
-    if p.is_file() and p.suffix in (".sh", ".py", ".yml", ".cpp", ".hpp", ".c", ".h", ""):
-        try:
-            t = p.read_text()
-        except (UnicodeDecodeError, OSError):
-            continue
-        if "d3d9-x64-fault-dump" in t:
-            users.append(str(p.relative_to(root)))
-check("only the ARM64EC d3d9 build script (and its own files, this check, the workflow's check step) name the report: " + ", ".join(sorted(users)),
-      set(users) <= {"tools/build-d3d9-x64-dll.sh", "tools/d3d9-x64-fault-dump.cpp", "tools/d3d9-x64-fault-dump.hpp", "build/obj/build-definition.txt"})
-check("the i386 farm's build script, the DXMT patch scripts and the Wine patch scripts do not name it",
-      not any(("wine-i386" in u or "patch-dxmt" in u or "patch-wine" in u) for u in users))
-check("the build script compiles it for the d3d9 flag set and links it after the DXMT objects (the DXMT source list and the meson.build comparison are untouched)",
-      'job "$FAULT_DUMP_SRC" "$FAULT_DUMP_OBJ" d3d9' in sh and 'D3D9_OBJ+=("$FAULT_DUMP_OBJ")' in sh
-      and sh.index('D3D9_OBJ+=("$FAULT_DUMP_OBJ")') > sh.index("run_jobs\n") and "D3D9_SRC=(d3d9 d3d9_buffer d3d9_census" in sh)
-check("the build fails (Wine's d3d9.dll ships alone) when the report is missing from the result",
-      'grep -aqF "rev=ajan17-ds2" "$OUT/d3d9.dll" || fail' in sh)
-check("the workflow runs this check", "tests/host/check-d3d9-fault-dump.py" in wf)
-
-# ---------------------------------------------------------------- the glue
-check("the report arms only for MADEIRA_D3D9_LAST = 1/on/yes/true (the switch DXMT's own call ring uses)",
-      'GetEnvironmentVariableA("MADEIRA_D3D9_LAST"' in cpp and 'strcmp(v, "1") && strcmp(v, "on") && strcmp(v, "yes") && strcmp(v, "true")' in cpp
-      and cpp.count("AddVectoredExceptionHandler") == 1 and "return AddVectoredExceptionHandler(1, faultDumpVeh) != nullptr;" in cpp)
-veh = cpp[cpp.index("LONG CALLBACK faultDumpVeh"):cpp.index("bool armFaultDump")]
-returns = re.findall(r"return ([A-Z_]+);", veh)
-check("the handler only observes: every return is EXCEPTION_CONTINUE_SEARCH", returns and set(returns) == {"EXCEPTION_CONTINUE_SEARCH"}, str(returns))
-check("it looks at access violations, in-page errors and illegal instructions only",
-      "EXCEPTION_ACCESS_VIOLATION" in veh and "EXCEPTION_IN_PAGE_ERROR" in veh and "EXCEPTION_ILLEGAL_INSTRUCTION" in veh
-      and not re.search(r"EXCEPTION_(BREAKPOINT|SINGLE_STEP|INT_|FLT_|STACK_OVERFLOW)|0xE06D7363|0x406D1388", veh))
-check("capped: 4 reports per process, never two for the same RIP, never two at once",
-      "if (n <= 4)" in veh and "g_seen[4]" in cpp and "s.load(std::memory_order_relaxed) == rip" in veh and "g_busy.exchange(1)" in veh)
-forbidden = ("WriteProcessMemory", "VirtualProtect", "VirtualAlloc", "ExitProcess", "TerminateProcess", "abort(", "exit(", "SuspendThread",
-             "SetThreadContext", "fopen(", "CreateFile", "EnterCriticalSection", "GetModuleHandleEx", "GetModuleFileName", "LdrLockLoaderLock")
-check("it writes, protects, stops and locks nothing (the module list is walked from the PEB without the loader lock)",
-      not [f for f in forbidden if f in cpp + hpp], str([f for f in forbidden if f in cpp + hpp]))
-check("memory is read only after VirtualQuery says the pages are committed and readable (one memcpy in the file)",
-      cpp.count("memcpy((const void *)a") == 0 and cpp.count("memcpy(buf, (const void *)a, len)") == 1 and cpp.count("VirtualQuery(") == 1
-      and cpp.index("VirtualQuery(") < cpp.index("memcpy(buf"))
-check("the header has no Windows or DXMT dependency (it is compiled for the host below)",
-      "windows.h" not in hpp and "log.hpp" not in hpp and "dxmt::" not in hpp)
-
-# ---------------------------------------------------------------- the list line
-rec = json.load(open(root / "recommended/recommendations.json"))
-rules = rec.get("rules") or rec.get("lists") or []
-ds = [r for r in rules if r.get("id") == "darksiders-ii-deathinitive"]
-lines = []
-if ds:
-    for ln in ds[0]["config"]:
-        if isinstance(ln, dict):
-            lines.append((ln["line"], ln.get("minBuild")))
-        elif not ln.startswith("#"):
-            lines.append((ln, None))
-d = dict(lines)
-check("Darksiders II's list sets env.MADEIRA_D3D9_LAST = 1 from build 597", ("env.MADEIRA_D3D9_LAST = 1", 597) in lines, str(lines))
-# Round 624 (agent A): Fallout 3 (seven logs, the same Gamebryo render path) carries New Vegas's lines, this one from build 598.
-# Round 630 (agent O3 S14): the Half-Life engine's diagnostic list (hl.exe with sw.dll) carries it too, from build 626.
-# Round 668: FINAL FANTASY XIII (K1 S6) and Anodyne (T1, an AIR program that shows one frame) carry it as well.
-others = [r["id"] for r in rules if r.get("id") not in ("darksiders-ii-deathinitive", "fallout-new-vegas", "fallout-3", "goldsrc-hl-exe", "need-for-speed-shift",
-                                                        "final-fantasy-xiii", "anodyne") and any(
-    "MADEIRA_D3D9_LAST" in (ln["line"] if isinstance(ln, dict) else ln) for ln in r.get("config", []))]
-check("no other list sets it (Fallout: New Vegas's carries it too since build 598: four logs end in a NULL object of its own code; Fallout 3 since round 624)",
-      not others, str(others))
 
 # ---------------------------------------------------------------- the core, compiled for the host against fake memory
 cxx = shutil.which(os.environ.get("CXX", "c++")) or shutil.which("clang++")
@@ -262,21 +182,6 @@ else:
             check("an object with RTTI gets its first 8 qwords printed", re.search(r"^object rbx=0x7077b83048 obj<Menu::MovieScreen>, first 8 qwords:$", text, re.M))
             check("the report ends with 'end'", report and report[-1] == "end")
             check("every line is under 512 characters (the Logger takes whole lines)", all(len(l) < 512 for l in report))
-
-# ---------------------------------------------------------------- the glue for arm64ec
-mingw = Path(os.environ.get("MINGW") or root / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin")
-dxmt = Path(os.environ.get("DXMT_SRC", root / "dxmt"))
-cxx64 = mingw / "arm64ec-w64-mingw32-clang++"
-if cxx64.exists() and (dxmt / "src/util/log/log.hpp").exists():
-    with tempfile.TemporaryDirectory() as t:
-        o = Path(t) / "fd.o"
-        inc = [f"-I{dxmt}/src/d3d9", f"-I{dxmt}/include", f"-I{dxmt}/libs", f"-I{dxmt}/src/dxmt", f"-I{dxmt}/src/util", f"-I{dxmt}/src/winemetal", f"-I{dxmt}/src/airconv"]
-        r = subprocess.run([str(cxx64), "-std=c++20", "-O3", "-DNDEBUG", "-Wall", "-Wextra", "-Wno-unused-parameter", "-DNOMINMAX", "-D_WIN32_WINNT=0xa00",
-                            "-DDXMT_IOS=1", "-DDXMT_PAGE_SIZE=4096", *inc, "-c", str(root / "tools/d3d9-x64-fault-dump.cpp"), "-o", str(o)],
-                           capture_output=True, text=True)
-        check("the glue compiles for arm64ec with the DXMT flags and -Wall -Wextra without a warning", r.returncode == 0 and not r.stderr.strip(), r.stderr[-2000:])
-else:
-    print("note: no arm64ec llvm-mingw (set MINGW) or DXMT tree (set DXMT_SRC): the glue's arm64ec compile is skipped")
 
 print("PASS" if ok else "FAIL")
 sys.exit(0 if ok else 1)

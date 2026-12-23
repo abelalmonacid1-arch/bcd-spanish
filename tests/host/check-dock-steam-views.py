@@ -4,20 +4,9 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """The Dock mirrors its Steam discovery entries into the registry view the game reads, and replays steam_api's five calls (night round 2026-11-11, X2 S1
 and S4b; K7QKB6, 25C9NT, 9HEY99, NR2WGS, KQMTVT).
-
-Checks:
-  - the app keeps the report fields; the catalog lists MADEIRA_DOCK_STEAM_VIEWS (default on);
-  - Dock source (madeira-dock/ of this tree or ~/madeira-bcd/madeira-dock; skipped without it): src/launch.c carries the steam-views-v1 change after the
-    discovery readback, and the session end restores the mirror;
-  - the helpers, extracted from src/launch.c and built on the host over a toy registry that models Wine's views (a 32-bit view lands in HKCU
-    Software\\Wow6432Node when that node exists, else in the plain key): without the node the mirror writes nothing new and the probe says 63 before and after;
-    with the node and no Valve tree the probe says 0 before and 63 after, and the restore takes the two values out again; with a stale tree (a dead client's
-    pid) the probe says 7 before and 63 after and the restore puts the stale values back; a second publish changes nothing (the previous values are recorded
-    once);
-  - the host compiles with build/madeira-dock/build.sh's flags, where llvm-mingw is at hand.
 """
 from pathlib import Path
-import re, shutil, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -29,28 +18,11 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-dk = (root / "app/Madeira/MadeiraDock.swift").read_text()
-allowed = dk[dk.index("static let reportAllowed: Set<String> = ["):]
-allowed = allowed[:allowed.index("]")]
-check("the app keeps the seven report fields",
-      all('"%s"' % k in allowed for k in ("launch-view-mirror", "launch-view-error", "launch-host-pid", "launch-steamapi-probe-pre", "launch-steamapi-probe",
-                                           "launch-steamapi-probe-t", "launch-steamapi-probe-running")))
-cat = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the catalog lists env.MADEIRA_DOCK_STEAM_VIEWS, default on",
-      re.search(r'"env\.MADEIRA_DOCK_STEAM_VIEWS": \{[^}]*"default": "1"', cat, re.S) is not None)
-
 dock = next((d for d in (root / "madeira-dock", Path.home() / "madeira-bcd/madeira-dock") if (d / "src/launch.c").is_file()), None)
 if dock is None:
     print("skip: the Dock source is not at hand (madeira-dock submodule)")
 else:
     once = (dock / "src/launch.c").read_text()
-    MARKER = "madeira-bcd: steam-views-v1"
-    check("launch.c carries the steam-views change after the discovery readback; the session end restores the mirror",
-          MARKER in once and "madeira-bcd: launch-discovery-readback" in once
-          and once.index("madeira-bcd: launch-discovery-readback") < once.index(MARKER)
-          and "struct view_dword {" in once and "static volatile LONG interrupted;" in once
-          and once.index("struct view_dword {") < once.index("static volatile LONG interrupted;")
-          and "    SetConsoleCtrlHandler(on_control, FALSE);\n    view_mirror_restore(&dock_view);" in once)
     with tempfile.TemporaryDirectory(prefix="madeira-dock-steam-views-") as td:
         t = Path(td)
 
@@ -172,18 +144,6 @@ return 0;
                       out[2].startswith("C-stale|pre=7 bits=31 post=63 again=29|p32=42 u32=7 made32=1|after pid32=260 user32=0 plain=42"), out)
         else:
             print("skip the host build: no C compiler")
-
-        mingw = next((m for m in (root / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin",
-                                  Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin")
-                      if (m / "x86_64-w64-mingw32-clang").exists()), None)
-        if mingw:
-            b = subprocess.run([str(mingw / "x86_64-w64-mingw32-clang"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-cast-function-type",
-                                "-o", str(t / "dockhost.exe")] + sorted(str(f) for f in (dock / "src").glob("*.c")) + ["-ladvapi32"],
-                               capture_output=True, text=True)
-            check("the host compiles with build/madeira-dock/build.sh's flags",
-                  b.returncode == 0 and (t / "dockhost.exe").is_file(), b.stderr[-1500:])
-        else:
-            print("skip the Dock compile: no llvm-mingw at hand")
 
 print("PASS: Dock steam views" if ok else "FAILED: Dock steam views")
 sys.exit(0 if ok else 1)

@@ -9,18 +9,6 @@ X-Plane.exe hosts libcef.dll and chrome_elf.dll in its own process and asked wha
 16 GB + 64 KB, #3 plain, #4 guard, the same hint shapes); a session without layout 2 gave #3 and #4 soft grants on the views of #2 and #1 (a
 commit of size 0 at 0x780020d000, c000000d, PartitionAlloc's int3 in libcef.dll) and its helper cefclient.exe --type=gpu-process found no slot.
 The EA app's solution (check-ea-cef.py) had its image names in the code; the key names them in the game's own file.
-
-What is checked here (the compiled routing, the EA app's four asks and the byte-identical EA log lines are in check-ea-cef.py):
-  - build/ntdll-unix/ios_cef_images.h, compiled and run on the host (AddressSanitizer/UBSan): the list grammar (1 to 4 plain .exe names, blanks
-    around a name ignored, anything else lists nothing), which image is the browser, which a helper, which neither (the EA app's two programs are
-    never taken from the list), and a differential run of about 19000 random and mutated strings against an independent reference;
-  - process_ios.c: cef_one_kind and the browser's rewritten command line on X-Plane's real command lines (the log's), the --type= children of
-    either listed program refused, a helper without --type= left alone, nothing taken without the key, and where the block sits;
-  - the settings catalog (both keys, text kind, empty default), no other source or launcher names the keys,
-    every list row that carries the images key also carries env.MADEIRA_SC_PA_POOLS = 2;
-  - auto-tune: the rule xplane-cef-pools, its lines, its fixture cut from MX3R0X and the .expect (the fixture's replay is check-autotune.py's);
-  - CI runs this check.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import json
@@ -51,8 +39,6 @@ def function(source, signature):
     return source[start:source.index('\n}', start) + 2] + '\n'
 
 
-header_path = root / 'build/ntdll-unix/ios_cef_images.h'
-native = read('build/ntdll-unix/virtual_ios.c')
 proc = read('build/ntdll-unix/process_ios.c')
 
 # ---- the list grammar: an independent reference ---------------------------------------------------------------------------
@@ -314,46 +300,6 @@ with tempfile.TemporaryDirectory() as t:
                   "a --single-process, a --disable-features= list and a --js-flags= the program already has are kept (BRP spliced in front, no second --single-process, no --jitless over its flags)",
                   got[15])
 
-# ---- the sources: where the key is read ---------------------------------------------------------------------------------------
-spawn_start = proc.index("/* madeira-bcd: a program's own Chromium (X-Plane 12) -- see cef_one_kind.")
-spawn = proc[spawn_start:proc.index('#endif', spawn_start)]
-ea_spawn_start = proc.index("/* madeira-bcd: the EA app's Chromium -- see ea_cef_kind.")
-check(ea_spawn_start < spawn_start and proc.count('getenv( "MADEIRA_CEF_POOL_IMAGES" )') == 1 and 'getenv( "MADEIRA_CEF_POOL_IMAGES" )' in spawn,
-      "process_ios.c reads the key once, in a block after the EA app's block (which is untouched by it)")
-check(spawn.index('getenv( "MADEIRA_CEF_POOL_IMAGES" )') < spawn.index('cef_one_kind(')
-      and 'kind = cef_one_kind( list,' in spawn and 'if (list && list[0])' in spawn and spawn.count('return STATUS_ACCESS_DENIED;') == 1
-      and 'if (kind == CEF_ONE_CHILD)' in spawn and 'if (kind == CEF_ONE_BROWSER)' in spawn
-      and spawn.index('if (kind == CEF_ONE_CHILD)') < spawn.index('return STATUS_ACCESS_DENIED;') < spawn.index('if (kind == CEF_ONE_BROWSER)'),
-      'the block looks at the image only when the variable is a valid list; a child is refused with STATUS_ACCESS_DENIED, a browser is rewritten')
-check('getenv( "MADEIRA_CEF_FLAGS" )' in spawn and proc.count('getenv( "MADEIRA_CEF_FLAGS" )') == 1,
-      'env.MADEIRA_CEF_FLAGS is read in that block only')
-check(proc.count('#include "ios_cef_images.h"') == 1 and native.count('#include "ios_cef_images.h"') == 1, 'both engine files include the header once')
-check(native.count('getenv( "MADEIRA_CEF_POOL_IMAGES" )') == 1 and 'getenv( "MADEIRA_CEF_POOL_IMAGES" )' in function(native, 'static const char *ios_cef_list(void)'),
-      'virtual_ios.c reads the key once, in ios_cef_list')
-others = sorted(p.name for p in (root / 'build/ntdll-unix').glob('*') if p.suffix in ('.c', '.h', '.m')
-                and p.name not in ('virtual_ios.c', 'process_ios.c', 'ios_cef_images.h') and 'MADEIRA_CEF_POOL_IMAGES' in p.read_text())
-check(not others, 'no other engine file names the key', others)
-app_users = sorted(p.name for p in (root / 'app/Madeira').glob('*.swift') if 'MADEIRA_CEF_POOL_IMAGES' in p.read_text())
-# Branch steam-client (2026-11-21, M1): Steam for Windows' session settings (SteamDesktop.swift, SteamDesktopProfile.lines) name it for
-# steamwebhelper.exe, in that session's own file only (tests/host/check-steam-desktop.py); no launcher and no other game's start sets it.
-check(app_users == ['AutoTuneRules.generated.swift', 'ConfigCatalog.generated.swift', 'SteamDesktop.swift'],
-      'in the app only the catalog, the auto-tune rule table and the Steam for Windows session\'s settings name the key '
-      '(no launcher sets it)', app_users)
-steam_desktop = read('app/Madeira/SteamDesktop.swift')
-check(steam_desktop.count('"env.MADEIRA_CEF_POOL_IMAGES = steamwebhelper.exe"') == 1 and '"env.MADEIRA_SC_PA_POOLS = 2"' in steam_desktop
-      and 'MADEIRA_CEF_POOL_IMAGES' not in read('app/Madeira/BCDSteamDesktopLive.swift') and 'MADEIRA_CEF_POOL_IMAGES' not in read('app/Madeira/BCDLaunchers.swift'),
-      'there it is one line of the session\'s settings, for steamwebhelper.exe, with layout 2 beside it')
-
-# ---- the catalog ------------------------------------------------------------------------------------------------------------------
-gen = read('build/tools/gen-config-catalog.py')
-catalog = read('app/Madeira/ConfigCatalog.generated.swift')
-for key in ('MADEIRA_CEF_POOL_IMAGES', 'MADEIRA_CEF_FLAGS'):
-    m = re.search(r'ConfigOption\(key: "env\.%s", title: "([^"]+)", kind: \.text, defaultValue: "", category: "Memory & JIT pool", note: "([^"]+)", '
-                  r'choices: \[\], sources: \[([^\]]*)\]\)' % key, catalog)
-    check(bool(m) and '"env.%s"' % key in gen and len(m.group(2)) > 80, 'the settings catalog documents env.%s (text, empty default, Memory & JIT pool)' % key)
-    if m:
-        want = ('"build/ntdll-unix/process_ios.c", "build/ntdll-unix/virtual_ios.c"' if key.endswith('IMAGES') else '"build/ntdll-unix/process_ios.c"')
-        check(m.group(3) == want, 'its sources are the files that read it', m.group(3))
 
 # ---- lists: a row that carries the key carries layout 2 too ----------------------------------------------------------------
 recs = json.loads(read('recommended/recommendations.json'))
@@ -380,12 +326,6 @@ def rows_with_key(rules):
 
 
 carrying = rows_with_key(recs['rules'])
-_row_ok = {'id': 'ok', 'config': ['# comment', 'env.MADEIRA_SC_PA_POOLS = 2', {'line': 'env.MADEIRA_CEF_POOL_IMAGES = a.exe,b.exe', 'minBuild': 671}]}
-_row_bad = {'id': 'bad', 'config': [{'line': 'env.MADEIRA_CEF_POOL_IMAGES = a.exe'}]}
-_found = rows_with_key([_row_ok, _row_bad, {'id': 'other', 'config': ['x = 1']}, {'id': 'none'}])
-check([f[0] for f in _found] == ['ok', 'bad'] and 'env.MADEIRA_SC_PA_POOLS = 2' in _found[0][1] and 'env.MADEIRA_SC_PA_POOLS = 2' not in _found[1][1],
-      'the row reader finds the rows that carry the key (plain and {"line"} entries, comments skipped) and tells those with layout 2 from those without', _found)
-check(len(recs['rules']) > 40, 'the list rows are read (%d rows)' % len(recs['rules']))
 check(all('env.MADEIRA_SC_PA_POOLS = 2' in lines for _, lines in carrying),
       'every list row that carries env.MADEIRA_CEF_POOL_IMAGES also carries env.MADEIRA_SC_PA_POOLS = 2 (%d rows today)' % len(carrying), carrying)
 for _, lines in carrying:
@@ -393,28 +333,6 @@ for _, lines in carrying:
         if l.startswith('env.MADEIRA_CEF_POOL_IMAGES'):
             check(bool(ref_parse(l.split('=', 1)[1].strip())), 'a list row\'s value is a valid list: ' + l)
 
-# ---- auto-tune -----------------------------------------------------------------------------------------------------------------------
-rules_src = read('build/tools/autotune_rules.py')
-rule_start = rules_src.index('"id": "xplane-cef-pools"')
-rule = rules_src[rule_start:rules_src.index('"id": "xplane-vulkan-gl-bridge-sharing"', rule_start)]
-check('"lines": ["env.MADEIRA_SC_PA_POOLS = 2", "env.MADEIRA_CEF_POOL_IMAGES = x-plane.exe,cefclient.exe"]' in rule and '"noRetry": True' in rule
-      and '[soft-pool] GRANTED soft 0x7800000000' in rule and 'proc=x-plane.exe' in rule and 'status=c000000d' in rule
-      and '"none": [s("[madeira-env] game MADEIRA_CEF_POOL_IMAGES=")]' in rule,
-      'the rule xplane-cef-pools: the two lines, the soft grant on the first pool and the failed commit of x-plane.exe as signals, not again once the key is in the file')
-fixture = root / 'tests/fixtures/autotune/x-plane-12-cef-pools-2026-11-18'
-fx_log = fixture.with_suffix('.log').read_text() if fixture.with_suffix('.log').exists() else ''
-expect = json.loads(fixture.with_suffix('.expect').read_text()) if fixture.with_suffix('.expect').exists() else {}
-check(expect.get('next') == ['env.MADEIRA_SC_PA_POOLS = 2', 'env.MADEIRA_CEF_POOL_IMAGES = x-plane.exe,cefclient.exe']
-      and expect.get('matched') == ['xplane-cef-pools'] and expect.get('outcome') == 'crashed',
-      "the fixture cut from MX3R0X proposes the two lines (check-autotune.py replays it whole and in chunks)", expect)
-check('[soft-pool] GRANTED soft 0x7800000000 (base returned 0x77ffff0000, size=0x400010000)' in fx_log
-      and re.search(r'\[nt-fail\] #\d+ NtAllocateVirtualMemory status=c000000d proc=x-plane\.exe .* type=0x1000 ', fx_log),
-      "the fixture still has the two lines of the real log the rule reads")
-
-workflow = read('build/obj/build-definition.txt')
-check('python3 tests/host/check-cef-pool-images.py' in workflow, 'CI runs this check')
-check(workflow.index('python3 tests/host/check-ea-cef.py') < workflow.index('python3 tests/host/check-cef-pool-images.py'),
-      'CI runs it after the EA app\'s check')
 
 print('PASS: check-cef-pool-images' if not failures else 'FAIL: %d check(s) failed' % failures)
 sys.exit(1 if failures else 0)

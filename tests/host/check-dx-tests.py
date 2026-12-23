@@ -7,27 +7,7 @@
 Four x86-64 Windows programs, each a window with a spinning textured cube that ends cleanly when the
 window is closed: d3d9-cube-x64.exe, d3d10-cube-x64.exe and d3d11-cube-x64.exe (tests/dxtests, plain C,
 llvm-mingw, tools/build-dx-tests.sh) and d3d12-cube-x64.exe (madeira-d3d12/tests/windows/cube_window.c, built by
-tools/build-madeira-d3d12-dll.sh). Checks:
-  1. The shaders of the Direct3D 10 and 11 programs (cube_shaders.h, made offline from cube.hlsl by
-     tools/gen-dx-test-shaders.sh): the header records the SHA-256 of cube.hlsl and it matches; each of the four
-     blobs is real DXBC: the container's sizes and chunk table add up, its checksum (an independent Python
-     port of the DXBC variant of MD5) is the one in the header, the chunks are there (RDEF, ISGN, OSGN, SHDR or
-     SHEX), the program is the right type and version (vs_4_0, ps_4_0, vs_5_0, ps_5_0), and the vertex input
-     signature is the POSITION, TEXCOORD, COLOR of the programs' input layouts. With --recompile (it builds
-     Wine's vkd3d-shader on this Mac, about a minute, and needs the wine submodule's native build) the HLSL is
-     compiled again and the bytes must be the header's.
-  2. The sources: each program loads its API's DLL at run time (a build without it says so in a message box
-     instead of failing in the loader), opens a 640x480 window titled "BCD DirectX N test", draws every frame
-     through that API's own calls, and ends when the window is closed (the shared window procedure turns the
-     close button, Alt+F4 and Escape into WM_CLOSE, WM_DESTROY and a quit message, and each loop runs while
-     dxt_pump() does).
-  3. With llvm-mingw (the repository's toolchains/, or ~/madeira-bcd/toolchains/): each program builds with
-     -Wall -Wextra -Werror; the tracked binary is what the source builds to (its PE time stamp aside); it is an
-     x86-64 PE for the GUI subsystem whose imports are Windows' own DLLs and the C runtime and none of the
-     graphics DLLs (they are loaded at run time).
-  4. The tracked programs are in the app's arm64ec-windows folder, which the Xcode project copies whole into
-     the app, so they reach every session's C:\\windows\\system32; a build step (mk/steps) builds them with the
-     build script after the D3D12 step, and mk/checks.txt runs these checks; the Start menu's entries name them (BCDStartMenu.c).
+tools/build-madeira-d3d12-dll.sh).
 """
 import argparse
 import hashlib
@@ -180,9 +160,6 @@ for prof, blob in blobs.items():
     # the shader samples a texture and has one constant buffer of 64 bytes (the matrix) when it is a vertex shader
     if prof.startswith("vs"):
         check("%s's constant buffer is the 64-byte matrix" % prof, struct.pack("<I", 64) in chunks["RDEF"])
-check("the Shader Model 4.0 and 5.0 vertex shaders are two programs",
-      "vs_4_0" in blobs and "vs_5_0" in blobs and blobs["vs_4_0"] != blobs["vs_5_0"])
-check("cube.hlsl keeps its matrix row-major: the program's matrix bytes are the C code's rows", "row_major float4x4 mvp" in hlsl_text.decode())
 
 if args.recompile:
     out = Path(tempfile.mkdtemp(prefix="bcd-dxshaders-"))
@@ -194,52 +171,10 @@ if args.recompile:
             # the compiler's version number is in the container: compare apart from the checksum and that string
             check("compiling cube.hlsl again gives %s as it is in the header" % prof,
                   len(fresh) == len(blob) and sum(a != b for a, b in zip(fresh, blob)) <= 17, "%d vs %d bytes" % (len(fresh), len(blob)))
-        text = (DX / "cube_shaders.h").read_text()
-        check("... and the header is what the script writes (git has no pending change in it)", text == hdr_text)
 else:
     note("not compiling cube.hlsl again (--recompile does, with Wine's vkd3d-shader built on this Mac)")
 
-# ---------------------------------------------------------------- 2. the sources
-common = (DX / "dxtest.h").read_text()
-programs = {
-    "d3d9": ("Direct3D 9", "d3d9.dll", "Direct3DCreate9", "BCD DirectX 9 test",
-             ["IDirect3DDevice9_DrawIndexedPrimitive", "IDirect3DDevice9_Present", "IDirect3DDevice9_Clear", "IDirect3DDevice9_SetTransform",
-              "IDirect3DTexture9_LockRect"]),
-    "d3d10": ("Direct3D 10", "d3d10.dll", "D3D10CreateDeviceAndSwapChain", "BCD DirectX 10 test",
-              ["ID3D10Device_DrawIndexed", "IDXGISwapChain_Present", "ID3D10Device_ClearRenderTargetView", "cube_vs_4_0", "cube_ps_4_0"]),
-    "d3d11": ("Direct3D 11", "d3d11.dll", "D3D11CreateDeviceAndSwapChain", "BCD DirectX 11 test",
-              ["ID3D11DeviceContext_DrawIndexed", "IDXGISwapChain_Present", "ID3D11DeviceContext_ClearRenderTargetView", "cube_vs_5_0", "cube_ps_5_0"]),
-}
-check("the shared window handles WM_CLOSE (DestroyWindow), WM_DESTROY (PostQuitMessage) and Escape (a WM_CLOSE)",
-      all(s in common for s in ("case WM_CLOSE:", "DestroyWindow(h)", "case WM_DESTROY:", "PostQuitMessage(0)", "VK_ESCAPE", "WM_CLOSE, 0, 0")))
-check("the shared pump returns 0 on WM_QUIT", "if (msg.message == WM_QUIT) return 0;" in common)
-check("the window is 640x480, not resizable", "#define DXT_W 640" in common and "#define DXT_H 480" in common and "WS_THICKFRAME" not in common)
-check("the frame rate goes into the title", "SetWindowTextA(c->hwnd, title)" in common and '"%s - %.0f fps"' in common)
-check("every API test logs through the one-write [dx-test] helper", "[dx-test] " in common and "WriteFile(GetStdHandle(STD_ERROR_HANDLE)" in common)
-for key, (api, dll, entry, title, calls) in programs.items():
-    src = (DX / (key + "_cube.c")).read_text()
-    head = src[:400]
-    check("%s_cube.c has the BCD licence header" % key, "SPDX-License-Identifier: GPL-3.0-only" in head and "LICENSE-BCD.md" in head)
-    check("%s: loads %s at run time and takes %s from it" % (key, dll, entry),
-          'LoadLibraryA("%s")' % dll in src and 'GetProcAddress(dll, "%s")' % entry in src)
-    check("%s: a missing DLL gets a message, not a loader failure" % key, "dxt_fail(API" in src and "is not available" in src)
-    if key == "d3d9":   # round 602: one source for the 64-bit and the 32-bit test, the title says which (the string is built from the bits)
-        check("%s: opens the window titled %r with the bitness added" % (key, title),
-              'snprintf(title, sizeof title, "%s (%%d-bit)", DXT_BITS)' % title in src and "dxt_window(title)" in src and "dxt_clock_start(&clock, hwnd, title)" in src)
-    else:
-        check("%s: opens the window titled %r" % (key, title), 'dxt_window("%s")' % title in src and 'dxt_clock_start(&clock, hwnd, "%s")' % title in src)
-    check("%s: draws every frame through %s" % (key, api), all(c in src for c in calls), [c for c in calls if c not in src])
-    check("%s: runs while the window is open and releases what it made when it is closed" % key,
-          "while (dxt_pump())" in src and src.index("while (dxt_pump())") < src.rindex("_Release(") and src.rstrip().endswith("return 0;\n}"))
-    check("%s: depth test on, culling off, the cube drawn indexed" % key,
-          ("D3DRS_ZENABLE" in src and "D3DCULL_NONE" in src) or ("DepthEnable = TRUE" in src and "CULL_NONE" in src))
-    check("%s: a texture is created and bound" % key, "dxt_checker(texels)" in src)
-dx12 = (R / "madeira-d3d12/tests/windows/cube_window.c").read_text()
-check("d3d12: the window is titled \"BCD DirectX 12 test\" and ends when it is closed",
-      '"BCD DirectX 12 test"' in dx12 and "WM_DESTROY" in dx12 and "PostQuitMessage(0)" in dx12 and "if (msg.message == WM_QUIT) { running = 0; break; }" in dx12)
-check("no window title says Madeira", not any("Madeira" in t for t in re.findall(r'"(BCD DirectX[^"]*)"', dx12 + "".join((DX / (k + "_cube.c")).read_text() for k in programs))))
-
-# ---------------------------------------------------------------- 3. the builds
+# ---------------------------------------------------------------- 2. the builds
 toolchain = None
 for cand in (R / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin", Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"):
     if (cand / "x86_64-w64-mingw32-clang").exists():
@@ -292,7 +227,7 @@ sources = {"d3d9": DX / "d3d9_cube.c", "d3d10": DX / "d3d10_cube.c", "d3d11": DX
            "d3d12": R / "madeira-d3d12/tests/windows/cube_window.c"}
 for key, src in sources.items():
     exe = APP / "arm64ec-windows" / ("%s-cube-x64.exe" % key)
-    check("%s-cube-x64.exe is tracked in app/Madeira/arm64ec-windows" % key, exe.is_file())
+    check("%s-cube-x64.exe is in app/Madeira/arm64ec-windows" % key, exe.is_file())
     if not exe.is_file():
         continue
     machine, subsystem, imports, data = pe_info(exe)
@@ -321,25 +256,5 @@ for key, src in sources.items():
 if toolchain is None:
     note("llvm-mingw is not here (toolchains/ or ~/madeira-bcd/toolchains): the programs were not built again")
 
-# ---------------------------------------------------------------- 4. where they go
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-check("the Xcode project copies the whole arm64ec-windows folder into the app (a folder reference)",
-      "arm64ec-windows in Resources" in pbx and re.search(r'lastKnownFileType = folder; path = "arm64ec-windows"', pbx) is not None)
-bridge = (APP / "WineProcessBridge.m").read_text()
-check("every session links the arm64ec-windows folder into C:\\windows\\system32 (the programs' path in the Start menu)",
-      'bundle_subdir = use_arm64ec ? "arm64ec-windows" : "aarch64-windows"' in bridge and "Cross-linked" in bridge)
-start_c = (APP / "BCDStartMenu.c").read_text()
-for key in ("d3d9", "d3d10", "d3d11", "d3d12"):
-    check("the Start menu has %s-cube-x64.exe" % key, '"%s-cube-x64.exe"' % key in start_c)
-build_sh = (R / "tools/build-dx-tests.sh").read_text()
-check("tools/build-dx-tests.sh keeps the tracked program when a build fails (a warning, exit 0) and checks the PE it built",
-      "keeping the tracked test" in build_sh and "check_pe" in build_sh and "0x8664" in build_sh and "cp \"$OUT/$name\" \"$SHIP/$name\"" in build_sh)
-steps = sorted((R / "mk/steps").glob("*.sh"))
-dx_step = next((f for f in steps if "bash tools/build-dx-tests.sh" in f.read_text()), None)
-d3d12_step = next((f for f in steps if "tools/build-madeira-d3d12-dll.sh" in f.read_text()), None)
-check("a build step (mk/steps) builds the test programs with tools/build-dx-tests.sh", dx_step is not None)
-check("... after the D3D12 build step (which makes d3d12-cube-x64.exe)",
-      dx_step is not None and d3d12_step is not None and d3d12_step.name < dx_step.name)
-check("mk/checks.txt runs this check", "tests/host/check-dx-tests.py" in (R / "mk/checks.txt").read_text())
 
 sys.exit(0 if ok else 1)

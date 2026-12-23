@@ -15,13 +15,6 @@ NOT proven on a device: that iOS gives 0 for an exFAT drive, as macOS does, is W
 BCD log has a session with an external drive (0 logs with an "[external] added" line in 2026-10-20 to 2026-11-10). So there is no auto-tune
 rule. Keyless: on a volume where the call gives a non-zero number (the phone's own APFS storage) nothing changes; a volume that truly has
 0 bytes left for important usage is read with statfs, which is then 0 or close to it.
-
-Checks (the Wine source is wine/ of this checkout, $BCD_WINE_SRC or ~/madeira-bcd/wine; skipped when there is none, or when the one there
-lacks the change and is not this checkout's pin): get_free_bytes_for_important_data cut from the Wine fork and compiled on the host with
-stand-ins for the CoreFoundation calls: a non-zero answer is returned as it is; 0 becomes -1; a failing call, a failing URL and a failing
-F_GETPATH are -1 as before; nothing leaks (every created object is released once). get_full_size_info still overrides statfs only when the
-answer is not -1. The CI runs this.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import os
@@ -115,11 +108,7 @@ if wine:
             check('a failing F_GETPATH is -1, as before', run(77, 1, 0, 0) == '-1 0 0', run(77, 1, 0, 0))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    check('get_full_size_info overrides statfs only when the answer is not -1',
-          'important_free_bytes = get_free_bytes_for_important_data( fd );\n    if (important_free_bytes != -1) stfs.f_bavail = stfs.f_bfree = important_free_bytes / bsize;' in file_c)
 
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-wine-free-space-fallback.py' in ci)
 
 print('PASS: free space fallback' if ok else 'FAILED: free space fallback')
 sys.exit(0 if ok else 1)

@@ -18,10 +18,6 @@ DEBUG_C = (ROOT / "wine/dlls/ntdll/unix/debug.c").read_text()
 start = DEBUG_C.index("#ifdef WINE_IOS\n/* madeira-bcd: ios_steam_api_dbg_hook")
 function = DEBUG_C.index("NTSTATUS unixcall_wine_dbg_write( void *args )\n{", start)
 debug_write = DEBUG_C[start:DEBUG_C.index("\n}\n", function) + 3]
-assert debug_write.count("ios_skip_repeated_com_log") == 2
-assert "    if (ios_skip_repeated_com_log( params->str, params->len )) return params->len;\n" \
-       "    int ret = write( 2, params->str, params->len );\n" \
-       "    ios_steam_api_dbg_hook( params->str, params->len );" in debug_write
 patched = debug_write
 
 before = r"""

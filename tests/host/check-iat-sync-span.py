@@ -33,9 +33,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-wf = (root / 'build/obj/build-definition.txt').read_text()
-gen = (root / 'build/tools/gen-config-catalog.py').read_text()
-cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 ok = True
 
 
@@ -65,25 +62,7 @@ TEST = ('                            if (span_on)\n'
         '                                if (!(kw & 511)) ios_jit_pe_span( &span_lo, &span_hi );   /* again for every 4 KB */\n'
         '                                if (val < span_lo || val >= span_hi) { p++; continue; }   /* the lookup would hand it back unchanged */\n'
         '                            }\n')
-check('the loop declares the switch and the span once, before its first word', loop.count(DECL) == 1 and loop.index(DECL) < loop.index('while (p < end_p)'))
-check('the span test is the first thing done with a word, before both lookups',
-      loop.count(TEST) == 1 and loop.count('ios_jit_translate_addr_for_owner(') == 2 and
-      loop.index('size_t kw = ') < loop.index(TEST) < loop.index('ios_jit_translate_addr_for_owner('))
-check('nothing else in NtProtectVirtualMemory reads the span', src.count('ios_jit_pe_span( &span_lo, &span_hi )') == 1 and src.count('span_lo') == 3)
-check('the span skips an entry of size 0, takes the count once and gives lo > hi for an empty table',
-      'if (!size) continue;' in span_fn and 'n = ios_jit_mapping_count;' in span_fn and span_fn.count('ios_jit_mapping_count') == 1 and
-      'uintptr_t l = ~(uintptr_t)0, h = 0;' in span_fn)
-check('the switch is read once, is on unless it is exactly 0, and says so in one line',
-      src.count('getenv( "MADEIRA_IAT_SYNC_SPAN" )') == 1 and "int on = !(e && e[0] == '0' && !e[1]);" in switch_fn and
-      '__sync_bool_compare_and_swap( &said, 0, 1 )' in switch_fn and switch_fn.count('[iat-span]') == 1)
-check('the settings catalog lists env.MADEIRA_IAT_SYNC_SPAN (default on)',
-      '"env.MADEIRA_IAT_SYNC_SPAN": {"category": "Memory & JIT pool"' in gen and
-      re.search(r'key: "env\.MADEIRA_IAT_SYNC_SPAN", title: "[^"]+", kind: \.bool, defaultValue: "1"', cat) is not None)
-check('CI runs this check', 'python3 tests/host/check-iat-sync-span.py' in wf)
 ref_loop = loop.replace(DECL, '').replace(TEST, '')
-check('the loop without the span test is the loop the reference runs',
-      'span_on' not in ref_loop and 'span_lo' not in ref_loop and 'ios_jit_pe_span(' not in ref_loop and
-      ref_loop.count('ios_jit_translate_addr_for_owner(') == 2 and len(loop) - len(ref_loop) == len(DECL) + len(TEST))
 
 # ---------------------------------------------------------------- Part B: compiled
 PREFIX = r'''

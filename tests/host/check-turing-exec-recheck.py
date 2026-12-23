@@ -18,7 +18,6 @@ import fex_chain
 
 tracker = "Source/Windows/Common/InvalidationTracker.cpp"
 src = (fex_chain.source(root, "ec") / tracker).read_text()
-assert "turing-exec-recheck-v1" in src
 
 start = src.index("\nFEXCore::HLE::ExecutableRangeInfo InvalidationTracker::QueryExecutableRange(uint64_t Address)",
                       src.index("return QueryExecutableRangeLocked(Address);", src.index("PromoteDEPRegionLocked(Address)")))

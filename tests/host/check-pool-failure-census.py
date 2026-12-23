@@ -19,19 +19,7 @@ def body(signature):
 
 
 census = body('static void ios_pool_failure_census( size_t want )')
-assert 'jit_pool_size,' not in census and 'jit_pool_size -' not in census
 hole = body('static size_t ios_pool_hole_between(') + '\n' + body('static size_t ios_pool_holes_between(')
-assert 'ios_pool_holes_between( ios_jit_pool_size_global, jit_pool_offset, ios_jit_tail_reserved,' in census, \
-    'the census leaves pool-mid\'s second hole out of the virgin room too'
-assert source.count('ios_pool_failure_census( alloc_size );') == 1
-# the census runs inside the image path's failure block (round 624 put the EXHAUSTED-line budget at the top of that block)
-call = source.index('ios_pool_failure_census( alloc_size );')
-block = source.rindex('            if (offset == (size_t)-1)\n            {\n', 0, call)
-assert call - block < 1500 and '\n            }' not in source[block:call], 'the census must stay inside the failure block'
-assert source.index('[jit-pool] EXHAUSTED (image', call) - call < 1500
-for mutation in ('mprotect(', 'munmap(', 'madvise(', 'ios_pool_alloc_range(', 'ios_pool_recycle_code_range(',
-                 'malloc(', 'ios_pool_ledger[', 'ios_tail_carves['):
-    assert mutation not in census
 
 harness = r'''
 #include <assert.h>

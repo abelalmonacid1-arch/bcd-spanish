@@ -8,9 +8,7 @@ ios_sc2_note_growth says in 256 MB steps how far the helper has committed into
 each of its large grants. Compiles it and checks: a line at each new 256 MB
 step and none below it or for a lower commit; a commit past the real part
 reported with the real and reported sizes; the metadata regions left out; a
-restarted helper (new PEB) counted from 0 again; and textually that
-ios_sc2_note_commit feeds it every commit inside a grant.
-Needs python3 and a C compiler.
+restarted helper (new PEB) counted from 0 again.
 """
 from pathlib import Path
 import subprocess
@@ -83,10 +81,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-sc-growth-') as directory:
     run = subprocess.run([str(exe)], capture_output=True, text=True)
     print(run.stdout, end='')
     assert run.returncode == 0, run.stdout + run.stderr
-
-note = native[native.index('static void ios_sc2_note_commit( void *addr, SIZE_T size )'):]
-note = note[:note.index('\n}\n')]
-assert ('if (gi >= 0 && (c != IOS_SC2_C_OK || a - g[gi].view < g[gi].real))   /* a commit in this grant */\n'
-        '        ios_sc2_note_growth( a, size, &g[gi], peb );') in note, 'ios_sc2_note_commit must feed the growth lines'
-assert 'int i, n = 0, gi = -1, c, owner;' in note, 'gi must start at -1 so a commit outside every grant is not counted'
-print('PASS: ios_sc2_note_commit feeds every commit inside a grant to the growth lines')

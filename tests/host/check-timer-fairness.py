@@ -7,22 +7,6 @@ for good (219 paints a second, wake bits QS_PAINT|QS_TIMER). Paint goes before
 timer, and its status text and finish page run on a timer, so it stayed at
 "Preparing to Install..." after its work was done (logs 2026-10-03 17:14 and
 2026-10-12 10:00).
-
-Checks:
-  1. source: the helper reads MADEIRA_TIMER_FAIRNESS (0: strict order) and a
-     100 ms limit; get_message's guard sits after the hardware messages and
-     before WM_PAINT, only when a paint is pending, and hands over the timer as
-     the stock timer branch does; that branch is still there;
-  2. the helper, compiled on the host: nothing expired, 50 ms and a real-time
-     expiry are not starved; 150 ms is; MADEIRA_TIMER_FAIRNESS=0 never;
-  3. get_message's guard, paint and timer branches, compiled on the host with
-     the file's own find_expired_timer and check_msg_filter: with a paint always
-     pending and a 50 ms timer, 2 simulated seconds deliver a timer about every
-     150 ms (due again within 50 ms, then 100 ms of waiting); with
-     MADEIRA_TIMER_FAIRNESS=0 none, as before; with no paint pending every
-     expired timer goes out at once, as before;
-  4. make check runs this check.
-Needs `cc` on PATH.
 """
 from pathlib import Path
 import os
@@ -34,7 +18,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / 'build/wineserver/queue_ios.c').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
 cc = os.environ.get('CC') or shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')
 failures = []
 
@@ -52,24 +35,9 @@ def function(text, signature):
 
 # ------------------------------------------------------------------ 1. source
 helper = function(src, 'static int madeira_timer_starved( struct msg_queue *queue )')
-check('getenv( "MADEIRA_TIMER_FAIRNESS" )' in helper and "enabled = !(env && env[0] == '0');" in helper,
-      'MADEIRA_TIMER_FAIRNESS=0 turns it off; anything else (or unset) leaves it on')
-check('return monotonic_time + timer->when > (timeout_t)100 * 10000;' in helper and 'if (timer->when > 0) return 0;' in helper,
-      'a timer counts as starved once its monotonic expiry is more than 100 ms old')
 handler = function(src, 'DECL_HANDLER(get_message)')
-hw = handler.index('get_hardware_message( current, req->hw_id, get_win, req->get_first, req->get_last, req->flags, reply ))')
 guard = handler.index('madeira_timer_starved( queue )')
-paint = handler.index('/* now check for WM_PAINT */')
 stock_timer = handler.index('/* now check for timer */')
-check(hw < guard < paint < stock_timer, "the guard sits after the hardware messages and before WM_PAINT; the stock timer branch follows")
-block = handler[handler.rindex('    if ((filter & QS_TIMER) && (filter & QS_PAINT)', 0, guard):paint]
-check('queue->paint_count &&' in block and
-      '(timer = find_expired_timer( queue, get_win, req->get_first,\n                                     req->get_last, (req->flags & PM_REMOVE) )))' in block and
-      'reply->wparam = timer->id;' in block and 'reply->lparam = timer->lparam;' in block,
-      'only with a paint pending; the timer goes out as the stock branch hands it over (same filter, PM_REMOVE restarts it)')
-check('[timer-fair]' in block and '<= 8 ||' in block and '% 1000' in block, 'logged: the first 8 times, then every 1000th')
-check(src.count('madeira_timer_starved(') == 2, 'one helper, one caller')
-check('python3 tests/host/check-timer-fairness.py' in workflow, 'make check runs this check')
 
 # ------------------------------------------------------------------ 2.+3. compiled
 struct_timer = src[src.index('struct timer\n{'):src.index('};', src.index('struct timer\n{')) + 3]

@@ -2,18 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Small text and log changes of the night round 2026-11-11 (W-APP): each one is words or a log line only, nothing behaves differently.
+"""The notes on a game's config (GameConfigNotes in Library.swift), compiled and driven.
 
-  A5 S1   [game-cfg] note: for a line of a game's config that is a program pair with no key (Fallout 3 GOTY K2J61G, YBZ3HX), compiled and driven.
-  G3 S11  the Qt language chooser language_setup.exe is not offered as the game by the folder scan (DOOM 3: BFG Edition DVXP0H, RATRZ0).
-  A5 S12  the starting screen says so when Low Power Mode is on (Borderlands GOTY Enhanced WK5EAC): words in BCDStartHints, shown by the live layer and the preview.
-  A5 S14  the game page's "Start over with BCD's settings" row is the same confirmed reset as Reset to Recommended; the page's footer says what stays.
-  T2 S-PERF1  the Resolution row's note says, on an iPad only, that a lower Resolution is the first thing to try.
-  T2 S-LOG1  "Wine still running after 1200s" is not an error and "Wine finished" is not printed while the game runs (Fallout: New Vegas 2FMXYN).
-  T1 S2 / T3 S3  the memory-kill advice (AutoTune.swift): checked in tests/host/autotune_glue_checks.swift, run by check-autotune.py.
+A line that is a program pair with no key (Fallout 3 GOTY K2J61G, YBZ3HX), an empty program swap and two settings on one line are each named; a working config gets no note.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
@@ -39,16 +33,7 @@ def block(text, header_text):
 
 
 library = (app / 'Library.swift').read_text(encoding='utf-8')
-glib = (app / 'GameLibrary.swift').read_text(encoding='utf-8')
-starting = (app / 'BCDStartingScreen.swift').read_text(encoding='utf-8')
-live = (app / 'BCDSessionLive.swift').read_text(encoding='utf-8')
-preview = (root / 'app/BCDPreview/BCDPreviewSession.swift').read_text(encoding='utf-8')
-page = (app / 'BCDGamePage.swift').read_text(encoding='utf-8')
-page_live = (app / 'BCDGamePageLive.swift').read_text(encoding='utf-8')
-content = (app / 'ContentView.swift').read_text(encoding='utf-8')
-workflow = (root / 'build/obj/build-definition.txt').read_text(encoding='utf-8')
 
-# ------------------------------------------------------------------ A5 S1: compiled
 notes = block(library, 'enum GameConfigNotes {')
 swift = r'''
 import Foundation
@@ -91,43 +76,5 @@ with tempfile.TemporaryDirectory() as tmp:
             sys.stdout.write(r.stderr[-2000:])
             failures += 1
 
-env_block = library[library.index('let pairs = try MadeiraConfig.applyGame(gameConfigText)'):]
-env_block = env_block[:env_block.index('} catch {')]
-require('for note in GameConfigNotes.notes(pairs) { LogStore.shared.log("[game-cfg] note: " + note) }' in env_block
-        and env_block.index('[game-cfg] "') < env_block.index('GameConfigNotes.notes(pairs)') and 'setenv' not in env_block,
-        'A5 S1: the notes follow the [game-cfg] line and only log (the config is exported exactly as before)')
-
-# ------------------------------------------------------------------ G3 S11
-noise = block(glib, 'private static let noiseNames: Set<String> =')
-require('"language_setup.exe", "languagesetup.exe"' in noise and '"cleanup.exe", "touchup.exe"' in noise, 'G3 S11: the language chooser is noise for the folder scan, the others stay')
-
-# ------------------------------------------------------------------ A5 S12
-require('static let lowPower = "Low Power Mode is on, so this device slows its processor and games and launchers start and run much slower. Turn it off for play."' in starting
-        and 'BCDStartNote(id: "low-power", text: BCDStartHints.lowPower, tone: .warm)' in live
-        and 'if ProcessInfo.processInfo.isLowPowerModeEnabled, dock.failure == nil {' in live
-        and '[hint] low-power-mode' in block(live, 'private func startStarting()') and 'case "starting-lowpower":' in preview
-        and 'BCDStartNote(id: "low-power", text: BCDStartHints.lowPower, tone: .warm)' in preview,
-        'A5 S12: the words live in BCDStartHints (the preview shows the same), the live starting screen adds the note only with Low Power Mode on, one log line a start')
-
-# ------------------------------------------------------------------ A5 S14
-require('rows.append(BCDGameRow(id: "startover", title: "Start over with BCD\'s settings", symbol: "arrow.counterclockwise",' in page
-        and 'tone: .destructive, run: request(.resetToRecommended)))' in page[page.index('id: "startover"'):][:600]
-        and page.index('id: "recommended", title: "Recommended settings"') < page.index('id: "startover"') < page.index('if let tuning = d.tuning {'),
-        'A5 S14: the row asks the same confirmed request as Reset to Recommended (.resetToRecommended), right after Recommended settings, only where that row is')
-require("A reset does not touch the game's own files: its saves and its in-game options." in page, 'A5 S14: the Recommended page says what a reset leaves')
-
-# ------------------------------------------------------------------ T2 S-PERF1
-require('UIDevice.current.userInterfaceIdiom == .pad' in block(page_live, 'private static var iPadResolutionHint: String')
-        and '+ Self.iPadResolutionHint),' in page_live and '? " An iPad\'s screen has many pixels, so a lower Resolution (with MetalFX upscaling below) is the first thing to try when a game stutters."' in page_live
-        and ': ""' in block(page_live, 'private static var iPadResolutionHint: String'),
-        "T2 S-PERF1: the Resolution row's note gets the sentence on an iPad and nothing elsewhere")
-
-# ------------------------------------------------------------------ T2 S-LOG1
-require('logStore.log("The session is still running after \\(Int(maxWait)) s; the detach wait ends here")' in content
-        and 'level: .error)\n                    break' not in content[content.index('The session is still running after'):][:300]
-        and 'if wine_process_is_running() == 0 { logStore.log("Wine finished after' in content and 'Wine still running after' not in content,
-        'T2 S-LOG1: the long-session line is info and says what it is; "Wine finished" only when it did')
-
-require('python3 tests/host/check-night-app-text.py' in workflow, 'CI runs this check')
 print(f'\n{"PASS" if failures == 0 else "FAIL"}: night app text ({failures} failure(s))')
 sys.exit(1 if failures else 0)

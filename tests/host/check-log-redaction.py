@@ -22,27 +22,17 @@ fake values only:
     element, which is hidden whole;
   - for every output buffer size the copy is the full copy, cut and ended with
     "...", never longer than the buffer, and never shows a fake secret.
-It also checks the wiring: every line that logs a command line or the
-program's arguments (spawn_process and NtCreateUserProcess in process_ios.c,
-its cmdline-tail echo, the environment trace in env_ios.c, the [WineProc] argv
-lines in WineProcessBridge.m) goes through the header, no raw debugstr of a
-command line is left in build/ntdll-unix, and the program still receives the
-unredacted arguments.
 
 No Wine, SDK, device or credentials are needed. Run with python3.
 
 madeira-bcd: taken from upstream Madeira (88d6143 and later, check-log-redaction.py; GPL-3.0-or-later with the Madeira Converter
-Exception). The Epic start arguments and the wiring checks at the end are BCD's own; the "cmdline-tail" echoes ([proc-gate] steamwebhelper, [sc-cef], [ea-cef], [ubi-cef], [cef-one]) share one helper.
+Exception). The Epic start arguments are BCD's own.
 """
-import os, re, shutil, subprocess, tempfile
+import os, shutil, subprocess, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CC = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
-
-
-def read(rel):
-    return (ROOT / rel).read_text(encoding="utf-8").replace("\r\n", "\n")
 
 
 def check(ok, what, detail=None):
@@ -219,40 +209,5 @@ with tempfile.TemporaryDirectory(prefix="madeira-redact-") as tmp:
                       (line, cap, got, got_w, want))
             caps += 1
     check(caps > 1000, "every buffer size gives the full copy cut with \"...\", never more, no secret (%d sizes, char and UTF-16)" % caps)
-
-# wiring
-nt = ROOT / "build/ntdll-unix"
-proc = read("build/ntdll-unix/process_ios.c")
-env = read("build/ntdll-unix/env_ios.c")
-bridge = read("app/Madeira/WineProcessBridge.m")
-include = '#define MADEIRA_REDACT_WINE\n#include "../madeira_redact.h"'
-check(include in proc and include in env, "process_ios.c and env_ios.c include the header with MADEIRA_REDACT_WINE")
-raw = re.compile(r"debugstr_(?:us|w|wn)\s*\(\s*&?\s*(?:params\s*->\s*CommandLine|cmdline|cmd_line)\b")
-hits = [f.name for f in sorted(nt.glob("*.c")) if raw.search(f.read_text(encoding="utf-8"))]
-check(not hits, "no raw debugstr of a command line in build/ntdll-unix", hits)
-check(re.search(r"creating child thread for %s[^;]*madeira_debugstr_cmdline_us\(\s*&params->CommandLine", proc, re.S),
-      "spawn_process logs the redacted command line")
-check(len(re.findall(r"madeira_debugstr_cmdline_us\(\s*&params->CommandLine\s*\)", proc)) == 3
-      and re.search(r'ERR\("NtCreateUserProcess: image=%s cmdline=%s\\n",\s*debugstr_us\( &params->ImagePathName \), madeira_debugstr_cmdline_us\( &params->CommandLine \)\);', proc),
-      "spawn_process ERR, NtCreateUserProcess ERR and the TRACE: all three redacted")
-check("madeira_debugstr_cmdline_w(cmdline)" in env, "env_ios.c's command-line TRACE is redacted")
-helper = proc[proc.index("static void ios_cmdline_tail("):]
-helper = helper[:helper.index("\n}\n")]
-check("madeira_redact_line_w( (const unsigned short *)line" in helper and "shown[tstart + ti]" in helper and "(char)line" not in helper,
-      "the cmdline-tail echo is cut from the redacted line")
-check(len(re.findall(r"ios_cmdline_tail\( nbuf, o, tail \);", proc)) == 5
-      and "tail[ti] = (char)nbuf[" not in proc and "WCHAR c = nbuf[tstart + ti];" not in proc,
-      "all five cmdline-tail echoes ([proc-gate] steamwebhelper, [sc-cef], [ea-cef], [ubi-cef], [cef-one]) use it")
-check('#include "../../build/madeira_redact.h"' in bridge
-      and "madeira_redact_arg_a(extra_argv[i], &credential_next, shown, sizeof(shown));" in bridge
-      and 'argv[%d] = %s\\n", 2 + i, shown);' in bridge
-      and 'argv[%d] = %s\\n", 2 + i, extra_argv[i]);' not in bridge,
-      "WineProcessBridge.m logs each argument redacted")
-for name, text in (("WineProcessBridge.m", bridge), ("process_ios.c", proc), ("env_ios.c", env)):
-    check(not re.search(r'(dprintf|fprintf|NSLog|os_log|LOG)\([^;]*\bgetenv\("MADEIRA_ARGS"\)', text), name + ": MADEIRA_ARGS is never printed")
-check("for (int i = 0; i < extra_argc; i++) argv[argc++] = extra_argv[i];" in bridge,
-      "the program still receives the unredacted arguments")
-wf = read("build/obj/build-definition.txt")
-check("python3 tests/host/check-log-redaction.py" in wf, "CI runs this check")
 
 print("PASS: credential-like values are redacted from every logged command line")

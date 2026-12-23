@@ -6,15 +6,7 @@
 
 winemetal (dxmt/src/winemetal/unix/winemetal_unix.c) has MADEIRA_GPU_TRACE=slow=<ms>,S,N (the frame trace starts after 3 presents in
 a row more than <ms> apart) and MADEIRA_GPU_STALL_MS=<ms> (a command buffer unfinished <ms> after its commit is named once per stall,
-then how long it waited to be scheduled and how long the GPU ran it). Checks:
-  - the buffer is tracked before its commit, the remote path untouched;
-  - that code, cut from the file and compiled as Objective-C on the host with a fake command buffer and a fake clock: the old trace
-    form T,S,N works as before; slow mode ignores a single long gap, starts a trace on the third slow present in a row, keeps 60 s
-    between traces and starts the value dumps with the first trace; off for an empty, zero or unreadable value; the stall watch is
-    off (no thread, no handler) outside 100-60000 ms, names the oldest unfinished buffer once per stall with its state, prints the
-    scheduled/GPU split when that buffer completes, counts what the 256 slots cannot hold;
-  - CI runs this check.
-SKIP (exit 0) when no dxmt sources are available.
+then how long it waited to be scheduled and how long the GPU ran it).
 """
 import os
 import pathlib
@@ -35,22 +27,13 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-gpu-stall.py" in wf)
-
 if not (src / "winemetal" / "unix" / "winemetal_unix.c").is_file():
-    print(f"SKIP: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)")
-    print("PASS: gpu stall (static part)" if ok else "FAIL: gpu stall")
-    sys.exit(0 if ok else 1)
+    print(f"FAIL: gpu stall: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)")
+    sys.exit(1)
 
 with tempfile.TemporaryDirectory() as tmp:
     t = pathlib.Path(tmp)
     after = (src / "winemetal" / "unix" / "winemetal_unix.c").read_text()
-    commit = after[after.index("static NTSTATUS\n_MTLCommandBuffer_commit(void *obj) {"):]
-    commit = commit[:commit.index("\n}\n")]
-    check("the buffer is tracked before its commit (Metal takes handlers only before it), the remote path untouched",
-          commit.index("madeira_gs_track((id<MTLCommandBuffer>)params->handle);") < commit.index("[(id<MTLCommandBuffer>)params->handle commit];")
-          and commit.index("return STATUS_SUCCESS;\n  }") < commit.index("madeira_gs_track("))
 
     def cut(start, end_marker, text=after):
         a = text.index(start)

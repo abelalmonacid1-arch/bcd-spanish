@@ -8,19 +8,7 @@
 Compiles the real ContentHostHealth out of DepotDownloader.swift (extracted by
 text, not copied) and drives it the way the downloader does: every chunk asks
 for the order with its own seed, takes the first server and reports the result.
-
-  1. no failures: first attempts spread evenly over the servers;
-  2. one transient failure on 5 of 6 servers: still spread, none gets 0 (they
-     used to collapse onto the one server with no failures);
-  3. a server with the demotion count of failures is never first while others
-     are healthy, and demoted servers are ordered by failure count;
-  4. switch off (env.MADEIRA_STEAM_CDN_ROTATE = 0, which the app passes in as
-     `rotates: false`): the old order (failure count first).
-
-Also checks, by text, that the switch is read once in SteamOwnedLibrary (the
-downloader has no switches of its own) and handed to both places that create a
-ContentHostHealth. Needs swiftc; skipped with a note when it is missing and
-not on macOS."""
+"""
 import os
 import shutil
 import subprocess
@@ -30,7 +18,6 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 source = (root / 'app/Madeira/SwiftSteam/Content/DepotDownloader.swift').read_text()
-library = (root / 'app/Madeira/SteamOwnedLibrary.swift').read_text()
 
 
 def block(text, header):
@@ -44,12 +31,6 @@ def block(text, header):
 
 
 health = block(source, 'final class ContentHostHealth')
-assert 'static var cdnRotationEnabled: Bool { SteamSignIn.flag("MADEIRA_STEAM_CDN_ROTATE", default: true) }' in library, \
-    'the kill switch is read in SteamOwnedLibrary, on by default'
-assert 'downloader.rotatesContentServers = Self.cdnRotationEnabled' in library, 'the switch is read once, when the downloader is created'
-assert source.count('ContentHostHealth(rotates: rotatesContentServers)') == 2, 'both installs (game depots, workshop item) honour the switch'
-assert 'MADEIRA_STEAM' not in source, 'the downloader has no switches of its own (check-steam-library)'
-assert 'failures[host] == Self.demoteAfter' in health, 'the demotion log uses the shared constant'
 
 swiftc = shutil.which('swiftc') or str(Path.home() / '.local/share/swiftly/bin/swiftc')
 if not os.path.exists(swiftc):

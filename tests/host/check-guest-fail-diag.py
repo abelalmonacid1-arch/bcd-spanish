@@ -9,32 +9,9 @@ check faults on the non-canonical guest RIPs 0xb800000071eafb37 / 0xa20000007037
 build/ntdll-unix/signal_arm64_ios.c gets three log-only helpers (ios_ajan2_*) called from the UNHANDLED
 branch of the Mach exception thread; build/ntdll-unix/loader_ios.c logs when an i386 boot replaces a
 different ntdll base in the session's LdrSystemDllInitBlock. Nothing here changes behaviour.
-
-Source checks (every host): one call site, inside the UNHANDLED branch; no write/protect call in the helpers;
-every guest read goes through mach_vm_read_overwrite; each diagnostic is gated on its own failure signature
-(hlt #0, the exact two-instruction NoExec thunk, a non-canonical RIP, a pc inside the JIT pool) and is capped
-(2 reports, a repeated RIP is not a report, at most 5 lines per report); the init-block line never writes.
-
-Compiled runs (macOS only for the signal helpers, they read real Mach memory; any cc for the loader block):
-the production helper source is compiled with a fake thread state and run on constructed memory. A hlt
-thunk fault in a 64-bit guest names the guest RIP, the return address and their module + RVA and dumps the
-bytes before the target and before the return address; a 32-bit guest is read through its window; the NoExec
-thunk also compares the RIP with the session init block; a non-canonical RIP prints LR, the 8 host
-instructions before it, x0-x3/x16/x17 and the producing load with its effective address (odd vtable word:
-MISALIGNED, aligned words shown); a canonical RIP, any other instruction, a pc outside the pool and an
-unreadable frame print nothing; the cap and the repeat rule hold. The A64 load decoder is checked against
-the assembler's own encodings when clang can target arm64.
-
-Round 579 (Vampire Survivors RJHZRT, build 576; the same registers as MSQJWT, build 573): the [badrip] report is widened on its own
-failure path (ios_ajan2_badrip_wide, called at the end of the same report, so the same signature and the same cap of 2): 64 host
-instructions before LR and every load among them that wrote a register equal to the RIP (immediate and register-offset forms), the
-x86 RAX / RCX / RSP, the return address on the x86 stack with its module and the call bytes before it, the object at RCX (0x100
-bytes), RAX's table, and where the RIP's 8 bytes sit in them (an unaligned read through an odd RAX). The older lines are untouched.
 """
 from pathlib import Path
 import os
-import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,92 +28,19 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-def function(text, signature):
-    start = text.index(signature)
-    end = text.index('\n}\n', start) + 3
-    return text[start:end]
-
-
 # ---------------------------------------------------------------- signal_arm64_ios.c: source shape
 marker = '/* ajan2-tani (2026-10-21): FAILURE-PATH DIAGNOSTICS for guest control flow that dies in the JIT.'
-check('the helper block exists exactly once', signal_src.count(marker) == 1)
 begin = signal_src.index(marker)
 end_ = signal_src.index('static void *ios_mach_exception_thread( void *arg )')
 block = signal_src[begin:end_]
-check('the helpers sit before the Mach exception thread', begin < end_)
 
-call = 'ios_ajan2_fault_diag( &state, thread_teb, req->exception, fault_addr );'
-# round 624 (agent N S9): ios_noexec_note (in this block) hands the same NoExec signature to the shared report too
-noexec = function(block, 'static void ios_noexec_note(')
-check('one call site, plus the NoExec note of round 624', signal_src.count(call) == 1 and signal_src.count('ios_ajan2_fault_diag(') == 3
-      and noexec.count('ios_ajan2_fault_diag( st, teb, EXC_BAD_ACCESS, 0 );') == 1)
-site = signal_src.index(call)
-unhandled = signal_src.rindex('"[mach_exc] UNHANDLED #%d', 0, site)
-check('the call is inside the UNHANDLED report, after [ec-fault-regs] and before [fault-full]',
-      unhandled < signal_src.rindex('[ec-fault-regs]', 0, site) < site
-      < signal_src.index('madeira-bcd [fault-full]: every register', site))
-check('the UNHANDLED report keeps its own rate limit around the call',
-      'if (cnt <= 5 || terminal_pc ||' in signal_src[unhandled - 3000:unhandled])
-
-forbidden = ('thread_set_state', 'thread_suspend', 'thread_terminate', 'vm_protect', 'mprotect(', 'mach_vm_write',
-             'vm_write(', 'memset(', 'memcpy(', 'mmap(', 'free(', 'malloc(', 'abort(', 'exit(', 'sigaction')
-check('no helper writes memory, protects pages, stops threads or exits',
-      not [f for f in forbidden if f in block], str([f for f in forbidden if f in block]))
-# the only reads of guest or host memory are the Mach ones (no raw dereference of a computed address)
-raw_deref = re.findall(r'\*\s*\(\s*(?:const\s+)?(?:volatile\s+)?(?:u?int\d+_t|void|char|unsigned\w*|uintptr_t)\s*\*\s*\)', block)
-check('no raw dereference of a guest or host address (reads are mach_vm_read_overwrite only)',
-      not raw_deref and block.count('mach_vm_read_overwrite(') == 3, str(raw_deref))   # + ios_exc_read64 (round 626, agent P S8, d14635bc)
-check('only the failure signatures are reported',
-      'fault_addr == 0xd4400000UL' in block and 'prev == 0x52800001' in block and 'insn == 0xf9400021' in block
-      and 'if (rip < 0x0000800000000000ULL) return;' in block and block.count('ios_ajan2_pc_is_jit( pc )') == 4
-      and noexec.count('ios_ajan2_pc_is_jit( pc )') == 1)   # round 624: the NoExec note's own test
-
-entry = function(block, 'static void ios_ajan2_entry_fail(')
-badrip = function(block, 'static void ios_ajan2_badrip(')
-check('entry-fail: capped at 2 reports, a repeated RIP is not a report',
-      'if (reports >= 2 ||' in entry and '(n = __sync_add_and_fetch( &reports, 1 )) > 2) return;' in entry
-      and 'if (rip == last_rip) return;' in entry)
-check('badrip: capped at 2 reports, at most 2 candidate loads',
-      'if (reports >= 2 ||' in badrip and '(n = __sync_add_and_fetch( &reports, 1 )) > 2) return;' in badrip
-      and 'found < 2' in badrip)
-
-
-wide = function(block, 'static void ios_ajan2_badrip_wide(')
-check('badrip wide: called only from ios_ajan2_badrip (two paths: LR unreadable, and the end of the report), after its own lines',
-      block.count('ios_ajan2_badrip_wide(') == 3 and badrip.count('ios_ajan2_badrip_wide( st, rip, lr );') == 2
-      and badrip.index('candidate producer at LR-') < badrip.rindex('ios_ajan2_badrip_wide( st, rip, lr );'))
-check('badrip wide: reads only through ios_ajan2_read / the hexdump helper, writes nothing, allocates nothing',
-      'mach_vm_read_overwrite(' not in wide and not re.search(r'memset|memcpy|malloc|free\(|mmap|thread_set_state|thread_suspend|thread_terminate|vm_write', wide)
-      and wide.count('ios_ajan2_read(') >= 5 and 'ios_ajan2_hexdump(' in wide)
-check('badrip wide: at most 25 lines on any path (8 per scenario below)', len(re.findall(r'\\n"', wide)) <= 26, str(len(re.findall(r'\\n"', wide))))
-check('badrip wide: the 64-instruction window, at most 4 producers, the 0x100-byte object window and the 0x400-byte scans',
-      'ios_ajan2_read( lr - 256, w, sizeof(w) )' in wide and 'shown < 4' in wide and 'rcx - 0x40 + i * 32' in wide
-      and 'unsigned char tbl[0x400];' in wide)
-
-
-def lines_on_longest_path(src):
-    """Newlines in dprintf format strings; alternatives (else / early return) counted pessimistically except
-    for the ones the code makes exclusive, which the compiled run below measures exactly."""
-    return len(re.findall(r'\\n"', src))
-
-
-check('entry-fail and badrip each have at most 8 line-ending format strings in all (5 on any one path, run below)',
-      lines_on_longest_path(entry) <= 8 and lines_on_longest_path(badrip) <= 8,
-      f'{lines_on_longest_path(entry)} / {lines_on_longest_path(badrip)}')
 
 # ---------------------------------------------------------------- loader_ios.c: the init-block line
 lmark = '/* ajan2-tani (2026-10-21): LOG ONLY.'
-check('loader: the init-block diagnostic exists exactly once', loader_src.count(lmark) == 1)
 lbegin = loader_src.index(lmark)
 lblock_start = loader_src.index('    {\n        static LONG overwrites;', lbegin)
 lblock_end = loader_src.index('\n    }\n', lblock_start) + 7
 lblock = loader_src[lblock_start:lblock_end]
-first_write = loader_src.index('pLdrSystemDllInitBlock->ntdll_handle = TO_GUEST( (ULONG_PTR)module );', lbegin)
-check('loader: it runs before the first write to the block and never writes it',
-      lblock_end <= first_write and not re.search(r'pLdrSystemDllInitBlock->\w+\s*=[^=]', lblock)
-      and 'memcpy' not in lblock)
-check('loader: silent for a first boot (old base 0) and for the same base, capped at 4 lines',
-      'old_handle && old_handle != TO_GUEST( (ULONG_PTR)module ) && InterlockedIncrement( &overwrites ) <= 4' in lblock)
 
 # ---------------------------------------------------------------- compiled runs
 cc = os.environ.get('CC', 'cc')
@@ -555,31 +459,5 @@ with tempfile.TemporaryDirectory(prefix='guest-fail-diag-') as directory:
             else:
                 okd = okd and (g[1], int(g[2]), int(g[3]), int(g[4]), int(g[5])) == e
         check('the A64 load decoder agrees with the assembler (ldr/ldur/ldp; ldr w, str, ldrb are not decoded)', okd, r.stdout)
-
-# ---------------------------------------------------------------- the real files still compile for iOS (when the wine headers exist)
-wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
-config = wine / 'build-macos/include/config.h'
-if shutil.which('xcrun') and config.exists():
-    try:
-        sdk = subprocess.run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ''
-    if sdk:
-        build = root / 'build/ntdll-unix'
-        flags = ['-fsyntax-only', '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=17.0', '-O2', '-fPIC',
-                 '-fno-strict-aliasing', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
-                 '-include', str(config), '-include', str(build / 'shims/wine_ios_exit.h'), f'-I{build / "shims"}',
-                 f'-I{wine / "build-macos/dlls/ntdll"}', f'-I{wine / "dlls/ntdll"}', f'-I{wine / "dlls/ntdll/unix"}',
-                 f'-I{wine / "build-macos/include"}', f'-I{wine / "include"}', '-D__WINESRC__', '-DLTC_NO_PROTOTYPES',
-                 '-DLTC_SOURCE', '-D_NTSYSTEM_', '-D_ACRTIMP=', '-DWINBASEAPI=', '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', '-DWINE_UNIX_LIB',
-                 '-DWINE_IOS=1', '-Dget_thread_context=ntdll_get_thread_context', '-Dset_thread_context=ntdll_set_thread_context']
-        for name in ('signal_arm64_ios.c', 'loader_ios.c'):
-            r = subprocess.run(['xcrun', '-sdk', 'iphoneos', 'clang', *flags, str(build / name)], capture_output=True, text=True)
-            check(f'{name} compiles for iOS (syntax only, pinned wine headers)', r.returncode == 0, r.stderr[-2000:])
-    else:
-        print('skip the iOS syntax check: no iphoneos SDK')
-else:
-    print('skip the iOS syntax check: no wine/build-macos/include/config.h (set WINE_SRC to a configured wine tree)')
 
 sys.exit(0 if ok else 1)

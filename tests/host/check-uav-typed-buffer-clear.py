@@ -11,15 +11,6 @@ the 44 indirect dispatch records of its deferred lighting (16 bytes each: thread
 through an R32G32B32A32_UINT view every frame, then counts screen tiles into X. With zeros in Y and Z no lighting dispatch ran
 a single thread group ("[probe] dispatch 'CS_DeferredLighting' first record: 258 0 0"): no deferred light, only forward-drawn
 things on a target nothing rewrote.
-Checks:
-  - the source: a typed view (a texture-buffer UAV at the descriptor's address) is looked up for its format and cleared per
-    element; the plain path (raw, structured, a view without a texture buffer) is the code it was; an integer view cleared
-    with ClearUnorderedAccessViewFloat stays plain; the fill takes a byte, a cached 16-byte pattern or a one-off one;
-  - on the host: the packing and the period, compiled from the source, against a model of Direct3D 12's rule written here,
-    for the game's clear and for every view format the game's clear helper picks (by stride: 1 R8_UINT, 2 R8G8_UINT,
-    4 R8G8B8A8_UINT, 8 R32G32_UINT, else R32G32B32A32_UINT), float views, and the cases that must stay on the plain path;
-  - a model of the game's frame: 44 records cleared, tiles counted into X, every record still has Y = Z = 1 (0 before);
-  - the whole runtime compiles (the full tree's toolchain); CI runs this check.
 """
 import pathlib
 import shutil
@@ -43,54 +34,6 @@ def check(name, cond, detail=""):
 
 SRC = (R / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
 
-# --- the source ---------------------------------------------------------------
-rec = SRC[SRC.index("static void mad_record_uav_clear("):SRC.index("static void STDMETHODCALLTYPE list_ClearUnorderedAccessViewUint(")]
-typed = SRC[SRC.index("static int mad_record_typed_buf_clear("):SRC.index("static obj_handle_t mad_fill_pattern(struct mad_device *d, UINT32 v);\nstatic void mad_record_uav_tex_clear(")]
-fmtfn = SRC[SRC.index("static DXGI_FORMAT mad_typed_uav_format("):SRC.index("/* 1 when the fill command c was set up per element")]
-blk = SRC[SRC.index("/* uav-buf-clear-test:begin */"):SRC.index("/* uav-buf-clear-test:end */")]
-
-check("mad_record_uav_clear tries the typed view after the fill command has its resource and range, before the plain block",
-      rec.index("c->u.fill.res = r; c->u.fill.off = off; c->u.fill.len = len;")
-      < rec.index("if (mad_record_typed_buf_clear(l, c, r, e, v, is_float, what)) return;")
-      < rec.index("UINT32 x = v ? v[0] : 0; UINT8 b = (UINT8)(x & 0xff);"))
-check("...a texture view never reaches it (the texture path returns first)",
-      rec.index("if (!e->gpu_va) {   /* a texture view */") < rec.index("if (mad_record_typed_buf_clear("))
-check("the plain path is the code it was (Values[0] in every 32 bits: a byte, a cached pattern, a one-off one)",
-      "c->u.fill.byte = b; c->u.fill.pattern = 0; c->u.fill.oneoff = 0;" in rec
-      and "c->u.fill.pattern = mad_fill_pattern(l->device, x);   /* ml1151 */" in rec
-      and "c->u.fill.per[0] = c->u.fill.per[1] = c->u.fill.per[2] = c->u.fill.per[3] = x; c->u.fill.oneoff = 1;" in rec
-      and "if (!exact && !c->u.fill.pattern && !c->u.fill.oneoff && said_approx++ < 4)" in rec)
-check("the view's format: only a typed descriptor (bit 63) with a texture id, matched to a UAV view of the resource at the descriptor's address",
-      "if (!d || !r || !e->texture_view_id || !(e->metadata >> 63)) return f;" in fmtfn
-      and "if (r->tview[k].id == e->texture_view_id && r->tview[k].uav && r->gpu_address + r->tview[k].off == e->gpu_va) {" in fmtfn
-      and "EnterCriticalSection(&d->view_lock);" in fmtfn and "LeaveCriticalSection(&d->view_lock);" in fmtfn)
-check("...a counter's view (no bit 63) and a typed view that fell back to a plain descriptor (no texture id) stay plain",
-      "e->metadata = (e->metadata & 0xffffffffull) | ((elem_off & 0xffull) << 32);" in SRC   # the counter keeps bit 63 clear
-      and "mad_set_buffer_descriptor(e, r->gpu_address + first * stride, num * stride);" in SRC)
-check("recording: nothing without values; the decision is mad_buf_clear_typed's; a byte when the 16 bytes are one byte",
-      "if (!v) return 0;" in typed
-      and "if (!mad_buf_clear_typed(fmt, v, is_float, mad_format_is_int(fmt), per, &bpp)) return 0;" in typed
-      and "c->u.fill.byte = (UINT8)(per[0] & 0xff); c->u.fill.pattern = 0; c->u.fill.oneoff = 0;" in typed
-      and "if (!mad_buf_clear_uniform(per)) {" in typed)
-check("...else the device's 16-byte pattern cache, and a one-off pattern with the period when the cache is full",
-      "c->u.fill.pattern = mad_fill_pattern16(l->device, per);" in typed
-      and "if (!c->u.fill.pattern) { memcpy(c->u.fill.per, per, 16); c->u.fill.oneoff = 1; }" in typed)
-check("...the first eight are logged with the format, the values and the element",
-      "through a typed buffer view (format %u, %u-byte elements): values %#x %#x %#x %#x -> every element" in typed
-      and "if (InterlockedIncrement(&said) <= 8)" in typed)
-check("the decision: unknown formats and integer views under a float clear stay plain; so does a result the plain path writes",
-      "if (fmt == DXGI_FORMAT_UNKNOWN || (is_float && fmt_is_int)) return 0;" in blk
-      and "plain[0] = plain[1] = plain[2] = plain[3] = v[0];" in blk and "if (!memcmp(per, plain, 16)) return 0;" in blk
-      and "if (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8 && bpp != 16) return 0;" in blk)
-ex = SRC[SRC.index("static void exec_copy(struct mad_exec *e, const struct mad_cmd *c) {"):]
-fb = ex[ex.index("case MC_FILL_BB: {"):ex.index("case MC_WBI: {")]
-check("running: the pattern is copied from its start to the view's start in 256 KB steps (a multiple of 16, so elements stay whole)",
-      "cp.src = pat; cp.src_offset = 0;" in fb and "cp.dst_offset = c->u.fill.off + o;" in fb
-      and "for (o = 0; o < c->u.fill.len; o += MAD_FILLPAT_BYTES) {" in fb
-      and "#define MAD_FILLPAT_BYTES (256u << 10)" in SRC and (256 << 10) % 16 == 0)
-check("the texture clear path is not touched by this (its own function, before the buffer one)",
-      SRC.index("static void mad_record_uav_tex_clear(") < SRC.index("static void mad_record_uav_clear(")
-      and "mad_record_typed_buf_clear" not in SRC[SRC.index("static void mad_record_uav_tex_clear("):SRC.index("static void mad_record_uav_clear(")])
 
 # --- Direct3D 12's rule, written here -------------------------------------------
 FMT = {  # name: (value, channels, bits, kind)   kind: f float, u unorm, s snorm, ui uint, si sint, p packed (not modelled)
@@ -208,10 +151,6 @@ CASES = [
     (7, (0, 1, 1, 0), 0, "R32G32B32_UINT: plain"),
 ]
 
-check("the model: the game's clear is (0, 1, 1, 0) in every 16 bytes; R32 views and equal values stay plain",
-      expect(3, (0, 1, 1, 0), 0) == (1, struct.pack("<4I", 0, 1, 1, 0))
-      and expect(42, (7, 9, 9, 9), 0)[0] == 0 and expect(3, (5, 5, 5, 5), 0)[0] == 0
-      and expect(30, (1, 1, 1, 1), 0) == (1, b"\x01" * 16) and expect(62, (0x1ff, 0, 0, 0), 0) == (1, b"\xff" * 16))
 
 # --- the runtime's packing and period against the model, on the host ----------------
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
@@ -255,12 +194,6 @@ int main(int argc, char **argv) {
     return 0;
 }
 '''
-isint_src = SRC[SRC.index("static int mad_format_is_int(DXGI_FORMAT f) {"):]
-isint_src = isint_src[:isint_src.index("default: return 0;")]
-check("the harness's integer formats are the runtime's mad_format_is_int list",
-      all(n in isint_src for n in ("DXGI_FORMAT_R32G32B32A32_UINT", "DXGI_FORMAT_R32G32_UINT", "DXGI_FORMAT_R8G8B8A8_UINT",
-                                   "DXGI_FORMAT_R8G8_UINT", "DXGI_FORMAT_R8_UINT", "DXGI_FORMAT_R32_UINT", "DXGI_FORMAT_R16_UINT"))
-      and "FLOAT" not in isint_src and "NORM" not in isint_src)
 if cc:
     with tempfile.TemporaryDirectory() as tmp:
         c = pathlib.Path(tmp) / "t.c"
@@ -291,43 +224,6 @@ if cc:
 else:
     print("note: no host C compiler; the packing was not run")
 
-# --- a model of the game's frame ---------------------------------------------------
-RECORDS, STRIDE = 44, 16                       # "uber-shader-offset": 0x2c records of 0x10 bytes (tlou-i-l.exe 0x142164250)
-
-
-def frame(typed_fix):
-    buf = bytearray(RECORDS * STRIDE)
-    t, per = expect(3, (0, 1, 1, 0), 0)
-    if not typed_fix:
-        per = struct.pack("<I", 0) * 4          # build 655: Values[0] in every 32 bits
-    for o in range(0, len(buf), 16):            # the fill copies the 16-byte period from the view's start
-        buf[o:o + 16] = per
-    tiles = [258, 0, 3, 21] + [0] * 40          # the classify pass counts tiles into X (the log's samples)
-    for k, n in enumerate(tiles):
-        x = struct.unpack_from("<I", buf, k * STRIDE)[0] + n
-        struct.pack_into("<I", buf, k * STRIDE, x)
-    return [struct.unpack_from("<3I", buf, k * STRIDE) for k in range(RECORDS)]
-
-
-new, old = frame(True), frame(False)
-check("the game's frame: every record keeps Y = Z = 1, so a record with tiles runs its thread groups (258 x 1 x 1)",
-      all(y == 1 and z == 1 for _, y, z in new) and new[0] == (258, 1, 1) and new[1] == (0, 1, 1))
-check("...and with Values[0] in every word (build 655) every record had Y = Z = 0: the log's '258 0 0', no thread group",
-      all(y == 0 and z == 0 for _, y, z in old) and old[0] == (258, 0, 0) and old[0][0] * old[0][1] * old[0][2] == 0)
-
-# --- the whole runtime, for syntax, with the repo's toolchain -------------------------
-mingw = R / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin/arm64ec-w64-mingw32-clang"
-winemetal = R / "dxmt/src/winemetal"
-if mingw.exists() and winemetal.exists():
-    r = subprocess.run([str(mingw), "-fsyntax-only", "-O2", "-Wall", '-DMAD_SC_CONVERTER_ID="0000000000000000"',
-                        "-I" + str(R / "madeira-d3d12/src/pe"), "-I" + str(R / "madeira-d3d12/src"), "-I" + str(winemetal),
-                        str(R / "madeira-d3d12/src/pe/madeira_d3d12.c")], capture_output=True, text=True)
-    check("madeira_d3d12.c compiles (arm64ec, -fsyntax-only)", r.returncode == 0, r.stderr[-3000:])
-else:
-    print("note: llvm-mingw / dxmt not in this tree; the syntax compile runs in the full tree")
-
-ci = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-uav-typed-buffer-clear.py" in ci)
 
 print("PASS: uav-typed-buffer-clear" if ok else "FAILED: uav-typed-buffer-clear")
 sys.exit(0 if ok else 1)

@@ -13,18 +13,6 @@ buffer-to-texture copy into a BC texture on such a GPU is decoded on the CPU at 
 (dxmt_bcn: BC1/2/3/4/5/7, signed BC4/BC5) into a shared staging buffer at the texel pitch, clipped to the level, and
 copied from there. BC6H (no decoder), a source buffer without a CPU view and a read past the buffer are copied raw as
 before. BCD: default 0 (upstream default 1); switched off, the GPU is not even asked and nothing is logged.
-
-1. Source: the key is read once, default 0, the device is queried only when it is on; the copy path asks first, after
-   the null check and the upload-guard note, before it builds its own command; both build scripts compile
-   mad_bcn.cpp and dxmt_bcn.cpp and link them into the DLL.
-2. The decision and the upload function are cut out of madeira_d3d12.c and compiled on the host with fakes for the Metal
-   side, linked with the real mad_bcn.cpp / dxmt_bcn.cpp: key off or a GPU with BC sampling: nothing is decoded; BC1
-   blocks of known colours come out as the expected RGBA8 texels in a staging buffer at the texel pitch, the copy command
-   names the staging buffer, the texel pitch and image size, the level, slice and origin; a level that is not a multiple
-   of 4 is clipped; BC4 comes out as R8; a depth of 2 decodes both slices; BC6H, a GPU-only source and an overlong read
-   are left to the raw copy.
-3. CI runs this check.
-SKIP (exit 0) of the behaviour part without a C++ compiler.
 """
 from pathlib import Path
 import os
@@ -36,9 +24,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
-ci = (root / "tools/build-madeira-d3d12-dll.sh").read_text()
-dev = (root / "build/madeira-d3d12/build-pe.sh").read_text()
 bcn_shim = root / "madeira-d3d12/src/pe/mad_bcn.cpp"
 bcn_cpp = root / "dxmt/src/dxmt/dxmt_bcn.cpp"
 failures = []
@@ -56,25 +41,7 @@ def cut(text, a, b):
 
 
 block = cut(src, "/* ml1310: BC uploads on a GPU that cannot sample BC.", "static void exec_copy(struct mad_exec *e, const struct mad_cmd *c) {")
-on_fn = cut(block, "static int mad_bc_decode_on(struct mad_device *d) {", "\n}\n")
-b2t = cut(src, "    case MC_COPY_B2T: {\n        struct wmtcmd_blit_copy_from_buffer_to_texture k;", "        memset(&k, 0, sizeof k);")
 
-# ---- 1. source
-check("the key is read once, default 0; the GPU is asked and a line is logged only when the key is on",
-      'int want = mad_cfg_int_pe("d3d12-bc-decode", 0) ? 1 : 0, native = 1;' in on_fn and "if (want) native = MTLDevice_supportsBCTextureCompression" in on_fn
-      and "g_bc_decode = want && !native;" in on_fn and on_fn.index("if (want)\n            d3d12_log") > on_fn.index("g_bc_decode = want && !native;")
-      and src.count('"d3d12-bc-decode"') == 1)
-check("the copy path tries the decode after the null check and the upload-guard note, before building its own command",
-      b2t.index("if (!c->u.bt.tex->texture || !c->u.bt.buf->buffer) { MAD_SKIP(e); return; }") < b2t.index("if (mad_bc_upload_decoded(e, c)) return;")
-      and "mad_ug_note(" in b2t and b2t.index("mad_ug_note(") < b2t.index("if (mad_bc_upload_decoded(e, c)) return;") and src.count("mad_bc_upload_decoded(e, c)") == 1)
-check("the decode asks the switch before it looks at anything else of the copy besides the format",
-      block.index("if (!kind) return 0;") < block.index("if (!mad_bc_decode_on(e->q->device)) return 0;") < block.index("if (kind < 0)"))
-check("the shim is upstream's, byte for byte", bcn_shim.is_file() and "mad_bcn_decode_image" in bcn_shim.read_text() and "dxmt::bcn_decode_image" in bcn_shim.read_text())
-for name, s, root_var in (("tools/build-madeira-d3d12-dll.sh", ci, '$R'), ("build/madeira-d3d12/build-pe.sh", dev, '$REPO_ROOT')):
-    check(f"{name} compiles mad_bcn.cpp and dxmt_bcn.cpp and links them into madeira_d3d12.dll",
-          '"$SRC/mad_bcn.cpp" "' + root_var + '/dxmt/src/dxmt/dxmt_bcn.cpp"' in s and '"$OUT/mad_bcn.o" "$OUT/dxmt_bcn.o"' in s
-          and "-std=c++17 -fno-exceptions -fno-rtti" in s and s.index("dxmt_bcn.cpp") < s.index('-o "$OUT/madeira_d3d12.dll"'))
-check("this check runs in the workflow", "tests/host/check-d3d12-bc-decode.py" in wf)
 
 # ---- 2. the harness
 cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")

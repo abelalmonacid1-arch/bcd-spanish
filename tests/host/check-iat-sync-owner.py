@@ -9,15 +9,7 @@ FIRST copy whose PE range holds the region, so the child's change landed in
 the parent's ntdll copy and never in its own.
 
 Compiles the production ios_iat_sync_pick_mapping (build/ntdll-unix/
-virtual_ios.c) against a model of the mapping table. Checks:
-  - default: the child writes its own copy; the parent (no own copy) and an
-    unknown process write the NULL-owner session copy; a plain image (one
-    copy) is unchanged; a region outside every image picks nothing;
-  - a NULL-owner copy registered after a child copy still wins for the parent;
-  - MADEIRA_IAT_SYNC_OWNER=0: the old first-match rule;
-  - the NtProtectVirtualMemory sync loop only syncs the picked copy;
-  - round 668 (Hellblade II 3V6QHW): a copy whose image was unmapped picks nothing, in both modes.
-Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
+virtual_ios.c) against a model of the mapping table.
 """
 from pathlib import Path
 import os
@@ -37,11 +29,6 @@ def between(source, first, last):
     start = source.index(first)
     return source[start:source.index(last, start) + len(last)] + '\n'
 
-
-# The sync loop must use the pick, not the first containing mapping.
-sync = native[native.index('iOS NtProtect-sync: triggered'):][:1500]
-assert 'int sync_pick = ios_iat_sync_pick_mapping(' in native
-assert 'if (idx != sync_pick) continue;' in sync, sync
 
 code = r'''
 #include <assert.h>

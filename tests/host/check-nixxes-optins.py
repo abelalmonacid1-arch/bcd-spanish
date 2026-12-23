@@ -10,16 +10,11 @@ default and changes nothing then:
     orders the whole image by its TSO settings. Compiled here against Wine's
     headers and run on synthetic images: off, ARM64, no load config, a short
     load config, relocated and preferred-base pointers, the log cap;
-  - d3d12-wave-ops = 0 (WaveOps FALSE) and d3d12-binding-tier = 3;
-  - d3d12-raw-typed-views = 1: raw and structured buffer views also carry a
-    texture-buffer view (the format choice is run here), a UAV with a counter
-    keeps its counter view;
   - skin-check captures the draw's indices too (kinds 22/23, run here).
 Needs python3 and a C compiler (CC, default cc).
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import tempfile
 
@@ -168,89 +163,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-nixxes-') as directory:
         print(run.stdout, end='')
         check('ignore-volatile-metadata scenario ' + scenario, run.returncode == 0)
 
-mapper = function(vsrc, 'static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRING *nt_name, int fd,')
-reloc = mapper.index('rel = process_relocation_block( ptr + rel->VirtualAddress, rel, delta );')
-call = mapper.index('ios_ignore_volatile_metadata( ptr, total_size, nt, (ULONG_PTR)image_info->base, nt_name );')
-prot = mapper.index('/* set the image protections */', reloc)   # the flat-mapped path above has its own
-copy = mapper.index('Eagerly JIT-copy all EXEC sections right here')
-check('the strip runs after relocation and before the protections and the JIT-pool copy', reloc < call < prot < copy)
-check('ignore-volatile-metadata is a bcd.cfg switch, off by default',
-      'enabled = madeira_cfg_bool( "ignore-volatile-metadata", 0 );' in strip)
-check("Wine's IMAGE_LOAD_CONFIG_DIRECTORY64 has VolatileMetadataPointer at 0x100",
-      re.search(r'ULONGLONG VolatileMetadataPointer;\s+/\* 100 \*/', (root / 'wine/include/winnt.h').read_text()) is not None)
-
-# ---- capability switches ----
-check('d3d12-wave-ops = 0 reports WaveOps FALSE; anything else keeps TRUE',
-      'v = mad_cfg_int_pe("d3d12-wave-ops", 1) ? 1 : 0;' in dsrc and 'o->WaveOps = mad_wave_ops_answer();' in dsrc
-      and 'o->WaveOps = TRUE;' not in dsrc)
-check('d3d12-binding-tier = 3 reports tier 3; anything else keeps tier 2',
-      'v = mad_cfg_int_pe("d3d12-binding-tier", 2) == 3 ? 3 : 2;' in dsrc
-      and 'return v == 3 ? D3D12_RESOURCE_BINDING_TIER_3 : D3D12_RESOURCE_BINDING_TIER_2;' in dsrc
-      and 'o->ResourceBindingTier = mad_binding_tier_answer();' in dsrc
-      and 'o->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_2;' not in dsrc)
-
-# ---- raw-typed-views ----
-sib = function(dsrc, 'static int mad_raw_typed_sibling(struct mad_device *d, struct mad_resource *r, UINT64 first, UINT64 num,')
-check('d3d12-raw-typed-views is off by default', 'g_raw_typed = mad_cfg_int_pe("d3d12-raw-typed-views", 0) ? 1 : 0;' in dsrc)
-fmt = r'''
-#include <stdio.h>
-typedef unsigned long long UINT64;
-enum { R32 = 42, RG32 = 18, RGBA32 = 3 };
-static int pick(UINT64 stride, int uav, UINT64 first, UINT64 num, UINT64 *f_first, UINT64 *f_num)
-{
-    int fmt = R32; UINT64 f = 4;
-    if (!stride || (stride & 3) || !num) return 0;
-    if (!uav && !(stride & 15)) { fmt = RGBA32; f = 16; }
-    else if (!uav && !(stride & 7)) { fmt = RG32; f = 8; }
-    *f_first = first * stride / f; *f_num = num * stride / f;
-    return fmt;
-}
-int main(void)
-{
-    UINT64 a, b; int bad = 0;
-    bad |= pick(4, 0, 10, 100, &a, &b) != R32 || a != 10 || b != 100;          /* raw SRV */
-    bad |= pick(16, 0, 3, 5, &a, &b) != RGBA32 || a != 3 || b != 5;           /* structured float4 */
-    bad |= pick(32, 0, 3, 5, &a, &b) != RGBA32 || a != 6 || b != 10;
-    bad |= pick(8, 0, 3, 5, &a, &b) != RG32 || a != 3 || b != 5;
-    bad |= pick(24, 0, 1, 2, &a, &b) != RG32 || a != 3 || b != 6;
-    bad |= pick(12, 0, 2, 4, &a, &b) != R32 || a != 6 || b != 12;             /* no 96-bit texel in Metal */
-    bad |= pick(20, 0, 1, 1, &a, &b) != R32 || a != 5 || b != 5;
-    bad |= pick(16, 1, 1, 1, &a, &b) != R32 || a != 4 || b != 4;              /* every UAV: R32 */
-    bad |= pick(6, 0, 1, 1, &a, &b) != 0 || pick(0, 0, 1, 1, &a, &b) != 0 || pick(4, 0, 1, 0, &a, &b) != 0;
-    printf(bad ? "FAIL\n" : "ok\n");
-    return bad;
-}
-'''
-check('the sibling format follows the stride as in the source (16 -> RGBA32, 8 -> RG32, else R32; UAVs R32)',
-      'if (!stride || (stride & 3) || !num) return 0;' in sib
-      and 'if (!uav && !(stride & 15)) { fmt = DXGI_FORMAT_R32G32B32A32_UINT; f = 16; }' in sib
-      and 'else if (!uav && !(stride & 7)) { fmt = DXGI_FORMAT_R32G32_UINT; f = 8; }' in sib
-      and 'mad_typed_buffer_view(d, r, fmt, first * stride / f, num * stride / f, uav, e, &why)' in sib)
-with tempfile.TemporaryDirectory(prefix='madeira-rawtyped-') as directory:
-    c = Path(directory) / 'f.c'
-    exe = Path(directory) / 'f'
-    c.write_text(fmt)
-    build = subprocess.run([cc, '-std=gnu11', '-Wall', '-Werror', '-o', str(exe), str(c)], capture_output=True, text=True)
-    assert build.returncode == 0, build.stdout + build.stderr
-    run = subprocess.run([str(exe)], capture_output=True, text=True)
-    check('sibling formats and element ranges for raw, structured and UAV strides', run.returncode == 0)
-srv = function(dsrc, 'static void STDMETHODCALLTYPE device_CreateShaderResourceView(ID3D12Device *This,')
-uav = function(dsrc, 'static void STDMETHODCALLTYPE device_CreateUnorderedAccessView(ID3D12Device *This,')
-check('an SRV gets a sibling only for raw or structured buffer views, before the plain descriptor',
-      srv.index('(desc->Buffer.StructureByteStride || (desc->Buffer.Flags & D3D12_BUFFER_SRV_FLAG_RAW)) && mad_raw_typed_on() &&')
-      < srv.index('mad_set_buffer_descriptor(e, r->gpu_address + first * stride, num * stride);'))
-check('a UAV with a counter keeps its counter view; the counter bookkeeping still runs after a sibling',
-      'if (!counter && desc && desc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER &&' in uav
-      and uav.index('mad_raw_typed_sibling((struct mad_device *)This, r, first, num, stride, 1, e)) ;')
-      < uav.index('else mad_set_buffer_descriptor(e, r->gpu_address + first * stride, num * stride);')
-      < uav.index('/* remember this view\'s counter (or forget a stale one) */'))
-
 # ---- skin-check index capture ----
-draw = function(dsrc, 'static void mad_skin_draw(struct mad_exec *e, const struct mad_cmd *c) {')
-check('skin-check captures an indexed draw\'s indices within the per-frame capture budget',
-      'if (g_skin_cap_on && c->kind == MC_DRAW_INDEXED && e->ib && e->ib->buffer && c->u.drawi.icount &&' in draw
-      and 'InterlockedIncrement(&g_skin_caps_frame) <= 96) {' in draw
-      and 'mad_skin_capture(e, lab, e->ib, off, (UINT)len, lead ? 23 : 22, isz | (tail ? 16u : 0u), 0);' in draw)
 pr = function(dsrc, 'static void mad_skin_print(const struct mad_skcap *c) {')
 blk = pr[pr.index('} else if (c->kind == 22 || c->kind == 23) {'):pr.index('} else {   /* 21: the start of a shader input */')]
 body = blk[blk.index('{') + 1:]

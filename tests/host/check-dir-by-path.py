@@ -19,19 +19,10 @@ wine/dlls/ntdll/unix/file.c (the Wine fork's commits 9a64361cc and 3e1dcdfda, ta
     (STATUS_NO_MORE_FILES with nothing in it). Each process id now has its own array, switched in under dir_mutex, and
     madeira_dir_cache_flush_pid() (called from server_init_process_done, build/ntdll-unix/server_ios.c) drops what a dead process
     with a reissued id left behind.
-
-Checks: (a) the helper block of 1. compiled on the host (AddressSanitizer): the absolute path of an open directory, the entries of
-a listing found while the process's cwd is moved around by another thread (the old read, run the same way, is shown for contrast and
-not asserted), the fallbacks (switch off, directory removed or replaced while open, path too long), a renamed directory; (b) the cache block of
-2. compiled on the host against Wine's list.h: arrays are kept apart per process id, come back intact, a flushed id starts empty,
-pid 0 is left alone, 5,000 random steps against a model; (c) the sources: every reader goes through the helper, the cwd is touched
-only on the fallback, the hook is called once in server_init_process_done after the fastsync flush; (d) the workflow runs this check.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
-import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
@@ -45,24 +36,9 @@ def check(what, cond, detail=''):
 
 
 file_c = root / 'wine/dlls/ntdll/unix/file.c'
-server_c = root / 'build/ntdll-unix/server_ios.c'
-wf = (root / 'build/obj/build-definition.txt').read_text()
-srv = server_c.read_text()
-
-# ---- (c) the server hook
-call = 'madeira_dir_cache_flush_pid();'
-body = srv[srv.index('void server_init_process_done(void)'):]
-body = body[:body.index('\n}\n')]
-check('server_init_process_done calls madeira_dir_cache_flush_pid() once, after the fastsync flush and before the removable-media chdir',
-      body.count(call) == 1 and body.index('madeira_fast_flush_pid();') < body.index(call) < body.index('get_device_info( initial_cwd'),
-      body[:400])
-check('the hook is declared where it is called (the definition is in the Wine fork\'s file.c)',
-      'extern void madeira_dir_cache_flush_pid(void);' in body)
-
 if not file_c.is_file():
-    print('SKIP: no wine sources (check out the submodule)')
-    print('PASS' if ok else 'FAIL')
-    raise SystemExit(0 if ok else 1)
+    print('FAIL: no wine sources (check out the submodule)')
+    raise SystemExit(1)
 
 src = file_c.read_text()
 
@@ -77,36 +53,6 @@ def block(start_comment):
 reader = block('every pseudo-process and the wineserver thread share one unix cwd')
 cache = block('the client half of the directory cache')
 
-# ---- (c) sources
-def func(name, stop='\n}\n'):
-    i = src.index(name)
-    return src[i:src.index(stop, i)]
-
-
-entry = func('static NTSTATUS get_dir_data_entry(')
-getattr_ = func('static NTSTATUS read_directory_data_getattrlist(')
-stat_ = func('static NTSTATUS read_directory_data_stat(')
-readdir_ = func('static NTSTATUS read_directory_data_readdir(')
-query = func('NTSTATUS WINAPI NtQueryDirectoryFile(')
-cached = func('static unsigned int get_cached_dir_data(')
-check('get_dir_data_entry stats the entry by its absolute path while a directory path is set',
-      'path = ios_dir_entry_path( names->unix_name, full, sizeof(full) );' in entry and 'get_file_info( path, &st' in entry)
-check('the getattrlist, stat and readdir readers use the directory path, not "."',
-      'unix_name = ios_dir_entry_path( unix_name, full, sizeof(full) );' in getattr_
-      and 'if (ios_dir_path[0]) dir = ios_dir_path;' in stat_ and 'path = ios_dir_entry_path( unix_name, full, sizeof(full) );' in stat_
-      and 'opendir( ios_dir_path[0] ? ios_dir_path : "." )' in readdir_)
-check('NtQueryDirectoryFile touches the cwd only when the path could not be had (the old read)',
-      'by_path = ios_dir_read_by_path( fd );' in query and 'cwd = by_path ? -1 : open( ".", O_RDONLY );' in query
-      and 'if (by_path || fchdir( fd ) != -1)' in query and 'if (!by_path && (cwd == -1 || fchdir( cwd ) == -1)) chdir( "/" );' in query
-      and 'ios_dir_path[0] = 0;' in query.split('mutex_lock( &dir_mutex );')[1].split('mutex_unlock( &dir_mutex );')[0])
-check('the path is set and cleared inside dir_mutex (the same lock that serialises the listing)',
-      query.index('mutex_lock( &dir_mutex );') < query.index('ios_dir_read_by_path( fd )') < query.index('ios_dir_path[0] = 0;')
-      < query.index('mutex_unlock( &dir_mutex );'))
-check('get_cached_dir_data switches to the calling process\'s array before it asks the server for a slot',
-      cached.index('ios_dir_cache_select()') < cached.index('SERVER_START_REQ( get_directory_cache_entry )'))
-check('without WINE_IOS both new blocks are compiled out (every addition sits inside #ifdef WINE_IOS)',
-      src.count('ios_dir_cache_select') == 2 and src.count('ios_dir_read_by_path') == 2
-      and re.search(r'#ifdef WINE_IOS\n    if \(!ios_dir_cache_select\(\)\) return STATUS_NO_MEMORY;\n#endif', cached) is not None)
 
 # ---- (a) the reader helper on the host
 harness_a = r'''
@@ -511,7 +457,5 @@ with tempfile.TemporaryDirectory() as tmp:
               'steps agree with the model; nothing leaks (AddressSanitizer)',
               run.returncode == 0 and 'RESULT OK' in run.stdout, run.stdout[-300:] + run.stderr[-1500:])
 
-# ---- (d) the workflow
-check('the workflow runs this check', 'python3 tests/host/check-dir-by-path.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

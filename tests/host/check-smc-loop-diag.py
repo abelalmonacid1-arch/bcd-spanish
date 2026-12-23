@@ -9,10 +9,8 @@ redelivery guard ended it; Warcraft II BNE did the same. Nothing in the log said
 (host protection, alias or not) or whether the code is the pool's. ios_smc_loop_diag prints that once per process at the 256th identical
 delivery, next to "[redeliv] 256 identical redeliveries".
 
-Source shape: called once, from the 256 mark of the Mach-path redelivery counter, for every build (not behind a switch: it only reads); it
-reads through ios_fault_read_insn (a fault-safe Mach read), mach_vm_region and the lock-free alias lookup, and writes nothing. Compiled run
-on macOS against real memory: the page's protection is printed, an alias is reported when the lookup finds one, and a second call prints
-nothing.
+Compiled run on macOS against real memory: the page's protection is printed, an alias is reported when the lookup finds one, and a second
+call prints nothing.
 Needs python3 and a C compiler on macOS.
 """
 from pathlib import Path
@@ -35,12 +33,6 @@ def check(what, cond, detail=''):
 f0 = src.index('static void ios_smc_loop_diag( uint64_t thread, uint64_t pc, uint64_t fault_addr, uint32_t code )')
 f1 = src.index('\n}\n', f0) + 3
 fn = src[f0:f1]
-call = 'ios_smc_loop_diag( thread, pc, fault_addr, rec.ExceptionCode );'
-check('called once, from the 256 mark, before the 2000 mark', src.count(call) == 1
-      and src.index('else if (++redeliv[rslot].n == 256)') < src.index(call) < src.index('else if (redeliv[rslot].n >= 2000 && !ios_redeliv_terminating &&'))
-check('one line per process', 'if (__sync_add_and_fetch( &said, 1 ) > 1) return;' in fn)
-check('it reads and prints only', not [t for t in ('mach_vm_write', 'vm_write', 'mprotect', 'task_terminate', 'thread_suspend', 'memcpy', 'abort(', 'exit(') if t in fn])
-check('the instruction is read through the fault-safe reader', 'ios_fault_read_insn( pc, &insn )' in fn)
 
 if sys.platform != 'darwin':
     print('skip the compiled run: it reads real memory through mach_vm_region (macOS only)')

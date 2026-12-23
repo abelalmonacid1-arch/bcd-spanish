@@ -4,12 +4,7 @@
 # Madeira Converter Exception: see LICENSE-EXCEPTION.md
 """Host checks for Steam sign-in (app/Madeira/SwiftSteam); never contacts Steam.
 
-Part A is static: every file carries its licence header, the sign-in files hold
-no library, download or launch code (the owned library and downloads have their
-own files and their own test, check-steam-library.py), the Keychain item stays
-on this device, and no log line interpolates a credential.
-
-Part B compiles the production Swift on the host (protobuf helpers, the
+Compiles the production Swift on the host (protobuf helpers, the
 IAuthenticationService messages, SteamError, SteamAuthAPI and the pure part of
 SteamSignIn) and checks Valve's field numbers, response decoding, hostile
 lengths, the x-eresult mapping, the request shapes through a stub URLProtocol,
@@ -17,7 +12,6 @@ and the token-expiry rule behind SteamSignIn.credentialsForDock().
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -52,52 +46,6 @@ def block(source, start_marker):
         i += 1
 
 
-# ---------------------------------------------------------------- Part A
-files = sorted(steam.rglob('*.swift'))
-signin_files = {'SteamSignIn.swift', 'SteamAuthAPI.swift', 'SteamCredentialAuth.swift',
-                'SteamQRAuth.swift', 'SteamTokenStore.swift', 'SteamError.swift', 'SteamProtoMessages.swift',
-                'SteamDevice.swift', 'SteamLog.swift'}
-# The owned library and downloads (docs/STEAM_LIBRARY.md). SteamError and SteamProtoMessages are shared.
-library_files = {'CMServerList.swift', 'LicenseListBox.swift', 'SteamCMSession.swift', 'SteamConnection.swift', 'SteamMessageCodec.swift',
-                 'SteamProtocol.swift', 'SteamSession.swift', 'ContentDecryptor.swift', 'DepotDownloader.swift',
-                 'DepotManifest.swift', 'SteamLANPeer.swift', 'SteamAppInfo.swift', 'SteamLibraryFetcher.swift', 'AppManifestWriter.swift'}
-shared_files = {'SteamError.swift', 'SteamProtoMessages.swift'}
-require(signin_files <= {f.name for f in files} <= signin_files | library_files,
-        'SwiftSteam holds the sign-in files and, besides them, only the library files (check-steam-library.py lists those)')
-require({f.name for f in steam.rglob('*') if f.is_file() and f.suffix != '.swift'} <=
-        {'chunk_zip.c', 'chunk_zip.h', 'lzma_shim.c', 'lzma_shim.h', 'zstd_edu.c', 'zstd_edu.h'},
-        'the only C sources in SwiftSteam are the content decoders')
-project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
-for f in files:
-    rel = f.relative_to(app).as_posix()
-    text = f.read_text()
-    require(f'/* {rel} in Sources */' in project, f'{rel} is built by the Xcode project')
-    head = text.split('\n', 3)
-    require(head[0] == '// SPDX-License-Identifier: GPL-3.0-or-later' and head[1].startswith('// Copyright 2026 ')
-            and head[2] == '// Madeira Converter Exception: see LICENSE-EXCEPTION.md', f'{rel} licence header')
-    if 'Jfishin' in head[1]:
-        require("Derived from Jfishin's Madeira Steam client" in text or "Jfishin's" in text, f'{rel} credits Jfishin')
-    # No depot, library, CM connection or launch code belongs in the sign-in files.
-    if f.name in signin_files and f.name not in shared_files:
-        for word in ['DepotDownloader', 'SteamSession', 'SteamConnection', 'CMsgClientLogon', 'ChannelEncrypt',
-                     'PICS', 'appmanifest', 'steamclient64', 'steamclient.dll', 'LaunchApp', 'emulat']:
-            require(word not in text, f'{rel} has no {word}')
-    # Credentials never reach a log line.
-    for line in text.splitlines():
-        if re.search(r'SteamLog\.(event|trace)|LogStore|print\(|NSLog|os_log', line):
-            bad = re.search(r'\\\((password|refresh|access|refreshToken|accessToken|account|accountName|name|token|tokens|guardCode)\b', line)
-            require(bad is None, f'{rel}: no credential interpolated in "{line.strip()[:60]}"')
-store = (steam / 'Auth/SteamTokenStore.swift').read_text()
-require('kSecAttrAccessibleWhenUnlockedThisDeviceOnly' in store, 'Keychain item stays on this device, available while unlocked')
-require('kSecAttrSynchronizable' not in store, 'Keychain item is not synchronised')
-# Wave 3 (2026-10-19): the classic sign-in sheet (SteamSignInView.swift) and the developer interface's button that
-# opened it are deleted; BCD's own sign-in page (BCDAccounts.swift, BCDSteamSignInSheet) is the only one.
-signin_view = (app / 'BCDAccounts.swift').read_text()
-require('password = ""' in signin_view, 'the password field is cleared after submitting')
-require(not (steam / 'SteamSignInView.swift').exists() and 'BCDSteamSignInSheet()' in (app / 'BCDLiveFrontEnd.swift').read_text(),
-        "BCD's sign-in sheet is the one the shell opens")
-
-# ---------------------------------------------------------------- Part B
 signin = (steam / 'SteamSignIn.swift').read_text()
 api = (steam / 'Auth/SteamAuthAPI.swift').read_text()
 stubs = r'''

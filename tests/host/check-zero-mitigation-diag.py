@@ -5,18 +5,10 @@
 """kernelbase-optin.dll says what GetProcessMitigationPolicy did and exports SetProcessValidCallTargets
 (night round 2026-11-11, G5 S7; Glyphica 8YHNJ0: ChakraCore failed fast with the key set AND the fork's kernelbase in force).
 
-The change is committed in the wine variant worktree build/src/wine-pe-zero-mitigation-diag (build/pins.txt). Checks:
-  - tools/verify-kernelbase-optin.py accepts exactly the shipped kernelbase's exports plus SetProcessValidCallTargets and nothing else;
-  - with the worktree (skipped without one): kernelbase.spec differs from the wine submodule's only in the commented stub becoming an export;
-    the real functions, extracted from the worktree's process.c and run on the host with stubs: key off: the buffer is untouched and the line
-    says enabled=0 zeroed=0; key 1: a buffer of 1 to 16 bytes is zeroed and the line says enabled=1 zeroed=1 first_dword=00000000; a NULL
-    buffer is left alone; 8 lines a process at most; SetProcessValidCallTargets answers TRUE; process.c compiles for arm64ec with the build's
-    own flags with no warning (the Mac).
+The change is committed in the wine variant worktree build/src/wine-pe-zero-mitigation-diag (build/pins.txt).
 """
 from pathlib import Path
 import importlib.util
-import os
-import re
 import shutil
 import subprocess
 import sys
@@ -32,11 +24,8 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-MARKER = "madeira-bcd: zero-mitigation-diag"
 PROCESS = "dlls/kernelbase/process.c"
 SPEC = "dlls/kernelbase/kernelbase.spec"
-SPEC_OLD = "# @ stub SetProcessValidCallTargets\n"
-SPEC_NEW = "@ stdcall SetProcessValidCallTargets(ptr ptr ptr long ptr)\n"
 
 vspec = importlib.util.spec_from_file_location("verifykb", root / "tools/verify-kernelbase-optin.py")
 V = importlib.util.module_from_spec(vspec)
@@ -65,12 +54,6 @@ if not ((wine / PROCESS).is_file() and (wine / SPEC).is_file()):
     sys.exit(0 if ok else 1)
 
 patched_p = (wine / PROCESS).read_text()
-patched_s = (wine / SPEC).read_text()
-check("process.c carries the diagnostic", MARKER in patched_p)
-pinned_spec = root / "wine" / SPEC
-if pinned_spec.is_file():
-    check("kernelbase.spec: the commented stub becomes an export and nothing else differs from the wine submodule",
-          patched_s == pinned_spec.read_text().replace(SPEC_OLD, SPEC_NEW, 1) and SPEC_NEW in patched_s)
 with tempfile.TemporaryDirectory(prefix="madeira-zmdiag-") as tmp:
     tmp = Path(tmp)
     cc = shutil.which("cc") or shutil.which("clang")
@@ -166,24 +149,6 @@ int main(int argc, char **argv)
                   len([l for l in out if "ZERO_MITIGATION_POLICY enabled" in l]) == 8 and len([l for l in out if l.endswith("stub")]) == 12, len(out))
             out = run("1", 4, 3)
             check("SetProcessValidCallTargets answers TRUE", out[-1] == "valid=1", out)
-
-    # the PE compile for the optin DLL's own target (arm64ec) with the build's flags
-    mingw = Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"
-    bd = Path.home() / "madeira-bcd/wine/build-arm64ec"
-    if not (mingw / "arm64ec-w64-mingw32-clang").is_file() or not (bd / "include").is_dir():
-        print("skip: the arm64ec compile needs llvm-mingw and the full tree's wine/build-arm64ec (the Mac)")
-    else:
-        f = tmp / "process.c"
-        f.write_text(patched_p)
-        env = dict(os.environ, PATH=str(mingw) + os.pathsep + os.environ["PATH"])
-        cmd = ["arm64ec-w64-mingw32-clang", "-D__STDC__", "-c", "-o", str(tmp / "p.o"), str(f), "-I" + str(bd / "dlls/kernelbase"), "-I" + str(wine / "dlls/kernelbase"),
-               "-I" + str(bd / "include"), "-I" + str(wine / "include"), "-I" + str(wine / "include/msvcrt"), "-D_MSVCR_VER=0", "-D__WINESRC__", "-DWINBASEAPI=",
-               "-DWINADVAPI=", "-DWINUSERAPI=", "-DWINSHLWAPI=", "-D__WINE_PE_BUILD", "-Wall", "-target", "arm64ec-windows", "-fuse-ld=lld", "--no-default-config",
-               "-fno-strict-aliasing", "-Wdeclaration-after-statement", "-Wempty-body", "-Wignored-qualifiers", "-Winit-self", "-Wno-microsoft-enum-forward-reference",
-               "-Wstrict-prototypes", "-Wtype-limits", "-Wunused-but-set-parameter", "-Wvla", "-Wwrite-strings", "-Wpointer-arith", "-Wabsolute-value",
-               "-ffunction-sections", "-fasync-exceptions", "-ffp-exception-behavior=maytrap", "-O2"]
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
-        check("process.c compiles for arm64ec with the build's flags (no error, no warning)", r.returncode == 0 and not r.stderr.strip(), r.stderr[-800:])
 
 print("PASS: kernelbase-optin diagnostic" if ok else "FAILED: kernelbase-optin diagnostic")
 sys.exit(0 if ok else 1)

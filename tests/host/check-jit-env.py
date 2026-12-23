@@ -9,10 +9,7 @@ production ios_env_with from build/ntdll-unix/process_ios.c and checks:
   - a block without the three gets them appended, entries kept as they were;
   - names are matched in any case and only as whole names (NAME=);
   - only the missing ones are added, only when the app has a value;
-  - an empty or NULL block works, the result ends in the double NUL;
-and textually that NtCreateUserProcess applies it (MADEIRA_JIT_ENV_INHERIT=0
-off) before the environment is measured and sent with new_process.
-Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
+  - an empty or NULL block works, the result ends in the double NUL.
 """
 from pathlib import Path
 import os
@@ -27,18 +24,6 @@ def function(text, signature):
     start = text.index(signature)
     return text[start:text.index('\n}', start) + 2] + '\n'
 
-
-create = function(source, 'NTSTATUS WINAPI NtCreateUserProcess(')
-call = 'ios_env_with( params->Environment, jit_names, 3, getenv, &len, &added );'
-assert call in create
-assert '{ "WINE_IOS_JIT_RX", "WINE_IOS_JIT_SIZE", "WINE_IOS_JIT_RW" }' in create
-assert 'const char *keep = getenv( "MADEIRA_JIT_ENV_INHERIT" );' in create
-site = create[create.index(call):][:900]
-assert 'params->Environment = env;' in site and 'params->EnvironmentSize = len * sizeof(WCHAR);' in site
-assert '[jit-env] %s starts without the JIT pool' in site
-# before the block is measured and copied into the new_process request
-assert create.index(call) < create.index('env_size = get_env_size( params, &winedebug );')
-assert create.index(call) < create.index('wine_server_add_data( req, params->Environment, env_size );')
 
 code = r'''
 #include <stdio.h>

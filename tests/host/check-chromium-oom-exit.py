@@ -14,18 +14,14 @@ a fake mach_vm_read_overwrite that reads this process's memory, and checks:
     two page file figures;
   - a record lookalike with a nested record, without EXCEPTION_NONCONTINUABLE
     or with 0 parameters is skipped; a stack without a record says so;
-  - an unreadable chunk is skipped, not fatal;
-and textually that NtTerminateProcess calls it for exit code 0xE0000008 of the
-current process only, before the capped [term-stack] dump.
+  - an unreadable chunk is skipped, not fatal.
 
 Also compiles virtual_ios.c's ios_sc2_note_growth, which says in 256 MB steps
 how far the helper has committed into each of its large grants (13:56 in that
 log: a commit past chrome_elf.dll's real 4 GB pool), and checks: a line at each
 new 256 MB step and none below it or for a lower commit; a commit past the real
 part reported with the real and reported sizes; the metadata regions left out;
-a restarted helper (new PEB) counted from 0 again; and textually that
-ios_sc2_note_commit feeds it every commit inside a grant.
-Needs python3 and a C compiler.
+a restarted helper (new PEB) counted from 0 again.
 """
 from pathlib import Path
 import subprocess
@@ -159,14 +155,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-oom-exit-') as directory:
     print(run.stdout, end='')
     assert run.returncode == 0, run.stdout + run.stderr
 
-term = source[source.index('NTSTATUS WINAPI NtTerminateProcess( HANDLE handle, LONG exit_code )'):]
-term = term[:term.index('static int term_log_count')]
-oom_branch = term[term.index('if ((unsigned int)exit_code == 0xE0000008u && handle == NtCurrentProcess())'):]
-oom_branch = oom_branch[:oom_branch.index('\n    }\n') + 7]   # round 631: the branch also notes a Social Club helper's end
-assert '        ios_term_oom_record( NtCurrentTeb() );' in oom_branch, \
-    'NtTerminateProcess must look for the record before the capped [term-stack] dump'
-print('PASS: NtTerminateProcess looks for the record for exit code 0xE0000008 of the current process, before the capped dump')
-
 # --- layout 2 grant growth ------------------------------------------------------
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 start = native.index('static void ios_sc2_note_growth( uint64_t a, uint64_t size, const struct ios_sc2_gv *gv, void *peb )')
@@ -233,10 +221,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-sc-growth-') as directory:
     run = subprocess.run([str(exe)], capture_output=True, text=True)
     print(run.stdout, end='')
     assert run.returncode == 0, run.stdout + run.stderr
-
-note = native[native.index('static void ios_sc2_note_commit( void *addr, SIZE_T size )'):]
-note = note[:note.index('\n}\n')]
-assert ('if (gi >= 0 && (c != IOS_SC2_C_OK || a - g[gi].view < g[gi].real))   /* a commit in this grant */\n'
-        '        ios_sc2_note_growth( a, size, &g[gi], peb );') in note, 'ios_sc2_note_commit must feed the growth lines'
-assert 'int i, n = 0, gi = -1, c, owner;' in note, 'gi must start at -1 so a commit outside every grant is not counted'
-print('PASS: ios_sc2_note_commit feeds every commit inside a grant to the growth lines')

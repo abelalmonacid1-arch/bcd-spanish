@@ -2,17 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""In-app "What does this mean?" (Porthole port, item 15; app/Madeira/BCDExplain.swift). No iPhone.
-
-1. Compiled and run here: each entry answers the message BCD really writes (the texts are read from the app's own sources, so a message
-   that changes wording is caught here), the first match wins, a message without an entry gets no button.
-2. The words: plain English for players, "license" spelling, no address, no website, nothing about upstream.
-3. The library's alert: the button only for a message with an entry and never for a JIT connection problem (that alert has its own
-   actions); the explanation in an alert of its own; nothing opened or sent.
-"""
+"""In-app "What does this mean?" (Porthole port, item 15; app/Madeira/BCDExplain.swift). No iPhone."""
 from pathlib import Path
 import json
-import re
 import shutil
 import subprocess
 import sys
@@ -30,10 +22,7 @@ def check(what, cond, detail=""):
     return cond
 
 
-src = (APP / "BCDExplain.swift").read_text()
-sources = "\n".join(p.read_text() for p in APP.rglob("*.swift") if p.name != "BCDExplain.swift")
-
-# The messages BCD writes that the entries answer, as they stand in the sources (a changed message fails here).
+# Messages the app shows, each with the id of the entry that has to answer it.
 messages = {
     "jit-needed": "JIT has to be enabled before a game can start.",
     "jit-then-play": "JIT is now enabled, but the game didn't start. Tap Play once more.",
@@ -45,8 +34,6 @@ messages = {
     "free-space": "Not enough free space: ",
     "command-line": "The program path or its launch arguments are longer than BCD allows.",
 }
-for id, text in messages.items():
-    check(f"{id}: the message is still BCD's own words", text in sources, text)
 
 swiftc = shutil.which("swiftc")
 if not swiftc:
@@ -69,18 +56,6 @@ else:
             print(r.stdout.rstrip())
             check("each message finds its explanation, and only those do", r.returncode == 0)
 
-texts = re.findall(r'text: "([^"]*)"', src) + re.findall(r'title: "([^"]*)"', src)
-check("the words name no address or website, and spell license with an s",
-      not any(re.search(r"https?://|www\.|website|licence|Madeira|Porthole|upstream", t, re.I) for t in texts))
-check("Foundation only, no network, nothing opened", "import Foundation" in src and not re.search(r"UIApplication|openURL|URLSession|import SwiftUI", src))
-front = (APP / "BCDLiveFrontEnd.swift").read_text()
-check("the library's alert offers the button only for a message with an entry, never for a JIT connection problem",
-      "if jitProblem == nil, let why = BCDExplain.explanation(for: library.error) {" in front
-      and "Button(BCDExplain.buttonTitle) { explaining = why; library.error = nil }" in front)
-check("the explanation is an alert of its own, with OK alone", ".modifier(BCDExplainAlert(explaining: $explaining))" in front
-      and front[front.index("struct BCDExplainAlert"):].count("Button(") == 1)
-check("in the project", "BCDExplain.swift in Sources" in (R / "app/Madeira.xcodeproj/project.pbxproj").read_text())
-check("the workflow runs this check", "python3 tests/host/check-bcd-explain.py" in (R / "build/obj/build-definition.txt").read_text())
 
 print("FAILED: in-app explanations" if failures else "PASS: in-app explanations")
 sys.exit(1 if failures else 0)

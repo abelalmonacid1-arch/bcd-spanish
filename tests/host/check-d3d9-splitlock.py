@@ -3,27 +3,14 @@
 
 The D3D9 device lock that 32-bit programs contend on can sit misaligned across a
 16-byte boundary, so every LOCK CMPXCHG / LOCK XADD on it takes FEX's split CAS
-path. That path is upstream FEX's, unchanged: there is no split-lock rollback
-(it could leave values no thread wrote), and 32-bit correctness comes from
-StrictInProcessSplitLocks, which the WOW64 module turns on by default.
-
-1. The device-lock diagnostics' switches and log tag are present in the imported
-   frontend and in the i386 shim (dxmt, willfaust/dxmt#2).
-2. FEX's Arm64.cpp has no rollback path, and the WOW64 module applies the
-   StrictInProcessSplitLocks default before the context reads its config.
-3. FEXCore's DoCAS16/32/64, extracted verbatim, handle the device-word shape
-   (a dword at offset 14 of a 16-byte line) and the 64/16-bit split shapes, and
-   4 threads x 20000 split LOCK XADD under the strict split-lock mutex keep an
-   exact count.
+path. That path is compiled and run here on such a word, also with four threads
+under the strict split-lock mutex.
 """
 from pathlib import Path
 import os, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-d9 = (root / "dxmt/src/d3d9/d3d9_multithread.hpp").read_text()
-shim = (root / "dxmt/src/d3d9shim/d3d9shim_lock.c").read_text()
 arm = (root / "FEX/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp").read_text()
-wow = (root / "FEX/Source/Windows/WOW64/Module.cpp").read_text()
 
 
 def function(source, start):
@@ -36,23 +23,7 @@ def function(source, start):
     return source[a:c]
 
 
-# ---- 1. D3D9 device-lock diagnostics ----------------------------------------
-for text, needles in [
-    (d9, ["MADEIRA_D9_LOCK_DIAG", "MADEIRA_D9_LOCK_BACKOFF", "[d3d9-lock-spin]"]),
-    (shim, ["MADEIRA_D9_LOCK_DIAG", "MADEIRA_D9_LOCK_BACKOFF", "[d3d9-lock-spin]"]),
-]:
-    for n in needles:
-        assert n in text, f"missing {n!r}"
-
-# ---- 2. no rollback; strict split locks on for 32-bit -----------------------
-for gone in ["SplitCASRollback", "MADEIRA_SPLITLOCK_ROLLBACK"]:
-    assert gone not in arm, f"{gone} must not exist: the split-lock rollback was dropped"
-assert 'CONFIG_STRICTINPROCESSSPLITLOCKS, "1"' in wow, "WOW64 module must default StrictInProcessSplitLocks on"
-assert wow.index('CONFIG_STRICTINPROCESSSPLITLOCKS, "1"') < wow.index("Context::CreateNewContext("), \
-    "strict split-lock default applied after the context read its config"
-print("PASS: device-lock switches present; no split-lock rollback; WOW64 strict split locks default on")
-
-# ---- 3. upstream split CAS on the device-word shape ----------------------------
+# ---- upstream split CAS on the device-word shape ----------------------------
 pieces = [
     function(arm, "static uint64_t LoadAcquire64("),
     function(arm, "static bool StoreCAS64("),

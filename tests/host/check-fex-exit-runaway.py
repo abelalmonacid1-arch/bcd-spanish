@@ -5,13 +5,6 @@
 """FEX ARM64EC: an exit that re-enters the torn-down emulator ends the process (round 630, agent A2 S18).
 
 Enshrouded (PG716Q, 0CAY0F, 2TKD32, build 626) compiled a decommitted host page for ever after LdrShutdownProcess had torn FEX down.
-
-Checks Core.cpp of the FEX source the ARM64EC module is built from (build/src/fex-xtajit64): the declarations sit at file scope right
-before ContextImpl::CompileBlock, the stop is the first thing inside the host-address gate and only under FEX_IOS_HOST and _WIN32. The
-stop block, cut from the file and compiled on the host with stub RtlDllShutdownInProgress/NtTerminateProcess/LogMan: outside a
-shutdown 1,000 hits end nothing; in a shutdown the first hit ends the process once with 0xC000010A and logs one line, and later hits
-end nothing more (round 660: Football Manager 27's spin reached the gate once and then ran its block from the cache, 06G98C). CI runs
-this check.
 """
 from pathlib import Path
 import shutil, subprocess, sys, tempfile
@@ -31,24 +24,14 @@ import fex_chain
 
 core = fex_chain.source(root, "ec") / "FEXCore/Source/Interface/Core/Core.cpp"
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-fex-exit-runaway.py" in wf)
 
 with tempfile.TemporaryDirectory(prefix="madeira-fex-runaway-") as tmp:
     tree = Path(tmp)
     once = core.read_text()
     head = "uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_t GuestRIP, uint64_t MaxInst) {"
-    decl = once[:once.index(head)]
-    check("the declarations are at file scope right before CompileBlock, only for the iOS Windows build",
-          decl.rstrip().endswith("#endif") and decl[decl.rindex("#if defined(FEX_IOS_HOST) && defined(_WIN32)"):].count("extern \"C\"") == 2
-          and 'extern "C" unsigned char RtlDllShutdownInProgress(void);' in decl[decl.rindex("#if defined(FEX_IOS_HOST)"):])
     fn = once[once.index(head):]
     gate = fn.index("  if (GuestRIP >= 0x7400000000ULL || RIPInFEXCodeBuffer) {")
     block = fn[gate:fn.index("    static uint32_t BogusRIPCount = 0;", gate)]
-    check("the stop is the first thing inside the host-address gate, under FEX_IOS_HOST and _WIN32",
-          block.count("\n") > 5 and block.split("\n")[1] == "#if defined(FEX_IOS_HOST) && defined(_WIN32)"
-          and block.rstrip().endswith("#endif")
-          and "if ((GuestRIP >= 0x7c00000000ULL || RIPInFEXCodeBuffer) && RtlDllShutdownInProgress()) {" in block)
     stop = block[block.index("#if defined(FEX_IOS_HOST) && defined(_WIN32)\n") + len("#if defined(FEX_IOS_HOST) && defined(_WIN32)\n"):block.rindex("#endif")]
     harness = r'''
 #include <atomic>

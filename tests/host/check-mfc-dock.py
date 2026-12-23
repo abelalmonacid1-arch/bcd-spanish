@@ -14,8 +14,7 @@ the two MFC DLLs there. WineProcessBridge.m's madeira_mfc_dock is compiled on th
     when only one is there; nothing and a "not downloaded" line when the runtime was not downloaded;
   - set in an ARM64EC session (the direct start HZD works in today), or with MADEIRA_MFC=0: nothing linked;
   - a link an earlier session made (into the VC++ folders) goes when the session does not ask for it; a link
-    elsewhere and a real file stay; a stale link from before a reinstall is replaced;
-  - the call site: after the overlay and the exported game lines, outside the ARM64EC branch, with the session's flag.
+    elsewhere and a real file stay; a stale link from before a reinstall is replaced.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -36,9 +35,7 @@ CC = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang")
 # ---------------------------------------------------------------- the function, compiled on the host
 vc = re.search(r"static NSString \*madeira_vcruntime_dir\(NSString \*bundle, NSString \*support\)\n\{\n.*?\n\}\n", bridge, re.S)
 mf = re.search(r"static void madeira_mfc_dock\(NSFileManager \*fm, NSString \*sysx64, NSString \*bundle, NSString \*support, BOOL ec_session\)\n\{\n.*?\n\}\n", bridge, re.S)
-check("WineProcessBridge.m has madeira_vcruntime_dir and madeira_mfc_dock", vc is not None and mf is not None)
-check("getenv(\"MADEIRA_MFC_DOCK\") is read once, inside madeira_mfc_dock",
-      bridge.count('getenv("MADEIRA_MFC_DOCK")') == 1 and mf is not None and 'getenv("MADEIRA_MFC_DOCK")' in mf.group(0))
+check("WineProcessBridge.m has madeira_vcruntime_dir and madeira_mfc_dock", bool(vc and mf))
 
 T = Path(tempfile.mkdtemp(prefix="mfc-dock-"))
 if vc and mf:
@@ -166,40 +163,6 @@ int main(int argc, char **argv)
         err, farm, _, _ = scenario(download=FULL, before=old_bundle)
         check("and removed when unset", links(farm) == {})
 shutil.rmtree(T, ignore_errors=True)
-
-# ---------------------------------------------------------------- the call site
-call = re.search(r"madeira_mfc_dock\(fm, \[prefix stringByAppendingPathComponent:@\"drive_c/windows/sysx64\"\], bundlePath,\n"
-                 r"\s+NSSearchPathForDirectoriesInDomains\(NSApplicationSupportDirectory, NSUserDomainMask, YES\)\.firstObject,\n"
-                 r"\s+use_arm64ec\);", bridge)
-check("the session calls it with sysx64, the bundle, Application Support and the session's ARM64EC flag", call is not None)
-if call:
-    at = call.start()
-    check("  after the VC++ overlay, outside its ARM64EC branch",
-          bridge.index('[WineProc] Symlinked %d MS VC++ Runtime DLLs over arm64ec builtins') < at
-          and re.search(r"\(skipped %d for native EC SEH\)\\n\", vcrtLinked, vcrtSkipped\);\n            \}\n\n            /\* madeira-bcd \(round 591\)",
-                        bridge[:at + 40]) is not None)
-    check("  after the game's own lines were exported (so the game's line is seen)",
-          bridge.index('const char *gameCfg = getenv("MADEIRA_CFG_GAME");') < at
-          and bridge.index('setenv(k.UTF8String, v.UTF8String, 1);') < at)
-    check("  in the block that has the prefix, the bundle and the file manager",
-          bridge.rindex("NSString *bundlePath = [[NSBundle mainBundle] bundlePath];\n            NSString *dllSource", 0, at) > bridge.rindex("// Ensure Wine prefix has system32 directory", 0, at))
-check("the overlay itself still sits behind use_arm64ec (a direct start is as before)",
-      'if (use_arm64ec && wineVcrt && wineVcrt[0] == \'1\') {' in bridge and re.search(r"\} else\n\s+if \(use_arm64ec\) \{\n\s+int vcrtLinked = 0, vcrtSkipped = 0;", bridge) is not None
-      and "NSString *vcrtDir = use_arm64ec ? madeira_vcruntime_dir(" in bridge)
-
-# ---------------------------------------------------------------- catalog and auto-tune
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the settings catalog documents env.MADEIRA_MFC_DOCK, off by default",
-      re.search(r'"env\.MADEIRA_MFC_DOCK": \{[^}]*"kind": "bool", "default": "0"', gen, re.S) is not None)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-block = rules[rules.index('"id": "mfc-missing-dock"'):] if '"id": "mfc-missing-dock"' in rules else ""
-block = block[:block.index("\n    },\n")] if block else ""
-check("auto-tune: rule mfc-missing-dock adds env.MADEIRA_MFC_DOCK = 1 for a Dock session whose game could not import MFC",
-      '"lines": ["env.MADEIRA_MFC_DOCK = 1"]' in block and '"session": "dock"' in block and 'import_dll Library mfc140' in block
-      and '(which is needed by' in block and '[madeira-dock] starting the host' in block and 'failed, status c0000135' in block, block[:300])
-check("  with a fixture of each game that stopped on it", all((root / "tests/fixtures/autotune" / n).exists() for n in
-      ("horizon-zero-dawn-mfc-dock-2026-10-22.log", "horizon-zero-dawn-mfc-dock-2026-10-22.expect",
-       "age-of-empires-ii-hd-mfc-dock-2026-10-22.log", "age-of-empires-ii-hd-mfc-dock-2026-10-22.expect")))
 
 print("PASS" if ok else "FAILED")
 sys.exit(0 if ok else 1)

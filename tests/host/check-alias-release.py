@@ -17,25 +17,6 @@ In build/ntdll-unix/virtual_ios.c:
     part (ios_decommit_alias_split): an alias's part is zeroed through its pool
     slot only as far as the alias reaches, and the parts between get the plain
     branch's fresh zero pages.
-
-Checks:
-  - the four functions, cut out of virtual_ios.c and compiled on the host over
-    real memory with 16 KB pages, as on iOS:
-      - the switch: unset, '', 'yes' or '10' give the release half only, '1'
-        both halves, '0' neither; one [alias-mode] line says which;
-      - split: each alias zeroed in its own pool slot only (never past it, the
-        slot next to it untouched), plain parts zeroed with partial pages at
-        the range's own ends, a slot handed out again left alone and named, a
-        swap reservation punched instead of mapped over, an alias being
-        retired skipped, the first alias part named for the read-back;
-      - release: aliases inside or partly inside the view dropped (range
-        first, then key, each retired from the Mono bridge), others kept, the
-        pool lock released, and not taken at all for a view with no alias;
-  - delete_view calls it gated, before unmap_area, never for a system view;
-  - decommit_pages tries it first, gated; the old alias, plain and sub-page
-    branches are unchanged, so '0' is the old code;
-  - CI runs this check; the settings catalog documents the switch.
-The host compile is skipped when no C compiler is found.
 """
 from pathlib import Path
 import os
@@ -66,7 +47,6 @@ enabled = (function(src, 'static int ios_alias_release_mode(void)') +
 release = function(src, 'static void ios_alias_release_view( const void *base, size_t size )')
 foreign = function(src, 'static int ios_pool_foreign_overlap( uintptr_t rw_start, size_t size )')
 split = function(src, 'static const char *ios_decommit_alias_split( char *base, size_t size,')
-check("the switch is read once in virtual_ios.c", src.count('getenv( "MADEIRA_ALIAS_RELEASE" )') == 1)
 
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if not cc:
@@ -366,45 +346,6 @@ int main( int argc, char **argv )
         else:
             print(b.stderr[-3000:])
 
-delete = function(src, 'static void delete_view( struct file_view *view )')
-gate = ('    if (!(view->protect & VPROT_SYSTEM) && ios_alias_release_view_enabled())\n'
-        '        ios_alias_release_view( view->base, view->size );')
-check("delete_view drops the aliases, gated, never for a system view, before unmap_area",
-      delete.count(gate) == 1 and delete.index(gate) < delete.index('unmap_area( view->base, view->size );'))
-check("release and split run only from those two places",
-      src.count('ios_alias_release_view(') == 2 and src.count('ios_decommit_alias_split(') == 2)
-
-decommit = function(src, 'static NTSTATUS decommit_pages( struct file_view *view, char *base, size_t size )')
-first = ('        uintptr_t rw_alias = ios_jit_anon_alias_lookup( (uintptr_t)base );\n'
-         '        if (ios_alias_release_enabled() && ios_jit_anon_alias_overlaps( base, size, NULL, NULL ))\n'
-         '            dc_branch = ios_decommit_alias_split( base, size, &dc_verify, &dc_vsize );   /* madeira-bcd */\n'
-         '        else if (rw_alias)\n')
-check("decommit_pages tries the split first, gated, then the old alias branch", first in decommit)
-check("the old branches are unchanged: the [alias-tomb] refusal, the alias memset, the plain "
-      "mmap-over and the sub-page memset",
-      'if (ios_pool_live_overlap( rw_alias, size, &l_off, &l_peb ))' in decommit and
-      'dc_branch = "alias-REFUSED(NOT zeroed)";' in decommit and
-      'memset( (void *)rw_alias, 0, size );\n                dc_branch = "alias-memset";' in decommit and
-      'anon_mmap_fixed( host_start, host_end - host_start, PROT_READ | PROT_WRITE, 0 );\n'
-      '                dc_branch = "mmap-over";' in decommit and
-      'dc_branch = "subpage-memset";' in decommit)
-check("split's plain part does what the plain branch does",
-      'if (ios_swap_punch_resv( hs, he - hs )) n_hole++;' in split and
-      'ios_swap_release_range( hs, he - hs, 0 );' in split and
-      'anon_mmap_fixed( hs, he - hs, PROT_READ | PROT_WRITE, 0 );' in split)
-check("it logs [alias-release] at most 32 times per kind, then every 1024th",
-      'if (++n_calls <= 32 || (n_calls % 1024) == 0)' in split and
-      'if (n_logged < 32 || (n_dropped % 1024) == 0)' in release)
-
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-alias-release.py" in wf)
-cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the catalog documents env.MADEIRA_ALIAS_RELEASE (unset: released views; 1: also decommits; 0: off)",
-      'ConfigOption(key: "env.MADEIRA_ALIAS_RELEASE", title: "Drop a released arena\'s code copies", '
-      'kind: .choice, defaultValue: ""' in cat)
-check("the release half is the only part on by default; the decommit half stays behind 1",
-      src.count('ios_alias_release_view_enabled()') == 1 and src.count('ios_alias_release_enabled()') == 1 and
-      'return ios_alias_release_mode() == 1;' in src and 'return ios_alias_release_mode() != 0;' in src)
 
 print("PASS: alias release" if ok else "FAILED: alias release")
 sys.exit(0 if ok else 1)

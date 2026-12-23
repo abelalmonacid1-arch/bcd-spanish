@@ -27,34 +27,6 @@ def check(cond, label, detail=""):
         failures += 1
 
 
-HEADER = (
-    "// SPDX-License-Identifier: GPL-3.0-only\n"
-    "// Copyright 2026 thebcd69 (BCD)\n"
-    "// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.\n"
-)
-
-cleaner_src = (APP / "BCDDriveFolderCleaner.swift").read_text()
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-settings_live = (APP / "BCDSettingsLive.swift").read_text()
-page_live = (APP / "BCDGamePageLive.swift").read_text()
-sections = (APP / "BCDSettingsSections.swift").read_text()
-
-check(cleaner_src.startswith(HEADER), "BCDDriveFolderCleaner.swift keeps BCD's licence header")
-check("import UIKit" not in cleaner_src and "import SwiftUI" not in cleaner_src,
-      "BCDDriveFolderCleaner.swift stays Foundation/Darwin-only")
-check(pbx.count("/* BCDDriveFolderCleaner.swift in Sources */") == 2
-      and pbx.count("path = BCDDriveFolderCleaner.swift;") == 1,
-      "project.pbxproj builds BCDDriveFolderCleaner.swift")
-check("wine_process_is_running() != 0" in settings_live
-      and "wineserver_is_running() != 0" in settings_live
-      and "GameMover.shared.moving != nil" in settings_live
-      and "SteamOwnedLibrary.shared.hasStorageWork" in settings_live
-      and "BCDContentQueue.shared.hasWork" in settings_live
-      and "storageBusyReason()" in page_live,
-      "both surfaces check runtime idle lock (wine, wineserver, GameMover, Steam, ContentQueue)")
-check("focusCancel: true" in sections and "BCDDriveFolderEntry" in sections,
-      "Settings > Storage confirms permanent deletion with Cancel focused")
-
 DRIVER = r'''
 import Foundation
 

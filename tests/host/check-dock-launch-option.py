@@ -7,29 +7,9 @@
 A BCD Dock start hands Valve's client the key of one `config.launch` entry (MADEIRA_STEAM_HOST_LAUNCH_OPTION; the Dock host passes it to
 LaunchApp). Until now BCD chose it alone: SteamDirectStart.choose's entry, else key 0. A tester asked to choose; the game page now lists the
 game's launch entries and remembers the pick in LibraryEntry.steamLaunchOption. A game that never picked starts exactly as before.
-
-What this checks:
-  1. Compiled with the production SteamLaunchOption and SteamDirectStart (sliced out of SteamAppInfo.swift and SteamGames.swift), on a synthetic
-     install folder:
-     - without a choice (`chosen: nil`) `dockLaunch` returns the key and the one log line that ContentView.startDock produced before, over a
-       range of launch configurations (a verbatim copy of the old two lines is the reference): no options, old caches, a default 64-bit entry,
-       32-bit only, a missing program, a beta-branch entry, DLC-only, server/editor entries, a launcher started through a .bat;
-     - with a choice that Steam still lists, that key and a line that says so; with one it no longer lists (or no options at all), the default
-       and a line that says so; entries `choose` skips (beta branch, DLC, server, editor, other platform, missing or non-.exe program,
-       missing working folder) are never listed and so can never be chosen;
-     - Fallout 4 (Steam 377160): its launch configuration is ONE entry, Fallout4Launcher.exe (key 0, type none, osarch 64; the real product
-       info), so the page shows no choice for it and its Dock start is unchanged - which is why its list uses env.MADEIRA_SPAWN_SWAP instead;
-     - a launch cache written before `description` existed still decodes; the description is read, cleaned and bounded, and an oversized one
-       does not drop the entry.
-  2. Source: startDock asks SteamDirectStart.dockLaunch with the entry's choice and the old inline lines are gone; the only code that sets
-     LibraryEntry.steamLaunchOption is the game page's own "launchoption" setting, shown for a Dock start only; the library file field is
-     optional.
-  3. The CI step exists.
 """
 from pathlib import Path
-import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -49,10 +29,6 @@ def check(what, cond, detail=''):
 
 games = (app / 'SteamGames.swift').read_text()
 info = (app / 'SwiftSteam/Library/SteamAppInfo.swift').read_text()
-content = (app / 'ContentView.swift').read_text()
-library = (app / 'Library.swift').read_text()
-page = (app / 'BCDGamePageLive.swift').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
 
 direct = games[games.index('enum SteamDirectStart {'):games.index('// MARK: - Model')]
 launch_option = info[info.index("/// One entry of an app's launch configuration"):info.index("// MARK: - Download language")]   # the game language (SteamLanguage) is not part of this slice
@@ -238,48 +214,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-dock-option-') as tmp:
         if run.returncode:
             sys.stdout.write(run.stderr[-4000:])
         check('the launch option checks pass under AddressSanitizer', run.returncode == 0)
-
-# ------------------------------------------------------------------ source
-start = content[content.index('private func startDock('):]
-start = start[:start.index('\n    }\n') + 6]
-check('startDock hands Valve\'s client SteamDirectStart.dockLaunch(chosen: profile?.steamLaunchOption, ...) and logs its lines',
-      'SteamDirectStart.dockLaunch(chosen: profile?.steamLaunchOption, options: options, installFolder: installFolder)' in start
-      and 'let launchOption = dockLaunch.index' in start and 'for line in dockLaunch.lines { LogStore.shared.log(line) }' in start
-      and 'MadeiraDock.configure(game, launchOption: launchOption, arguments: profile?.arguments ?? "")' in start)
-check('startDock logs the .bat preview right after the launch option lines, with the key it hands on (round 623)',
-      'for line in SteamDirectStart.batchPreview(options: options, key: launchOption, installFolder: installFolder) { LogStore.shared.log(line) }' in start
-      and start.index('for line in dockLaunch.lines') < start.index('SteamDirectStart.batchPreview(') < start.index('await SteamOwnedLibrary.shared.prepareDock()'))
-check('the old inline choice and its log line are gone from startDock',
-      'SteamDirectStart.choose(' not in start and 'launch option \\(launchOption)' not in start)
-check('the choice is read before the app\'s Steam connection closes, as the old lines were',
-      start.index('SteamDirectStart.dockLaunch(') < start.index('await SteamOwnedLibrary.shared.prepareDock()'))
-setters = []
-for path in sorted(app.rglob('*.swift')):
-    text = path.read_text()
-    for m in re.finditer(r'steamLaunchOption', text):
-        line = text[text.rfind('\n', 0, m.start()) + 1:text.find('\n', m.start())]
-        if not line.lstrip().startswith('///') and not line.lstrip().startswith('//'):
-            setters.append((path.name, line.strip()))
-names = sorted({n for n, _ in setters})
-check('steamLaunchOption appears only in Library.swift (the field), SteamGames.swift is free of it (the rule takes a plain Int), the page and startDock',
-      names == ['BCDGamePageLive.swift', 'ContentView.swift', 'Library.swift'], str(setters))
-check('the only assignment is the game page\'s "launchoption" setting',
-      [l for n, l in setters if re.search(r'steamLaunchOption\s*=(?!=)', l)] == ['change(game) { $0.steamLaunchOption = key }'], str(setters))
-check('the field is an optional Int, so older library files decode', 'var steamLaunchOption: Int?' in library)
-dock_branch = page[page.index('    private func steamGroup('):]
-dock_branch = dock_branch[:dock_branch.index('\n    }\n')]
-check('the setting belongs to the Dock branch (not "The game\'s own program") and is shown for more than one entry, or to undo an earlier pick',
-      dock_branch.index('if direct {') < dock_branch.index('} else {') < dock_branch.index('id: "launchoption"')
-      and 'if listed.count > 1 || entry.steamLaunchOption != nil {' in dock_branch)
-check('the list is read from the cached library only, off the main thread, when the page opens',
-      'let launches = SteamOwnedLibrary.shared.game(appID)?.launches' in page and 'launchOptions(appID: appID)' in page[page.index('private func resolveProgram('):]
-      and 'launchOptions(appID' not in page[page.index('private func readDockOptions('):page.index('/// The Direct3D version (or other API)')]
-      and 'Task.detached(priority: .userInitiated) { SteamDirectStart.dockOptions(' in page)
-check('the handler accepts the empty value (Steam\'s choice) or a non-negative key, and logs no path or name',
-      'case "launchoption":' in page and 'guard value.isEmpty || (key != nil && key! >= 0), let id = appID(game) else { return }' in page
-      and '[steam-start] app=\\(id) launch-option=\\(key == nil ? "default" : "choice")' in page)
-check('SteamGames.swift stays free of program names', not re.findall(r'"[^"\n]*\.exe"', games))
-check('CI runs this check', 'python3 tests/host/check-dock-launch-option.py' in workflow)
 
 print('check-dock-launch-option: ' + ('PASS' if ok else 'FAILED'))
 sys.exit(0 if ok else 1)

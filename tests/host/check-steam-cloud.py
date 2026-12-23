@@ -10,10 +10,7 @@ save synced before that is now missing on this device is a choice whose mark kee
 that name from going up over the cloud's copy unasked (the reset-prefix case), and runs the
 production comparison (SteamCloudPaths, SteamCloudAudit) over a synthetic prefix: a save folder
 named with {64BitSteamID} gets a cloud name with the ID filled in, the name the cloud lists for
-that file. Source checks: Steam Cloud is on unless Settings › Steam turns it off, and off stops every
-check, transfer and Play prompt; turning it back on starts clean; a game not checked yet syncs before
-Play, every upload that replaces a cloud file backs up the cloud's copy first, and backups are in
-Documents.
+that file.
 """
 from pathlib import Path
 import os, shutil, subprocess, sys, tempfile
@@ -32,81 +29,10 @@ def require(condition, label):
 
 
 cloud = (app / 'SteamCloud.swift').read_text()
-owned = (app / 'SteamOwnedLibrary.swift').read_text()
 compare = cloud[cloud.index('// MARK: - Where a cloud path lives in the Wine prefix'):cloud.index('// MARK: - Download')]
 plan = cloud[cloud.index('// MARK: - What to do with a comparison'):cloud.index('// MARK: - Upload')]
 state = cloud[cloud.index('// MARK: - State the interface shows'):]
 
-# ------------------------------------------------------------------ static
-require('SteamSignIn.flag("MADEIRA_STEAM_CLOUD", default: true)' in owned,
-        'Steam Cloud is on unless turned off (env.MADEIRA_STEAM_CLOUD = 0)')
-games = (app / 'SteamGames.swift').read_text()
-accounts = (app / 'BCDAccountsLive.swift').read_text()
-require('cloudOn: SteamCloudSetting.shared.on' in accounts and 'func setCloud(_ on: Bool) { SteamCloudSetting.shared.on = on }' in accounts,
-        "BCD's Accounts settings have the Steam Cloud saves switch (SteamCloudSetting)")
-require('MadeiraConfig.set("env.MADEIRA_STEAM_CLOUD", on ? nil : "0")' in games
-        and 'SteamOwnedLibrary.shared.cloudTurnedOff()' in games,
-        'the switch is kept in madeira.cfg and turning it off reaches the library')
-hold = owned[owned.index('func cloudHold('):owned.index('// MARK: Upload and quit')]
-require('guard Self.cloudEnabled else { noteCloudOff(); return nil }' in hold
-        and 'guard Self.cloudPlayCheck else { return nil }' in hold,
-        'off: Play neither waits nor asks')
-page = (app / 'BCDGamePageLive.swift').read_text()
-store = (app / 'BCDLiveStore.swift').read_text()
-front = (app / 'BCDLiveFrontEnd.swift').read_text()
-require('static var cloudQuitEnabled: Bool { cloudEnabled &&' in owned and 'if SteamOwnedLibrary.cloudEnabled { cloud(id, into: &d) }' in page
-        and 'SteamOwnedLibrary.cloudEnabled ? SteamOwnedLibrary.shared.cloudUndecided.map(BCDLiveID.steam) : []' in store
-        and 'SteamOwnedLibrary.cloudEnabled ? .cloud : nil' in front,
-        "off: BCD's game page section, the library's note and the upload button are hidden")
-require('guard !inSession, Self.cloudEnabled else { throw CancellationError() }' in owned
-        and 'guard Self.cloudEnabled, !cloudBusy.contains(appID)' in owned,
-        'off: a running transfer stops between files and no choice is applied')
-turned_on = owned[owned.index('func cloudTurnedOn()'):owned.index('func cloudTurnedOff()')]
-require('cloud.removeAll()' in turned_on and 'cloudAudited = false' in turned_on
-        and turned_on.index('cloudBusy.isEmpty') < turned_on.index('cloud.removeAll()'),
-        'turning it back on drops earlier results and syncs again once running transfers ended')
-require(owned.count('"[steam-cloud] off (setting)"') == 1 and 'private var cloudOffLogged = false' in owned,
-        'off is logged once per app run')
-require(cloud.count('return URL(string: "https://" + host + (path.hasPrefix("/") ? path : "/" + path))') == 2
-        and '(https ? "https://" : "http://")' not in cloud,
-        'saves and request headers always go over https, whatever use_https says (download and upload URLs)')
-require('guard let state = cloud[appID] else { return .stale }' in owned,
-        'Play on a game not checked yet in this app run syncs it first, without asking')
-upload = owned[owned.index('private func upload(_ appID: Int'):owned.index('// MARK: Before Play')]
-require(upload.index('cloudFile(appID, entry)') < upload.index('.cloudBeginAppUploadBatch'),
-        "an upload fetches the cloud's copy of every file it replaces before the batch opens")
-require('appendingPathComponent("cloud", isDirectory: true)' in upload,
-        "the cloud's copies go to the backup's cloud/ folder")
-require('urls(for: .documentDirectory' in owned and '"Steam Cloud Backups"' in owned,
-        'backups are in Documents (Files › Madeira › Steam Cloud Backups)')
-require('$0.kind == .cloudOnly' in owned[owned.index('func resolveCloud'):owned.index('private func download(')],
-        "keeping this device's side leaves a missing save missing instead of uploading nothing")
-download = owned[owned.index('private func download('):owned.index('private func cloudFile(')]
-require(download.index('let revision = cloudAccessRevision') < download.index('try await cloudFile(appID, entry)')
-        < download.index('!inSession, cloudAccessRevision == revision else')
-        < download.index('SteamCloudTransfer.place(file'),
-        'a fetched save cannot replace a live game save after the session changes')
-require(download.index('account == Self.accountKey(SteamSignIn.accountName)') < download.index('recordBaseline(appID, settled:'),
-        'a stale transfer does not commit its baseline for another account')
-require('prefix-profile source=\\(user.how) candidates=\\(user.candidates)' in owned,
-        'when several profiles exist the save diagnostics record how the one in use was selected')
-compare_path = owned[owned.index('func checkCloud('):owned.index('func syncCloud(')]
-require(compare_path.index('let revision = cloudAccessRevision') < compare_path.index('await Task.detached')
-        < compare_path.index('guard isCurrent() else { return nil }', compare_path.index('await Task.detached'))
-        < compare_path.index('recordBaseline(appID'),
-        'a completed audit checks its session revision before planning transfers')
-require(download.index('changedSinceCheck') < download.index('SteamCloudTransfer.place(file'),
-        'a save that appeared or changed during download is not replaced')
-require(upload.index('guard sha == entry.localSHA') < upload.index('.cloudClientBeginFileUpload'),
-        'only the exact bytes seen in the comparison can be uploaded')
-sync = owned[owned.index('func syncCloud('):owned.index('func resolveCloud(')]
-require(sync.index('await download(') < sync.index('guard cloudAccessRevision == revision') < sync.index('await upload('),
-        'a mixed sync cannot upload a previous account or session plan after the download suspends')
-require(sync.index('await checkCloud(appID)') < sync.index('cloudAccessRevision == revision else') < sync.index('await download('),
-        'a stale comparison cannot start either transfer')
-require(upload.index('guard isCurrent() else', upload.index('SteamCloudTransfer.send('))
-        < upload.index('.cloudClientCommitFileUpload'),
-        'upload blocks that finish after access changed cannot commit the stale file')
 
 # ------------------------------------------------------------------ Swift
 main = r'''

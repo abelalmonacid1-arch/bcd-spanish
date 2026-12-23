@@ -9,16 +9,9 @@ kept the class of a (user, fd) pair after the slot was recycled: a new TCP socke
 completion at once, the program sent and the kernel answered ENOTCONN. With the key on, a recycled slot forgets its class and a
 POLLOUT for a TCP stream socket without a peer is withheld (synthesized or real; POLLERR/POLLHUP untouched). Off, nothing changes.
 Build 632: the recycled slot forgets its class for everyone (upstream Madeira 454276d); the key keeps only the POLLOUT withholding.
-
-Checks: the switch is read with the server's other switches (bcd.cfg / the game's lines, then the environment), exactly "1"; every new
-call is behind it; the real dispatch never touches POLLERR/POLLHUP; the cache, ios_fd_class_forget and ios_tcp_unconnected, cut from
-the source and run on the host with real sockets: a fresh TCP socket is "unconnected", a loopback-connected one is not (and is cached),
-an AF_UNIX pair, a UDP socket and a pipe are not (cached as not a TCP stream); a pipe's class on a (user, fd) pair stays stale after
-dup2 of a TCP socket onto the fd number (the old bug) until ios_fd_class_forget, which makes it INET; auto-tune's rule, the gta4-steam
-row and its fixture; the catalog; CI.
 """
 from pathlib import Path
-import json, re, shutil, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 SRC = (root / "build/wineserver/fd_ios.c").read_text()
@@ -31,18 +24,6 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-check("the switch is read with the server's others, exactly \"1\"",
-      'const char *pg = ios_srv_switch( "MADEIRA_SRV_POLLOUT_GUARD", pgb, sizeof(pgb) );' in SRC
-      and "ios_pollout_guard = pg && pg[0] == '1' && !pg[1];" in SRC)
-# madeira-bcd (ajan62, L5, build 632): the forget on slot recycling no longer needs the switch (upstream Madeira 454276d); the switch keeps
-# the POLLOUT withholding. tests/host/check-inet-poll-cache.py runs the recycled-slot cases on real sockets.
-check("slot recycling forgets the class for everyone (the switch only keeps the POLLOUT withholding)",
-      "if (ios_pollout_guard) ios_fd_class_forget" not in SRC and SRC.count("    ios_fd_class_forget( user );\n") == 1
-      and SRC.count("    ios_fd_class_forget( ret );   /* a reused slot must be classified again") == 1)
-check("both real dispatch loops withhold POLLOUT only with the switch, never with POLLERR/POLLHUP",
-      SRC.count("if (ios_pollout_guard && (rp[k].revents & POLLOUT) && !(rp[k].revents & (POLLERR | POLLHUP)) &&") == 2)
-check("the synthesized POLLOUT is withheld only with the switch, and the class forgotten",
-      "if (ios_pollout_guard && ios_tcp_unconnected( i, pollfd[i].fd ))" in SRC and "ios_fd_class_forget( i );   /* the next pass" in SRC)
 cache = SRC[SRC.index("static int *cache_fd;"):SRC.index("/* pollout-guard-test:begin")]
 region = SRC[SRC.index("/* pollout-guard-test:begin"):SRC.index("/* pollout-guard-test:end */")]
 HARNESS = r'''
@@ -99,20 +80,5 @@ if cc:
 else:
     print("note: no host C compiler; the guard was not run")
 
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the catalog documents it, off by default", re.search(r'key: "env\.MADEIRA_SRV_POLLOUT_GUARD"[^\n]*defaultValue: "0"', cat) is not None)
-recs = json.loads((root / "recommended/recommendations.json").read_text())
-carriers = sorted(r["id"] for r in recs["rules"] if "MADEIRA_SRV_POLLOUT_GUARD" in json.dumps(r["config"]))
-check("only the GTA IV Steam row sets it, from build 626", carriers == ["gta4-steam"]
-      and {"line": "env.MADEIRA_SRV_POLLOUT_GUARD = 1", "minBuild": 626} in next(r for r in recs["rules"] if r["id"] == "gta4-steam")["config"], carriers)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-r = rules[rules.index('"id": "fabricated-connect-completion"'):] if '"id": "fabricated-connect-completion"' in rules else ""
-r = r[:r.index("\n    },")] if r else ""
-check("auto-tune adds the line after a fabricated connect completion", '"lines": ["env.MADEIRA_SRV_POLLOUT_GUARD = 1"]' in r
-      and "peer=NO path=SYNTHESIZED-or-still-connecting" in r and "errno=57" in r, r[:400])
-exp = root / "tests/fixtures/autotune/rockstar-fabricated-connect-2026-10-23.expect"
-check("the fixture is there and expects the line", exp.is_file() and json.loads(exp.read_text()).get("next") == ["env.MADEIRA_SRV_POLLOUT_GUARD = 1"])
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-fd-pollout-guard.py" in wf)
 print("PASS: POLLOUT guard" if ok else "FAILED: POLLOUT guard")
 sys.exit(0 if ok else 1)

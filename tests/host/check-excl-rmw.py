@@ -24,11 +24,7 @@ Compiles the three helpers from the source and checks, with encodings from the A
   - the operations apply in order and are masked to the width;
   - the compare-and-swap loop writes what the operations give for the current value, for every
     access size, and four threads doing it at once lose no update (adds) and clear every bit
-    they were given (AND);
-and textually that the emulation takes the new path only for a logical operation with the stored
-register being the loaded one, keeps the old compare-and-swap for the rest, undoes nothing it
-cannot, and refuses an Rm written after its operation.
-Needs python3 and a C compiler.
+    they were given (AND)
 """
 from pathlib import Path
 import subprocess
@@ -136,22 +132,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-excl-rmw-') as d:
                 print('     ' + line)
     else:
         print(cc.stderr[-1500:])
-
-# ---- how the emulation uses them --------------------------------------------
-blk = src[src.index('/* ml1284: STXR / STLXR'):]
-blk = blk[:blk.index('/* iOS-Madeira ml626: SWP')]
-check('the loop collects the operations between the load and the store with ios_excl_decode_op',
-      'ios_excl_decode_op( prev, ld_rt, size, (const uint64_t *)state.__x, &ops[nops] )' in blk and 'nops < 8' in blk)
-check('an Rm written after its operation refuses the emulation',
-      'ops[j].rm >= 0 && (int)(prev & 0x1f) == ops[j].rm) clobbered = 1' in blk)
-check('only a logical operation takes the new path, and only when the stored register is the loaded one',
-      'if (nlogical)' in blk and 'if (rt == ld_rt)' in blk and 'ios_excl_rmw( rw_addr, size, ops, nops, mask, &written );' in blk and
-      'if (nlogical && !rmw) emulated = 0;' in blk)
-check('everything else keeps the compare-and-swap on the value the load saw, with the same result register',
-      'const uint64_t expect = (state.__x[ld_rt] - delta) & mask' in blk and
-      'if (rs != 31) state.__x[rs] = ok ? 0 : 1;' in blk and
-      '__atomic_compare_exchange_n( (uint32_t *)rw_addr, &e, (uint32_t)val' in blk)
-check('the log line says which way it went', 'emulated: read-modify-write on the current value' in blk)
 
 print('PASS: exclusive pairs with a logical operation' if ok else 'FAILED: exclusive pairs with a logical operation')
 raise SystemExit(0 if ok else 1)

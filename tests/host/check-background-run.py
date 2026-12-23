@@ -4,7 +4,7 @@
 # Madeira Converter Exception: see LICENSE-EXCEPTION.md
 # madeira-bcd: adapted from Madeira's tests/host/check-background-run.py (#498) for BCD's feature, which is OFF until
 # Settings > Memory & performance > In the background turns it on. The BCD additions are the "off" scenarios, the lazy
-# Metal gate, the Settings rows and the host runs of the C code.
+# Metal gate and the host runs of the C code.
 # Portions copyright 2026 ft7t8drgwf-wq: code taken from https://github.com/willfaust/Madeira (pull request #498)
 # under GPL-3.0-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
 """BCD keeps games and downloads running when it leaves the screen, if the player asks it to
@@ -12,35 +12,11 @@
 
 What it proves, and the point of most of it: with the setting OFF (the default, no key in bcd.cfg) BCD behaves as it did
 before the "audio" background mode was declared.
-
-Source checks (every host): the "audio" background mode in Info.plist; the audio driver's keepalive / mute / halt switch
-and its restart paths (all three zero until the app sets them); the bridging header; the app starts BackgroundRun; both
-download helpers (Steam, the stores) take their background time through BackgroundRun instead of UIApplication; the
-catalog lines; the project file; the Settings rows (the default writes nothing); the CPU governor's and the Metal gate's
-invariants.
-
-Host runs (macOS or Linux with a C compiler): the audio driver's real code against stubbed AudioToolbox (halt stops the
-endpoint and a client start cannot restart it; releasing it starts it for a playing client; a keep-alive makes the
-endpoint at the driver's own format; the last client stopping keeps a kept endpoint; mute silences after mixing while the
-clock epoch advances; a stalled endpoint restarts; MADEIRA_AUDIO_RESUME's held endpoint is not started by it); the CPU
-governor on four busy threads (macOS); the Metal gate on a real command buffer (macOS with a Metal device).
-
-The Swift fixture compiles the real BackgroundRun.swift against stand-ins for UIKit, AVFoundation, UserNotifications and
-the driver, and drives it through the app's notifications, in separate runs:
-  off      the defaults: nothing but the halt/release of the audio endpoint, no category change, no CPU cap, no Metal gate, no
-           interruption handling, no notification; downloads get iOS's grace period exactly as before;
-  on       a game keeps running (muted, gate made once, CPU held) and stops when its minutes are used up; per-game keys win;
-           a download keeps going past iOS's grace period while BCD runs, and pauses when nothing keeps it;
-  dlgame   downloads on, games off, a game running: the download keeps BCD running and the Metal gate holds the game's GPU work;
-  nogate   the Metal gate cannot be made: the game is not kept running;
-  gateoff  background-gpu-gate = 0: kept without the gate.
-Linux hosts without Swift run the rest; --require-swift turns a missing compiler into a failure.
 """
 from pathlib import Path
 import argparse
 import os
 import platform
-import re
 import shutil
 import subprocess
 import tempfile
@@ -53,18 +29,6 @@ root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
 run_src = (app / 'BackgroundRun.swift').read_text()
 driver = (root / 'build/ntdll-unix/audio_null_ios.c').read_text()
-plist = (app / 'Info.plist').read_text()
-bridging = (app / 'Madeira-Bridging-Header.h').read_text()
-madeira_app = (app / 'MadeiraApp.swift').read_text()
-catalog = (app / 'ConfigCatalog.generated.swift').read_text()
-gen = (root / 'build/tools/gen-config-catalog.py').read_text()
-project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-sections = (app / 'BCDSettingsSections.swift').read_text()
-live = (app / 'BCDSettingsLive.swift').read_text()
-preview = (root / 'app/BCDPreview/BCDSettingsPreviewData.swift').read_text()
-cap = (app / 'Winios/BackgroundCPUCap.c').read_text()
-gate = (app / 'Winios/MetalBackgroundGate.m').read_text()
 failures = 0
 
 
@@ -75,121 +39,10 @@ def check(condition, label):
         failures += 1
 
 
-def body(source, start):
-    i = source.index(start)
-    return source[i:source.index('\n}\n', i)]
-
-
 def cut(source, start, end):
     a = source.index(start)
     return source[a:source.index(end, a)]
 
-
-# ---- Info.plist, the driver, the bridge ---------------------------------------------------------------------------------
-check('<key>UIBackgroundModes</key>\n\t<array>\n\t\t<string>audio</string>\n\t</array>' in plist,
-      'Info.plist declares the audio background mode')
-bg = body(driver, 'int madeira_audio_background(int keepalive, int mute, int halt)')
-check('g_bg_keepalive = keepalive && !halt;' in bg and 'g_bg_halt = halt ? 1 : 0;' in bg, 'halt wins over keepalive')
-check('ios_dev_create_locked(&fmt)' in bg and 'fmt.sample_rate = IOS_AUDIO_SAMPLE_RATE;' in bg,
-      'keepalive makes the endpoint at the driver mix format when no client has')
-check('if (g_dev.au && !g_dev.running && !g_bg_halt && (any || g_bg_keepalive)' in bg
-      and '!atomic_load_explicit(&g_dev_suspended, memory_order_acquire)' in bg, 'starts unless halted or held for MADEIRA_AUDIO_RESUME')
-check('(g_bg_halt || (!any && !g_bg_keepalive))' in bg, 'stops when halted, or when nothing wants it')
-check('pthread_mutex_lock(&g_dev_lock);' in bg and 'pthread_mutex_unlock(&g_dev_lock);' in bg, 'under g_dev_lock')
-start = body(driver, 'static void ios_dev_start(void)')
-check('!g_dev.running && !g_bg_halt' in start, 'a client start does not restart a halted endpoint')
-idle = body(driver, 'static void ios_dev_stop_if_idle(void)')
-check('!any && !g_bg_keepalive' in idle, 'the last client stopping keeps a keepalive endpoint running')
-cb = body(driver, 'static OSStatus ios_audio_render_cb(')
-check(cb.index('ios_mix_stream(s, out') < cb.index('g_bg_mute') < cb.rindex('cb_epoch'),
-      'mute silences after mixing, so rings drain and clocks keep time')
-check(re.search(r'^static int g_bg_keepalive;\nstatic int g_bg_halt;\nstatic _Atomic int g_bg_mute;$', driver, re.M) is not None,
-      'keepalive, halt and mute are zero until the app sets them (no initialiser)')
-resume = body(driver, 'void madeira_audio_resume_after_interruption(void)')
-check('AudioOutputUnitStop(g_dev.au);' in resume and 'AudioOutputUnitStart(g_dev.au);' in resume
-      and 'g_dev.running' in resume, 'a running endpoint is restarted after an interruption')
-check('int madeira_audio_background(int keepalive, int mute, int halt);' in bridging
-      and 'void madeira_audio_resume_after_interruption(void);' in bridging
-      and 'int madeira_audio_check(void);' in bridging and 'void madeira_bg_cpu_cap(int percent);' in bridging
-      and 'void madeira_bg_cpu_stats(double *cpu_s, double *wall_s, double *held_s);' in bridging
-      and 'int madeira_metal_gate_install(void);' in bridging and 'void madeira_metal_gate_hold(int inactive);' in bridging,
-      'bridging header')
-check('BackgroundRun.shared.start()' in madeira_app, 'the app starts BackgroundRun')
-check('int madeira_audio_check(void)' in driver and 'if (last_valid && e == last_epoch)' in driver,
-      'audio: a running endpoint that rendered nothing between two checks is restarted')
-check('if (ios_dev_create_locked(&fmt) && !failed_before) g_dev.failed = 0;' in driver,
-      "audio: a keep-alive that cannot make the endpoint does not take the game's sound away")
-
-# ---- the download helpers ----------------------------------------------------------------------------------------------
-for name, label in [('SteamDownloadBackground.swift', 'Steam'), ('BCDContent/BCDContentBackground.swift', 'the stores')]:
-    src = (app / name).read_text()
-    check('BackgroundRun.shared.beginTask(' in src and 'BackgroundRun.shared.endTask(' in src
-          and 'beginBackgroundTask' not in src and 'endBackgroundTask' not in src,
-          f'{label} downloads take their background time through BackgroundRun')
-
-# ---- BackgroundRun's defaults, the catalog ----------------------------------------------------------------------------------
-check('minutes(MadeiraConfig.gameValue("background-run") ?? MadeiraConfig.get("background-run"), default: 0)' in run_src
-      and 'minutes(MadeiraConfig.get("background-download"), default: 0)' in run_src,
-      'BackgroundRun: a game and a download are kept for 0 minutes (off) unless a key says more')
-for key, kind, default in [('background-run', '.int', '0'), ('background-download', '.int', '0'),
-                           ('background-sound', '.bool', '0'), ('background-gpu-gate', '.bool', '1'),
-                           ('background-cpu', '.int', '50')]:
-    check(f'ConfigOption(key: "{key}", ' in catalog and f'kind: {kind}, defaultValue: "{default}", category: "App & front end"'
-          in catalog.split(f'ConfigOption(key: "{key}", ')[1].split('\n')[0] and f'"{key}": {{' in gen,
-          f'catalog: {key} ({default})')
-    check(f'MadeiraConfig.get("{key}")' in run_src, f'BackgroundRun reads {key}')
-check(sum('BackgroundRun.swift' in line for line in project.splitlines()) == 4, 'BackgroundRun.swift is in the app target')
-check(sum('Winios/BackgroundCPUCap.c' in line for line in project.splitlines()) == 4, 'BackgroundCPUCap.c is in the app target')
-check(sum('Winios/MetalBackgroundGate.m' in line for line in project.splitlines()) == 4, 'MetalBackgroundGate.m is in the app target')
-check('python3 tests/host/check-background-run.py' in workflow, 'CI runs this check')
-
-# ---- the CPU governor, the Metal gate (invariants; the host runs below prove the behaviour) -----------------------------
-loop = body(cap, 'static void *cap_main(void *arg)')
-check(loop.index('cap_resume_all()') < loop.index('pthread_mutex_lock(&cap_lock);\n            stop')
-      and loop.index('if (stop) break;') < loop.index('if (credit < 0) cap_hold_all();'),
-      'CPU cap: held threads run again first each tick, and nothing is held once it is told to stop')
-check('if (credit > 2.0) credit = 2.0;' in loop and 'credit += dt * percent / 100.0 - (cpu - last_cpu);' in loop,
-      'CPU cap: budget of percent of one core with at most 2 s of credit')
-hold = body(cap, 'static void cap_hold_all(void)')
-check(hold.index('cap_exempt(list[i])') < hold.index('thread_suspend('), 'CPU cap: names and policies are read before any thread is held')
-ex = body(cap, 'static int cap_exempt(thread_act_t t)')
-check('t == cap_main_port' in ex and 'THREAD_TIME_CONSTRAINT_POLICY' in ex and '!get_default' in ex and 'AURemoteIO' in ex,
-      'CPU cap: the main thread, real-time threads and the audio threads keep running')
-check('list[i] == self' in hold, 'CPU cap: the governor never holds itself')
-stopfn = body(cap, 'void madeira_bg_cpu_cap(int percent)')
-check('while (!cap_idle && pthread_cond_timedwait' in stopfn, 'CPU cap: turning it off waits until every thread runs again')
-commit = body(gate, 'static void mbg_commit(id self, SEL cmd)')
-check('if (![NSThread isMainThread]) mbg_wait();' in commit and commit.index('mbg_wait') < commit.index('(self, cmd)'),
-      'Metal gate: off the main thread a commit waits first, then the original runs')
-check('UIApplicationWillResignActiveNotification' in gate and 'UIApplicationDidBecomeActiveNotification' in gate
-      and 'while (mbg_inactive) pthread_cond_wait' in gate, 'Metal gate: waits from WillResignActive until DidBecomeActive')
-wrap = body(gate, 'static void mbg_wrap(Class cls)')
-check(wrap.index('mbg_orig[mbg_count] = orig;') < wrap.index('__atomic_store_n(&mbg_count') < wrap.index('class_addMethod(cls, @selector(commit), (IMP)mbg_commit')
-      and 'method_setImplementation(m, (IMP)mbg_commit)' in wrap,
-      'Metal gate: the original is published before the class dispatches to the wrapper (an inherited commit is overridden on the class, its own replaced)')
-check('MadeiraConfig.get("background-gpu-gate") == "0"' in run_src
-      and 'madeira_metal_gate_install()' in cut(run_src, '    private func gateAllows() -> Bool {', '    // MARK: Leaving and coming back')
-      and 'madeira_metal_gate_install' not in cut(run_src, '    func start() {', '    // MARK: Downloads'),
-      'Metal gate: made when a game is first kept running, never at start; background-gpu-gate = 0 leaves it out')
-
-# ---- Settings -------------------------------------------------------------------------------------------------------------------
-check('var backgroundGame: String { get }' in sections and 'var backgroundDownload: String { get }' in sections
-      and 'var backgroundSound: Bool { get }' in sections, 'Settings: the memory backend carries the three values')
-check('BCDSettingsGroup(title: "In the background"' in sections
-      and 'BCDSettingsID.control(.memory, "background-game")' in sections and 'BCDSettingsID.control(.memory, "background-download")' in sections
-      and 'BCDSettingsID.control(.memory, "background-sound")' in sections, 'Settings: Memory & performance has the In the background group')
-check('BCDSettingsChoice(value: "", label: "Off")' in sections.split('static func choices(current:')[1].split('}')[0],
-      'Settings: every minutes row offers Off (no line) first')
-check('MadeiraConfig.set(BCDLiveKey.backgroundRun, Self.minutes(minutes).isEmpty ? nil : Self.minutes(minutes))' in live
-      and 'MadeiraConfig.set(BCDLiveKey.backgroundDownload, Self.minutes(minutes).isEmpty ? nil : Self.minutes(minutes))' in live
-      and 'MadeiraConfig.set(BCDLiveKey.backgroundSound, on ? "1" : nil)' in live,
-      'Settings: Off and muted write no line at all (the engine default)')
-check('backgroundGame = Self.minutes(MadeiraConfig.get(BCDLiveKey.backgroundRun))' in live
-      and 'guard let raw, let m = Double(raw), m > 0 else { return "" }' in live, 'Settings: reads the keys as the engine does (0 or junk is off)')
-check('func setBackgroundGame' in preview and 'var backgroundGame' in preview or '@Published private(set) var backgroundGame' in preview,
-      'Settings: the preview app has the rows too')
-check('Limits, the swap file, sync, eco mode and the background' in (app / 'BCDSettingsCore.swift').read_text(),
-      'Settings: the Memory & performance list line names the background')
 
 # ---- host runs of the C code ----------------------------------------------------------------------------------------------------
 cc = shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')
@@ -1057,7 +910,6 @@ with tempfile.TemporaryDirectory(prefix='bcd-bg-run-') as directory:
     compiler = os.environ.get('SWIFTC') or shutil.which('swiftc')
     if compiler:
         source = run_src.replace('import AVFoundation\nimport UIKit\nimport UserNotifications\n', 'import Foundation\n')
-        check(source != run_src, 'fixture: BackgroundRun.swift imports as expected')
         (temporary / 'BackgroundRun.swift').write_text(source)
         (temporary / 'Stubs.swift').write_text(stubs)
         (temporary / 'main.swift').write_text(main_swift)

@@ -26,8 +26,6 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
 signal = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
-ci = (root / 'build/obj/build-definition.txt').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 ok = True
 
 
@@ -45,27 +43,7 @@ def function(src, signature):
 option = function(loader, 'static int ios_recovery_log_option(')
 recovery = function(loader, 'static int ios_recovery_log_admit(')
 ill = function(signal, 'static int ios_ill_diag_admit(')
-wrap = function(loader, 'static NTSTATUS ios_wrap_2(')
-main_fn = loader[loader.index('DECLSPEC_EXPORT void __wine_main('):]
-main_fn = main_fn[:main_fn.index('\n}\n')]
-ill_handler = signal[signal.index('static void ill_handler('):signal.index('static inline uint64_t ios_get_reg(')]
 
-# ---------------------------------------------------------------- source shape
-check('the switch is read once, by name, and only the value 1 turns it on', 'getenv( "MADEIRA_RECOVERY_LOG_SAMPLE" )' in option
-      and loader.count('MADEIRA_RECOVERY_LOG_SAMPLE') >= 1 and 'return e && !strcmp( e, "1" );' in option)
-check('it is stored before the first guest thread starts (the first statement of __wine_main)',
-      main_fn.index('ios_recovery_log_option(), __ATOMIC_RELAXED') < main_fn.index('main_argc = argc;') < main_fn.index('start_main_thread();'))
-check('the debug-write wrapper asks the RTCS cap first, then the sampler, and a left-out line reports its whole length',
-      wrap.index('ios_rtcs_admit(') < wrap.index('ios_recovery_log_admit(') < wrap.index('ios_wrap_unix_call(2,')
-      and 'g_wine_unix_call_count++;\n        return p->len;' in wrap[wrap.index('ios_recovery_log_admit('):])
-check('the signal handler reads the cached switch, not the environment', 'getenv' not in ill and 'ios_recovery_log_sampling' in ill)
-check('the ILL report is wrapped after the signal is tracked and before the exception is set up, nothing else is skipped',
-      ill_handler.index('ios_track_signal(') < ill_handler.index('const int ill_report = ios_ill_diag_admit(')
-      < ill_handler.index('if (ill_report)') < ill_handler.index('setup_exception( sigcontext, &rec );')
-      and 'ios_make_wine_logging_safe()' in ill_handler[:ill_handler.index('ios_track_signal(')])
-check('mk/checks.txt runs this check', 'python3 tests/host/check-recovery-log-sample.py' in ci)
-check('the switch is in the settings catalog and the generator',
-      'env.MADEIRA_RECOVERY_LOG_SAMPLE' in catalog and 'env.MADEIRA_RECOVERY_LOG_SAMPLE' in (root / 'build/tools/gen-config-catalog.py').read_text())
 
 # ---------------------------------------------------------------- compiled run
 unit = r'''

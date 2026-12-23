@@ -8,17 +8,7 @@ What Lies in the Multiverse's Razer Chroma plug-in (T3CXNQ) and Muv-Luv photonfl
 32-bit mfc140u.dll, which BCD did not have. The app now downloads Microsoft's vc_redist.x86.exe the way it downloads the x64 package
 (VCRuntimeDownload.swift, VCRuntime.x86), keeps its four MFC DLLs in Library/Application Support/VCRuntime/x86, and a 32-bit game gets
 them in its syswow64 when its config says env.MADEIRA_MFC32 = 1 (WineProcessBridge.m madeira_mfc32); auto-tune adds that after such a
-start. Checks:
-  1. VCRuntimeDownload.swift compiled on the host with BCDCab.c, on a synthetic x86 package (stored cabinets in a fake installer):
-     exactly the four <name>.dll_x86 DLLs, byte for byte; an x64 decoy and a language DLL are not taken; an x64 DLL under an x86 name
-     or a missing one is refused by name; the x64 package's code reads the same installer for its own fourteen;
-     the folders and file names of both packages;
-  2. with Microsoft's real package (VCRUNTIME_X86_INSTALLER, or /tmp/vcr-x86.exe that CI downloads), the same four DLLs as
-     cabextract gives, each i386, PE32, a DLL, with its version;
-  3. madeira_mfc32 compiled on the host: links only when asked and downloaded, never over a real file, removes only its own links,
-     MADEIRA_MFC = 0 keeps MFC out, one log line;
-  4. the readiness note, Settings, the two auto-tune rules, the two list rows, the catalog, the Xcode project, CI.
-check-vcruntime-download.py still checks the x64 path as before.
+start.
 """
 import argparse
 import os
@@ -287,48 +277,8 @@ if cc and sys.platform == 'darwin':
         out, err = run('go', MADEIRA_MFC32='yes')
         check('only "1" asks', out == ['other.dll -> elsewhere'] and err == '', (out, err))
 else:
-    print('note: not on macOS; madeira_mfc32 is checked by its source only')
-check('the session calls it after the Dock MFC, with syswow64 and Application Support, in every session',
-      re.search(r'madeira_mfc_dock\(fm, \[prefix stringByAppendingPathComponent:@"drive_c/windows/sysx64"\][^;]*;\s*\n(?:\s*/\*.*?\*/\s*\n)?\s*'
-                r'madeira_mfc32\(fm, \[prefix stringByAppendingPathComponent:@"drive_c/windows/syswow64"\],\s*'
-                r'NSSearchPathForDirectoriesInDomains\(NSApplicationSupportDirectory, NSUserDomainMask, YES\)\.firstObject\);', bridge, re.S) is not None)
+    print('note: not on macOS, or no C compiler; madeira_mfc32 is not checked')
 
-# ---------------------------------------------------------------- 4: the rest of the app, rules, lists, catalog, CI
-dl = (APP / 'VCRuntimeDownload.swift').read_text()
-check('VCRuntime.x86 is the 32-bit package\'s model, with no bundled copy',
-      'static let x86 = VCRuntime(root: VCRuntimeInstaller.defaultRoot,' in dl and 'appendingPathComponent("i386-mfc", isDirectory: true), package: .x86)' in dl)
-rl = (APP / 'BCDReadinessLive.swift').read_text()
-rc = (APP / 'BCDReadinessCore.swift').read_text()
-check('readiness: a 32-bit game is told to download the 32-bit MFC until it is there',
-      'p.vcRuntimeX86 = VCRuntime.x86.isAvailable' in rl and 'Download the 32-bit MFC in Settings › Visual C++ runtime first.' in rc
-      and 'static let mfc32Names: Set<String> = ["mfc140.dll", "mfc140u.dll", "mfcm140.dll", "mfcm140u.dll"]' in rc
-      and 'BCD does not carry the 32-bit one yet' not in rc)
-st = (APP / 'BCDSettings.swift').read_text()
-sl = (APP / 'BCDSettingsLive.swift').read_text()
-ss = (APP / 'BCDSettingsSections.swift').read_text()
-check('Settings › Visual C++ shows the 32-bit MFC under the 64-bit runtime, with its own controls',
-      'vcRuntime32: BCDVCRuntimeLive(runtime: .x86, name: "32-bit MFC")' in sl and 'var vcRuntime32: (any BCDVCRuntimeBackend)? = nil' in st
-      and 'case .vcruntime: Self.vcRuntime(model.backends.vcRuntime, model.backends.vcRuntime32)' in st
-      and 'BCDMFC32Settings(backend: mfc32)' in st and 'BCDSettingsGroup(title: "MFC, 32-bit",' in ss
-      and all('BCDSettingsID.control(.vcruntime, "mfc32-%s")' % n in ss for n in ('download', 'reinstall', 'remove', 'cancel')))
-rules = (R / 'build/tools/autotune_rules.py').read_text()
-for rid, fixture in (('mfc140-razer-chroma-gamemaker', 'what-lies-in-the-multiverse-mfc32-2026-10-29'),
-                     ('mfc32-missing-program', 'muv-luv-photonflowers-mfc32-2026-10-23')):
-    r = rules[rules.index('"id": "%s"' % rid):]
-    r = r[:r.index('\n    },')]
-    exp = (R / 'tests/fixtures/autotune' / (fixture + '.expect')).read_text()
-    check('auto-tune %s gives env.MADEIRA_MFC32 = 1 now (fixture %s), not once the session had it linked' % (rid, fixture),
-          '"lines": ["env.MADEIRA_MFC32 = 1"]' in r and '"noFix"' not in r and 's("MADEIRA_MFC32=1:", "linked into syswow64")' in r
-          and '"next": [\n  "env.MADEIRA_MFC32 = 1"\n ]' in exp)
-recs = (R / 'recommended/recommendations.json').read_text()
-check('the two games\' lists give it from build 625',
-      recs.count('{"line": "env.MADEIRA_MFC32 = 1", "minBuild": 625}') == 2)
-cat = (R / 'build/tools/gen-config-catalog.py').read_text()
-check('the settings catalog knows the switch (bool, default 0)', re.search(r'"env\.MADEIRA_MFC32": \{[^}]*?"kind": "bool", "default": "0"', cat, re.S) is not None)
-wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check after downloading Microsoft\'s 32-bit package for it (never shipped)',
-      'python3 tests/host/check-mfc32.py' in wf and 'https://aka.ms/vs/17/release/vc_redist.x86.exe' in wf and '/tmp/vcr-x86.exe' in wf
-      and wf.index('/tmp/vcr-x86.exe') < wf.index('python3 tests/host/check-mfc32.py'))
 shutil.rmtree(T, ignore_errors=True)
 print('PASS: 32-bit MFC' if ok else 'FAIL: 32-bit MFC')
 raise SystemExit(0 if ok else 1)

@@ -4,11 +4,6 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """The orphan-lock reaper's stamped mode is the default (round 660, M030/M141; owner 2026-11-15), in the wine submodule's
 dlls/ntdll/unix/sync.c.
-
-Checks: (a) the build runs this check; (b) sync.c carries the default's marker once; (c) ios_orphan_check, cut from sync.c, compiled
-against stubs and run as the monitor would: unset gives stamped (a lock nobody stamped is never released; a stamped one whose holder
-vanished is released on the 3rd cycle) and says so once; "legacy" is the reaper as it was (released after ONE call with 3 waiters);
-"stamped" and any other value are stamped; "0" releases nothing.
 """
 from pathlib import Path
 import os
@@ -27,9 +22,6 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the build runs this check', 'python3 tests/host/check-lock-orphan-default.py' in wf)
-
 sync = root / 'wine/dlls/ntdll/unix/sync.c'
 if not sync.is_file():
     print('SKIP: no wine sources (check out the submodule)')
@@ -37,7 +29,6 @@ if not sync.is_file():
     sys.exit(0 if ok else 1)
 
 src = sync.read_text()
-check('sync.c carries the stamped default once', src.count('madeira-bcd lock-orphan default stamped') == 1)
 
 def cut(text, start_, end):
     i = text.index(start_)

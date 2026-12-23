@@ -28,7 +28,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
-ci = (root / 'build/obj/build-definition.txt').read_text()
 ok = True
 
 
@@ -39,38 +38,14 @@ def check(what, cond, detail=''):
 
 
 # ---------------------------------------------------------------- source shape
-check('the switch is read once, by name, and is on only for a value that is not empty or 0',
-      src.count('getenv( "MADEIRA_FAULT_GUARD_GUEST_RIP" )') == 1 and "v = (e && e[0] && e[0] != '0') ? 1 : 0;" in src[src.index('ios_fault_guard_guest_on( void )'):])
 helper_start = src.index('static uint64_t ios_fault_guest_rip(')
 helper = src[helper_start:src.index('\n}\n', helper_start) + 3]
-check('the guest RIP is read only for generated code, a plausible frame, `hlt #0` and a readable RIP (frame + 0x18)',
-      'ios_ajan2_pc_is_jit( pc )' in helper and 'frame < 0x100000 || frame >= 0x800000000000ULL' in helper and 'insn != 0xd4400000' in helper
-      and 'frame + 0x18' in helper and helper.count('ios_ajan2_read(') == 2)
-check('the helper does not write memory or end anything',
-      not [f for f in ('task_terminate', '_exit', 'abort', 'mprotect', 'mach_vm_write', 'thread_suspend', 'thread_set_state') if f in helper])
 capture_call = ('if (rec.ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION && ios_fault_guard_guest_on())\n'
                 '        redeliv_guest_rip = ios_fault_guest_rip( state, pc );')
-check('the guest RIP is captured for a SIGILL delivery with the switch on, before state becomes the dispatcher context',
-      src.count(capture_call) == 1 and src.index('REGn_sig(18, &uc) = thread_teb;') < src.index(capture_call) < src.index('    *state = mc.__ss;', src.index(capture_call))
-      and src.count('uint64_t redeliv_guest_rip = 0;') == 1)
 guard_start = src.index('static struct { uint64_t thread, key; uint32_t n; uint64_t t0, p0; } redeliv[16];')
 guard_end = src.index('ios_redeliv_terminating = 1;', guard_start) + len('ios_redeliv_terminating = 1;')
 guard = src[guard_start:guard_end]
-check('the delivery run restarts when the guest RIP changes, in the same condition as thread and key',
-      'redeliv[rslot].thread != (uint64_t)thread || redeliv[rslot].key != rkey || redeliv_rip[rslot] != redeliv_guest_rip' in guard
-      and 'redeliv_rip[rslot] = redeliv_guest_rip;' in guard)
-check('the 2000 mark, the 256 line and the kill are the old text (the rate switch and the rules that read the log still match)',
-      'else if (redeliv[rslot].n >= 2000 && !ios_redeliv_terminating &&\n                 !(ios_fault_guard_rate_on() &&\n' in guard
-      and 'if (!ios_fault_guard_rate_on() || ios_fgr_say_256())\n                dprintf( 2, "[redeliv] 256 identical redeliveries pc=0x%llx addr=0x%llx — storm forming rev=ml461\\n"' in guard
-      and 'dprintf( 2, "[redeliv] 2000 identical redeliveries pc=0x%llx addr=0x%llx — unrecoverable host fault misdelivered to guest rev=ml461\\n",' in src
-      and 'task_terminate( mach_task_self() );\n            _exit( 76 );' in src)
 page_condition = 'if (req->exception == EXC_BAD_ACCESS || !ios_fault_guard_guest_on())\n                    {\n                        static volatile uint64_t stuck_page;'
-check('the page-fault breaker skips instruction traps only with the switch on', src.count(page_condition) == 1)
-check('mk/checks.txt runs this check', 'python3 tests/host/check-fault-guard-guest-rip.py' in ci)
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-gen = (root / 'build/tools/gen-config-catalog.py').read_text()
-check('the switch is in the settings catalog (generator and generated file)',
-      'env.MADEIRA_FAULT_GUARD_GUEST_RIP' in catalog and 'env.MADEIRA_FAULT_GUARD_GUEST_RIP' in gen)
 
 # ---------------------------------------------------------------- compiled runs: the redelivery guard
 switch_start = src.index('static int ios_fault_guard_guest = -1;')
@@ -205,7 +180,7 @@ static int ios_fault_loop_guest_progress_on(void) { return 0; }
 static int ios_fault_loop_guest_progress(struct ios_fault_progress *last, uintptr_t thread, unsigned exception, uintptr_t frame, uintptr_t x28,
                                          uint64_t guest_rip, uint64_t *previous)
 { (void)last; (void)thread; (void)exception; (void)frame; (void)x28; (void)guest_rip; *previous = 0; return 0; }
-/* round 630 (agent O2 S2): a fault inside a system call's __TRY is no livelock; off here (check-syscall-fault-loop.py runs it) */
+/* round 630 (agent O2 S2): a fault inside a system call's __TRY is no livelock; off here */
 static int ios_mach_syscall_try_active(uintptr_t teb, uint64_t sp) { (void)teb; (void)sp; return 0; }
 static int mach_task_self(void) { return 0; }
 static int mach_vm_region(int task, mach_vm_address_t *q, mach_vm_size_t *rs,

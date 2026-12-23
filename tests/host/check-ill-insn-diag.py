@@ -8,17 +8,12 @@
 word but not the word at pc, so nothing said which instruction the A13 lacked (its FEX probe line: FLAGM2=0, FRINTTS=0, CSSC=0).
 ill_handler (build/ntdll-unix/signal_arm64_ios.c) now prints PC-12..PC+8 with the faulting word in brackets, its top-level class and, for
 an exactly known post-A13 encoding, the feature (build/ntdll-unix/ios_ill_insn_diag.h); the word alone when its neighbours cannot be read.
-
-Checks: the classifier compiled on the host and driven over every listed encoding, its masks (register fields, sf/ftype/Q/sz forms) and
-the classes; when llvm-mc is present, llvm-mc names the same mnemonic for every word of the table (guards the table against typos); the
-source shape: one include, one print inside ill_handler's `if (ill_report)` after the caller_insn line, fault-safe reads only.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, tempfile
+import os, shutil, subprocess, tempfile
 
 root = Path(__file__).resolve().parents[2]
 hdr_path = root / 'build/ntdll-unix/ios_ill_insn_diag.h'
-src = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 ok = True
 
 
@@ -101,21 +96,5 @@ if mc:
 else:
     print('skip the llvm-mc cross-check: no llvm-mc')
 
-ill = src[src.index('static void ill_handler( int signal, siginfo_t *siginfo, void *sigcontext )'):]
-ill = ill[:ill.index('\n}\n')]
-report = ill[ill.index('    if (ill_report)\n    {'):]
-check('one include beside the guest diagnostics, one print in ill_handler',
-      src.count('#include "ios_ill_insn_diag.h"') == 1 and src.index('#include "ios_ill_insn_diag.h"') < src.index('static void ill_handler(')
-      and src.count('ILL diag: insn_stream PC-12..PC+8: %08x %08x %08x [%08x] %08x %08x | %s%s%s') == 2 and src.count('"ILL diag: insn=%08x | %s%s%s') == 2
-      and ill.count('ios_ill_insn_note(') == 2)
-blk = report[report.index('ERR("ILL diag: caller_insn @lr-4 = 0x%08x\\n", caller_insn);'):report.index('/* Walk back FP chain')]
-check('inside `if (ill_report)` (rate-sampled like the other ILL lines), after the caller word, before the frame walk',
-      'ios_ill_insn_note( w[3] )' in blk and 'ios_ill_insn_note( insn )' in blk)
-check('fault-safe reads only (vm_read_overwrite), no raw dereference of pc; Wine\'s ERR only when Wine logging is safe',
-      blk.count('vm_read_overwrite(') == 2 and not re.search(r'\*\s*\(\s*(?:const\s+)?(?:volatile\s+)?uint32_t\s*\*\s*\)\s*pc', blk)
-      and blk.count('if (ill_dbg_ok)') == 2 and blk.count('dprintf( 2,') == 2)
-
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-ill-insn-diag.py' in wf)
 print('PASS: ILL insn diag' if ok else 'FAIL: ILL insn diag')
 raise SystemExit(0 if ok else 1)

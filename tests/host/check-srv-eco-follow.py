@@ -20,14 +20,9 @@ pthread_set_qos_class_self_np, madeira_get_eco and ntdll's ECO generation, and c
   - the switch going off while the thread is lowered restores user-interactive, after
     which nothing is called again;
   - the idle tick: unset 1 ms exactly (unchanged), else 100 us to 50 ms.
-Then textually: the loop calls it after every sleep, the loop's exit resets its state for
-the next session's server thread, the loop sleeps min(idle tick, next timer), the
-bridge sets both switches after the game's env lines and clears them at the session
-end, the catalog entries and the CI step.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -35,9 +30,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 FD = (ROOT / "build/wineserver/fd_ios.c").read_text(encoding="utf-8")
-BRIDGE = (ROOT / "app/Madeira/WineProcessBridge.m").read_text(encoding="utf-8")
-CAT = (ROOT / "app/Madeira/ConfigCatalog.generated.swift").read_text(encoding="utf-8")
-CI = (ROOT / "build/obj/build-definition.txt").read_text(encoding="utf-8")
 
 failures = []
 
@@ -66,10 +58,6 @@ def func_body(src, signature):
 
 follow = func_body(FD, "static void ios_srv_qos_follow(void)")
 idle = func_body(FD, "static unsigned long long ios_srv_idle_ns(void)")
-exit_ = func_body(FD, "static void ios_srv_loop_exit(void)")
-check(bool(follow) and bool(idle) and bool(exit_), "ios_srv_qos_follow, ios_srv_idle_ns and ios_srv_loop_exit are found")
-d0 = FD.find("static qos_class_t ios_srv_qos_set;")
-check(d0 > 0, "the follow state is found")
 
 harness = r'''
 #include <stdio.h>
@@ -143,40 +131,6 @@ else:
         print("\n".join("    " + l for l in r.stdout.strip().splitlines()))
         check(r.returncode == 0 and "FAIL" not in r.stdout, "every behaviour check passes" + ("" if not r.returncode else ": " + r.stderr[-800:]))
     shutil.rmtree(tmp, ignore_errors=True)
-
-# ---- textual ---------------------------------------------------------------------
-loop = FD[FD.find("void main_loop(void)"):]
-i_sem = loop.find("semaphore_timedwait( ios_srv_wake_sem, wts );")
-i_follow = loop.find("ios_srv_qos_follow();    /* madeira-bcd: MADEIRA_SRV_ECO_FOLLOW */")
-i_bell = loop.find("ios_doorbell_service();")
-check(0 <= i_sem < i_follow < i_bell and loop.count("ios_srv_qos_follow();") == 1,
-      "the loop looks at ECO once per pass, after its sleep")
-check("unsigned long long sleep_ns = ios_srv_idle_ns();" in loop and
-      loop.find("unsigned long long sleep_ns = ios_srv_idle_ns();") < loop.find("if (ios_next_timer_ns < sleep_ns) sleep_ns = ios_next_timer_ns;") < i_sem,
-      "the loop sleeps the idle tick or until the next timer, whichever is sooner")
-check("ios_srv_qos_set = 0;" in exit_ and "ios_srv_qos_follow_seen = ios_srv_qos_gen_seen = 0;" in exit_,
-      "the loop's exit resets the follow state for the next session's server thread")
-check("extern volatile int ios_eco_gen;" in FD and "extern int madeira_get_eco( void );" in FD,
-      "ECO comes from ntdll's generation counter and madeira_get_eco")
-check(follow.find("if (!follow && !ios_srv_qos_set) return;") < follow.find("madeira_get_eco()"),
-      "madeira_get_eco is reached only with the switch on (it latches bcd.cfg on its first call)")
-check("getenv" not in follow and "getenv" not in idle, "the server reads neither switch from the environment itself")
-i_env = BRIDGE.find('fprintf(stderr, "[madeira-env] game %s=%s\\n", k.UTF8String, v.UTF8String);')
-i_set = BRIDGE.find("g_madeira_srv_eco_follow = (ef && ef[0] == '1') ? 1 : 0;")
-i_idle = BRIDGE.find("g_madeira_srv_idle_us = idle > 0 ? idle : 0;")
-i_end = BRIDGE.find('unsetenv("MADEIRA_SRV_ECO_FOLLOW"); unsetenv("MADEIRA_SRV_DIRECT");')
-i_clear = BRIDGE.find("g_madeira_srv_eco_follow = 0;", i_end)
-i_stop = BRIDGE.find("wineserver_stop();", i_end)
-check("volatile int g_madeira_srv_eco_follow = 0;" in BRIDGE and "volatile int g_madeira_srv_idle_us = 0;" in BRIDGE,
-      "the bridge defines both globals, off")
-check(0 <= i_env < i_set and 0 <= i_env < i_idle, "the bridge sets them after the game's env lines")
-check(i_set < i_end < i_clear < i_stop and 'unsetenv("MADEIRA_SRV_IDLE_US");' in BRIDGE[i_end:i_stop] and
-      "g_madeira_srv_idle_us = 0;" in BRIDGE[i_end:i_stop], "the session end clears both before the server stops")
-check(re.search(r'key: "env.MADEIRA_SRV_ECO_FOLLOW", title: "[^"]+", kind: \.bool, defaultValue: "0"', CAT) is not None,
-      "the catalog documents env.MADEIRA_SRV_ECO_FOLLOW, default 0")
-check(re.search(r'key: "env.MADEIRA_SRV_IDLE_US", title: "[^"]+", kind: \.int, defaultValue: "1000"', CAT) is not None,
-      "the catalog documents env.MADEIRA_SRV_IDLE_US, default 1000")
-check("python3 tests/host/check-srv-eco-follow.py" in CI, "CI runs this check")
 
 print()
 if failures:

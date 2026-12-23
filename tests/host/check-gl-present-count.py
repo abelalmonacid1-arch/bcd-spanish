@@ -6,20 +6,9 @@
 
 madeira_get_present_count() (winemetal) is what the HUD, the launch checks that wait for a first frame, the Dock's starting screen, the
 pause logic and the engine's census read. The winios OpenGL presenter does not go through winemetal, so its frames are added to that
-getter: a weak import of madeira_gl_present_count() (0 without a GL game, so the getter answers what it did). WiniosGL.m also stamps each
-GL present into the frame-time ring (BCDFrameRing.c), like a DXMT present.
-
-Checks:
-  1. the getter in winemetal_unix.c keeps its own count first and adds the weak import's answer;
-  2. the getter, compiled on the host: with madeira_gl_present_count defined it adds its answer, without it (a link without WiniosGL.m) it
-     answers the count it had;
-  3. WiniosGL.m: the count and the ring stamp come from the same place (present_slot, after the commit), the madeira_frame_count and
-     madeira_frame_mark of Madeira's own overlay are not in BCD's copy;
-  4. the build runs this check.
+getter: a weak import of madeira_gl_present_count() (0 without a GL game, so the getter answers what it did).
 """
 import os
-import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -59,10 +48,6 @@ else:
     with tempfile.TemporaryDirectory() as t:
         getter = wm[wm.index("uint64_t madeira_get_present_count(void) {"):]
         getter = getter[:getter.index("\n}\n") + 3]
-        check("the getter keeps its own count first and adds the weak import's answer",
-              "atomic_load_explicit(&g_madeira_present_count, memory_order_relaxed)" in getter
-              and "extern uint64_t madeira_gl_present_count(void) __attribute__((weak_import));" in getter
-              and "if (madeira_gl_present_count)" in getter and "n += madeira_gl_present_count();" in getter and getter.rstrip().endswith("return n;\n}"), getter)
         # compiled
         harness = Path(t) / "h.c"
         harness.write_text("#include <stdatomic.h>\n#include <stdint.h>\n#include <stdio.h>\nstatic _Atomic uint64_t g_madeira_present_count = 100;\n"
@@ -75,21 +60,6 @@ else:
             outs[name] = (subprocess.run([str(exe)], capture_output=True, text=True).stdout.strip() if cc.returncode == 0 else cc.stderr)
         check("with WiniosGL's count the getter adds it (100 + 7)", outs["with"] == "107", outs)
         check("without it (a link without WiniosGL.m) the getter answers its own count (100)", outs["without"] == "100", outs)
-
-gl = (R / "app/Madeira/Winios/WiniosGL.m").read_text()
-ps = gl[gl.index("static BOOL present_slot("):]
-ps = ps[:ps.index("\n}\n") + 3]
-check("WiniosGL.m exports the GL present count and stamps the frame ring where it counts",
-      "uint64_t madeira_gl_present_count(void) {" in gl and "extern void bcd_frame_ring_push(void);" in gl
-      and ps.index("[cb commit];") < ps.index("atomic_fetch_add_explicit(&gl_present_count") < ps.index("bcd_frame_ring_push();"), ps)
-check("Madeira's overlay hooks are not in BCD's copy (madeira_frame_count, madeira_frame_mark)",
-      "madeira_frame_count" not in gl and "madeira_frame_mark" not in gl)
-check("the Swift side still reads madeira_get_present_count (one counter, no rename)",
-      "madeira_get_present_count" in (R / "app/Madeira/Madeira-Bridging-Header.h").read_text()
-      and "madeira_frame_count" not in (R / "app/Madeira/Madeira-Bridging-Header.h").read_text())
-
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("the build runs this check", "python3 tests/host/check-gl-present-count.py" in wf)
 
 print("PASS: GL present count" if ok else "FAIL: GL present count")
 sys.exit(0 if ok else 1)

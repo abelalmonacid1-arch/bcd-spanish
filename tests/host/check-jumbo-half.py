@@ -7,17 +7,6 @@ arenas the window below the emulator's arena held only 4 GB holes, the fifth
 probe failed and the game called a NULL (c0000005 at rip 0). In
 build/ntdll-unix/virtual_ios.c's failed kernel-pick reserve, after the
 holdback was tried, an opt-in block gives such a request half its size.
-
-Checks:
-  - the block, cut out of virtual_ios.c and compiled on the host with a stub
-    allocator over a model of the VA window: unset or not '1', a commit, a
-    size below 4 GB or not a power of two leave the request alone (the old
-    failure path runs, the allocator is not called); otherwise the first free
-    half-aligned slot from the usable floor is given, never one that ends
-    above 0x7c00000000, and with no such slot the old path runs;
-  - the block sits after the holdback and before the band census;
-  - CI runs this check; the settings catalog documents the switch.
-The host compile is skipped when no C compiler is found.
 """
 from pathlib import Path
 import os
@@ -40,7 +29,6 @@ def check(what, cond):
 start = src.index('                {\n                    const char *jh = getenv( "MADEIRA_JUMBO_HALF" );')
 end = src.index('                ios_band_census( "jumbo reserve failed" );', start)
 block = src[start:end]
-check("the block is read once in virtual_ios.c", src.count('getenv( "MADEIRA_JUMBO_HALF" )') == 1)
 
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if not cc:
@@ -226,30 +214,6 @@ int main( void )
         else:
             print(b.stderr[-2000:])
 
-fail = src[src.rindex('ios_jumbo_holdback_take( *size_ptr );', 0, start):end + 200]
-check("the block runs after the holdback was tried and before the band census",
-      fail.index('ios_jumbo_holdback_take( *size_ptr );') < fail.index('getenv( "MADEIRA_JUMBO_HALF" )') <
-      fail.index('ios_band_census( "jumbo reserve failed" );'))
-check("it logs [jumbo-half] at most 32 times",
-      block.count("if (half_logs++ < 32)") == 5 and block.count('"[jumbo-half] madeira-bcd') == 5)
-value2 = block[block.index("[jumbo-half] value 2"):block.index("no free %lu MB slot below")]
-check("value 2 (night round 2026-11-11, A1 S3) runs after step 2, only for value '2', halves from the half's half down to 4 GB with the same two "
-      "attempts per size, and leaves a 64 GB-or-more request to oversize-reserve",
-      block.index("[jumbo-half] step 2") < block.index("[jumbo-half] value 2") and "if (jh[0] == '2' && !(want >= ios_oversize_min() && ios_oversize_real_mb() > 0" in value2
-      and "for (f = half / 2; f >= 0x100000000ull; f /= 2)" in value2 and value2.count("allocate_virtual_memory(") == 2
-      and "jumbo_half_nested = 1;" in value2 and "(jh[0] == '1' || jh[0] == '2')" in block)
-step2 = block[block.index("[jumbo-half] step 2"):]
-check("step 2 (round 624) runs after the aligned scan, once: its own request is not halved again (a thread-local guard)",
-      block.index("for (; a + half <= 0x7c00000000ull; a += half)") < block.index("[jumbo-half] step 2")
-      and "static __thread int jumbo_half_nested;" in block and "!jumbo_half_nested &&" in block
-      and step2.index("jumbo_half_nested = 1;") < step2.index("allocate_virtual_memory( &hp2, &hs2, type, protect, 0, 0, 0, 0 );")
-      < step2.index("jumbo_half_nested = 0;"))
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-jumbo-half.py" in wf)
-cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the catalog documents env.MADEIRA_JUMBO_HALF (default 0; values 0, 1, 2)",
-      'ConfigOption(key: "env.MADEIRA_JUMBO_HALF", title: "Give a too-large probe reservation half its size", '
-      'kind: .int, defaultValue: "0"' in cat and '2 (build 652)' in cat)
 
 if cc:
     init = src[src.index("void ios_jumbo_holdback_init( void )"):]

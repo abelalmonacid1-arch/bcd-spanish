@@ -9,21 +9,6 @@ while the performance cores were mostly idle, and madeira-d3d12's fence worker
 workers waited for the same cores. With the switch those threads, and any game
 thread that sets itself to TIME_CRITICAL (1) or HIGHEST and above (2), keep the
 user-interactive QoS.
-
-Checks:
-  - ios_eco_prio_level / ios_eco_prio_note (thread_ios.c) compiled on this
-    host with stand-ins: unset or 0 = no QoS call, no line, no thread query;
-    1 = TIME_CRITICAL on itself with eco on -> one user-interactive call and
-    one [eco-prio] line, HIGHEST -> nothing; 2 = HIGHEST too; eco off ->
-    nothing; another thread's handle -> never touched; raising twice -> one
-    call; lowering afterwards -> back to the eco class once; a refused QoS
-    call is not remembered as raised; the env is read once;
-  - NtSetInformationThread(ThreadBasePriority) calls it only after the server
-    accepted the priority;
-  - madeira-d3d12's fence worker and submission workers ask for TIME_CRITICAL
-    only when the switch is set (mad_eco_prio_self), the fence worker with
-    [xp-t] role F;
-  - the catalog lists the switch and CI runs this check.
 """
 from pathlib import Path
 import os
@@ -33,9 +18,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 THREAD = ROOT / "build/ntdll-unix/thread_ios.c"
-D3D12 = ROOT / "madeira-d3d12/src/pe/madeira_d3d12.c"
-CAT = ROOT / "app/Madeira/ConfigCatalog.generated.swift"
-CI = ROOT / "build/obj/build-definition.txt"
 
 failures = []
 
@@ -63,12 +45,9 @@ def func_body(src, signature):
 
 
 thread = THREAD.read_text(encoding="utf-8")
-d3d12 = D3D12.read_text(encoding="utf-8")
 
 lvl = func_body(thread, "static int ios_eco_prio_level( void )")
 note = func_body(thread, "static void ios_eco_prio_note( HANDLE handle, LONG priority )")
-check(bool(lvl) and bool(note), "ios_eco_prio_level and ios_eco_prio_note found in thread_ios.c")
-check("static __thread int ios_eco_prio_raised;" in thread, "per-thread raised flag")
 
 harness = r'''
 #define _GNU_SOURCE
@@ -161,29 +140,6 @@ with tempfile.TemporaryDirectory(prefix="madeira-eco-prio-") as t:
         out, _ = run("2", "normal")
         check(out[:5] == ["0", "-1", "0", "0", "0"], "normal priorities, own or another thread's: no query, no call (%s)" % out)
 
-setp = func_body(thread, "NTSTATUS WINAPI NtSetInformationThread( HANDLE handle, THREADINFOCLASS class,")
-base = setp[setp.index("    case ThreadBasePriority:"):]
-base = base[:base.index("    case ThreadAffinityMask:")]
-check("SERVER_END_REQ;\n        if (!status) ios_eco_prio_note( handle, (LONG)*base_priority );   /* madeira-bcd eco-prio (opt-in) */\n        return status;" in base,
-      "ThreadBasePriority: noted only after the server accepted it")
-callers = [p.name for p in (ROOT / "build/ntdll-unix").glob("*.c") if "ios_eco_prio_note(" in p.read_text(errors="ignore")]
-check(callers == ["thread_ios.c"] and thread.count("ios_eco_prio_note(") == 2, "no other caller (%s)" % callers)
-
-self_fn = func_body(d3d12, "static void mad_eco_prio_self(char role) {")
-check('GetEnvironmentVariableA("MADEIRA_ECO_PRIO", v, sizeof v)' in self_fn and
-      "if (!n || n >= sizeof v || v[0] == '0') return;" in self_fn and
-      self_fn.index("return;") < self_fn.index("SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);"),
-      "mad_eco_prio_self: TIME_CRITICAL only with the switch set")
-fw = func_body(d3d12, "static DWORD WINAPI mad_fence_worker(void *arg) {")
-sw = func_body(d3d12, "static DWORD WINAPI mad_sub_worker(void *arg) {")
-check("mad_eco_prio_self('F');" in fw.split("for (;;)")[0], "the fence worker asks first thing, with role F")
-check("mad_eco_prio_self(0);" in sw.split("for (;;)")[0], "the submission worker asks first thing")
-check(d3d12.count("mad_eco_prio_self(") == 3, "no other d3d12 thread asks")
-
-cat = CAT.read_text(encoding="utf-8")
-check('ConfigOption(key: "env.MADEIRA_ECO_PRIO"' in cat, "the catalog documents env.MADEIRA_ECO_PRIO")
-ci = CI.read_text(encoding="utf-8")
-check("python3 tests/host/check-eco-prio.py" in ci, "CI runs this check")
 
 if failures:
     print("FAILED: %d" % len(failures))

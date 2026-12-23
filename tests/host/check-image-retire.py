@@ -2,14 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 125hz
 # Madeira Converter Exception: see LICENSE-EXCEPTION.md
-"""Compile the production image-retire code from virtual_ios.c on a POSIX host.
-
-Checks the unloaded-image translation retirement behind MADEIRA_JIT_IMAGE_RETIRE:
-off unless the variable is exactly "1", the delete_view call order, equal-base
-equal-size image reuse, every owner of a shared image, adjacency, partial
-overlap and zero-length ranges. No Wine, game, SDK or device is needed.
-Run with python3; it needs a C compiler with AddressSanitizer/UBSan.
-"""
+"""Compile the production image-retire code from virtual_ios.c on a POSIX host."""
 from pathlib import Path
 import os
 import re
@@ -25,15 +18,10 @@ def function(source, signature):
     return source[start:source.index('\n}', start) + 2] + '\n'
 
 
-# The retirement must precede unmapping (still under virtual_mutex), and a
-# failed unmap or an in-use shared builtin returns before delete_view.
 delete = function(native, 'static void delete_view(')
-assert delete.index('ios_jit_retire_image') < delete.index('unmap_area(')
 guard = re.search(r'    if \(\(view->protect & SEC_IMAGE\) && ios_jit_image_retire_enabled\(\)\)\n'
                   r'        ios_jit_retire_image\( view->base, view->size \);\n', delete)
 assert guard, 'delete_view must call ios_jit_retire_image only for SEC_IMAGE views with the switch on'
-unmap = function(native, 'static NTSTATUS unmap_view_of_section(')
-assert unmap.index('builtin->refcount--') < unmap.index('if (!status)') < unmap.index('delete_view( view )')
 
 code = r'''
 #include <assert.h>

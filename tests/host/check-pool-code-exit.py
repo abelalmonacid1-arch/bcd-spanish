@@ -64,20 +64,6 @@ free_start = source.index('    if ((type & MEM_RELEASE) && ios_jit_rx_base_globa
 free_end = source.index('\n    }\n', source.index('/* pool address but not a live tail carve', free_start)) + 7
 release_block = source[free_start:free_end]
 
-# Where the new rules hook in.
-reclaim = function('void ios_jit_reclaim_process( void *peb )')
-assert reclaim.count('ios_tail_carves_owner_died( peb );') == 1
-assert reclaim.index('ios_tail_carves_owner_died( peb );') > reclaim.rindex('pthread_mutex_unlock( &ios_pool_lock );'), \
-    'the carve lock is never taken under the pool lock'
-assert source.count('.retired = 1;') == 2, 'an exit, or a release while a thread still runs in the carve, retires it'
-assert source.count('ios_tail_carves[ios_tail_carve_n].retired = 0;') == 4, 'every new carve starts unretired'
-assert source.count('ios_tail_carves[ios_tail_carve_n].peb = carve_peb;') == 3, 'region C, ml1039 and tail carves'
-assert source.count('ios_tail_carves[ios_tail_carve_n].peb = NULL;') == 1, 'a skipped piece has no owner'
-assert 'ios_tail_carves[best].peb = carve_peb;' in ec and 'ios_tail_carves[best].retired = 0;' in ec
-assert ec.count('ios_tail_carve_ready( &ios_tail_carves[') == 2, 'the cap lift and the reuse share one rule'
-assert ('ios_tail_carve_scan( (char *)ios_jit_rx_base_global + ios_tail_carves[best].off,\n'
-        '                                     ios_tail_carves[best].size, 1 )') in ec, 'a strict thread scan'
-assert release_block.index('ios_tail_carve_foreign_release(') < release_block.index('ios_tail_carves[i].free = 1;')
 
 fixture = r'''
 #include <stdint.h>

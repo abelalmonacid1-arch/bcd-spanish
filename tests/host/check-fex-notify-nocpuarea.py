@@ -8,15 +8,9 @@ A native ARM64 program of an ARM64EC session (services.exe, cmd.exe, conhost.exe
 (build/ntdll-unix/thread_ios.c: "NOT setting cpu_area"), but the ARM64EC ntdll still calls FEX's NotifyMemoryAlloc/Free/Protect, ...
 ResetToConsistentState and ThreadInit for it. Reading `Area->EmulatorData[1]` through NULL gave `[fex-fault] pc=libarm64ecfex.dll+0x113c14
 (NotifyMemoryAlloc+0x54) fault-addr=0x38` in QG7MT4, KT9K9S, SCHZWC, DABCAC, 4DRZ3H (Epic GTA V Enhanced), 4TXJW2 (The Escapists), 3012R0.
-
-Checks Module.cpp of the FEX source the ARM64EC module is built from (build/src/fex-xtajit64, tests/host/fex_chain.py): the seven hooks test
-HasEmulatorThreadState(), BTCpu64NotifyReadFile reads the thread state only when there is an area, ResetToConsistentState and ThreadInit begin
-with the HasCPUArea() guard; the helper code cut from the file and compiled on the host with a fake TEB: the unguarded condition on a thread
-without an area dies with SIGSEGV (the defect), the helpers say "no" without touching it, and a thread with an area gets the same answers as
-the unguarded condition. The auto-tune rule; CI runs this check.
 """
 from pathlib import Path
-import re, shutil, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,36 +27,13 @@ def check(what, cond, detail=""):
 
 MARK = "ec-no-cpu-area-v1 madeira-bcd"
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-fex-notify-nocpuarea.py" in wf)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-check("auto-tune names the two defects fixed in 652 (fex-notify-no-cpu-area)", '"id": "fex-notify-no-cpu-area"' in rules
-      and re.search(r'"id": "fex-notify-no-cpu-area",\s*"lines": \[\],\s*"fixedIn": 652', rules) is not None)
 
 fex = fex_chain.source(root, "ec")
 module_rel = "Source/Windows/ARM64EC/Module.cpp"
-HOOKS = ["NotifyMemoryAlloc", "NotifyMemoryFree", "NotifyMemoryProtect", "NotifyUnmapViewOfSection", "FlushInstructionCacheHeavy",
-         "BTCpu64FlushInstructionCache", "BTCpu64NotifyMemoryDirty"]
-
-
-def function_text(text, sig_start):
-    i = text.index(sig_start)
-    return text[i:text.index("\n}\n", i)]
 
 
 with tempfile.TemporaryDirectory(prefix="madeira-fex-nocpu-") as tmp:
     once = (fex / module_rel).read_text()
-    for h in HOOKS:
-        f = function_text(once, [l for l in once.splitlines() if re.match(r"void " + h + r"\(", l)][0])
-        check(h + " tests HasEmulatorThreadState() and does not ask the area itself",
-              "if (!InvalidationTracker || !HasEmulatorThreadState()) {" in f and "GetCPUArea().ThreadState()" not in f)
-    f = function_text(once, "void BTCpu64NotifyReadFile(")
-    check("BTCpu64NotifyReadFile reads the thread state only when there is an area",
-          "auto* ThreadState = HasCPUArea() ? GetCPUArea().ThreadState() : nullptr;" in f)
-    for sig in ("NTSTATUS ResetToConsistentState(EXCEPTION_RECORD*", "NTSTATUS ThreadInit() {"):
-        f = function_text(once, sig)
-        check(sig.split("(")[0] + " begins with the guard",
-              f.split("\n")[1].startswith("  if (!HasCPUArea()) {   // " + MARK) and f.split("\n")[2].strip() == "return STATUS_SUCCESS;")
 
     # the helpers, compiled on the host with a fake TEB
     h0 = once.index("// " + MARK + " (round")

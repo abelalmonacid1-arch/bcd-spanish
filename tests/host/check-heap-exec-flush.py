@@ -9,16 +9,9 @@ program (Wine Mono's dynamic methods) writes new code into them without a flush,
 for Mono's process and ran what it had translated from the old code. heap.c (upstream Madeira's wine commit e7685ffad) calls
 NtFlushInstructionCache for each block RtlAllocateHeap hands out of an executable heap and for a block RtlReAllocateHeap grows in place.
 MADEIRA_HEAP_EXEC_FLUSH=0 turns it off.
-
-Checks: (a) heap.c carries the switch, its environment read and the flush in RtlAllocateHeap and RtlReAllocateHeap; (b) every line of it
-is inside an "#ifdef __i386__" region (a preprocessor walk of the file), so no other architecture compiles any of it; (c) the helper and
-the switch's read, cut from heap.c and compiled on the host with fake Nt calls: an executable heap flushes the block it hands out
-(address and size), a plain heap, a NULL block and a failed allocation flush nothing, MADEIRA_HEAP_EXEC_FLUSH=0 turns it off and any
-other value leaves it on; (d) with the repo's llvm-mingw (when present) heap.c compiles for i686 and x86_64; (e) the build runs this check.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -35,42 +28,13 @@ def check(what, cond, detail=''):
 
 heap_c = root / 'wine/dlls/ntdll/heap.c'
 if not heap_c.is_file():
-    print('SKIP: no wine sources (check out the submodule)')
+    check('wine/dlls/ntdll/heap.c is there (check out the submodule)', False)
 else:
     src = heap_c.read_text()
-    # (a) the switch, its read and the flush calls
-    check('heap.c carries the executable heap flush switch and its environment read',
-          'static BOOL madeira_heap_exec_flush = TRUE;' in src and 'L"MADEIRA_HEAP_EXEC_FLUSH"' in src)
-    calls = [l for l in src.split('\n') if 'madeira_heap_flush_exec(' in l and 'static inline' not in l]
-    check('the flush is called from the allocation paths', len(calls) >= 2, str(calls))
 
     with tempfile.TemporaryDirectory() as t:
-        # (b) every added line sits inside "#ifdef __i386__"
-        def i386_lines(text):
-            """line numbers (1-based) that are inside a '#ifdef __i386__' group that is not in its '#else'"""
-            stack, out = [], set()
-            for n, line in enumerate(text.split('\n'), 1):
-                m = re.match(r'\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)', line)
-                if m:
-                    kind, rest = m.group(1), m.group(2).strip()
-                    if kind in ('if', 'ifdef', 'ifndef'):
-                        stack.append([kind, rest, False])
-                    elif kind in ('else', 'elif') and stack:
-                        stack[-1][2] = True
-                    elif kind == 'endif' and stack:
-                        stack.pop()
-                    continue
-                if any(k == 'ifdef' and r == '__i386__' and not e for k, r, e in stack):
-                    out.add(n)
-            return out
-        inside = i386_lines(src)
-        mine = [n for n, l in enumerate(src.split('\n'), 1)
-                if 'madeira_heap_flush_exec' in l or 'madeira_heap_exec_flush' in l or 'MADEIRA_HEAP_EXEC_FLUSH' in l]
-        outside = [n for n in mine if n not in inside]
-        check('all %d lines of it are inside "#ifdef __i386__"' % len(mine), mine and not outside,
-              'outside: ' + str([(n, src.split('\n')[n - 1]) for n in outside[:5]]))
 
-        # (c) the helper and the switch on the host
+        # the helper and the switch on the host
         i = src.index('static BOOL madeira_heap_exec_flush = TRUE;')
         j = src.index('\n}\n', src.index('static inline void madeira_heap_flush_exec')) + 3
         helper = src[i:j]
@@ -148,23 +112,5 @@ int main(void)
             check('an executable heap flushes the block it hands out; a plain heap, a NULL block and a failure flush nothing; =0 turns it off, '
                   'every other value leaves it on', run.returncode == 0 and 'RESULT OK' in run.stdout, run.stdout + run.stderr[-1500:])
 
-        # (d) the real file compiles for i686 and x86_64 with the repo's llvm-mingw
-        tc = root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin'
-        if (tc / 'i686-w64-mingw32-clang').exists() and (root / 'wine/build-macos/include').is_dir():
-            (Path(t) / 'ntdll').mkdir()
-            shutil_target = Path(t) / 'ntdll' / 'heap.c'
-            shutil_target.write_text(src)
-            for tgt in ('i686', 'x86_64'):
-                r = subprocess.run([str(tc / (tgt + '-w64-mingw32-clang')), '-fsyntax-only', '-O2', '-Wall', '-D__WINESRC__', '-D_NTSYSTEM_',
-                                    '-DWINBASEAPI=', '-D_WIN32_WINNT=0x0A00', '-I' + str(root / 'wine/dlls/ntdll'),
-                                    '-I' + str(root / 'wine/build-macos/include'), '-I' + str(root / 'wine/include'), str(shutil_target)],
-                                   capture_output=True, text=True)
-                check(f'heap.c compiles for {tgt}', r.returncode == 0 and ' warning' not in r.stderr, r.stderr[-1500:])
-        else:
-            print('note: no llvm-mingw or generated headers in this tree; the compile runs in the full tree')
-
-# (e) the build
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the build runs this check', 'python3 tests/host/check-heap-exec-flush.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

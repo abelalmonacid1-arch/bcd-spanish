@@ -8,7 +8,7 @@
 The C fixture compiles the real allocation prefix, including its best-fit loop,
 NOP prefill, region-C bump and one-shot retry after a simulated lost race.
 The Swift fixture compiles the actual sizing helper on macOS CI. Linux hosts
-without Swift still run the C fixture and source contracts; --require-swift
+without Swift still run the C fixture; --require-swift
 turns absence of Swift into a failure.
 """
 from pathlib import Path
@@ -33,12 +33,6 @@ def function(source, signature, closing='\n}'):
 
 ec = native[native.index('size_t alloc_size = (*size_ptr + 0x3FFF) & ~0x3FFFUL;'):]
 ec = ec[:ec.index('size_t reserve_offset, tail_added, tail_skipped = 0;')]
-assert 'int low_ok = ios_jit_low_size_global && !ios_wow_base();' in ec
-assert ec.count('goto retry_code_carve_reuse;') == 2
-assert ec.count('ios_tail_carve_ready( &ios_tail_carves[') == 2, 'cap lift and reuse share one readiness rule'
-assert 'if (kept_large_carve && !reuse_all_carves)' in ec
-assert 'reuse_all_carves = 1;\n                low_fits = 0;' in ec
-assert ec.count('(low_ok || !ios_tail_carve_in_low( ios_tail_carves[') == 2
 fg_policy = '\n'.join(line for line in native.splitlines() if line.startswith(('#define IOS_POOL_OTHER_MAX ', '#define IOS_POOL_FG_HOLD_SEC '))) + '\n' + function(native, 'static int ios_pool_fg_held(')
 helpers = next(line for line in native.splitlines() if line.startswith('#define IOS_POOL_CUT_MIN ')) + '\n' + ''.join(function(native, signature) for signature in (
     'static size_t ios_pool_hole_between(',
@@ -235,32 +229,6 @@ int main(void)
     return 0;
 }
 '''
-
-# These contracts cover the callers, placement bounds and byte-length protocol.
-page_option = swift[swift.index('let pageFit = '):swift.index('var pairA:')]
-assert '.contains(splitValue)' in page_option
-assert 'MadeiraConfig.gameValue("pool-page-fit")' in page_option
-assert 'MadeiraConfig.get("pool-page-fit")' in page_option
-assert swift.count('private static func takeSecondRegion(') == 1
-assert swift.count('want: requestedPoolSize - poolSize, pageFit: pageFit,') == 2
-take = function(swift, 'private static func takeSecondRegion(', '\n    }')
-assert 'let size = poolRunSize(available: best.size, wanted: vm_address_t(want), pageFit: pageFit)' in take
-assert 'let ceiling: vm_address_t = 0x180000000' in take
-assert 'b + size > ceiling' in take and 'gapHitsWindow' in take
-assert 'VM_FLAGS_OVERWRITE' not in take
-low = function(swift, 'private static func takeLowRegion(', '\n    }')
-assert 'Int(marginText) ?? 128' in low
-assert 'let available = r.size > keep ? r.size - keep : 0' in low
-assert 'poolRunSize(available: available, wanted: available, pageFit: pageFit)' in low
-assert 'runs.contains(where: { $0.base < r.base && $0.size >= margin }) ? 0 : margin' in low
-assert 'guard let best = best, size >= 64 << 20' in low
-assert 'exeWindow: (exeWinBase, exeWinSize), pageFit: pageFit)' in swift
-allocator = (root / 'app/Madeira/JITAllocator.c').read_text()
-prepare = function(allocator, 'void *jit26_prepare_region(')
-assert 'register size_t x1 __asm__("x1") = len;' in prepare
-script = (root / 'app/Madeira/madeira-jit.js').read_text()
-assert 'let prepResp = prepare_memory_region(addr, x1);' in script
-print('PASS: page-fit requires pool-split, reaches B and C requests and preserves region-C margin and native mapping guards')
 
 size_helper = function(swift, 'private static func poolRunSize(', '\n    }')
 swift_fixture = 'typealias vm_address_t = UInt\n' + 'enum Production {\n' + size_helper + r'''

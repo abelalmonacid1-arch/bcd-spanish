@@ -13,16 +13,12 @@ X-Plane 12's Resources/settings.txt (no Laminar Research file is held here):
   wanted     the game's settings: `xplane-graphics = lowest`, the last line winning, comments and other values ignored;
   prepare    on a scratch install folder: the original kept as settings.txt.bcd-original and the lowered file written; a
              second start changes nothing; the line taken out puts X-Plane's own file back; an update's new file is kept as the
-             new original (wanted) or left alone with the old copy removed (not wanted); a folder without the file is untouched;
-  wiring     the launch hook after the recommended settings, the Xcode project, the settings catalog, the list line
-             (minBuild 701) and CI.
+             new original (wanted) or left alone with the old copy removed (not wanted); a folder without the file is untouched.
 
     tests/host/check-xplane-graphics.py
     tests/host/check-xplane-graphics.py --real <settings.txt>   also lowers a real file (read only; never kept here)
 """
-import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -147,11 +143,6 @@ default:
 
 def main():
     real = sys.argv[sys.argv.index('--real') + 1] if '--real' in sys.argv else None
-    src = (app / 'XPlaneGraphics.swift').read_text()
-    check('XPlaneGraphics.swift needs only Foundation', re.findall(r'^import (\w+)', src, re.M) == ['Foundation'])
-    check('EXPECTED differs from the fixture in 18 lines',
-          sum(a != b for a, b in zip(SYNTHETIC.split('\n'), EXPECTED.split('\n'))) == 18)
-
     if not Path(SWIFTC).exists() and not shutil.which('xcrun'):
         check('swiftc is here', False, SWIFTC)
         return
@@ -258,34 +249,6 @@ def main():
             check('real file: only SETTING_DEFAULT lines of other configs than safe change',
                   all(x.startswith('SETTING_DEFAULT') and not x.split()[1] == 'safe' for x, _ in changed))
             check('real file: a lowered file lowered again is the same', lower(low) == low)
-
-    # wiring
-    cv = (app / 'ContentView.swift').read_text()
-    rec = cv.find('if GameRecommendations.prepare(&entry, new: isNew) { library.save(entry) }')
-    hook = cv.find('XPlaneGraphics.prepare(folder: root, wanted: wanted)')
-    dock = cv.find('// A Steam game starts through Madeira Dock with its own launch profile', rec)
-    check('wiring: the hook runs after the recommended settings and before the start', 0 <= rec < hook < dock, (rec, hook, dock))
-    check('wiring: the game\'s own lines and its settings file are read',
-          'let own = (entry.gameConfigText ?? "") + "\\n" + GameProfile(windowsPath: entry.windowsPath).text' in cv[rec:dock])
-    pbx = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
-    check('wiring: XPlaneGraphics.swift is in the app target\'s sources',
-          pbx.count('A1F76004 /* XPlaneGraphics.swift in Sources */') == 2 and pbx.count('path = XPlaneGraphics.swift;') == 1
-          and pbx.count('A2F76004 /* XPlaneGraphics.swift */') == 3)
-    cat = (app / 'ConfigCatalog.generated.swift').read_text()
-    check('wiring: the settings catalog lists xplane-graphics as a Graphics choice',
-          re.search(r'key: "xplane-graphics", title: "[^"]+", kind: \.choice, defaultValue: "", category: "Graphics".*'
-                    r'choices: \[\("", "X-Plane\'s own"\), \("lowest", "Lowest"\)\]', cat) is not None)
-    gen = (root / 'build/tools/gen-config-catalog.py').read_text()
-    check('wiring: the catalog generator holds the entry', '"xplane-graphics": {"category": "Graphics"' in gen)
-    rules = json.loads((root / 'recommended/recommendations.json').read_text())['rules']
-    xp = next((r for r in rules if r['id'] == 'x-plane-12'), None)
-    check('wiring: X-Plane 12\'s list sets it from build 701',
-          xp is not None and {'line': 'xplane-graphics = lowest', 'minBuild': 701} in xp['config'] and xp['version'] >= 7)
-    others = [r['id'] for r in rules if r['id'] != 'x-plane-12'
-              and any('xplane-graphics' in (c if isinstance(c, str) else c['line']) for c in r['config'])]
-    check('wiring: no other game\'s list sets it', not others, others)
-    ci = (root / 'build/obj/build-definition.txt').read_text()
-    check('wiring: CI runs this check', 'python3 tests/host/check-xplane-graphics.py' in ci)
 
 
 main()

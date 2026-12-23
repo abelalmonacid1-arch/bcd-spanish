@@ -1,45 +1,19 @@
 #!/usr/bin/env python3
-# Modified by BCD 2026-12-17 to check both the 2607 and 2612 native interfaces.
+# Modified by BCD 2026-12-17.
 """FEX WOW64 module: the CPU area is kept current and RESET_STATE is honoured; no Wine or JIT runs.
 
 The wineserver applies a cross-thread SetThreadContext to a 32-bit thread by writing its WoW64
 CPU area and setting WOW64_CPURESERVED_FLAG_RESET_STATE while the thread is held in a system
 call (build/wineserver/mach_ios.c), and a cross-thread GetThreadContext reads that area. This
-checks FEX/Source/Windows/WOW64/Module.cpp at the pinned commit:
-
-Part A: both HandleSyscallImpl exits (unix call and system call) store the JIT state into the
-CPU area before they leave emitted code, and LockJITContext consumes RESET_STATE.
-Part B compiles the production ConsumeCpuAreaReset / FlushCpuAreaForExit / LockJITContext /
-UnlockJITContext against a stub TEB and counts reloads and stores.
+compiles, from FEX/Source/Windows/WOW64/Module.cpp, the production
+ConsumeCpuAreaReset / FlushCpuAreaForExit / LockJITContext / UnlockJITContext against a stub TEB and counts reloads and stores.
 """
 from pathlib import Path
-import re, subprocess, tempfile
+import subprocess, tempfile
 
 root = Path(__file__).resolve().parents[2]
 mod = (root / "FEX/Source/Windows/WOW64/Module.cpp").read_text()
 
-def function(source, start):
-    a = source.index(start); b = source.index("{", a); depth = 1; c = b + 1
-    while depth:
-        depth += (source[c] == "{") - (source[c] == "}"); c += 1
-    return source[a:c]
-
-# ---- Part A
-frame_only = "void HandleSyscall(FEXCore::Core::CpuStateFrame* Frame) override" in mod
-impl = function(mod, "static void HandleSyscallImpl(" if frame_only else "static uint64_t HandleSyscallImpl(")
-if frame_only:
-    assert "SEHFrameTrampoline1Args(" in mod and "Frame->State.gregs[FEXCore::X86State::REG_RAX] = ReturnRAX;" in impl
-    assert "Frame->State.gregs[FEXCore::X86State::REG_RSP] = ReturnRSP;" in impl and "Frame->State.rip = ReturnRIP;" in impl
-for call in ["WineUnixCall(", "Wow64SystemServiceEx("]:
-    before = impl[:impl.index(call)]
-    flush = before.rindex("Context::FlushCpuAreaForExit(TLS);")
-    unlock = before.rindex("Context::UnlockJITContext(TLS);")
-    assert flush < unlock and before.rindex("const auto TLS = GetTLS();") < flush, f"flush before unlock for {call}"
-lock = function(mod, "void LockJITContext(TLS TLS)")
-assert lock.index("ConsumeCpuAreaReset(TLS.TEB)") < lock.index("if (Expected & ControlBits::WOW_CPU_AREA_DIRTY)")
-print("PASS: both syscall exits flush the CPU area before unlocking; LockJITContext consumes RESET_STATE first")
-
-# ---- Part B
 start = mod.index("#ifdef FEX_IOS_HOST\n/* MADEIRA: the CPU area is the 32-bit register state")
 end = mod.index("}", mod.index("void UnlockJITContext(TLS TLS)")) + 1
 prod = mod[start:end]

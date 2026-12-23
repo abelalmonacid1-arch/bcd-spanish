@@ -9,21 +9,12 @@ Behaviour (swiftc; --require-swift makes its absence a failure):
     tests/host/bcd_help_checks.swift: the run's phases and lifetimes, the question's words, the feedback message (machine-readable first
     line, the numbers a message may repeat, the intake's 4000 characters), the section's rows and their locks, and the readiness rules;
   - the readiness scan on synthetic folders of real PE images (32- and 64-bit, imports and delay imports): MFC, Mono, OpenAL, PhysX, DirectX 2010;
-    a redistributable folder is not read, a symbolic link is not followed;
-
-Source (every host):
-  1. A run sends nothing by itself: the log goes only from the "Send log" button of its question, through the comment box and LogUpload.send;
-     the detailed log and the trace are asked for by the session and put back; the saved setting is never written.
-  2. Feedback goes through the existing intake (FeedbackUpload.send, kind "other"), not a new route. The player sees the
-     whole message before it goes.
-  3. The launch check changes nothing and blocks nothing: a note on the page, read once per folder change on a utility queue.
-  4. The hooks are the ones listed; CI runs this check.
+    a redistributable folder is not read, a symbolic link is not followed.
 
   check-bcd-help.py [--require-swift]
 """
 import argparse
 import os
-import re
 import shutil
 import struct
 import subprocess
@@ -45,114 +36,6 @@ def check(cond, what, detail=""):
     if not cond:
         failures += 1
 
-
-def code(text):
-    out = []
-    for line in text.splitlines():
-        if line.strip().startswith("//"):
-            continue
-        out.append(re.sub(r'\s//[^"]*$', "", line))
-    return "\n".join(out)
-
-
-def block(text, header):
-    p = text.index(header)
-    a = text.index("{", p)
-    n, b = 1, a + 1
-    while n:
-        n += (text[b] == "{") - (text[b] == "}")
-        b += 1
-    return text[p:b]
-
-
-HEADER = ("// SPDX-License-Identifier: GPL-3.0-only\n// Copyright 2026 thebcd69 (BCD)\n"
-          "// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.\n")
-FILES = ["BCDHelpCore.swift", "BCDGameHelp.swift", "BCDReadinessCore.swift", "BCDReadinessLive.swift", "BCDHelpLive.swift", "BCDGamePageLiveHelp.swift"]
-texts = {f: (APP / f).read_text() for f in FILES}
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-workflow = (R / "build/obj/build-definition.txt").read_text()
-preview = (R / "tools/ui-preview.py").read_text()
-page = (APP / "BCDGamePage.swift").read_text()
-page_live = (APP / "BCDGamePageLive.swift").read_text()
-recorder_text = (APP / "BCDSessionRecorderLive.swift").read_text()
-
-# ---- 1. licence, layering, project -------------------------------------------------------------------------------
-for f in FILES:
-    check(texts[f].startswith(HEADER), f"{f}: BCD's licence header")
-    check(pbx.count(f"/* {f} in Sources */") == 2 and pbx.count(f"path = {f};") == 1, f"the Xcode project builds {f}")
-for f in ("BCDHelpCore.swift", "BCDGameHelp.swift", "BCDReadinessCore.swift"):
-    c = code(texts[f])
-    check(re.findall(r"^import (\w+)", c, re.M) == ["Foundation"] and not re.search(r"\b(LibraryModel|LogStore|MadeiraConfig|madeira_|UIKit|SwiftUI|UserDefaults\.standard)\b", c),
-          f"{f}: Foundation only, no engine type (the preview app builds it)")
-for f in ("BCDReadinessLive.swift", "BCDHelpLive.swift", "BCDGamePageLiveHelp.swift"):
-    check(re.search(r'ENGINE_BOUND \|= \{[^}]*"%s"' % re.escape(f), preview) is not None, f"the preview app leaves {f} out")
-check("python3 tests/host/check-bcd-help.py" in workflow, "CI runs this check")
-check(not re.search(r"(?i)auto-?tune", "".join(code(t) for t in texts.values())), "the new files name no auto-tune")
-check("DateFormatter" not in "".join(texts.values()) and "ISO8601" not in "".join(texts.values()) and ".formatted(" not in "".join(texts.values()),
-      "no date is made with an ICU formatter (it killed BCD in three logs)")
-
-# ---- 2. the debug run -------------------------------------------------------------------------------------------
-live = code(texts["BCDHelpLive.swift"])
-run_cls = block(live, "@MainActor final class BCDDebugRunLive {")
-began = block(run_cls, "func sessionBegan(_ entry: LibraryEntry) {")
-check("guard var current = run, current.phase == .armed else { return }" in began and "guard current.matches(entryID: entry.id.uuidString, steamAppID: entry.steamAppID) else { return }" in began,
-      "only an armed run of this game's entry becomes the session's run: any other game's start is untouched")
-check("BCDPerfTraceLive.guidedRun = true" in began and "if !InputSettings.shared.diagnostics { madeira_set_diag_enabled(1); diagnosticsForced = true }" in began,
-      "the trace is asked for and the detailed log turned on only for the run, and only if it was off")
-check("diagnostics = " not in run_cls and "InputSettings.shared.diagnostics =" not in live, "the saved 'Detailed logs' setting is never written")
-ended = block(run_cls, "func sessionEnded() {")
-check("BCDPerfTraceLive.guidedRun = false" in ended and "madeira_set_diag_enabled(InputSettings.shared.diagnostics ? 1 : 0)" in ended and "diagnosticsForced = false" in ended,
-      "the session's end puts the trace request and the detailed log back to what the player chose")
-check("LogUpload.send" not in run_cls and "FeedbackUpload" not in run_cls, "the run itself sends nothing")
-prompt = block(live, "@MainActor final class BCDDebugRunPrompt {")
-look = block(prompt, "private func look() {")
-check("if tries > 100 || library.current != nil { drop(); return }" in look and "library.error == nil" in look and "library.restartNotice == nil" in look
-      and "UIApplication.shared.applicationState == .active" in look and "BCDCrashPrompt.presenter()" in look,
-      "the question waits for a free screen, is dropped when a game starts or after five minutes, and never takes a screen away")
-present = block(prompt, "private func present(on top: UIViewController) {")
-check(present.count("LogUpload.send(") == 1 and 'title: "Send log"' in present and "BCDLogComment.prefill = BCDDebugRules.comment(for: run)" in present and "BCDLogComment.ask(for: log, {" in present,
-      "the log goes only from 'Send log', through the comment box that starts with the player's notes")
-check("BCDDebugRunLive.shared.finish()" in present and "self.run = nil" in present, "one question per run: it is spent when shown")
-app_started = block(run_cls, "func appStarted() {")
-check("BCDDebugRules.offerable(current, appJustStarted: true" in app_started and "coversUnfinished = current.phase == .running" in app_started,
-      "a run that was open when BCD closed is asked about once, and covers the crash question of the same session")
-recover = block(code(recorder_text), "func recoverUnfinished() {")
-check("if BCDDebugRunLive.shared.coversUnfinished { return }" in recover and recover.index("try? FileManager.default.removeItem(at: url)") < recover.index("coversUnfinished"),
-      "the crash question leaves that session alone (the marker is still removed first)")
-rec = code(recorder_text)
-check(rec.count("BCDDebugRunLive.shared.sessionBegan(entry)") == 1 and rec.index("BCDDebugRunLive.shared.sessionBegan(entry)") < rec.index("BCDPerfTraceLive.shared.began()"),
-      "the run is told before the trace starts (the trace reads its request)")
-check(rec.count("BCDDebugRunLive.shared.sessionEnded()") == 1 and rec.count("BCDDebugRunLive.shared.appStarted()") == 1 and
-      rec.index("BCDDebugRunLive.shared.appStarted()") < rec.index("BCDSessionRecorderLive.shared.recoverUnfinished()"),
-      "the run hears the session end, and the app start before the crash question")
-comp = (APP / "BCDComponents.swift").read_text()
-check("static var prefill = \"\"" in comp and "field.text = starting.isEmpty ? nil : starting" in comp and "prefill = \"\"" in comp, "the comment box can start with words (taken by the next box only)")
-
-# ---- 3. the page --------------------------------------------------------------------------------------------------
-pl = code(texts["BCDGamePageLiveHelp.swift"])
-check(page_live.count("helpGroup(game, entry)") == 1 and page_live.count("helpSet(setting, to: value, for: game)") == 1 and "if !desktop { d.groups.append(helpGroup(game, entry)) }" in page_live,
-      "the page's two hooks: the group (not for the Wine desktop) and the setting")
-start = block(pl, "private func helpStartRun(_ game: BCDGame) {")
-check("BCDDebugRunLive.shared.arm(run)" in start and "onNotice?()" in start and "BCDLiveStore.shared.play(game)" in start
-      and start.index("arm(run)") < start.index("onNotice?()") < start.index("play(game)"), "Start a debug run arms it, closes the page, then starts the game as Play does")
-send = block(pl, "private func helpSendFeedback(_ game: BCDGame) {")
-check('FeedbackUpload.send(kind: "other", text: text, log: log)' in send and send.count("FeedbackUpload.send(") == 1,
-      "feedback goes through the existing intake, kind 'other'")
-check("static func send(kind: String, text: String, log: String? = nil" in code((APP / "FeedbackUpload.swift").read_text()), "... which exists as it was")
-check(send.count("LogUpload.send(") == 1 and "guard draft.attachLog else { return post(log: nil) }" in send, "the log goes first only when the player ticked it")
-numbers = block(pl, "enum BCDHelpNumbers {")
-check("tailBytes: Int = 512 * 1024" in numbers and "BCDSessionSummary.fields(" in numbers, "the numbers come from the tail of the log's own [session] line")
-check("var readiness: String? = nil" in page and "if let readiness = details.readiness { notes.append(Note(text: readiness, warning: true)) }" in page
-      and "d.readiness = BCDReadinessLive.shared.note(for: entry)" in page_live, "the launch check is a note on the page: it blocks nothing")
-
-# ---- 4. the launch check ----------------------------------------------------------------------------------------
-rl = code(texts["BCDReadinessLive.swift"])
-check("DispatchQueue.global(qos: .utility).async" in rl and "BCDReadiness.scan(root)" in rl and "guard !running.contains(root.path) else { return nil }" in rl,
-      "the scan runs once per folder on a utility queue")
-check(not re.search(r"\b(write|createFile|removeItem|moveItem|setenv|copyItem)\b", rl), "the live side writes nothing and sets no environment")
-core = code(texts["BCDReadinessCore.swift"])
-check(not re.search(r"\b(write|createFile|removeItem|moveItem|copyItem|createDirectory)\(", core) and "skipDescendants()" in core and "isSymbolicLink == true" in core,
-      "the scan reads only, never follows a symbolic link, and skips redistributable folders")
 
 # ---- behaviour --------------------------------------------------------------------------------------------------
 swiftc = shutil.which("swiftc")
@@ -213,7 +96,7 @@ else:
         t = Path(t)
         src = t / "src"
         src.mkdir()
-        page_text = page
+        page_text = (APP / "BCDGamePage.swift").read_text()
         start_at = page_text.index("// MARK: - The page's rules")
         end_at = page_text.index("// MARK: - Opening the page")
         (src / "Rules.swift").write_text("import Combine\nimport Foundation\nimport SwiftUI\n\n" + page_text[start_at:end_at])

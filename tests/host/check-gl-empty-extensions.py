@@ -6,21 +6,9 @@
 Far Cry 4's hardware detection (Ubisoft's systemdetection64.dll) ignores that its OpenGL context could not be created, calls
 glGetString(GL_EXTENSIONS) and passes the result to its own strstr, whose ASSERT(string) ends in an int3: the game exits with
 0x80000003 right after "DetectionOpenGlWindow".
-
-Checks:
-  1. the stub tables cut from virtual_ios.c, compiled with -Wall -Wextra -Werror and ASan/UBSan, the switch set per call in one
-     process: unset, "", "0", "11" and "true" leave code 130 NOT_SUPPORTED with ret untouched; "1" answers GL_EXTENSIONS with
-     SUCCESS and an empty string and logs once per thread, leaves GL_VENDOR and GL_VERSION as before, and gives a 32-bit caller
-     (WowTebOffset set) no answer; every call still marks the calling thread's process once; the other codes fail as before;
-  2. code 130 is glGetString: read from the shipped app/Madeira/arm64ec-windows/opengl32.dll (its glGetString export's x64
-     thunk, then the `mov w1, #code` before the unix call), and from wine/dlls/opengl32/unixlib.h when the submodule is present;
-  3. the wiring: both bitnesses still get the stub table (the binder is unchanged); the catalog documents the key, off by
-     default; the session end clears it; CI runs this check.
-NOT covered: what Far Cry 4 does after the detection (device only); the session's gl-backend key, which binds the real OpenGL
-unix side instead of this table.
 """
 from pathlib import Path
-import os, re, shutil, struct, subprocess, sys, tempfile
+import os, shutil, struct, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "build/ntdll-unix/virtual_ios.c").read_text()
@@ -167,31 +155,6 @@ try:
 except (OSError, ValueError, struct.error) as error:
     shipped = error
 check("the shipped arm64ec-windows/opengl32.dll's glGetString passes unix code 130", shipped == 130, shipped)
-check("the source answers that code", "#define IOS_GL_UNIX_GLGETSTRING 130" in src and
-      "ios_gl_stub_unix_call_table[IOS_GL_UNIX_GLGETSTRING] = ios_gl_stub_get_string;" in src)
-hdr = Path(os.environ.get("WINE_SRC") or (root / "wine")) / "dlls/opengl32/unixlib.h"
-if hdr.is_file():
-    h = hdr.read_text(errors="replace")
-    enum = h[h.index("enum unix_funcs"):]
-    names = re.findall(r"^\s*(unix_\w+),", enum[:enum.index("};")], re.M)
-    check("wine/dlls/opengl32/unixlib.h: unix_glGetString is entry 130", "unix_glGetString" in names and names.index("unix_glGetString") == 130)
-    check("its 64-bit arguments are { TEB *teb; GLenum name; const GLubyte *ret; }",
-          re.search(r"struct glGetString_params\s*\{\s*TEB \*teb;\s*GLenum name;\s*const GLubyte \*ret;\s*\};", h))
-else:
-    print("note: wine/dlls/opengl32/unixlib.h is not checked out; the shipped DLL above is the authority")
 
-# ---------------------------------------------------------------- 3. the wiring
-gl_branch = src[src.index('} else if (match && strstr(match, "opengl32")) {'):]
-gl_branch = gl_branch[:gl_branch.index("} else {")]
-check("opengl32's stub branch still hands the one table to both bitnesses",
-      "funcs64 = funcs_wow64 = (const void *)ios_gl_stub_unix_call_table;" in gl_branch)
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the catalog documents the key, off by default; the session end clears it; CI runs this check",
-      re.search(r'"env\.MADEIRA_GL_EMPTY_EXTENSIONS": \{[^}]*"default": "0"', gen, re.S) is not None
-      and 'key: "env.MADEIRA_GL_EMPTY_EXTENSIONS"' in cat and 'unsetenv("MADEIRA_GL_EMPTY_EXTENSIONS");' in bridge
-      and "python3 tests/host/check-gl-empty-extensions.py" in wf)
 print("PASS: gl-empty-extensions" if ok else "FAILED: gl-empty-extensions")
 sys.exit(0 if ok else 1)

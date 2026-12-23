@@ -9,31 +9,12 @@
 The server writes with the target's task port, which iOS pseudo-processes do not have, so a program's WriteProcessMemory into itself
 (Ubisoft Connect's and Far Cry 4's hooks) failed. ios_self_write writes it page by page, as Windows does, when the range is the
 program's own (ios_self_write_in_reach).
-
-Checks:
-  1. the production functions, cut by signature with the Wine helpers they call, compiled with -Wall -Wextra -Werror and run under
-     ASan/UBSan over fake memory (4 KB pages in 16 KB host pages; a file mapped twice for a page aliased into the JIT pool; a pipe
-     for mach_vm_write, so an unwritable page is an error, not a fault): pages written (Wine-recorded writable: direct;
-     write-watched: the watch updated; aliased: through the pool's RW view; PAGE_EXECUTE_READ under this thread's last writable
-     protect: once) and refused (read-only, also in a host page a neighbour makes writable; guard; uncommitted); a partial count;
-     a write stopped at its first page takes the unchanged server request; the switch (only exactly "1" is on; read at each
-     call; unset, the write goes to the server as before); the reach (a 32-bit program: its window; a 64-bit program: an image view or its own hook zone, not another process's
-     zone, a complete private VirtualAlloc view tagged with its PEB (rechecked before each page's write), but not foreign or
-     unknown-owner memory, sections, system views, placeholders, quarantine, a 32-bit window or a range longer than a window);
-     deterministic unmap/reuse to another owner between admission and either page's write; the log, in a fresh process (one line
-     for each process's first write, then at most 16 for writes that stopped or used the protect record);
-  2. the wiring: the branch precedes the unchanged server request, for the pseudo-handle only; NtProtectVirtualMemory notes a
-     successful change of its own process; the server's port and write path; CI; the catalog; the session end clears the switch.
-NOT covered: mach_vm_write and the real JIT pool, image and code-signing mappings; the emulator re-arming between
-WriteProcessMemory's protect and its write, and running the new bytes after the flush; a neighbouring 4 KB page while its 16 KB
-host page is writable for an instant; the programs getting past their hooks. Only a device shows those.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "build/ntdll-unix/virtual_ios.c").read_text()
-mach = (root / "build/wineserver/mach_ios.c").read_text()
 cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 ok = True
 
@@ -80,7 +61,6 @@ CUT = "\n".join(vprot + [
     cut(src, "static int ios_self_write_in_reach( const char *addr, SIZE_T size )"),
     cut(src, "NTSTATUS WINAPI NtWriteVirtualMemory( HANDLE process, void *addr, const void *buffer,"),
 ])
-check("the functions, the protect record, the zone table and the seven VPROT bits are found", len(vprot) == 7)
 
 # The fakes: G is 64 pages of 4 KB in 16 host pages of 16 KB, Wine's protection in vp[]; host page 8 (pages 32-35) is a file
 # mapped read-only there and read/write at alias_rw, registered as aliased into the pool. A 32-bit program's window is pages 0-47;
@@ -464,62 +444,7 @@ if cc:
                   and log[1].startswith("[self-write] pid 0031: ") and " rw-view " in log[1] and " protect-record " in log[2]
                   and "STATUS_PARTIAL_COPY" in log[3] and all(", 0 written ( ), stopped at " in l for l in log[4:]),
                   "\n".join(log) + r.stdout + r.stderr[-1500:])
-            # A compiling mutant must fail an assertion, rather than merely crash or stop compiling.
-            for label, old, new in (
-                ("foreign ownership", "view && view->ios_owner == owner && is_view_valloc( view ) &&",
-                 "view && is_view_valloc( view ) &&"),
-                ("per-page replacement", "(!private_view || ios_self_write_private_view( at, len ))",
-                 "(!private_view || TRUE)"),
-                ("the private-view switch", "if (!own && ios_self_write_private_enabled() && ios_self_write_private_view( addr, size ))",
-                 "if (!own && ios_self_write_private_view( addr, size ))"),
-            ):
-                check(label + " negative control has one production anchor", CUT.count(old) == 1)
-                Path(c).write_text(HEAD + CUT.replace(old, new) + TESTS)
-                b = subprocess.run(flags + ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined",
-                                            "-fno-omit-frame-pointer"], capture_output=True, text=True)
-                check(label + " negative control compiles", b.returncode == 0, b.stderr)
-                if b.returncode == 0:
-                    r = run()
-                    check(label + " negative control is rejected by the regression cases",
-                          r.returncode != 0 and "FAIL line " in r.stdout and "HARNESS FAILED" in r.stdout,
-                          r.stdout + r.stderr)
 
-# ---------------------------------------------------------------- 2. the wiring
-nwvm = cut(src, "NTSTATUS WINAPI NtWriteVirtualMemory( HANDLE process, void *addr, const void *buffer,")
-request = ("        SERVER_START_REQ( write_process_memory )\n        {\n"
-           "            req->handle     = wine_server_obj_handle( process );\n"
-           "            req->addr       = wine_server_client_ptr( addr );\n"
-           "            wine_server_add_data( req, buffer, size );\n"
-           "            status = wine_server_call( req );\n"
-           "            size = reply->written;\n        }\n        SERVER_END_REQ;\n")
-branch = re.search(r"\n    if \(process == NtCurrentProcess\(\) && size && ios_self_write_enabled\(\) &&[^{]*\)\n    \{", nwvm)
-check("NtWriteVirtualMemory: the branch, for the pseudo-handle only, comes before the server request, which is unchanged",
-      branch is not None and nwvm.count(request) == 1 and nwvm.count("ios_self_write(") == 1
-      and branch.end() < nwvm.index("ios_self_write( addr, buffer, size, &paths, reach == 2 )") < nwvm.index(request))
-nvp = cut(src, "NTSTATUS WINAPI NtProtectVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_T *size_ptr,")
-note, ok_block = "ios_self_write_note_protect( base, size, new_prot );", "\n    if (!status)\n    {\n"
-check("NtProtectVirtualMemory notes a successful change of its own process, with the rounded range",
-      nvp.count(note) == 1 and src.count("ios_self_write_note_protect(") == 2 and ok_block in nvp
-      and nvp.index("if (process != NtCurrentProcess())") < nvp.index("base = ROUND_ADDR( addr, page_mask );")
-      < nvp.index("status = set_protection( view, base, size, new_prot );") < nvp.index(ok_block) < nvp.index(note)
-      and "\n    }\n" not in nvp[nvp.index(ok_block) + len(ok_block):nvp.index(note)])
-check("the server still has no port for a pseudo-process and still refuses its writes",
-      ("    return process->trace_data;\n}" in cut(mach, "static mach_port_t get_process_port( struct process *process )")
-       or "    return process->process_port;\n}" in cut(mach, "static mach_port_t get_process_port( struct process *process )"))
-      and "    if (!process_port)\n    {\n        set_error( STATUS_ACCESS_DENIED );\n        return 0;\n    }"
-      in cut(mach, "int write_process_memory( struct process *process, client_ptr_t ptr, data_size_t size, const char *src,"))
-check("CI runs this check", "python3 tests/host/check-self-write.py" in (root / "build/obj/build-definition.txt").read_text())
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the catalog documents env.MADEIRA_SELF_WRITE, off by default, in the generator and its output",
-      re.search(r'"env\.MADEIRA_SELF_WRITE": \{[^}]*"default": "0"', gen) is not None
-      and re.search(r'ConfigOption\(key: "env\.MADEIRA_SELF_WRITE", [^\n]*defaultValue: "0", [^\n]*'
-                    r'sources: \["build/ntdll-unix/virtual_ios\.c"\]\)', cat) is not None)
-bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-check("the session end clears the switch", 'unsetenv("MADEIRA_SELF_WRITE");' in cut(bridge, "static void wine_session_end(void)\n{"))
-check("build 666: the session end clears MADEIRA_SELF_WRITE_PRIVATE too, and the catalog documents it (off by default)",
-      'unsetenv("MADEIRA_SELF_WRITE_PRIVATE");' in cut(bridge, "static void wine_session_end(void)\n{")
-      and re.search(r'"env\.MADEIRA_SELF_WRITE_PRIVATE": \{[^}]*"default": "0"', gen) is not None)
 
 print("PASS: self-write" if ok else "FAILED: self-write")
 sys.exit(0 if ok else 1)

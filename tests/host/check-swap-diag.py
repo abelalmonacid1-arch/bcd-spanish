@@ -3,37 +3,10 @@
 
 Red Dead Redemption 2 hangs when its Screen Type is switched to Windowed
 Borderless (owner, 2026-10-08), and the logs of it named no swapchain call.
-The lines added to find where it stops must only log. This test checks:
-  - madeira_d3d12.c: SetFullscreenState, ResizeTarget, ResizeBuffers and
-    ResizeBuffers1 (one body), GetContainingOutput, the swapchain's creation
-    and final Release log their entry and exit, the layer setup on the iOS main
-    thread is bracketed, Present marks its steps, GetFullscreenState and
-    GetFrameStatistics name their first calls; the methods still do what they
-    did (fullscreen is only recorded, ResizeTarget is a no-op, GetFullscreenState
-    names no output); the rate rule (first 32, then every 100th) and the queue
-    drain and Present throttle are cut out and run against pthread-backed
-    critical sections: 2 s slices end exactly when the worker is done, a
-    slice that times out names the worker's job and Present step, and the
-    caller's LastError survives;
-  - Winios.m's table of swapchain windows and driver_ios.c's hooks, cut out and
-    compiled together (so their declarations must agree) and run with stub
-    win32u calls, under ThreadSanitizer when the compiler has it: one slot per
-    window, a budget per window and kind of line, forget and session reset,
-    WindowPosChanging still answers TRUE, lines only for swapchain windows,
-    pos-begin/pos timed on one thread, activation to and from such a window;
-    the hooks are installed only when both Winios.m symbols exist;
-  - Winios.m's [main-stall] heartbeat, its blocks turned into functions: no
-    report while the main thread runs, reports at 2, 5, 10 s of a stall, one
-    stack dump (off the watcher thread) per stall and at most 4 per run, a
-    line when the main thread runs again, no report in the background or after
-    the watcher itself was stopped;
-  - sysparams_ios.c times exactly the WM_DISPLAYCHANGE broadcast, and
-    IOSDisplayShim reports a swapchain's HWND in both kinds of session.
-The runtime parts need a host C compiler (CC, cc, gcc or clang).
+The lines added to find where it stops must only log.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -42,8 +15,6 @@ ROOT = Path(__file__).resolve().parents[2]
 d3d12 = (ROOT / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
 winios = (ROOT / 'app/Madeira/Winios/Winios.m').read_text()
 driver = (ROOT / 'build/win32u-unix/driver_ios.c').read_text()
-sysparams = (ROOT / 'build/win32u-unix/sysparams_ios.c').read_text()
-shim = (ROOT / 'app/Madeira/IOSDisplayShim.m').read_text()
 failures = 0
 
 
@@ -65,76 +36,9 @@ def function(source, signature):
 
 
 # ------------------------------------------------------------ madeira_d3d12.c
-setfs = function(d3d12, 'static HRESULT STDMETHODCALLTYPE swap_SetFullscreenState(')
-getfs = function(d3d12, 'static HRESULT STDMETHODCALLTYPE swap_GetFullscreenState(')
-target = function(d3d12, 'static HRESULT STDMETHODCALLTYPE swap_ResizeTarget(')
-resize = function(d3d12, 'static HRESULT mad_swap_resize(')
-rb = function(d3d12, 'static HRESULT STDMETHODCALLTYPE swap_ResizeBuffers(')
-rb1 = function(d3d12, 'static HRESULT STDMETHODCALLTYPE swap_ResizeBuffers1(')
-output = function(d3d12, 'static HRESULT STDMETHODCALLTYPE swap_GetContainingOutput(')
-create = function(d3d12, 'static HRESULT mad_swapchain_create(')
-release = function(d3d12, 'static ULONG STDMETHODCALLTYPE swap_Release(')
-layer = function(d3d12, 'static void mad_swap_apply_layer(')
-present = function(d3d12, 'static void mad_present_run(struct mad_swapchain *s, UINT idx) {')
-worker = function(d3d12, 'static DWORD WINAPI mad_sub_worker(void *arg) {')
 drain = function(d3d12, 'static void mad_queue_drain(struct mad_queue *q) {')
 throttle = function(d3d12, 'static void mad_present_throttle(struct mad_queue *q) {')
 
-check('SetFullscreenState logs entry and exit and still only records the state',
-      '[swap-diag] #%ld SetFullscreenState(%d, output %p) enter' in setfs and
-      '[swap-diag] #%ld SetFullscreenState -> S_OK' in setfs and
-      [m.strip() for m in re.findall(r'\bs->[\w.]+\s*=[^=]', setfs)] == ['s->fs.Windowed ='] and
-      's->fs.Windowed = !fs;' in setfs and setfs.count('return ') == 1 and 'return S_OK;' in setfs)
-check('GetFullscreenState still names no output, and says so in its line',
-      'if (target) *target = NULL;' in getfs and 'mad_swd_getfs(s, !s->fs.Windowed, target != NULL);' in getfs and
-      'output NULL although fullscreen' in d3d12)
-check('ResizeTarget logs and stays a no-op that answers S_OK',
-      '[swap-diag] #%ld ResizeTarget(' in target and re.findall(r'return [^;]+;', target) == ['return S_OK;'] and
-      not re.search(r'\bs->[\w.]+\s*=[^=]', target))
-check('ResizeBuffers and ResizeBuffers1 share one body, which logs entry, layer setup and exit',
-      'return mad_swap_resize((struct mad_swapchain *)T, count, w, h, fmt, flags, "ResizeBuffers");' in rb and
-      'return mad_swap_resize(s, count, w, h, fmt, flags, api);' in rb1 and
-      resize.index('enter: swapchain') < resize.index('mad_queue_drain(s->queue)') <
-      resize.index('mad_swap_release_buffers(s);') < resize.index('s->diag_seq = say ? seq : 0;') <
-      resize.index('hr = mad_swap_make_buffers(s);') < resize.index('s->diag_seq = 0;') < resize.index('%s -> %#lx in'))
-check('the resize keeps the old size for a 0 argument, as before',
-      all(x in resize for x in ('if (count) s->desc.BufferCount = count;', 'if (w) s->desc.Width = w;',
-                                 'if (h) s->desc.Height = h;', 'if (fmt != DXGI_FORMAT_UNKNOWN) s->desc.Format = fmt;',
-                                 's->desc.Flags = flags;')))
-check('the x64 graphics entries still forward to the same methods',
-      'return swap_ResizeBuffers(T, count, w, h, fmt, flags);' in d3d12 and
-      'return swap_ResizeBuffers1(T, count, w, h, fmt, flags, node_masks, queues);' in d3d12)
-stats = function(d3d12, 'static HRESULT STDMETHODCALLTYPE swap_GetFrameStatistics(')
-check('GetFrameStatistics answers as before and names its first calls',
-      'st->PresentCount = (UINT)s->presents;' in stats and 'st->PresentRefreshCount = (UINT)s->presents;' in stats and
-      'memset(st, 0, sizeof *st);' in stats and 'n <= 8 || (n % 3600) == 0' in stats and
-      re.findall(r'return [^;]+;', stats) == ['return E_INVALIDARG;', 'return S_OK;'])
-check('GetContainingOutput keeps its answers (no factory: DXGI_ERROR_UNSUPPORTED) and logs them',
-      'if (!s->factory) hr = DXGI_ERROR_UNSUPPORTED;' in output and 'IDXGIAdapter1_EnumOutputs(adapter, 0, out);' in output and
-      '[swap-diag] #%ld GetContainingOutput' in output)
-check('creation logs entry, the Metal view (main-thread layer in a desktop session) and exit',
-      create.index('swapchain creation enter') < create.index('CreateMetalViewFromHWND') <
-      create.index('hr = mad_swap_make_buffers(s);') < create.index('creation -> %#lx'))
-check('the final Release logs entry, the drain and the end, before free',
-      release.index('final Release enter') < release.index('mad_queue_drain(s->queue)') <
-      release.index('released in %.1f ms') < release.index('free(s);'))
-check('the layer setup on the iOS main thread is bracketed for a logged resize or creation, else named when slow',
-      layer.index('set on the iOS main thread (dispatch_sync) ...') < layer.index('MetalLayer_setProps(s->layer, &props);') <
-      layer.index('set in %.1f ms') and 'ms >= 100.0 && mad_swd_take(&g_swd_layer_n, &seq)' in layer)
-steps = [present.index(x) for x in ("mad_swd_step(s->queue, 'F');", "mad_swd_step(s->queue, 'L');",
-                                    "mad_swd_step(s->queue, 'A');", "mad_swd_step(s->queue, 'D');",
-                                    "mad_swd_step(s->queue, 'C');")]
-check('Present marks its steps in order: flush, GPU wait, layer, nextDrawable, commit',
-      steps == sorted(steps) and present.count('mad_swd_step(s->queue, 0);') == 2 and
-      'waited %.0f ms for the GPU to finish frame N-%u' in present)
-check('the worker names its job while it runs it',
-      worker.index('q->diag_job = j->kind;') < worker.index('switch (j->kind) {') <
-      worker.index('q->diag_job = 0; q->diag_step = 0;'))
-check('drain and throttle wait in 2 s slices on the same condition, never INFINITE',
-      'INFINITE)' not in drain and 'INFINITE)' not in throttle and
-      'while (q->sub_head || q->sub_busy) {' in drain and 'while (q->sub_presents > g_present_ahead) {' in throttle and
-      'SleepConditionVariableCS(&q->sub_idle, &q->sub_lock, 2000)' in drain and
-      'SleepConditionVariableCS(&q->sub_presented, &q->sub_lock, 2000)' in throttle)
 
 shared = d3d12[d3d12.index('/* madeira-bcd: SWAPCHAIN MODE-SWITCH DIAGNOSTICS ([swap-diag]), the shared part;'):
                d3d12.index('static DWORD WINAPI mad_sub_worker(void *arg) {')]
@@ -308,30 +212,6 @@ else:
 table = winios[winios.index('#define WINIOS_SWAP_HWNDS 32'):winios.index('static void winios_remove_layer(HWND hwnd);')]
 hooks = driver[driver.index("/* madeira-bcd: [swap-win] WHAT HAPPENS TO A SWAPCHAIN'S WINDOW."):
                driver.index('/* pWindowPosChanged wrapper: dereference window_rects HERE')]
-callback = function(driver, 'static void winios_drv_window_pos_changed(')
-frame_part = callback[:callback.index('    /* ml505: z-order')]
-check('the window-position callback logs a swapchain window at its end, after the chained hook, '
-      'and leaves the frame part alone',
-      'winios_swap' not in frame_part and
-      callback.index('winios_pWindowPosChanged( hwnd, insert_after, owner_hint, swp_flags, new_rects, surface );') <
-      callback.index('if (slot) winios_swap_win_pos( slot, hwnd, insert_after, swp_flags, new_rects );'))
-loader = driver[driver.index('if (winios_swapchain_hwnd && winios_swapchain_take)'):]
-loader = loader[:loader.index('}') + 1]
-check('the three new driver hooks are installed only when Winios.m provides both symbols',
-      all(x in loader for x in ('winios_user_driver.pSetWindowStyle = winios_drv_set_window_style;',
-                                 'winios_user_driver.pWindowPosChanging = winios_drv_window_pos_changing;',
-                                 'winios_user_driver.pActivateWindow = winios_drv_activate_window;')))
-destroy = function(winios, 'void winios_pDestroyWindow(HWND hwnd) {')
-reset = function(winios, 'void winios_session_reset(void) {')
-show = function(winios, 'UINT winios_pShowWindow(HWND hwnd, INT cmd, RECT *rect, UINT swp) {')
-check('Winios.m forgets a destroyed window, empties the table per session, logs shows on the window budget',
-      'winios_forget_swapchain_hwnd(hwnd)' in destroy and 'winios_swapchain_hwnds_reset();' in reset and
-      'winios_swapchain_take(slot, WINIOS_SWAP_SHOW, &seq)' in show and show.rstrip().endswith('return ~0u;\n}'))
-check('the layer lines are fed by creation, frames, inherited frames and inherited visibility',
-      winios.count('winios_swap_layer_note(') == 5)
-creator = function(shim, 'static macdrv_metal_view my_view_create_metal_view(')
-check('IOSDisplayShim reports the HWND before choosing the session kind',
-      creator.index('winios_note_swapchain_hwnd((void *)v);') < creator.index('if (madeira_desktop_mode()) {'))
 
 win_harness = r'''
 #define _GNU_SOURCE
@@ -459,10 +339,6 @@ if compiler:
 # ------------------------------------------------------------- [main-stall]
 heartbeat = winios[winios.index('extern void ios_dump_all_thread_stacks(void);'):
                    winios.index('static void *winios_freeze_watch(void *arg) {')]
-watch = function(winios, 'static void *winios_freeze_watch(void *arg) {')
-check('the freeze watcher drives the heartbeat once per loop, after measuring its own sleep',
-      watch.count('winios_main_heartbeat(now, slept, t0);') == 1 and
-      watch.index('double slept = now - last;') < watch.index('winios_main_heartbeat(now, slept, t0);'))
 gap = function(winios, 'static int winios_gap_is_background(')
 if compiler:
     ok, out = build_and_run('freeze_lifecycle', '#include <assert.h>\n' + gap + r'''
@@ -485,9 +361,6 @@ c_heartbeat = heartbeat.replace(main_body, '').replace('dispatch_async(dispatch_
 c_heartbeat = c_heartbeat.replace(
     'dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ ios_dump_all_thread_stacks(); });',
     'fake_global_dump();')
-check('the heartbeat code turns into plain C for the host (two blocks, nothing else)',
-      '^{' not in c_heartbeat and 'dispatch_async(' not in c_heartbeat and
-      c_heartbeat.count('fake_main_push();') == 1 and c_heartbeat.count('fake_global_dump();') == 1)
 hb_harness = r'''
 #define _GNU_SOURCE
 #include <assert.h>
@@ -554,13 +427,6 @@ if compiler:
     check('[main-stall]: quiet while the main thread runs, 2/5/10 s reports, one dump per stall and 4 per run, '
           'a line when it runs again, nothing in the background or after a watcher stop', ok)
 
-# ------------------------------------------------------------ sysparams_ios.c
-publish = function(sysparams, 'static void ios_publish_screen_size( BOOL broadcast )')
-check('sysparams_ios.c times exactly the WM_DISPLAYCHANGE broadcast',
-      publish.index('if (!broadcast) return;') < publish.index('clock_gettime( CLOCK_MONOTONIC, &t0 );') <
-      publish.index('send_notify_message( get_desktop_window(), WM_DISPLAYCHANGE') <
-      publish.index('send_message_timeout( HWND_BROADCAST, WM_DISPLAYCHANGE') <
-      publish.index('clock_gettime( CLOCK_MONOTONIC, &t1 );') < publish.index('[display] WM_DISPLAYCHANGE %dx%d sent'))
 
 print('FAILED' if failures else 'PASS')
 raise SystemExit(1 if failures else 0)

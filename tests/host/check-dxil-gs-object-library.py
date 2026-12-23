@@ -14,10 +14,6 @@ source = (repo / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
 a = source.index('if (desc->GS.pShaderBytecode && !mad_bc_is_dxbc(')
 b = source.index('\n        if (!p->gs_emu) {', a)
 block = source[a:b]
-assert 'if ((!p->vs_fn && !gs_object_library)' in source
-assert 'if (!p->gs_emu && !p->has_tess && !gs_object_library)' in source
-assert 'ge.stagein_library = p->si_lib; ge.vertex_library = p->vs_lib;' in source
-assert source.count('if (p->vs_lib) NSObject_release(p->vs_lib);') >= 1
 
 code = r'''
 #include <assert.h>

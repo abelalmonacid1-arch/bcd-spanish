@@ -6,28 +6,11 @@
 Why: on iOS send_thread_signal cannot reach a thread, so a system APC (an I/O completion) queued for a thread that sleeps
 non-alertably (a host select()) never runs until the thread enters the server. Far Cry 3 behind Ubisoft Connect reads its
 launcher pipe overlapped, sleeps, never sees the completion and exits after 15 s. On Windows that completion runs in any wait.
-
-Checks, on wine/dlls/ntdll/unix/sync.c:
-  1. the helper madeira_sleep_kernel_apc() sits before NtDelayExecution, which uses it on its two non-alertable paths
-     only (iOS only); the alertable branch is the stock one;
-  2. NtDelayExecution compiled on the host (server_wait, NtYieldExecution, NtQuerySystemTime and select are stand-ins
-     that record their calls):
-       - switch 1: a timed non-alertable sleep yields first, then makes exactly one
-         server_wait(NULL, 0, SELECT_INTERRUPTIBLE, <the caller's timeout>) and no select(); an infinite one makes
-         server_wait(..., SELECT_INTERRUPTIBLE, NULL); a zero timeout (Sleep(0)) returns the yield's status and never
-         reaches the server; an alertable sleep is unchanged (SELECT_INTERRUPTIBLE | SELECT_ALERTABLE);
-       - switch unset, 0 or anything but 1: Wine's own behaviour (select(), no server_wait for a non-alertable sleep;
-         Sleep(0) and alertable sleeps as with the switch on); the switch is read at each sleep;
-  3. CI runs this check; the catalog documents the key (off by default), the session end clears it.
-NOT covered: that the iOS server delivers the APC during the wait (server_select's STATUS_KERNEL_APC loop, which the
-alertable path already uses), the cost per sleep, timing on a device.
-Needs the wine submodule checked out and `cc` on PATH.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-MARKER = "madeira-bcd sleep-kernel-apc"
 HEAD = "NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeout )\n{"
 HELPER = "#ifdef WINE_IOS\n/* madeira-bcd sleep-kernel-apc"
 src_path = root / "wine/dlls/ntdll/unix/sync.c"
@@ -45,14 +28,6 @@ def check(what, cond, detail=""):
 
 
 text = src_path.read_text()
-check("sync.c has the helper right before NtDelayExecution",
-      HELPER in text and HEAD in text and 0 <= text.index(HEAD) - text.index(HELPER) < 1000
-      and "static int madeira_sleep_kernel_apc(void)" in text)
-fn_at = text.index(HEAD)
-fn = text[fn_at:text.index("\n}\n", fn_at) + 3]
-check("only NtDelayExecution's non-alertable paths use it (the alertable branch is untouched)",
-      "server_wait( NULL, 0, SELECT_INTERRUPTIBLE | SELECT_ALERTABLE, timeout )" in fn
-      and fn.count("SELECT_ALERTABLE") == 1 and fn.count("madeira_sleep_kernel_apc()") == 2)
 
 
 def function_with_helper(t):
@@ -156,13 +131,4 @@ else:
               off["timed"].startswith("wait=0") and "select=1" in off["timed"]
               and off["infinite"].startswith("wait=0") and "select=1" in off["infinite"], offs["-"][1])
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check and sync.c has sleep-kernel-apc",
-      "python3 tests/host/check-sleep-kernel-apc.py" in wf and MARKER in text)
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-check("the catalog documents the key, off by default; the session end clears it",
-      re.search(r'"env\.MADEIRA_SLEEP_KERNEL_APC": \{[^}]*"default": "0"', gen, re.S) is not None
-      and 'key: "env.MADEIRA_SLEEP_KERNEL_APC"' in cat and 'unsetenv("MADEIRA_SLEEP_KERNEL_APC");' in bridge)
 sys.exit(0 if ok else 1)

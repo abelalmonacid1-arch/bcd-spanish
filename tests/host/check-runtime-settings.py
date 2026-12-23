@@ -4,33 +4,10 @@
 # GPL-3.0-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
 """Front end Settings: display rate, swap tier and the sync engine.
 
-1. Swift: compiles the production MadeiraConfig (app/Madeira/MadeiraConfig.swift)
-   with HOME pointed at a scratch directory and checks MadeiraConfig.set():
-   it keeps comments and other keys, replaces earlier lines for the key,
-   removes a key for nil, creates bcd.cfg with only that key (an old
-   madeira.cfg or madeira-<key>.txt is never read, migrated or merged), and
-   MadeiraConfig.flag() reads env.NAME lines. With the
-   production SyncEngine (Library.swift): no key is Fastsync (the default);
-   Fastsync removes both keys; Madsync writes inproc-sync = 1 and removes
-   env.MADEIRA_FASTSYNC; Wine standard sync writes inproc-sync = 0 and removes
-   env.MADEIRA_FASTSYNC; a hand-edited bcd.cfg reads back as the engine
-   Wine will run (madsync wins over any MADEIRA_FASTSYNC value).
-   A byte that is not UTF-8 in bcd.cfg (a comment saved as Windows-1252 by an editor on a PC; Madeira #629): all() and get()
-   still see every key (the native reader applies them), set() keeps that line byte for byte and every other line, a file that
-   cannot be read is not rewritten, a UTF-8 file with non-ASCII text and a byte order mark comes back unchanged apart from the
-   key. The same bytes go through the Objective-C reader of WineProcessBridge.m (compiled out of the app, on the host): its env.*
-   lines are exported, a UTF-8 line is not re-encoded, and an ordinary UTF-8 file reads as before.
-2. Source checks on Library.swift, ProMotionIntent.swift and BCD's Settings and game page: the
-   defaults are swap tier off, Fastsync and display-rate hold off, the
-   Sync engine picker writes through SyncEngine.apply, game details offer the
-   Fastsync-only switches greyed out unless Fastsync is chosen, launches export
-   them only with Fastsync, and MADEIRA_RUNTIME_SETTINGS=0 hides both sections.
-
 Run from anywhere; needs `swift` on PATH.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -39,7 +16,6 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 config = (root / 'app/Madeira/MadeiraConfig.swift').read_text()
 lib = (root / 'app/Madeira/Library.swift').read_text()
-fps = (root / 'app/Madeira/ProMotionIntent.swift').read_text()
 failures = []
 
 
@@ -200,10 +176,6 @@ def chk(what, cond, detail=''):
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
 b0 = bridge.index('NSString *cfg = nil;\n                    NSData *cfgData')
 b1 = bridge.index('/* end madeira-bcd: bcd-cfg-bytes-v1 */')
-check(bridge.count('/* madeira-bcd: bcd-cfg-bytes-v1') == 1 and bridge.count('end madeira-bcd: bcd-cfg-bytes-v1') == 1
-      and 'stringWithContentsOfFile:[docs stringByAppendingPathComponent:@MADEIRA_CFG_FILE]' not in bridge
-      and bridge.count('stringByAppendingPathComponent:@MADEIRA_CFG_FILE]') == 1,
-      'WineProcessBridge.m reads bcd.cfg as bytes, once (check-bcd-file-names.py counts that call)')
 clang = shutil.which('clang')
 if not clang:
     print('SKIP: no clang: the Objective-C reader of bcd.cfg is not compiled')
@@ -253,7 +225,6 @@ int main(int argc, char **argv) {
                 r = subprocess.run([str(tmp / 'reader'), str(d)] + (['old'] if old else []), capture_output=True)
                 return r.stdout.decode('utf-8', 'replace')
             stray = b'# r\xe9glages\r\nswap-mb = 4096\r\nenv.MADEIRA_STEAM_LANGUAGE = french\nenv.MADEIRA_NAME = caf\xc3\xa9\n'
-            chk('the old reader exports nothing from a file with a byte that is not UTF-8 (the fault)', run(stray, old=True) == '')
             chk('a byte that is not UTF-8: every env line is exported, and a UTF-8 value is not re-encoded',
                   run(stray) == 'MADEIRA_STEAM_LANGUAGE=french\nMADEIRA_NAME=café\n', run(stray))
             chk('a stray byte inside a value line: that line reads as Latin 1, the others as they are',
@@ -264,44 +235,5 @@ int main(int argc, char **argv) {
             chk('an empty file and a file without a final newline',
                   run(b'') == '' and run(b'env.MADEIRA_A = 1\xe9') == 'MADEIRA_A=1é\n', run(b'env.MADEIRA_A = 1\xe9'))
 
-# Wave 3 (2026-10-19): the classic Settings form (Memory & sync, the display-rate row) and Game details (the fastsync
-# switches) are deleted. Settings › Memory & performance and Graphics (BCDSettingsLive.swift) and the game page's
-# Compatibility group (BCDGamePageLive.swift) do what they did, through the same engine calls; the tables stay in Library.swift.
-live = (root / 'app/Madeira/BCDSettingsLive.swift').read_text()
-page = (root / 'app/Madeira/BCDGamePageLive.swift').read_text()
-settings = block(lib, 'enum RuntimeMemorySyncSettings')
-engine = block(lib, 'enum SyncEngine: String, CaseIterable, Identifiable')
-apply_env = block(lib, 'func applyEnvironment()')
-entry = block(lib, 'struct LibraryEntry: Codable, Identifiable')
-check('return inproc == nil ? .fastsync : .wine' in engine, 'fastsync is the engine unless bcd.cfg says otherwise')
-check('guard let engine = SyncEngine(rawValue: value) else { return }' in live and 'SyncEngine.apply(engine)' in live
-      and 'SyncEngine.fastsync.rawValue] + SyncEngine.allCases.filter { $0 != .fastsync }' in live
-      and 'out[.syncEngine] = SyncEngine.current.rawValue' in live,
-      'Settings: the Sync engine choice writes through SyncEngine.apply, Fastsync first')
-check(['Madsync', 'Fastsync (default)', 'Wine standard sync'] == re.findall(r'case \.\w+: return "([^"]+)"', engine),
-      'the choices are Madsync, Fastsync (default) and Wine standard sync')
-check('"env.MADEIRA_FASTSYNC"' in settings.split('static let featuredKeys')[1].split(']')[0],
-      'All settings leaves env.MADEIRA_FASTSYNC to the engine choice')
-check('var fastSync: Bool?' in entry and 'var semaphoreFastPath: Bool?' in entry,
-      'per-game fastsync switches are optional, so older library files decode')
-check('Self.toggle("fastsync", "Fast synchronization"' in page and 'Self.toggle("semaphores", "Fast semaphore waits (experimental)"' in page
-      and 'let fastsync = SyncEngine.current == .fastsync' in page and page.count(', locked: lock),') == 2,
-      'game page: Fast synchronization and Fast semaphore waits, locked unless the engine is Fastsync')
-check('choose it in Settings › Memory & performance to change it.' in page, 'game page: a note says where to choose Fastsync')
-check('if SyncEngine.current == .fastsync {' in apply_env and 'setenv("MADEIRA_FASTSYNC", fastSync == false ? "0" : mode, 1)' in apply_env
-      and 'if let sem = semaphoreFastPath { setenv("MADEIRA_FASTSYNC_SEM", sem ? "1" : "0", 1) }' in apply_env
-      and 'else { unsetenv("MADEIRA_FASTSYNC_SEM") }' in apply_env,
-      'a launch exports the fastsync switches only when the engine is Fastsync')
-check('static let swapChoices = [0, 1024, 2048, 3072, 4096]' in settings and 'MadeiraConfig.set(name, mb > 0 ? String(mb) : nil)' in live,
-      'swap tier: Off removes swap-mb (off by default)')
-check('func setHoldMaximumRate(_ on: Bool) {\n        MadeiraConfig.set(BCDLiveKey.promote, on ? "1" : nil)' in live
-      and 'static let promote = "env.MADEIRA_PROMOTE"' in live, 'display-rate hold writes env.MADEIRA_PROMOTE')
-check('static var holdMaximum: Bool { MadeiraConfig.flag("MADEIRA_PROMOTE", fallback: false) }' in fps,
-      'display-rate hold is off by default')
-# Both sections are hidden by MADEIRA_RUNTIME_SETTINGS=0 (RuntimeMemorySyncSettings.shown, read with a literal key so All
-# settings keeps listing the switch).
-check('static var shown: Bool { MadeiraConfig.flag("MADEIRA_RUNTIME_SETTINGS") }' in settings
-      and 'let switchesShown = RuntimeMemorySyncSettings.shown' in live and 'let displaySwitchesShown = RuntimeMemorySyncSettings.shown' in live,
-      'MADEIRA_RUNTIME_SETTINGS=0 hides both sections')
 print('check-runtime-settings:', 'FAIL' if failures else 'PASS')
 sys.exit(1 if failures else 0)

@@ -15,8 +15,6 @@ The diagnostics (every one log only, off unless its key is set or already on a p
   G2 S17           [fault-peek]    MADEIRA_FAULT_PEEK's list parser (signal_arm64_ios.c ios_fault_peek_parse). Modern Warfare 2 (2009) 2MAH7J.
   G2 S10           [noexec-who] alias   the three views of the RIP's 16 KB page (ios_noexec_alias_views). Black Mesa 8V90T6.
   A4 S6            [teb-uaf]       the ring of the last 16 frees of the thread-reap hand-off (thread_ios.c ios_teb_free_lookup). Ryse 70HE81.
-and, by source shape (they run in threads or handlers a host check cannot start): G11 S5 [x86-live] at the ILL (signal_arm64_ios.c), G9 S7 [badrip] slot bytes,
-G6 S13 [xp-names] stacks, T1 S9 MADEIRA_SPIN_DUMP_REGS, G2 S16 MADEIRA_STUCK_WAIT_DIAG (wineserver), the hooks of server_ios.c, and the auto-tune rules and fixtures.
 Needs python3 and a C compiler on a Mac (arm64 or x86_64: arm64 thread state is stood in for)."""
 import platform
 import re
@@ -48,54 +46,13 @@ def cut(text, signature, closer="\n}\n"):
 sig = (NT / "signal_arm64_ios.c").read_text()
 thr = (NT / "thread_ios.c").read_text()
 prc = (NT / "process_ios.c").read_text()
-srv = (NT / "server_ios.c").read_text()
-hdr = (NT / "ios_x86_fault_diag.h").read_text()
-wsd = (R / "build/wineserver/fd_ios.c").read_text()
-rules = (R / "build/tools/autotune_rules.py").read_text()
-wf = (R / "build/obj/build-definition.txt").read_text()
-fixdir = R / "tests/fixtures/autotune"
 
-# ------------------------------------------------------------------------------------------------------------------ source shape
-check("G11 S5: the ILL report prints the guest registers by the ARM64EC mapping, capped at 3",
-      "ILL diag: [x86-live] guest RIP(x6)=0x%llx RAX=0x%llx" in sig and "if (__sync_add_and_fetch( &ill_live_n, 1 ) <= 3)" in sig
-      and "REGn_sig(8, context)" in sig and "REGn_sig(27, context)" in sig and "REGn_sig(23, context)" in sig)
-check("G9 S7: [badrip] prints the producing load's slot, 40 bytes from EA-16, through the fault-safe reader",
-      "slot EA=0x%llx, 40 bytes from EA-16:" in sig and "ios_ajan2_read( ea - 16, around, sizeof(around) )" in sig)
-check("G6 S13: [xp-names] gets the stack of a native thread above 50 % of a core, once, 8 threads at most, never the sampler itself; the frames are copied while the thread is held and "
-      "named after it runs",
-      "pt + et >= 0.5 * dt_ms" in srv and "static void ios_xp_native_stack( mach_port_t th, uint64_t tid, double busy_pct )" in srv
-      and "if (th == pthread_mach_thread_np( pthread_self() )) return;" in srv and "static uint64_t done[8];" in srv
-      and srv.index("thread_resume( th );", srv.index("static void ios_xp_native_stack")) < srv.index("ios_ts_sym( pcs[i]", srv.index("static void ios_xp_native_stack")))
-check("T1 S9: MADEIRA_SPIN_DUMP_REGS (default off) makes each [spin] look print 0x80 bytes at RDI, RBX and RSI",
-      'getenv( "MADEIRA_SPIN_DUMP_REGS" );   /* 1:' in srv and "if (ios_spin_dump_regs_on())" in srv and '{ "RDI", st.__x[26] }, { "RBX", st.__x[27] }, { "RSI", st.__x[25] }' in srv)
-check("G1 S10 / D S13: the profile calls [spin-code] for a 32-bit top bucket with 90 % of the RUNNING samples, with the TEB of a RUNNING sampled thread",
-      "(unsigned long long)rb[0].n * 100 >= 90ull * rtotal" in srv and "ios_x86_spin_code( run_teb ? run_teb : rp_teb, (uint32_t)rb[0].base );" in srv
-      and "run_teb = tg_teb[t];" in srv and "tg_teb[ntg] = teb_k;" in srv)
-check("G8 S4 / D S16: [term-code] only with the dump key, 3 a process, 64 bytes at EIP and 192 before / 32 after the first return address of the program's image",
-      'if (ios_x86_fault_switch() && __sync_add_and_fetch( &code_n, 1 ) <= 3)' in prc and 'ios_t32_code_rows( win, "at EIP", eip, 0, 64 );' in prc
-      and 'ios_t32_code_rows( win, "ret", mret, 192, 32 );' in prc)
-check("G2 S16: the wineserver reads MADEIRA_STUCK_WAIT_DIAG once; desktop mode still dumps queues and waits, the new key only the waits, every 10 s, nothing else changes",
-      'getenv("MADEIRA_STUCK_WAIT_DIAG");   /* 1:' in wsd and "stuck_on = (sw && *sw == '1' && !sw[1]);" in wsd and "if (qdump_on || stuck_on)" in wsd
-      and "if (qdump_on) ios_dump_msg_queues();" in wsd and wsd.count("ios_dump_stuck_waits();") == 1 and 'getenv("MADEIRA_DESKTOP")' in wsd)
-check("G2 S17: MADEIRA_FAULT_PEEK is read once (literal getenv with the catalog note), prints only for a 64-bit program's first bad access in JIT code, once per process, 4 processes at most",
-      'getenv( "MADEIRA_FAULT_PEEK" );   /* <RVA-hex>:<length>' in sig and "if (!ios_av_args_read( thread_teb + IOS_WN32_TEB_WOWOFF, &woff, 4 ) || woff != 0) return;" in sig
-      and "if (ndone >= 4)" in sig and "ios_fault_peek( &state, thread_teb, req->exception );" in sig)
-check("G3 S4: the 64-bit report hooks the same Mach UNHANDLED path as [rwx-fault], for a bad access only, behind the same key (MADEIRA_X86_FAULT_DUMP); a 32-bit process is left to its own report",
-      "if (req->exception == EXC_BAD_ACCESS) ios_x64_fault_av( &state, thread_teb, (uint64_t)fault_addr );" in sig
-      and "if (!ios_x86_fault_enabled() || !ios_av_args_pc_is_jit( pc ) || !thread_teb) return;" in hdr and "woff != 0) return;    /* a 32-bit process has its own report */" in hdr)
-check("A4 S6: the ring is fed only by the raw hand-off's free (before virtual_free_teb), and the fault reports ask it (Mach UNHANDLED and the foreign-fault decline)",
-      thr.count("ios_teb_free_note( teb );") == 1 and "ios_teb_free_note( teb );   /* A4 S6: log only */\n            virtual_free_teb( teb );" in thr
-      and "ios_teb_uaf_report( (uintptr_t)fault_addr );   /* A4 S6 */" in sig and "ios_teb_uaf_report( (uintptr_t)addr );" in sig)
-check("G2 S10: the alias views line follows [noexec-who] in the same capped note", "ios_noexec_who( addr, rip, (unsigned int)tid );\n    ios_noexec_alias_views( addr );" in sig)
-check("the CI steps for this check and the four new checks of this worker exist",
-      all(("python3 tests/host/%s.py" % n) in wf for n in ("check-w-sig-diagnostics", "check-bus-handler-safe-reads", "check-store-undecoded-report", "check-wow-stack-guard", "check-exit-pool")))
 
 # ------------------------------------------------------------------------------------------------------------------ the harness
 cc = shutil.which("clang") or shutil.which("cc")
 if not cc or sys.platform != "darwin":
-    print("note: the compiled runs need a Mac and a C compiler; skipped")
-    print("PASS (source shape only)" if ok else "FAILED")
-    sys.exit(0 if ok else 1)
+    print("FAILED: the compiled runs need a Mac and a C compiler")
+    sys.exit(1)
 
 peek_parse = cut(sig, "static int ios_fault_peek_parse( const char *spec, uint64_t *rva, unsigned *len, int max )\n{")
 noexec_alias = cut(sig, "static void ios_noexec_alias_views( uint64_t addr )\n{")
@@ -432,22 +389,6 @@ with tempfile.TemporaryDirectory(prefix="wsig-") as d:
           and ls[4].rstrip() == "[4] 0" and ls[5].rstrip() == "[5] 0", out + err)
     check("...the text names the ranges (TEB, kernel stack, stack) and the entry's place among the last 16",
           "(TEB 0x70100000, kernel stack 0x70110000..0x70114000, stack 0x70140000..0x70180000; entry 0 of the last 16)" in ls[0], out)
-
-# ------------------------------------------------------------------------------------------------------------------ rules and fixtures
-def expect(name):
-    import json
-    return json.loads((fixdir / (name + ".expect")).read_text())
-
-
-for rid, fixtures, status in (("x64-null-fault-diag", ("crash-bandicoot-x64-null-fault-2026-11-08", "dark-deception-x64-null-fault-2026-11-05"), "trying"),
-                              ("x86-indirect-jump-cycle-spin", ("acb-asi-spin-2026-11-06",), "known"),
-                              ("protected-program-jump-into-instruction", ("yakuza-like-a-dragon-protected-jump-2026-11-05",), "known"),
-                              ("iw4sp-thread-registry-null", ("call-of-duty-modern-warfare-2-thread-registry-2026-11-04",), "known"),
-                              ("re5-protection-exit", ("re5-protection-exit-2026-11-07",), "known"),
-                              ("control-coherent-ui-loop", ("control-coherent-ui-loop-2026-11-08",), "known")):
-    present = ('"id": "%s"' % rid) in rules
-    fx_ok = all((fixdir / (f + ".log")).exists() and (fixdir / (f + ".expect")).exists() and rid in expect(f)["matched"] and expect(f)["status"] == status for f in fixtures)
-    check("auto-tune rule %s exists and its fixture(s) %s match it (status %s)" % (rid, ", ".join(fixtures), status), present and fx_ok)
 
 print("PASS: the night round's log-only diagnostics, compiled from the real sources" if ok else "FAILED")
 sys.exit(0 if ok else 1)

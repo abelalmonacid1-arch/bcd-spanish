@@ -8,26 +8,6 @@ exit thunk and branched to its own MZ header (c000001d, "MSVCP140.dll failed
 to initialize"). build/ntdll-unix/virtual_ios.c's ios_ucrt_shadow_refused
 gains an opt-in list: a plain x64 image named there, outside \\windows\\, is
 reported as not loadable, so the loader binds the system's.
-
-Checks:
-  - ios_app_dll_listed and ios_path_in_windows, cut out of virtual_ios.c and
-    compiled on the host: names match whole and in any case, with ';', ','
-    or spaces between them; a prefix, a longer name or an empty list does not
-    match; \\windows\\ anywhere in the path (any case, '/' too) counts, a
-    folder named "windowsapps" or "mywindows" does not;
-  - unset, nothing changes: the ucrtbase refusal and MADEIRA_APP_UCRT=1 work
-    as before (the only early return keeps its old condition), and the new
-    refusal needs the list and a path outside \\windows\\;
-  - the gate before both stays: plain x64 (not hybrid, not a Wine builtin) in
-    an x64 (ARM64EC) process;
-  - build 580 (GTA IV Complete 13RSJQ/79ZMR7: Microsoft's x64 vcruntime140.dll in the
-    prefix's C:\\windows\\system32): a NAMED dll that lies directly in
-    \\windows\\system32\\ is refused too (ios_path_in_system32, compiled on the host:
-    any case, '/' too; sysx64, syswow64, a folder below system32, a lookalike
-    folder and a short path are not); a dll the switch does not name, or no
-    switch at all, changes nothing;
-  - CI runs this check; the settings catalog documents the switch.
-The host compile is skipped when no C compiler is found.
 """
 from pathlib import Path
 import os
@@ -54,7 +34,6 @@ def cut(start, end_marker="\n}\n"):
 
 helpers = (cut("static BOOL ios_app_dll_listed(") + "\n" + cut("static BOOL ios_path_in_windows(") + "\n"
            + cut("static BOOL ios_path_in_system32("))
-fn = cut("static BOOL ios_ucrt_shadow_refused(")
 
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if not cc:
@@ -142,38 +121,6 @@ int main(void) {
         else:
             print(b.stderr[-2000:])
 
-gate = ('    if (pi->is_hybrid || pi->wine_builtin) return FALSE;\n'
-        '    if (!wow32 && pi->machine != IMAGE_FILE_MACHINE_AMD64) return FALSE;\n'
-        '    if (!wow32 && !ios_is_arm64ec_cur()) return FALSE;\n')
-check("the gate: plain x64 images in an x64 (ARM64EC) process, and (round 630, O2 S1) plain i386 images",
-      gate in fn and "const BOOL wow32 = (pi->machine == IMAGE_FILE_MACHINE_I386);" in fn)
-check("unset, the early return keeps its old condition (MADEIRA_APP_UCRT=1 turns the ucrt refusal off); an i386 image without the "
-      "key returns before any work (round 630)",
-      'shadow = getenv( "MADEIRA_APP_DLL_SHADOW" );' in fn and
-      "    if (shadow && !*shadow) shadow = NULL;\n    if (wow32 && !shadow) return FALSE;\n    if (opt && !shadow) return FALSE;\n" in fn and
-      fn.index("if (wow32 && !shadow) return FALSE;") < fn.index("get_mapping_info( handle") and
-      fn.count("return FALSE;") == 7)
-check("the ucrtbase refusal is unchanged apart from its MADEIRA_APP_UCRT guard and stays x64-only",
-      "    if (!wow32 && !opt && name && len == sizeof(ucrt) - 1)\n" in fn and
-      '"[ucrt-shadow] %s: plain x64 ucrtbase.dll outside the system farm' in fn)
-check("the line says which kind of DLL it refused", '"[app-dll-shadow] %s: plain %s DLL %s, named by "' in fn
-      and 'debugstr_us(&nt_name), wow32 ? "i386" : "x64",' in fn)
-blk = fn[fn.index("if (!ret && shadow"):]
-check("the new refusal needs the list, a listed name and a path outside \\windows\\ (or directly in system32), and logs [app-dll-shadow]",
-      blk.index("ios_app_dll_listed( shadow, name, len )") < blk.index("!ios_path_in_windows(") <
-      blk.index("ios_path_in_system32( nt_name.Buffer, name_off )") <
-      blk.index("ret = TRUE;") < blk.index('"[app-dll-shadow] %s:'))
-check("the system32 case is part of the same listed-name condition, not a second refusal",
-      blk.count("ret = TRUE;") == 1 and "(!ios_path_in_windows( nt_name.Buffer, nt_name.Length / sizeof(WCHAR) )\n"
-      "            || ios_path_in_system32( nt_name.Buffer, name_off ))" in blk)
-check("name_off is the offset of the file name in the NT path (taken before len is shortened)",
-      "name_off = name ? (USHORT)(name - nt_name.Buffer) : 0;\n    if (name) len -= name - nt_name.Buffer;" in fn)
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-app-dll-shadow.py" in wf)
-cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the catalog documents env.MADEIRA_APP_DLL_SHADOW (default empty)",
-      'ConfigOption(key: "env.MADEIRA_APP_DLL_SHADOW", title: "Ignore these DLLs in the game\'s folder", '
-      'kind: .text, defaultValue: ""' in cat)
 
 print("PASS: app dll shadow" if ok else "FAILED: app dll shadow")
 sys.exit(0 if ok else 1)

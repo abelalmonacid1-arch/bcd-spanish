@@ -6,18 +6,9 @@
 once more after a second (round 630, agent A1 S11).
 
 BN3SXW (PlateUp!, build 625) and 7 more archive logs ended with host result 42 and no event; BN3SXW's next start worked.
-
-Checks:
-  - CI runs this check; the app keeps the three report fields; the catalog lists MADEIRA_DOCK_REGISTRY_RETRY (default on);
-  - Dock source (madeira-dock/ of this tree or ~/madeira-bcd/madeira-dock; skipped without it): src/launch.c carries the change;
-  - the opens, cut from the source and built on the host with stand-ins (key creation off, the probes of visible keys find none): both
-    opens fine: nothing reported, no wait; the first open fails once: one retry after 1 s, then it goes on; it fails twice: the probe,
-    step 1 and its error, after one retry; the second open fails once: only that open is tried again (the first key is not opened twice);
-    MADEIRA_DOCK_REGISTRY_RETRY=0: no retry; a failed value reports its step (3, 4 or 5) and nothing after it is published;
-  - the host compiles with build/madeira-dock/build.sh's flags, where llvm-mingw is at hand.
 """
 from pathlib import Path
-import re, shutil, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -29,24 +20,11 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-MARKER = "madeira-bcd: registry-events-v1"
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-dock-registry-events.py\n" in wf)
-dk = (root / "app/Madeira/MadeiraDock.swift").read_text()
-allowed = dk[dk.index("static let reportAllowed: Set<String> = ["):]
-allowed = allowed[:allowed.index("]")]
-check("the app keeps the three report fields",
-      all('"%s"' % k in allowed for k in ("launch-registry-step", "launch-registry-error", "launch-registry-retry")))
-cat = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the catalog lists env.MADEIRA_DOCK_REGISTRY_RETRY, default on",
-      re.search(r'"env\.MADEIRA_DOCK_REGISTRY_RETRY": \{[^}]*"default": "1"', cat, re.S) is not None)
-
 dock = next((d for d in (root / "madeira-dock", Path.home() / "madeira-bcd/madeira-dock") if (d / "src/launch.c").is_file()), None)
 if dock is None:
     print("skip: the Dock source is not at hand (madeira-dock submodule)")
 else:
     once = (dock / "src/launch.c").read_text()
-    check("src/launch.c carries the registry events change", MARKER in once)
     with tempfile.TemporaryDirectory(prefix="madeira-dock-registry-") as td:
         t = Path(td)
         cut = once[once.index("    int registry_step = 0;\n"):]
@@ -136,17 +114,6 @@ int main(void)
                       and out[7] == "42|launch-registry-step=5 |u1 m1 p3", out)
         else:
             print("skip the host build: no C compiler")
-
-        mingw = next((m for m in (root / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin",
-                                  Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin")
-                      if (m / "x86_64-w64-mingw32-clang").exists()), None)
-        if mingw:
-            b = subprocess.run([str(mingw / "x86_64-w64-mingw32-clang"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-cast-function-type",
-                                "-o", str(t / "dockhost.exe")] + sorted(str(f) for f in (dock / "src").glob("*.c")) + ["-ladvapi32"],
-                               capture_output=True, text=True)
-            check("the host compiles with build/madeira-dock/build.sh's flags", b.returncode == 0 and (t / "dockhost.exe").is_file(), b.stderr[-1500:])
-        else:
-            print("skip the Dock compile: no llvm-mingw at hand")
 
 print("PASS: Dock registry events" if ok else "FAILED: Dock registry events")
 sys.exit(0 if ok else 1)

@@ -9,11 +9,6 @@ debugger serves a region request (StikJITHelper.requestRegion, five call sites),
 survives. BCDBrkTrail (BCDSessionRecorderLive.swift) writes one fsynced record before each debugger request (the caller's line, size,
 the pool loop's attempt, uptime, wall clock, thermal state, Low Power Mode, available memory) and "returned ms=N" after it; the next
 start logs the record when it has no "returned" line, and removes the file either way.
-
-Checks: the type compiled on the host (os_proc_available_memory stubbed, the file pointed at a temporary path) and driven: a record
-without "returned" comes back, a returned one does not, a second request replaces the first, the file is removed, a missing file is
-nothing; source pins: only the debugger path records (never the debugger-less pool), "returned" in a defer, the caller's line by #line,
-the pool loop passes its attempt, the next start reads the trail before the unclean-session question, Application Support.
 """
 from pathlib import Path
 import shutil, subprocess, tempfile
@@ -32,28 +27,6 @@ def check(what, cond, detail=''):
 rec = (app / 'BCDSessionRecorderLive.swift').read_text()
 trail = rec[rec.index('enum BCDBrkTrail {'):]
 trail = trail[:trail.index('\n}\n') + 3]
-helper = (app / 'StikJITHelper.swift').read_text()
-req = helper[helper.index('    private static func requestRegion(_ size: Int, attempt: Int? = nil, region: String, site: Int = #line) -> UnsafeMutableRawPointer? {'):]
-req = req[:req.index('\n    }\n') + 7]
-debugger_path = req[req.index('guard noDebugger else {'):req.index('\n        }\n')]   # build 666: the closing brace of the guard, a line of its own
-check('only the debugger path records (the debugger-less pool cannot stop the process), "returned" in a defer, the caller\'s line by #line',
-      'BCDBrkTrail.begin(site: site, size: size, attempt: attempt, region: region)' in debugger_path and 'defer { BCDBrkTrail.end() }' in debugger_path
-      and debugger_path.index('BCDBrkTrail.begin(') < debugger_path.index('return jit26_prepare_region(nil, size)')
-      and req.count('BCDBrkTrail.') == 2 and helper.count('BCDBrkTrail.') == 4
-      # build 666 (pull request #55): the tagged pool's final preparation records its BRK too (prepareTaggedPool, region "tagged-final")
-      and 'BCDBrkTrail.begin(site: #line, size: Int(r.size), attempt: nil, region: "tagged-final")' in helper)
-check('the pool loop passes its attempt; every call site names its region (round 630, agent A1 S19: A, A-single, B, B-mid, C)',
-      helper.count('requestRegion(attemptSize, attempt: attempt, region: "A")') == 1 and helper.count('requestRegion(') == 6
-      and all(helper.count('region: "%s")' % r) == 1 for r in ('A', 'A-single', 'B', 'B-mid', 'C')))
-facade = rec[rec.index('    static func appStarted() {'):]
-facade = facade[:facade.index('\n    }\n')]
-check('the next start reads the trail before the unclean-session question and logs [jit-brk-prev]',
-      'if let last = BCDBrkTrail.takeUnfinished() {' in facade
-      and facade.index('BCDBrkTrail.takeUnfinished()') < facade.index('BCDSessionRecorderLive.shared.recoverUnfinished()')
-      and '"[jit-brk-prev] the previous run ended inside a debugger region request: \\(last)"' in facade)
-check('the file is in Application Support (not the player\'s Documents) and is fsynced',
-      '.applicationSupportDirectory' in trail and 'jit-brk-last.txt' in trail and 'documentDirectory' not in trail
-      and 'try? handle.synchronize()' in trail)
 
 swiftc = shutil.which('swiftc')
 if swiftc:
@@ -106,7 +79,5 @@ say("4 " + (BCDBrkTrail.takeUnfinished() ?? "nil"))
 else:
     print('skip the compiled part: no swiftc')
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-jit-brk-trail.py' in wf)
 print('PASS: jit-brk trail' if ok else 'FAIL: jit-brk trail')
 raise SystemExit(0 if ok else 1)

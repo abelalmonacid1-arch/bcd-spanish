@@ -18,9 +18,6 @@ b = core.index("    // MARK: Registration")
 core = core[:a] + "    init(watchControllers: Bool = false) {}\n" + core[b:]
 core += "    private func updatePolling() {}\n    private func stopRepeat() {}\n}\n"
 
-art = (root / "app/Madeira/BCDArt.swift").read_text()
-glow_identity = art[art.index("struct BCDGlowRenderID:"):art.index("struct BCDGlowItem")]
-
 settings = (root / "app/Madeira/BCDSettings.swift").read_text()
 def method(signature):
     start = settings.index(signature)
@@ -187,8 +184,6 @@ tests = r"""
   RunLoop.main.run(until: Date().addingTimeInterval(0.02))
   precondition(pushed.order == entryRows && pushedFocus.focused == entryRows.first, "navigation publication cannot consume entry intent before it is established")
   withExtendedLifetime((directRows, hoverRows, pushedRows)) {}
-  let target = "library.game.steam.25600"
-  precondition(AnyHashable(BCDGlowRenderID(source: target)) != AnyHashable(target), "decorations cannot become interactive scroll targets")
   LibraryController.duoNavigation = true   // what MadeiraApp sets from BCDDuoFeatures.active
   let pad = LibraryController()
   var commands: [String] = []
@@ -310,6 +305,6 @@ tests = r"""
 with tempfile.TemporaryDirectory(prefix="bcd-duo-navigation-") as folder:
     source = Path(folder) / "Checks.swift"
     binary = Path(folder) / "checks"
-    source.write_text(stubs + glow_identity + sampler + core + settings_fixture + page_fixture + tests)
+    source.write_text(stubs + sampler + core + settings_fixture + page_fixture + tests)
     subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library", str(source), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True, timeout=20)

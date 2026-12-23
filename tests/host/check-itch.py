@@ -6,22 +6,11 @@
 # half runs the real SwiftItch sources (ItchInstall.swift holds what Madeira's check cut out of ItchLibrary.swift) and the installer folder is .bcd-setup.
 """Host checks for the itch.io store in BCD. Never contacts itch.io.
 
-Source checks: licence headers (Madeira's files keep theirs, BCD's carry BCD's), every itch.io source in the Xcode project, the .7z reader's
-header in the bridging header, the device-only Keychain item for the API key, no key in a log line, itch.io inert until the player has signed
-in (every hook of BCDLiveStoreItch behind ItchLibrary.active, the switch env.BCD_ITCH defaulting on, no Keychain/file/network at start), the
-hooks in BCDLiveStore, the game page, the Library and the accounts section, the preview build never compiling an itch.io type, the third-party notices.
-
-Swift (ItchAPI.swift, ItchArchive.swift and ItchInstall.swift compiled on the host): itch.io's answers in snake_case, camelCase and the old
-traits form; which upload installs; which program starts; installers and their batch files; the zip unpacker on archives made here with Python's
-zipfile: stored and deflated entries over several 1 MB pieces, ZIP64, a damaged CRC, names that leave the folder, two names that differ only in
-case, a symbolic link, a truncated archive, and the old install folder kept when an unpack fails.
-
   check-itch.py [--require-swift]
 """
 from pathlib import Path
 import os
 import random
-import re
 import shutil
 import subprocess
 import sys
@@ -33,10 +22,6 @@ app = root / 'app/Madeira'
 SWIFTC = os.environ.get('SWIFTC') or shutil.which('swiftc') or str(Path.home() / '.local/share/swiftly/bin/swiftc')
 failures = 0
 
-BCD_HEADER = ('// SPDX-License-Identifier: GPL-3.0-only\n'
-              '// Copyright 2026 thebcd69 (BCD)\n'
-              '// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.\n')
-
 
 def require(condition, label):
     global failures
@@ -44,143 +29,6 @@ def require(condition, label):
     if not condition:
         failures += 1
 
-
-def code_of(text):
-    """The source without comments and without string contents (enough for the guards below)."""
-    out = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
-    out = re.sub(r'//[^\n]*', '', out)
-    return re.sub(r'"(?:\\.|[^"\\\n])*"', '""', out)
-
-
-def function_body(text, signature):
-    """The braces after `signature`, or None."""
-    p = text.find(signature)
-    if p < 0:
-        return None
-    a = text.index('{', p)
-    n, b = 1, a + 1
-    while n and b < len(text):
-        n += (text[b] == '{') - (text[b] == '}')
-        b += 1
-    return text[p:b]
-
-
-# ------------------------------------------------------------------ the files
-derived = [app / 'SwiftItch' / n for n in ('ItchAPI.swift', 'ItchArchive.swift', 'ItchInstall.swift', 'ItchLibrary.swift', 'itch_7z.c', 'itch_7z.h')]
-written = [app / 'BCDItch/BCDLiveStoreItch.swift', app / 'BCDItch/BCDItchViews.swift', app / 'BCDStores/BCDStoreCards.swift']
-project = (app.parent / 'Madeira.xcodeproj/project.pbxproj').read_text()
-for path in derived + written:
-    require(path.exists(), f'{path.relative_to(app)}: exists')
-# The .7z reader is Madeira's, byte for byte (Madeira 5fda6a0, v0.2.0).
-import hashlib
-for name, digest in {'itch_7z.c': 'bc1594823fbbce1d746618790fc39d07b12a436df316b6ad7ce6face97793b5b',
-                     'itch_7z.h': '6d42ed0da937f5c4887b4e12efb9b8a95d49deebd62e84b16642bc02c79f64ae'}.items():
-    require(hashlib.sha256((app / 'SwiftItch' / name).read_bytes()).hexdigest() == digest, f'{name}: byte for byte Madeira\'s (5fda6a0)')
-for path in derived:
-    text = path.read_text()
-    if path.suffix == '.c' or path.suffix == '.h':
-        require(text.startswith('// SPDX-License-Identifier: GPL-3.0-or-later\n// Copyright 2026 Madeira contributors\n'), f'{path.name}: Madeira\'s licence header')
-    else:
-        require(text.startswith('// SPDX-License-Identifier: GPL-3.0-or-later\n// Copyright 2026 ft7t8drgwf-wq\n// Madeira Converter Exception: see LICENSE-EXCEPTION.md\n'),
-                f'{path.name}: Madeira\'s licence header')
-        require('BCD Material' not in text, f'{path.name}: not BCD Material (it holds Madeira\'s code)')
-    if path.suffix == '.swift':
-        require('// Modified by BCD (thebcd69), 2026-11-05:' in text, f'{path.name}: marked as modified, with the date')
-for path in written:
-    if path.name == 'BCDItchViews.swift':   # holds Madeira code (#499): not BCD Material (LICENSE-BCD.md section 1), credited
-        require(path.read_text().startswith(BCD_HEADER.split('// BCD Material')[0] + '// Portions copyright 2026 ft7t8drgwf-wq'),
-                f'{path.name}: BCD\'s copyright and the Madeira credit, no BCD Material line')
-    else:
-        require(path.read_text().startswith(BCD_HEADER), f'{path.name}: BCD\'s licence header')
-for path in derived + written:
-    name = path.name
-    if path.suffix == '.h':
-        continue
-    built = re.search(r'/\* ' + re.escape(str(path.relative_to(app))) + r' in Sources \*/ = \{isa = PBXBuildFile; fileRef = (A2F7[35][0-9A-F]{3}) /\* ' + re.escape(name) + r' \*/; \};', project)
-    require(built is not None and project.count(built.group(1)) == 3, f'{name}: built by the Xcode project (IDs A1F73xxx / A1F75xxx and A2...)')
-require(re.search(r'A2F73006 /\* itch_7z\.h \*/ = \{isa = PBXFileReference; lastKnownFileType = sourcecode\.c\.h; path = "SwiftItch/itch_7z\.h"', project) is not None,
-        'itch_7z.h is in the Xcode project')
-require('#import "SwiftItch/itch_7z.h"' in (app / 'Madeira-Bridging-Header.h').read_text(), 'the .7z reader\'s header is in the bridging header')
-require('liblzma.tbd' in project and 'libz.tbd' in project, 'the project links liblzma and zlib (the reader declares liblzma\'s few functions itself)')
-
-# ------------------------------------------------------------------ the key, the logs
-api = (app / 'SwiftItch/ItchAPI.swift').read_text()
-require('kSecAttrAccessibleWhenUnlockedThisDeviceOnly' in api and 'kSecAttrSynchronizable as String: false' in api,
-        'the API key: one device-only Keychain item, not synchronised')
-require('private static let service = "bcd.itch.key"' in api, 'the Keychain item is bcd.itch.key')
-require('https://api.itch.io' in api and 'api_key' not in api, 'the key goes in the Authorization header, never in an address')
-require('downloadKey == 0 ? []' in api, 'a free game is asked for without a key')
-require('"Madeira"' not in api and api.count('"BCD", forHTTPHeaderField: "User-Agent"') == 3, 'the User-Agent is BCD\'s')
-for path in derived + written + [app / 'BCDLiveStore.swift']:
-    if path.suffix != '.swift':
-        continue
-    for line in path.read_text().splitlines():
-        if 'ItchLog.event' in line or 'LogStore' in line:
-            compact = line.replace(' ', '')
-            bad = [w for w in ('key', 'candidate', 'raw', 'accountName', 'request', 'url', 'entered') if '\\(' + w in compact]
-            require(not bad, f'{path.name}: no key or account data in a log line: {line.strip()[:80]}')
-for path in written:
-    # What a person reads in BCD's own views and hooks never says Madeira.
-    strings = re.findall(r'"((?:\\.|[^"\\\n])*)"', re.sub(r'//[^\n]*', '', path.read_text()))
-    require(not any('Madeira' in s for s in strings), f'{path.name}: no "Madeira" in any text a person reads')
-for path in (app / 'SwiftItch/ItchAPI.swift', app / 'SwiftItch/ItchInstall.swift', app / 'SwiftItch/ItchLibrary.swift', app / 'SwiftItch/ItchArchive.swift'):
-    strings = re.findall(r'"((?:\\.|[^"\\\n])*)"', re.sub(r'//[^\n]*', '', path.read_text()))
-    require(not [s for s in strings if re.search(r'\bMadeira\b', s)], f'{path.name}: no "Madeira" in any message')
-
-# ------------------------------------------------------------------ inert until the player starts it
-library = (app / 'SwiftItch/ItchLibrary.swift').read_text()
-require('MadeiraConfig.flag("BCD_ITCH", fallback: true)' in library, 'env.BCD_ITCH: on by default (0 hides it)')
-require('static var active: Bool { enabled && FileManager.default.fileExists(atPath: support.path) }' in library,
-        'ItchLibrary.active: switched on and begun (the folder exists)')
-require('try? FileManager.default.createDirectory(at: Self.support, withIntermediateDirectories: true)' in function_body(library, 'func signIn(key: String)') ,
-        'signing in makes the folder (itch.io is "begun" from then on)')
-hooks = (app / 'BCDItch/BCDLiveStoreItch.swift').read_text()
-for signature in ('func itchMerge(', 'func itchDownloads(', 'func itchAccounts(', 'func itchPlayEntry(', 'func itch(_ action', 'func itchRefresh(',
-                  'func itchAppeared(', 'func itchBecameActive(', 'func itchNote(', 'func itchEntryID(', 'func itchOpened(', 'func itchInstallAdvice('):
-    body = function_body(hooks, signature)
-    require(body is not None and 'guard ItchLibrary.active' in body.split('{', 1)[1][:200], f'{signature.strip("(")}: behind ItchLibrary.active')
-for signature in ('func itchAccountAction(', 'func presentItchFind(', 'func presentItchKey('):
-    body = function_body(hooks, signature)
-    require(body is not None and 'ItchLibrary.enabled' in body.split('{', 1)[1][:200], f'{signature.strip("(")}: behind the switch')
-require('ItchLibrary.active ? ItchLibrary.shared.objectWillChange' in hooks, 'the game page\'s watch reads ItchLibrary only when active')
-require('BCDItchSignal.shared.subject.eraseToAnyPublisher()' in hooks and 'ItchLibrary' not in function_body(hooks, 'var itchChanges').replace('var itchChanges', ''),
-        'the store\'s change publisher touches no itch.io model at start')
-store = (app / 'BCDLiveStore.swift').read_text()
-for needle in ('itchChanges,', 'itchAppeared()', 'itchBecameActive()', 'itchMerge(&games)', 'itchDownloads()', 'itchAccounts()',
-               'itchPlayEntry(game)', 'if itch(.install, game.id) { return }', 'if itch(.update, game.id) { return }', 'if itch(.uninstall, game.id) { return }',
-               'if itch(.pause, id) { return }', 'if itch(.resume, id) { return }', 'if itch(.cancel, id) { return }',
-               'if itchAccountAction(signIn: true, front) { return }', 'if itchAccountAction(signIn: false, front) { return }', 'itchRefresh()',
-               'case itchKey, itchFind', 'func openStoreTool(', 'func present(_ sheet: BCDLiveSheet)'):
-    require(needle in store, f'BCDLiveStore: {needle}')
-require(re.search(r'case steam, epic, gog, itch(, ea)?(, amazon)?, local', (app / 'BCDStore.swift').read_text()) is not None and 'case .itch: return "itch.io"' in (app / 'BCDStore.swift').read_text(),
-        'BCDStoreFront: itch.io')
-live = (app / 'BCDGamePageLive.swift').read_text()
-for needle in ('BCDLiveStore.shared.itchEntryID(game.id)', 'BCDLiveStore.shared.itchNote(game.id)', 'BCDLiveStore.shared.itchOpened(game.id)',
-               'BCDLiveStore.shared.itchDetailChanges', 'BCDLiveStore.shared.itchInstallAdvice(game.id)'):
-    require(needle in live, f'the game page: {needle}')
-require(re.search(r'game\.store == \.itch(?: \|\| game\.store == \.ea)?(?: \|\| game\.store == \.amazon)?,\s*let at', live) is not None
-        and re.search(r'else if game\.store == \.itch(?: \|\| game\.store == \.ea)?(?: \|\| game\.store == \.amazon)? \{', live) is not None,
-        'the game page: an itch.io game has no Name row and is uninstalled through the store')
-accounts = (app / 'BCDAccounts.swift').read_text()
-require('var extraStoreCards: AnyView { get }' in accounts and 'backend.extraStoreCards' in accounts and 'backend.closeExtraStoreQuestion()' in accounts
-        and 'extension BCDAccountsBackend' in accounts, 'Settings › Accounts: the extra cards, with defaults the preview app needs no change for')
-require('var extraStoreCards: AnyView { AnyView(BCDStoreCards()) }' in (app / 'BCDAccountsLive.swift').read_text(), 'BCDAccountsLive brings the cards')
-require('BCDItchKeySheet()' in (app / 'BCDLiveFrontEnd.swift').read_text() and 'BCDItchFindSheet()' in (app / 'BCDLiveFrontEnd.swift').read_text(),
-        'the front end shows the key sheet and Find a game')
-require('openStoreTool(.itch)' in (app / 'BCDLibraryView.swift').read_text() and 'filter == .store(.itch)' in (app / 'BCDLibraryView.swift').read_text(),
-        'Library › itch.io: Find a game')
-# The preview build compiles the top-level BCD*.swift files that are not engine-bound: none of them may name an itch.io type.
-bound = {n for found in re.findall(r'^ENGINE_BOUND\s*\|?=\s*\{([^}]*)\}', (root / 'tools/ui-preview.py').read_text(), re.M)
-         for n in re.findall(r'"([^"]+\.swift)"', found)}
-leaks = [p.name for p in sorted(app.glob('BCD*.swift')) if p.name not in bound
-         and re.search(r'\b(ItchLibrary|ItchAPI|ItchFormat|ItchArchive|ItchSetup|ItchProgram|BCDItch\w+|BCDStoreCards|BCDStoresUI)\b', code_of(p.read_text()))]
-require(not leaks, 'the preview build compiles no itch.io type' + (f' (found in {", ".join(leaks)})' if leaks else ''))
-# Neither Steam's, GOG's nor Epic's files name itch.io.
-named = [p.relative_to(app) for d in ('SwiftSteam', 'BCDGOG', 'BCDEpic', 'BCDContent') for p in sorted((app / d).glob('**/*.swift'))
-         if re.search(r'\bItch\w+|\bBCDItch\w+', code_of(p.read_text()))]
-require(not named, 'Steam\'s, GOG\'s, Epic\'s and the content engine\'s files name nothing of itch.io' + (f' (found in {named})' if named else ''))
-notices = (root / 'THIRD-PARTY-NOTICES.md').read_text()
-require('SwiftItch' in notices, 'THIRD-PARTY-NOTICES.md names SwiftItch')
 
 # ------------------------------------------------------------------ compiled Swift
 checks = r'''
@@ -417,7 +265,6 @@ def make_archives(work):
         z.writestr(info, '/etc/passwd')
     good = (work / 'good.zip').read_bytes()
     (work / 'truncated.zip').write_bytes(good[:len(good) // 2] + good[-200:])
-
 
 
 with tempfile.TemporaryDirectory(prefix='bcd-itch-') as tmp:

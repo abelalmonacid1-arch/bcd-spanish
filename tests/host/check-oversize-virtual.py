@@ -14,9 +14,9 @@ the third pool) gave a block of the third pool to the arena's TLSF free, which r
     (the steering valve is kept out of it) and above the map's end;
   - oversize-scan = 1 (off, log only): the main program's movabs of the reserve size, for a later arena patch.
 
-Part A reads the sources: the keys, where each hook is, that the log-only code allocates nothing and writes no image byte. Part B compiles
-the production functions on the host (ASAN/UBSAN) against a model of the 512 GB map with the sizes and placements of the device logs,
-with the keys off and on, and a model of the game's free dispatcher (from the disassembled bytes of 5EV18N).
+Part A extracts the production functions from build/ntdll-unix/virtual_ios.c. Part B compiles them on the host (ASAN/UBSAN) against a
+model of the 512 GB map with the sizes and placements of the device logs, with the keys off and on, and a model of the game's free
+dispatcher (from the disassembled bytes of 5EV18N).
 """
 from pathlib import Path
 import os
@@ -40,7 +40,7 @@ def function(sig):
     return src[a:src.index('\n}\n', a) + 3]
 
 
-# ---------------------------------------------------------------- Part A: sources
+# ---------------------------------------------------------------- Part A: extracted functions
 real_mb = function('static long long ios_oversize_real_mb( void )')
 min_fn = function('static unsigned long long ios_oversize_min( void )')
 virt_on = function('static int ios_oversize_virtual_on( void )')
@@ -55,50 +55,6 @@ failed = function('static void ios_oversize_commit_failed( const void *addr, SIZ
 steer_top = function('static int ios_steer_top_slot_usable(void)')
 hexfn = function('static void ios_oversize_hex( char *out, size_t cap, const unsigned char *p, size_t n )')
 scan = function('static void ios_oversize_scan( const char *base, const IMAGE_NT_HEADERS *nt, const IMAGE_SECTION_HEADER *sec,')
-
-check('the keys are plain bcd.cfg keys, off by default; oversize-reserve-virtual needs oversize-reserve; the scan size defaults to 64 GB',
-      'ios_oversize_real_mb() > 0 && madeira_cfg_bool( "oversize-reserve-virtual", 0 )' in virt_on and
-      'madeira_cfg_bool( "oversize-scan", 0 )' in scan_bytes and 'madeira_cfg_int( "oversize-scan-mb", 65536 )' in scan_bytes)
-call = 'if (ios_oversize_virtual_on() && want >= IOS_OVERSIZE_MIN && !ios_vres_place( ret, size_ptr, protect, want, real, floor ))\n        return STATUS_SUCCESS;'
-check('ios_vres_place is called once, from ios_oversize_reserve, only with the key and for 64 GB or more, before the old serving loop',
-      src.count('ios_vres_place(') == 2 and call in reserve and reserve.index(call) < reserve.index('for (; real >= floor; real >>= 1)') and
-      reserve.index('if (cap_mb <= 0)') < reserve.index(call))
-check('the old serving loop is unchanged; it only adds the tail census after its own line',
-      'if (allocate_virtual_memory( &base, &sz, type, protect, 0, 0, IOS_OVERSIZE_ALIGN, 0 )) continue;' in reserve and
-      reserve.count('ios_oversize_tail_census(') == 1 and
-      reserve.index('"is not mapped\\n"') < reserve.index('ios_oversize_tail_census( (ULONG_PTR)base, sz, full );') < reserve.index('*ret = base;'))
-check('the steering valve: the anchor check comes first and only returns 0; the arena-guard part follows unchanged',
-      steer_top.index('__atomic_load_n( &ios_vres.base, __ATOMIC_ACQUIRE )') < steer_top.index('if (!ios_arena_guard_enabled()) return 1;') and
-      'if (!ios_fex_arena_base_unix || ios_fex_arena_end_unix <= ios_steer_slot ||' in steer_top and src.count('ios_steer_top_slot_usable()') == 1)
-wrapper = function('NTSTATUS WINAPI NtAllocateVirtualMemory( HANDLE process, PVOID *ret, ULONG_PTR zero_bits,')
-check('the hooks: the note at the end of NtAllocateVirtualMemory for every success of the current process (the early answers of the '
-      'big-reserve path included), the release note at NtFreeVirtualMemory, the scan right after the FFT arena patch in map_image_into_view',
-      src.count('ios_oversize_note_alloc( *ret, *size_ptr, type );') == 1 and
-      'if (NT_ERROR( status ))\n        ios_ntfail_alloc( "NtAllocateVirtualMemory", status, process, hint, want, type, protect, zero_bits, NULL, 0 );\n'
-      in wrapper and
-      'else if (process == NtCurrentProcess() && ret && size_ptr) ios_oversize_note_alloc( *ret, *size_ptr, type );\n    return status;\n}' in wrapper and
-      src.count('ios_oversize_note_free( process, addr, type );') == 1 and
-      src.index('    ios_vm_note_free( addr, size, type );\n    ios_oversize_note_free( process, addr, type );') > 0 and
-      src.count('ios_oversize_scan( ptr, nt, sec, total_size, nt_name );') == 1 and
-      src.index('ios_fft_arena_patch( ptr, nt, sec, total_size, nt_name );') < src.index('ios_oversize_scan( ptr, nt, sec, total_size, nt_name );') <
-      src.index('    /* set the image protections */\n\n#ifdef WINE_IOS\n    /* madeira-bcd [wow-cpu-pool]'))
-alloc_calls = ('allocate_virtual_memory(', 'mmap(', 'munmap(', 'mprotect(', 'NtAllocateVirtualMemory', 'NtFreeVirtualMemory', 'map_view(', 'delete_view(')
-check('the keyless lines are log only: the tail census, the OVERLAP note and the release note place, free or protect nothing',
-      not any(t in fn for fn in (census, note, nfree) for t in alloc_calls))
-first_if = note[note.index('    if ('):]
-first_if = first_if[:first_if.index(';') + 1]
-check('the note returns at its first test while no reserve was served in part (every game without oversize-reserve = 1)',
-      first_if.startswith('    if (!__atomic_load_n( &ios_oversize_n, __ATOMIC_RELAXED ) ||') and first_if.endswith('return;'), first_if)
-check('the scan writes no byte of the image and asks for no memory: one memcpy into its own 8 bytes, no mprotect, no allocation',
-      scan.count('memcpy(') == 1 and 'memcpy( imm, &want, sizeof(imm) );' in scan and not any(t in scan for t in alloc_calls) and
-      'if (!want ||' in scan and 'IMAGE_FILE_DLL' in scan and 'IMAGE_NT_OPTIONAL_HDR64_MAGIC' in scan)
-check('ios_vres_place: anchored where the emulator\'s arena begins, only when the arena ends at the map\'s end, one anchor at a time, never '
-      'over a steered reserve of this program; a result off the slot is released',
-      'end != ceil' in vres and 'void *b = (void *)(top - r);' in vres and 'another reserve already holds the top of the band' in vres and
-      'a steered reserve of this program already lies in the emulator\'s arena' in vres and
-      'NtFreeVirtualMemory( NtCurrentProcess(), &b, &zero, MEM_RELEASE );' in vres and vres.count('allocate_virtual_memory(') == 1)
-cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-check('the settings catalog describes the three keys', all('"%s": {' % k in cat for k in ('oversize-reserve-virtual', 'oversize-scan', 'oversize-scan-mb')))
 
 # ---------------------------------------------------------------- Part B: compiled
 harness = r'''
@@ -600,7 +556,5 @@ with tempfile.TemporaryDirectory() as tmp:
               'movabs r0, 0x1000000000 at rva 0x1123' in r.stderr and 'movabs r9, 0x1000000000 at rva 0x10ff6' in r.stderr and
               'the value 0x1000000000 at rva 0x20040 (data)' in r.stderr, r.stderr[-1500:])
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the workflow runs this check', 'python3 tests/host/check-oversize-virtual.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

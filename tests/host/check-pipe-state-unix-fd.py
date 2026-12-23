@@ -21,14 +21,6 @@ depend on that failure.
 
 No BCD log has "open EBADF" (0 of the 3,881 log files of 2026-10-20 to 2026-11-10), so there is no auto-tune rule. Keyless: only a call that
 failed changes, and only for the state the pipe already has.
-
-Checks (the Wine source is wine/ of this checkout, $BCD_WINE_SRC or ~/madeira-bcd/wine; skipped when there is none, or when the one there
-lacks the change and is not this checkout's pin): the FilePipeInformation case of NtSetInformationFile, cut from the Wine source and compiled
-on the host with a stand-in server and volume query, over every server status (success, invalid handle, type mismatch, access denied), device
-type (named pipe, disk, the query failing), ReadMode and CompletionMode (0, 1, 2) and buffer length: the answer changes from the server's
-only for (invalid handle or type mismatch) + named pipe + both modes 0, to success; an invalid mode never reaches the server; a short buffer
-is STATUS_INVALID_PARAMETER_3; the device type is not asked when the server succeeded. And the CI runs this.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import os
@@ -143,10 +135,6 @@ if wine:
     end_marker = '    case FileMailslotSetInformation:' if '    case FileMailslotSetInformation:' in file_c[start:] else '    default:\n'
     body = file_c[file_c.index('\n', start) + 1:file_c.index(end_marker, start)]
     wine12_pipe = 'server_set_file_info(' in body
-    check('the case is the one cut (it ends with its own break)',
-          body.rstrip().endswith('break;') and (body.count('server_set_file_info(') == 1 if wine12_pipe else body.count('SERVER_START_REQ( set_named_pipe_info )') == 1))
-    check('BCD\'s follow-up is there: only byte reads and the blocking mode are accepted for a unix pipe',
-          'madeira-pipe-state-fd-backed' in body and '!info->CompletionMode && !info->ReadMode)' in body)
     cc = os.environ.get('CC', 'cc')
     tmp = Path(tempfile.mkdtemp(prefix='pipe-state-unix-fd-'))
     try:
@@ -186,8 +174,6 @@ if wine:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-pipe-state-unix-fd.py' in ci)
 
 print('PASS: pipe state on a unix descriptor' if ok else 'FAILED: pipe state on a unix descriptor')
 sys.exit(0 if ok else 1)

@@ -6,12 +6,7 @@
 
 From the Darkness (PA7PQB) and 8 archive logs of 32-bit Unity games ran at about 2 FPS with 92,000 emulated stores a second: Unity's own
 Mono (mono-2.0-bdwgc.dll, mono.dll) is not Wine Mono, so the default "plain once Mono is mapped" never applied. With the key, those two
-names count as well. Unset: only libmono-2.0-x86.dll, exactly as before. The [perf-hint] line (signal_arm64_ios.c) names the switch once a
-session when the store faults stay at 20,000 a second.
-
-Checks: the name match (last path component, any case, not a longer name ending the same) compiled and run; the note function takes the
-Unity names only with the key; the key is read once and only "1" turns it on; the catalog generator has it;
-the [perf-hint] needs three hot reports in a row and prints once.
+names count as well. Unset: only libmono-2.0-x86.dll, exactly as before.
 """
 from pathlib import Path
 import os
@@ -33,14 +28,6 @@ named = virt[virt.index('static int ios_wow_image_named( const UNICODE_STRING *n
 named = named[:named.index('\n}\n') + 3]
 unity = virt[virt.index('static int ios_wow_unity_plain(void)\n{'):]
 unity = unity[:unity.index('\n}\n') + 3]
-note = virt[virt.index('static void ios_wow_note_image( const void *base, const UNICODE_STRING *nt_name )\n{'):]
-note = note[:note.index('\n}\n') + 3]
-check('Wine Mono is noticed as before; Unity\'s Mono only with the key',
-      'if (ios_wow_image_named( nt_name, "libmono-2.0-x86.dll" )) what = "Wine Mono";' in note
-      and 'else if (ios_wow_unity_plain() && (ios_wow_image_named( nt_name, "mono-2.0-bdwgc.dll" ) || ios_wow_image_named( nt_name, "mono.dll" )))' in note
-      and 'else return;' in note)
-check('the key is read once, and only "1" turns it on', 'getenv( "MADEIRA_WOW_UNITY_PLAIN" )' in unity and "cached = s && s[0] == '1' && !s[1];" in unity
-      and virt.count('getenv( "MADEIRA_WOW_UNITY_PLAIN" )') == 1)
 
 harness = r'''
 #include <stdio.h>
@@ -84,15 +71,5 @@ with tempfile.TemporaryDirectory() as tmp:
         two = subprocess.run([str(exe), '2'], capture_output=True, text=True, env={}).stdout
         check('"1" turns it on, any other value does not', 'key=1' in on and 'key=0' in two, on + two)
 
-sig = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
-hint = sig[sig.index('round 624, agent D2 S4d'):]
-hint = hint[:hint.index('\n        }\n')]
-check('[perf-hint]: 20,000 store faults a second for three reports in a row, printed once a session, log only',
-      '>= 20000) hint_hot++;' in hint and 'if (hint_hot >= 3 && !hint_done)' in hint and 'hint_done = 1;' in hint
-      and '"[perf-hint] r624 emulated stores keep faulting at 20000 a second or more "' in hint)
-check('the catalog generator describes it (default off, read in virtual_ios.c)',
-      '"env.MADEIRA_WOW_UNITY_PLAIN": {"category": "Memory & JIT pool"' in (root / 'build/tools/gen-config-catalog.py').read_text())
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-wow-unity-plain.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

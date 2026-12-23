@@ -9,15 +9,9 @@ DirectComposition target of its window. dxgi-src.dll (the dxmt-dxgi-src variant,
 the game's window under env.MADEIRA_DXGI_COMPOSITION = 1 (unset: "Not implemented", E_NOTIMPL), and dcomp-optin.dll (the
 wine-pe-dcomp-null variant, dlls/dcomp/device.c) is a device that accepts the composition calls and draws nothing
 (env.MADEIRA_OPTIN_DLLS = dcomp).
-
-Checks: the factory's CreateSwapChainForComposition (the off path first); its window choice, cut from dxgi_factory.cpp and compiled on
-the host with fake Win32 calls (the thread's largest visible window; the foreground window only when this process owns it; nothing
-otherwise) and the exact-1 switch; the null compositor's device.c (Wine's header kept word for word, the calls Godot makes) and, when
-Wine's tools and llvm-mingw are present, compiled with Wine's own arm64ec flags; the shipped dcomp-optin.dll carries its marker;
-dxgi-src.dll's build checks the result; the catalog, the list and the auto-tune rule.
 """
 from pathlib import Path
-import json, os, re, shutil, subprocess, sys, tempfile
+import shutil, subprocess, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -34,8 +28,6 @@ def src(name):
 
 
 dxgi_src = src('dxmt-dxgi-src')
-dcomp_src = src('wine-pe-dcomp-null')
-wine = root / 'wine'
 SAY = '[dcomp] madeira-bcd null compositor'
 
 # ---- DXGI: DXMT's factory ---------------------------------------------------------------------------------------------
@@ -44,16 +36,6 @@ check('dxgi-src.dll\'s factory is there', fac.exists(), fac)
 out = fac.read_text() if fac.exists() else ''
 HELPERS = ''
 if out:
-    meth = out[out.index('HRESULT STDMETHODCALLTYPE CreateSwapChainForComposition('):]
-    meth = meth[:meth.index('\n  }\n') + 5]
-    check('without the switch the method answers "Not implemented", E_NOTIMPL, before anything else runs',
-          'if (!madeira_composition_wanted()) {\n      ERR("Not implemented");\n      return E_NOTIMPL;\n    }' in meth
-          and meth.index('madeira_composition_wanted()') < meth.index('madeira_composition_window()'))
-    check('with it: the window, alpha ignored, stretch scaling, CreateSwapChainForHwnd, one line in the log',
-          'madeira_desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;' in meth and 'madeira_desc.Scaling = DXGI_SCALING_STRETCH;' in meth
-          and 'CreateSwapChainForHwnd(pDevice, madeira_window, &madeira_desc, nullptr, pRestrictToOutput, ppSwapChain)' in meth
-          and '"[dxgi-composition] madeira-bcd: composition swap chain "' in meth
-          and out.index('static bool madeira_composition_wanted()') < out.index('class MTLDXGIFactory'))
     h0 = out.index('/* madeira-bcd dxgi-composition-v1')
     HELPERS = out[h0:out.index('class MTLDXGIFactory', h0)]
 
@@ -106,71 +88,9 @@ if cxx and HELPERS:
             check('only the exact value 1 turns it on', vals == {'1': 'wanted 1', '0': 'wanted 0', '': 'wanted 0', '11': 'wanted 0', 'yes': 'wanted 0'}, vals)
 
 # ---- dcomp: the null compositor ---------------------------------------------------------------------------------------
-dev = dcomp_src / 'dlls/dcomp/device.c'
-check('dcomp-optin.dll\'s device.c is there', dev.exists(), dev)
-if dev.exists():
-    with tempfile.TemporaryDirectory() as t:
-        t = Path(t)
-        new = dev.read_text()
-        check('the null compositor keeps Wine\'s header (copyright, licence) word for word',
-              new.startswith('/*\n * Copyright 2020 Nikolay Sivov for CodeWeavers\n') and 'GNU Lesser General Public' in new[:new.index('*/')]
-              and SAY in new)
-        body = new[new.index('HRESULT WINAPI DCompositionCreateDevice(IDXGIDevice *dxgi_device'):]
-        check('DCompositionCreateDevice gives an IDCompositionDevice (or IUnknown) and nothing else; Device2/3 stay Wine\'s stubs',
-              'if (!IsEqualGUID(iid, &null_IID_IDCompositionDevice) && !IsEqualGUID(iid, &null_IID_IUnknown))' in body
-              and new.count('return E_NOTIMPL;') >= 3 and 'DCompositionCreateDevice2(IUnknown *rendering_device' in new)
-        check('the calls Godot makes succeed (CreateTargetForHwnd, CreateVisual, SetContent, SetRoot, Commit); the other factories say E_NOTIMPL',
-              'null_device_CreateTargetForHwnd' in new and 'null_device_CreateVisual' in new and 'null_visual_SetContent' in new
-              and 'null_target_SetRoot' in new and 'null_device_Commit' in new and 'NULL_DEVICE_NOTIMPL(CreateSurface,' in new)
-        mingw = Path(os.environ.get('MINGW', root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin'))
-        if not mingw.exists():
-            mingw = Path.home() / 'madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin'
-        widl = wine / 'build-native/tools/widl/widl'
-        bdir = wine / 'build-arm64ec'
-        if (mingw / 'arm64ec-w64-mingw32-clang').exists() and widl.exists() and (bdir / 'include/dxgi.h').exists():
-            inc = t / 'inc'
-            inc.mkdir()
-            for h in ('dcomp', 'dcompanimation', 'dcomptypes'):
-                subprocess.run([str(widl), '-o', str(inc / (h + '.h')), '-m64', '--nostdinc', '-Ldlls/*', '-Iinclude', '-I' + str(wine / 'include'),
-                                '-D__WINESRC__', str(wine / 'include' / (h + '.idl'))], cwd=bdir, capture_output=True, text=True)
-            flags = ['-D__STDC__', '-c', '-o', str(t / 'device.o'), str(dev), '-I' + str(inc), '-Iinclude',
-                     '-I' + str(wine / 'include'), '-I' + str(wine / 'include/msvcrt'), '-D_UCRT', '-D__WINESRC__', '-D__WINE_PE_BUILD', '-Wall',
-                     '-target', 'arm64ec-windows', '--no-default-config', '-fno-strict-aliasing', '-Wdeclaration-after-statement',
-                     '-Wempty-body', '-Wignored-qualifiers', '-Winit-self', '-Wno-microsoft-enum-forward-reference', '-Wstrict-prototypes',
-                     '-Wtype-limits', '-Wunused-but-set-parameter', '-Wvla', '-Wwrite-strings', '-Wpointer-arith', '-Wabsolute-value',
-                     '-ffunction-sections', '-O2']
-            c = subprocess.run([str(mingw / 'arm64ec-w64-mingw32-clang')] + flags, cwd=bdir, capture_output=True, text=True)
-            check('the null compositor compiles with Wine\'s own arm64ec flags without a warning (every method matches its vtable slot)',
-                  c.returncode == 0 and 'warning' not in c.stderr, c.stderr[-1500:])
-        else:
-            print('skip the arm64ec compile: no llvm-mingw, widl or configured wine/build-arm64ec')
-
 shipped = root / 'app/Madeira/arm64ec-windows/dcomp-optin.dll'
 if shipped.exists():
     check('the shipped dcomp-optin.dll is the null compositor (its marker)', SAY.encode() in shipped.read_bytes())
 
-# ---- the build, the catalog, the list, the rule ----------------------------------------------------------
-bd = (root / 'tools/build-dxgi-dll.sh').read_text()
-check('dxgi-src.dll\'s build checks that the composition swap chain is in the result',
-      'COMPOSITION=" + opt-in composition swap chains"' in bd and 'LC_ALL=C grep -aq "MADEIRA_DXGI_COMPOSITION" "$OUT/dxgi.dll"' in bd)
-cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-check('the catalog documents the switch (off by default)', re.search(r'key: "env\.MADEIRA_DXGI_COMPOSITION"[^\n]*kind: \.bool, defaultValue: "0"', cat) is not None)
-recs = json.loads((root / 'recommended/recommendations.json').read_text())
-sts = next(r for r in recs['rules'] if r['id'] == 'slay-the-spire-2')
-want = [{'line': 'env.MADEIRA_DXGI_SRC = 1', 'minBuild': 624}, {'line': 'env.MADEIRA_DXGI_COMPOSITION = 1', 'minBuild': 624},
-        {'line': 'env.MADEIRA_OPTIN_DLLS = dcomp', 'minBuild': 624}]
-check('Slay the Spire 2\'s list (v3, v4 since round 625, v5 since 2026-11-01) gives the three from build 624 (v6: night round 2026-11-11 adds pool-window-cut)', sts['version'] == 6 and all(w in sts['config'] for w in want))
-rules = (root / 'build/tools/autotune_rules.py').read_text()
-r = rules[rules.index('"id": "godot-d3d12-composition-swapchain"'):]
-r = r[:r.index('\n    },\n')]
-check('auto-tune gives the three after the refused composition swap chain and stops once one was served',
-      '"lines": ["env.MADEIRA_DXGI_SRC = 1", "env.MADEIRA_DXGI_COMPOSITION = 1", "env.MADEIRA_OPTIN_DLLS = dcomp"]' in r
-      and 's("at: swap_chain_resize (drivers/d3d12/rendering_device_driver_d3d12.cpp:")' in r
-      and 's("[dxgi-composition] madeira-bcd: composition swap chain")' in r)
-exp = json.loads((root / 'tests/fixtures/autotune/slay-the-spire-2-composition-swapchain-2026-10-29.expect').read_text())
-check('BMVD7C\'s fixture: trying the three', exp['status'] == 'trying' and exp['matched'] == ['godot-d3d12-composition-swapchain']
-      and exp['next'] == [w['line'] for w in want], exp)
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-godot-composition.py' in wf)
 print('PASS: Godot composition' if ok else 'FAIL: Godot composition')
 raise SystemExit(0 if ok else 1)

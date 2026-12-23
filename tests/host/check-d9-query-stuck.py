@@ -5,20 +5,12 @@
 """A Direct3D 9 query that never completes (round 624, agent D2 S18; Counter-Strike: Source W69RYK).
 
 Counter-Strike: Source's render thread polled MTLD3D9Query::GetData 13.8 million times a second for good and no line said which query
-or in which state. DXMT's D3D9 frontend has [d3d9-query-stuck] (a query still pending after 1,048,576 polls says once what it waits for:
-building, the GPU behind, or a lost occlusion result; 16 lines a process) and the opt-in watchdog DXMT_D9_QUERY_LOST_MS (an occlusion
-query whose work retired that many ms ago without its result is answered as visible, until the next Issue(END)).
-
-Checks, on dxmt/src (or $DXMT_SRC_DIR/src): CI runs this check; the shape of the code (the watchdog only for OCCLUSION and only with
-the key, before the poll count; the report at the 1,048,576th poll, capped; the reset in Issue(END); debugState reads only); the
-decision function cut from d3d9_query.cpp, compiled on the host and driven over a table (the GPU behind, too early, just in time, the
-key off, never ended, no END seq, a clock that went back); d3d9_query.cpp compiles for i686 (the 32-bit DLL) and arm64ec
-(d3d9-dxmt.dll) when the toolchain is there. SKIP of the source part (exit 0) when no dxmt sources are available.
+or in which state. DXMT's D3D9 frontend has the opt-in watchdog DXMT_D9_QUERY_LOST_MS (an occlusion query whose work retired that many
+ms ago without its result is answered as visible, until the next Issue(END)). Its decision, madeira_d9_query_lost, is cut from
+d3d9_query.cpp, compiled on the host and run.
 """
-import json
 import os
 import pathlib
-import shlex
 import shutil
 import subprocess
 import sys
@@ -35,39 +27,13 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d9-query-stuck.py" in wf)
-
 if not (src / "d3d9" / "d3d9_query.cpp").is_file():
-    print(f"SKIP: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)")
-    print("PASS: d3d9 stuck queries (static part)" if ok else "FAIL: d3d9 stuck queries")
-    sys.exit(0 if ok else 1)
+    print(f"FAIL: d3d9 stuck queries: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)")
+    sys.exit(1)
 
-FILES = ("dxmt/dxmt_occlusion_query.hpp", "d3d9/d3d9_query.hpp", "d3d9/d3d9_query.cpp")
-s_ = src
-after = {f: (s_ / f).read_text() for f in FILES}
 with tempfile.TemporaryDirectory() as tmp:
     t = pathlib.Path(tmp)
-    cpp = after["d3d9/d3d9_query.cpp"]
-    get = cpp[cpp.index("MTLD3D9Query::GetData(void *pData, DWORD dwSize, DWORD dwGetDataFlags) {"):]
-    get = get[:get.index("\n}\n")]
-    check("the watchdog runs only for an OCCLUSION query with the key set, after getDataImpl said S_FALSE and before the poll is counted",
-          get.index("if (hr != S_FALSE) {") < get.index("if (m_type == D3DQUERYTYPE_OCCLUSION && madeira_d9_query_lost_ms()) {")
-          < get.index("    m_polls_since_issue++;\n"))
-    check("a lost query is answered as visible (0x7fffffff samples) and keeps that answer until the next Issue(END)",
-          "uint64_t visible = 0x7fffffffull;" in get and "bool lost = m_lost_answered && m_ended;" in get and "m_lost_answered = true;" in get
-          and "noteCompletion();" in get[get.index("m_lost_answered = true;"):][:80] and "return D3D_OK;" in get)
-    check("the report comes at the 1,048,576th pending poll, 16 lines a process, with the three verdicts",
-          "if (m_polls_since_issue == 1048576u) {" in get and "stuck_said.fetch_add(1, std::memory_order_relaxed) < 16" in get
-          and "building: Issue(END) never came" in get and "the GPU is behind: coherent_seq < event_seq" in get
-          and "lost: the work it was issued behind has retired, the result never came" in get
-          and get.index("    m_polls_since_issue++;\n") < get.index("if (m_polls_since_issue == 1048576u) {"))
-    issue = cpp[cpp.index("if (dwIssueFlags & D3DISSUE_END) {"):]
-    check("Issue(END) starts a new window for the watchdog too", "    m_lost_answered = false;" in issue[:issue.index("return D3D_OK;")])
-    occ = after["dxmt/dxmt_occlusion_query.hpp"]
-    dbg = occ[occ.index("debugState(uint64_t *begin, uint64_t *end, uint64_t *issued) const {"):]
-    dbg = dbg[:dbg.index("\n  }\n")]
-    check("debugState only reads (a const method, three stores to the caller's pointers)", dbg.count("= seq_id_") == 3 and "seq_id_issued =" not in dbg)
+    cpp = (src / "d3d9" / "d3d9_query.cpp").read_text()
     fn = cpp[cpp.index("/* d9-query-lost-test:begin */"):cpp.index("/* d9-query-lost-test:end */")]
     harness = r'''
 #include <cstdint>
@@ -97,52 +63,6 @@ int main() {
         check("decided only when the query ended, its work retired and the time passed; never with the key off, before END, after completion "
               "or when the clock went back",
               got == {"behind": "0", "early": "0", "due": "1", "off": "0", "building": "0", "noseq": "0", "noissue": "0", "back": "0"}, got)
-
-    mingw = pathlib.Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"
-    cc_json = pathlib.Path.home() / "madeira-bcd/dxmt/build-pe-i386/compile_commands.json"
-    if cc_json.is_file():
-        entries = [e for e in json.loads(cc_json.read_text()) if e["file"].endswith("src/d3d9/d3d9_query.cpp")]
-        orig = str(pathlib.Path.home() / "madeira-bcd/dxmt")
-        if entries:
-            e = entries[0]
-            args = shlex.split(e["command"]) if "command" in e else list(e["arguments"])
-            new, skip = [], False
-            for a in args:
-                if skip:
-                    skip = False
-                    continue
-                if a in ("-o", "-MF", "-MQ", "-MT"):
-                    skip = True
-                    continue
-                if a in ("-c", "-MD") or a.endswith("d3d9_query.cpp"):
-                    continue
-                if a.startswith("-I"):
-                    p_ = a[2:] if os.path.isabs(a[2:]) else os.path.normpath(os.path.join(e["directory"], a[2:]))
-                    if p_.startswith(orig + "/src"):   # the sources checked here
-                        p_ = p_.replace(orig, str(src.parent), 1)
-                    a = "-I" + p_
-                new.append(a)
-            c = subprocess.run(new + ["-fsyntax-only", "-fno-color-diagnostics", str(s_ / "d3d9/d3d9_query.cpp")], cwd=e["directory"],
-                               capture_output=True, text=True)
-            check("d3d9_query.cpp compiles for i686 (the 32-bit d3d9.dll) without a diagnostic", c.returncode == 0 and not c.stderr.strip(),
-                  c.stderr[-1500:])
-    else:
-        print("skip the i686 compile: no ~/madeira-bcd/dxmt/build-pe-i386/compile_commands.json")
-    cxx64 = mingw / "arm64ec-w64-mingw32-clang++"
-    if cxx64.exists():
-        d = src.parent
-        flags = ["-std=c++20", "-O3", "-DNDEBUG", "-Wimplicit-fallthrough", "-Wno-missing-field-initializers", "-Wno-unused-parameter",
-                 "-Wno-cast-function-type", "-Wno-unused-private-field", "-Wno-microsoft-exception-spec", "-Wno-extern-c-compat",
-                 "-Wno-unused-const-variable", "-Wno-missing-braces", "-fblocks", "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1",
-                 "-DDXMT_PAGE_SIZE=4096"]   # tools/build-d3d9-x64-dll.sh's COMMON + CXXFLAGS
-        top = src.parent
-        inc = [f"-I{d}/src/d3d9", f"-I{top}/include", f"-I{top}/libs", f"-I{d}/src/dxmt", f"-I{d}/src/util", f"-I{d}/src/winemetal", f"-I{d}/src/airconv"]
-        c = subprocess.run([str(cxx64)] + flags + inc + ["-fsyntax-only", "-fno-color-diagnostics", str(s_ / "d3d9/d3d9_query.cpp")],
-                           capture_output=True, text=True)
-        check("d3d9_query.cpp compiles for arm64ec (d3d9-dxmt.dll) without a diagnostic", c.returncode == 0 and not c.stderr.strip(),
-              c.stderr[-1500:])
-    else:
-        print(f"skip the arm64ec compile: no {cxx64}")
 
 print("PASS: d3d9 stuck queries" if ok else "FAIL: d3d9 stuck queries")
 sys.exit(0 if ok else 1)

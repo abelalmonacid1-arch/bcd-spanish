@@ -35,34 +35,9 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-# ---------------------------------------------------------------- source shape
-check('the switch is read once, by name, and is on only for a value that is not empty or 0',
-      src.count('getenv( "MADEIRA_FAULT_GUARD_RATE" )') == 1 and "v = (e && e[0] && e[0] != '0') ? 1 : 0;" in src)
-mach_start = src.index('static struct { uint64_t thread, key; uint32_t n; uint64_t t0, p0; } redeliv[16];')
-mach_end = src.index('ios_redeliv_terminating = 1;', mach_start)
-mach = src[mach_start:mach_end]
-check('Mach path: a run records its start only with the switch', 'if (ios_fault_guard_rate_on()) ios_fgr_run_begin( &redeliv[rslot].t0, &redeliv[rslot].p0 );' in mach)
-check('Mach path: the 2000 mark is skipped only when the switch is on AND the run is alive; the old condition is otherwise intact',
-      'else if (redeliv[rslot].n >= 2000 && !ios_redeliv_terminating &&\n                 !(ios_fault_guard_rate_on() &&\n'
-      '                   ios_fgr_run_alive( &redeliv[rslot].n, &redeliv[rslot].t0, &redeliv[rslot].p0, pc, fault_addr )))' in mach)
-check('Mach path: the 256 line prints as before without the switch',
-      'if (!ios_fault_guard_rate_on() || ios_fgr_say_256())\n                dprintf( 2, "[redeliv] 256 identical redeliveries' in mach)
-tail = src[mach_end:mach_end + 400]
-check('the kill (task_terminate, _exit(76)) is still the end of that branch',
-      'task_terminate( mach_task_self() );\n            _exit( 76 );' in src[mach_end:mach_end + 4500] and 'terminating process rev=ml465' in src[mach_end:mach_end + 4500])
-
 bsd_start = src.index('        static uintptr_t last_fault_pc = 0;')
 bsd_end = src.index('\n    }\n#endif', bsd_start)
 bsd = src[bsd_start:bsd_end]
-check('BSD path: without the switch the pointers are the two statics', 'uintptr_t *lastp = &last_fault_pc;' in bsd and 'int *cntp = &fault_repeat_count;' in bsd)
-check('BSD path: the fatal branch is unchanged (skip the instruction, x0 = 0xDEAD0001, x18 fixup, reset, return)',
-      'PC_sig(context) = PC_sig(context) + 4;\n                REGn_sig(0, context) = 0xDEAD0001;\n                ios_fixup_x18_for_return( context );' in bsd
-      and 'if (*cntp >= 5)' in bsd)
-check('BSD path: the per-thread slot and the window apply only inside the switch',
-      bsd.index('if (ios_fault_guard_rate_on())') < bsd.index('fgr_slot = ios_fgr_bsd_slot_get();') < bsd.index('fgr_now - fgr_slot->t0 > IOS_FGR_BSD_RUN_NS'))
-check('no process-ending or memory-writing call was added to the helpers',
-      not [f for f in ('task_terminate', '_exit', 'abort(', 'mprotect', 'mach_vm_write', 'thread_suspend')
-           if f in src[src.index('#define IOS_FGR_DENSE_NS'):src.index('struct ios_fgr_bsd_slot *ios_fgr_bsd_slot_get')]])
 
 # ---------------------------------------------------------------- compiled runs
 gate0 = src.index('static int ios_sig_storm_gate( unsigned long *n )')
@@ -101,7 +76,7 @@ struct fake_ctx { uintptr_t pc; uint64_t x0; };
 struct fake_si { void *si_addr; };
 #define PC_sig(c) ((c)->pc)
 #define REGn_sig(n, c) ((c)->x0)
-/* round 630 (agent O2 S2): a fault inside a system call's __TRY restarts the run; outside one here (check-syscall-fault-loop.py runs it) */
+/* round 630 (agent O2 S2): a fault inside a system call's __TRY restarts the run; outside one here */
 struct fake_thread_data { void *jmp_buf; };
 static struct fake_thread_data fake_thread_data;
 static void *NtCurrentTeb(void) { return &fake_thread_data; }

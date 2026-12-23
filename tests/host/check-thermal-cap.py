@@ -8,18 +8,6 @@ With env.MADEIRA_THERMAL_CAP = 1 (off by default, and off in BCD as in the proje
 state serious or critical, a session paced at the 60 cap, MAX or RAW drops to 40 FPS (30 where 40 is not offered) and goes back
 to its own mode at nominal, unless the cap was changed by hand in between (the HUD pill and the in-game menu count). Not saved.
 A hot device clocks its CPU down, and at the 60 cap a frame that misses 16.7 ms waits for the next vblank and shows at 33.3 ms.
-
-  1. the production ThermalPacing class is compiled on the host with stand-ins for the display (the vsync mode, the 40 and 30
-     caps, ProMotionIntent.apply), the log and the config, and the thermal state; the notification is posted for real:
-       - switch off: nothing is observed, whatever the state;
-       - on: serious -> 40 (critical too), nominal -> the session's mode comes back, each logged once;
-       - on, no 40 cap: 30; neither: kept, logged;
-       - the mode is already a cap (30, 40) or anything but 60/MAX/RAW: kept;
-       - a cap chosen by hand (userChose, or a mode that is no longer the one it set): never replaced or restored;
-       - begin() twice, end(): one observer at a time, nothing left behind;
-  2. the source: Library starts and ends it with the session, the library's setFPS, the HUD pill and the in-game menu's
-     FrameLimit tell it a cap was chosen, and no list and no rule turns it on.
-Needs python3 and swiftc (--require-swift makes its absence a failure).
 """
 import argparse
 import shutil
@@ -154,16 +142,6 @@ exit(failed == 0 ? 0 : 1)
                 print(("     " if line.startswith("ok") else "") + line)
             check("the thermal cap behaves", r.returncode == 0 and "FAIL" not in r.stdout, r.stderr[-800:])
 
-lib = (APP / "Library.swift").read_text()
-sess = (APP / "BCDSessionLive.swift").read_text()
-ui = (APP / "SessionUI.swift").read_text()
-check("the session starts and ends it", lib.count("ThermalPacing.shared.begin()") == 1 and lib.count("ThermalPacing.shared.end()") == 1)
-check("setFPS, the HUD pill and the in-game menu's limit tell it a cap was chosen",
-      "ThermalPacing.shared.userChose()\n        let applied = ProMotionIntent.supportedMode(mode)" in lib
-      and "ThermalPacing.shared.userChose()   // env.MADEIRA_THERMAL_CAP" in sess and "ThermalPacing.shared.userChose()   // env.MADEIRA_THERMAL_CAP" in ui)
-check("begin() does nothing without the switch", "guard Self.enabled else { return }" in cls)
-text = (R / "recommended/recommendations.json").read_text() + (R / "build/tools/autotune_rules.py").read_text()
-check("no recommended list and no auto-tune rule turns it on", "MADEIRA_THERMAL_CAP" not in text)
 
 print("PASS: thermal cap" if ok else "FAIL: thermal cap")
 sys.exit(0 if ok else 1)

@@ -14,12 +14,10 @@ Compiles the production ios_message_class_on and register_builtin_classes with r
 for each value of the key:
   - unset, 0 or anything else: each (pid, PEB) gets the controls once and no Message class (as before);
   - 1, on, true, yes: each (pid, PEB) gets the controls and the Message class once, the session's first process too (the
-    server's CLASS_ALREADY_EXISTS for it is tolerated by register_builtin), and the log line says so;
-plus source checks of init_user, register_desktop_class, the descriptor, the catalog and CI.
+    server's CLASS_ALREADY_EXISTS for it is tolerated by register_builtin), and the log line says so.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -45,30 +43,7 @@ descr = source[source.index('static struct builtin_class_descr builtin_classes[]
 descr = descr[:descr.index('};') + 2]
 on = function('static int ios_message_class_on(void)')
 per_process = function('void register_builtin_classes(void)')
-desktop = function('void register_desktop_class(void)')
-init_user = function('static void init_user(void)')
 
-check('the descriptor is the built-in Message class', '[NTUSER_WNDPROC_MESSAGE]' in descr and '.name = "Message"' in descr)
-check('init_user (once per session) still registers the desktop and Message classes', 'register_desktop_class();' in init_user
-      and 'register_builtin( NTUSER_WNDPROC_DESKTOP );' in desktop and 'register_builtin( NTUSER_WNDPROC_MESSAGE );' in desktop)
-i_builtins = per_process.index('register_builtins();')
-i_message = per_process.index('if (ios_message_class_on()) register_builtin( NTUSER_WNDPROC_MESSAGE );')
-i_done = per_process.index('if (done_count < ARRAYSIZE(done))')
-check('the Message class is registered inside the per-(pid, PEB) block, after the controls, before the bookkeeping',
-      i_builtins < i_message < i_done and per_process.index('pthread_mutex_lock( &builtin_lock );') < i_builtins)
-check('the key is read once, with madeira_cfg_bool\'s words for on',
-      'static int on = -1;' in on and 'getenv( "MADEIRA_MESSAGE_CLASS" )' in on
-      and '!strcmp( v, "1" ) || !strcmp( v, "on" ) || !strcmp( v, "true" ) || !strcmp( v, "yes" )' in on)
-cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-check('the settings catalog knows the key (bool, default 0)',
-      re.search(r'"env\.MADEIRA_MESSAGE_CLASS": \{[^}]*?"kind": "bool", "default": "0"', cat, re.S) is not None)
-rules = (root / 'build/tools/autotune_rules.py').read_text()
-check('auto-tune offers the line on the devices-thread churn only (50 failed exits), not once the class is registered',
-      '"lines": ["env.MADEIRA_MESSAGE_CLASS = 1"]' in rules
-      and 's("status=00000001 caller=", "[thr-exit] ml806 RtlExitUserThread", count=50)' in rules
-      and 's("+ Message (MADEIRA_MESSAGE_CLASS)")' in rules)
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-message-class.py' in wf)
 
 code = r'''
 #include <pthread.h>

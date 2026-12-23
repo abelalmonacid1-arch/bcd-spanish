@@ -26,7 +26,7 @@ REGIONS = ((TEXT, 0x100000), (STUBS, 0x1000), (DATA, 0x100000), (FRAME, 0x2000),
 SIZES = {'IosXpFex': 4496 * 8, 'IosAliasEntries': 256 * 32}
 
 
-# Round 670: without unicorn the stubs run on tests/host/a64mini.py (checked by tests/host/check-a64mini.py), so the checks
+# Round 670: without unicorn the stubs run on tests/host/a64mini.py, so the checks
 # no longer skip their emulation on the macOS runner; FEXSTUB_ENGINE=mini uses it even where unicorn is installed.
 ENGINE = os.environ.get('FEXSTUB_ENGINE', '')
 

@@ -6,8 +6,8 @@
 
 A game whose builds list has no public generation-2 build (Return to Castle Wolfenstein, feedback 9XAP8E) is read from GOG's
 older content system: the build's repository, its depot manifests, each file a slice of one main.bin per product fetched with
-an HTTP Range. Generation 2 is not changed: this check pins the junctions and proves a generation-2 plan keeps its identity and
-saved form. Never contacts GOG and holds no account data.
+an HTTP Range. Generation 2 is not changed: this check proves a generation-2 plan keeps its identity and saved form.
+Never contacts GOG and holds no account data.
 
 Fixtures (tests/host/gog-gen1/):
   - rtcw/builds.json, rtcw/repository.json and rtcw/<uuid>.json (4): GOG's public replies for Return to Castle Wolfenstein
@@ -20,9 +20,6 @@ Fixtures (tests/host/gog-gen1/):
   - gen2-plan-base-sorted.json: a generation-2-shaped plan saved (sorted keys) by the engine code of 95e0fc7e, before build 663;
   - the constructed game of the install phases is built here (its shapes follow the real files above; nothing in it is GOG's).
 
-Source checks (every host): the new file's licence and credit header, the Xcode project, the fixtures' SHA-256, the junctions in
-the generation-2 files exactly as written (newest, plan, available, BCDGOG.source and options, the engine's slice), no new key,
-log lines without an address, path, token or name, the notices row, CI.
 Behaviour (swiftc on macOS; --require-swift makes its absence a failure): tests/host/gog-gen1/main.swift on the production files:
   - units: the builds list, the cdn.gog.com move, the repository, languages, depots, slices, secure links, refusals;
   - engine: a generation-2 plan's identity and saved form as before; Range requests of a slice (resume, wrong start, 200);
@@ -68,87 +65,6 @@ def check(cond, what, detail=""):
     if not cond:
         failures += 1
 
-
-def code(text):
-    return "\n".join(l for l in text.splitlines() if not l.strip().startswith("//"))
-
-
-# ---- source checks ------------------------------------------------------------------------
-v1 = (GOG / "BCDGOGContentV1.swift").read_text()
-HEADER = ("// SPDX-License-Identifier: GPL-3.0-only\n"
-          "// Copyright 2026 thebcd69 (BCD)\n"
-          "// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.\n"
-          "// Portions copyright 2025-2026 Paweł Lidwin (imLinguin): GOG's language names and codes (`v1Languages`), from heroic-gogdl's "
-          "gogdl/languages.py (https://github.com/Heroic-Games-Launcher/heroic-gogdl, commit 6c6ef53f); GPL-3.0, modified for BCD in "
-          "November 2026. See THIRD-PARTY-NOTICES.md.\n")
-check(v1.startswith(HEADER), "BCDGOGContentV1.swift: BCD's header and the credit for gogdl's language table")
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-check("A1000C24 /* BCDGOG/BCDGOGContentV1.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000C24 /* BCDGOGContentV1.swift */; };" in pbx
-      and 'A2000C24 /* BCDGOGContentV1.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BCDGOG/BCDGOGContentV1.swift"; sourceTree = "<group>"; };' in pbx
-      and pbx.count("A2000C24 /* BCDGOGContentV1.swift */,") == 1 and pbx.count("A1000C24 /* BCDGOG/BCDGOGContentV1.swift in Sources */,") == 1
-      and pbx.count("A1000C24") == 2 and pbx.count("A2000C24") == 3,
-      "the Xcode project builds it (IDs A1000C24/A2000C24, one group entry, one Sources entry)")
-SUMS = {
-    "rtcw/builds.json": "3b6b5b58ee0dca6dfe584aad2e3c0066eab7116710bfc6b7676191c11f20e519",
-    "rtcw/repository.json": "46e5cb1d8d635ceee8ff5dc4d27a416e0623bfec10c57fc6d0ca787b8f68074d",
-    "rtcw/6553fa0b-3e8e-4209-a888-d116f450423f.json": "7adc17beed2272e1babca047c057d22b7109bf50b3534f8bd270f1dd8024c85c",
-    "rtcw/70877085-58b3-48b7-90bc-4191efe5bf9e.json": "127e5473431f9348c5cdfc01a9473cd9748e936996ebbb2f912c306f2846b988",
-    "rtcw/a968af32-f5ae-4735-9c5f-de1511d931ab.json": "6b188f00373bf7711ee16a3ebc91f914c44331c7871669e0be1b5ece488d20a9",
-    "rtcw/34e78725-aed4-40f9-9c78-5ffa67a5bb97.json": "452cffc8e652442115ed277cd5702df6c75bac5458ed8d4bf8ec1a28ff13dfef",
-    "quake-offering/repository.json": "b6fde7ae0c6a062f28fb2200d0f0c71e7d6668dbfc491359b693f95a6b45fc61",
-    "quake-offering/999de75e-fa2d-4e6c-93ad-bb547288ce46.json": "ed0bec8e4c8bf82f54ec208299810b5c5a61ce3a02673ff9cc1f1f42ef7b602e",
-    "gen2-plan-base-sorted.json": "903c73364c3fe0af58dbced07b609a24f77df2db5cf90aabd3b3b9b8440193ec",
-}
-got = {str(p.relative_to(FIX)): hashlib.sha256(p.read_bytes()).hexdigest() for p in FIX.rglob("*.json")}
-check(got == SUMS, "the fixtures are GOG's replies as read on 2026-11-15 and the plan the code before build 663 saved (SHA-256)",
-      sorted(set(got.items()) ^ set(SUMS.items())))
-
-content = (GOG / "BCDGOGContent.swift").read_text()
-check("    var generation = 2\n}" in content
-      and "        let object = try await fetch(buildsURL(id), true)\n        do {\n            return try newestBuild(object)\n"
-          "        } catch BCDGOGError.olderBuildsOnly {\n" in content
-      and "            return try newestBuildV1(object)\n" in content
-      and content.count("if build.generation == 1 {") == 2
-      and "            return try await availableDLCV1(product: product, build: build, depots: installed, language: language, owned: owned, fetch: fetch)\n" in content
-      and "            return try await planV1(key, title: title, build: build, preferred: preferred, redistributables: redistributables,\n" in content
-      and "newestBuildV1" not in content.split("static func newest(")[0] and "throw older ? BCDGOGError.olderBuildsOnly : BCDGOGError.noWindowsBuild" in content,
-      "BCDGOGContent.swift hands a generation-1 build over in three places only (newest, available, plan); newestBuild itself is as it was")
-plan_fn = content[content.index("    static func plan(_ key: BCDContentKey"):]
-check(plan_fn.index("if build.generation == 1 {") < plan_fn.index("let manifest = try parseBuildManifest(await fetch(build.link, false))"),
-      "plan(): the generation-1 hand-over comes before anything of generation 2")
-facade = code((GOG / "BCDGOG.swift").read_text())
-check("if plan.chunks.contains(where: { $0.rangeStart != nil }) { return BCDGOGContent.v1Source(api: api) }" in facade
-      and "if plan.chunks.contains(where: { $0.rangeStart != nil && $0.digest == nil }) { options.verifyFiles = true }" in facade
-      and "? try await api.json(BCDGOGContent.openLinkURL, signedIn: false, limit: 1 << 20)" in facade
-      and ": try await api.json(BCDGOGContent.secureLinkURL(product), signedIn: true, limit: 1 << 20)" in facade,
-      "BCDGOG: a plan with slices gets the generation-1 source and the whole-file check; any other plan the source and options it had")
-fetch = (CONTENT / "BCDContentFetch.swift").read_text()
-engine = (CONTENT / "BCDContentEngine.swift").read_text()
-plan_src = (CONTENT / "BCDContentPlan.swift").read_text()
-check('            } else if offset > 0 { attempt.setValue("bytes=\\(offset)-", forHTTPHeaderField: "Range") }' in fetch
-      and 'attempt.setValue("bytes=\\(slice.lowerBound + offset)-\\(slice.upperBound)", forHTTPHeaderField: "Range")' in fetch
-      and "guard request.base == 0 else { throw BCDContentError.http(200) }" in fetch
-      and "guard let start, start == request.base + request.offset else { throw BCDContentError.http(206) }" in fetch
-      and "try await one(attempt, offset: offset, base: slice?.lowerBound ?? 0, consumer: consumer)" in fetch
-      and "func data(_ request: URLRequest, limit: Int) async throws -> Data {\n        let collector = BCDHTTPCollector(limit: limit)\n"
-          "        try await fetch(request, into: collector, resumes: 1)" in fetch,
-      "the HTTP stream: a slice asks for its own bytes; without one (every request before) the Range and checks are the old ones")
-check("try await stream.fetch(request, into: writer, slice: chunk.rangeStart.map { $0...($0 + chunk.fetchSize - 1) })" in engine
-      and "    var rangeStart: Int64? = nil\n}" in plan_src and 'let range = chunk.rangeStart.map { "\\tR\\($0)" } ?? ""' in plan_src
-      and 'guard chunk.codec == .stored, start >= 0, start <= 1 << 50 else { throw BCDContentError.badPlan("chunk range") }' in plan_src,
-      "the engine: a ranged chunk is fetched as its slice; the plan's identity line changes only for one")
-check(not re.search(r"MadeiraConfig|getenv|setenv|UserDefaults", code(v1)), "generation 1 adds no key and no setting: it is the path that failed before")
-for call in re.findall(r"BCDContentLog\.write\((.*)\)", code(v1)):
-    bad = [e for e in re.findall(r"\\\(([^)]*)\)", call)
-           if re.search(r"(?i)url|path|token|code\b|secret|folder|host|title|name|link|account|user", e)]
-    check(not bad, "BCDGOGContentV1.swift: a log line carries no address, path, token or name", call)
-check(re.search(r"\b(Shared|Darwin|UIKit|SwiftUI)\b", "\n".join(re.findall(r"^import .*", v1, re.M))) is None and "import Foundation" in v1,
-      "Foundation only (the host checks compile it)")
-notices = (R / "THIRD-PARTY-NOTICES.md").read_text()
-check("heroic-gogdl" in notices and "app/Madeira/BCDGOG/BCDGOGContentV1.swift" in notices and "Paweł Lidwin" in notices,
-      "THIRD-PARTY-NOTICES.md credits gogdl's language table in BCDGOGContentV1.swift")
-ci = (R / "build/obj/build-definition.txt").read_text()
-check("python3 tests/host/check-gog-gen1.py --require-swift" in ci, "mk/checks.txt runs this check")
 
 SWIFTC = os.environ.get("SWIFTC") or shutil.which("swiftc")
 if not SWIFTC or sys.platform != "darwin":

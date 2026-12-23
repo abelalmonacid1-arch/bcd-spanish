@@ -20,13 +20,6 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-check('the switch is read once, by name', src.count('getenv( "MADEIRA_ANON_STORE_FLUSH" )') == 1)
-check('pool-low and pool-image exclusions are present',
-      "ios_jit_low_contains( (uintptr_t)fault_pc )" in src and "!ios_jit_pool_image_pc( (uintptr_t)fault_pc, NULL )" in src)
-check('write-only ESR check and non-TXM bus_handler guard are present',
-      "ios_anon_store_is_write( thread )" in src
-      and "int aliased = (ios_alias_honor_prot_on() || ios_anon_store_flush_on()) && ios_addr_in_exec_alias( (uintptr_t)siginfo->si_addr );" in src)
-
 say_start = src.index("static int ios_anon_store_page_say( unsigned long long addr )")
 should_start = src.index("static int ios_anon_store_should_hand( thread_t thread, unsigned long long addr )")
 say_fn = src[say_start:src.index("static int ios_anon_store_is_write(")]

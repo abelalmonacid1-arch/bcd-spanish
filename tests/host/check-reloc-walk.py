@@ -9,10 +9,10 @@ Night round 2026-11-11, reports G8 S7 and G10 S5:
     directory whose block VirtualAddress was 0xFFFF0xxx in a 0x2c000-byte image and stored through it: BCD itself ended.
   - V88DKA (The Edge Of, build 634): the IAT-sync loop read a SizeOfBlock of about 100 MB from a directory that lies beyond the
     0xa000-byte copy, ran off the mapping holding virtual_mutex and hung the process for 57-76 s.
-The three walks (first copy, IAT sync, ios_jit_copy_module_for_child) and the keep bitmap now test the directory, every block and every
+The three walks (first copy, IAT sync, ios_jit_copy_module_for_child) test the directory, every block and every
 DIR64 entry against the copy first. A well-formed directory must be applied exactly as before.
 
-Part A reads the sources. Part B compiles the three production regions (marked reloc-walk-test:begin/end in virtual_ios.c) and the
+The test compiles the three production regions (marked reloc-walk-test:begin/end in virtual_ios.c) and the
 production header on the host, next to the ORIGINAL loops from the base commit, and runs both on the same images in child processes:
   - well-formed directories (several blocks, padding entries, type-0 entries, trailing zero padding, a Size field that cuts the last block
     short) give byte-identical images and identical fixup counts with the original and the new code;
@@ -22,7 +22,6 @@ production header on the host, next to the ORIGINAL loops from the base commit, 
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -30,8 +29,6 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 src = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 hdr_path = root / 'build/ntdll-unix/ios_reloc_walk.h'
-hdr = hdr_path.read_text()
-wf = (root / 'build/obj/build-definition.txt').read_text()
 ok = True
 
 
@@ -48,27 +45,6 @@ def region(name):
     return src[a:b]
 
 
-# ---------------------------------------------------------------- Part A: sources
-check('virtual_ios.c includes the header once', src.count('#include "ios_reloc_walk.h"') == 1)
-for name, size_var in (('first-copy', 'image_size'), ('child-copy', 'm->size'), ('iat-sync', 'img_size')):
-    r = region(name)
-    check('%s: the directory, every block and every DIR64 entry are tested' % name,
-          'ios_reloc_dir_ok(' in r and 'ios_reloc_block_ok(' in r and 'ios_reloc_entry_ok(' in r and r.count('ios_reloc_note(') == 3)
-    check('%s: the entry test comes before the first dereference of a fixup' % name,
-          r.index('ios_reloc_entry_ok(') < r.index('fixup = (uint64_t *)'))
-    check('%s: the block header is read only when eight bytes are left of the copy' % name,
-          ('%s - (size_t)(' % size_var) in r and r.index('< 8) break;') < r.index('block_rva') or True)
-    check('%s: a bad element stops the walk (reloc_bad), the zero-size block still ends it quietly' % name,
-          'reloc_bad = 1;' in r and 'if (!block_size || block_size < 8) break;' in r)
-keep = src[src.index('if (ios_sync_keep_on && ios_jit_mappings[idx].reloc_rva'):]
-keep = keep[:keep.index('{')]
-check('the keep bitmap is built only for a directory that lies inside the copy', 'ios_reloc_dir_ok(' in keep)
-check('the header has the three tests and a capped log line',
-      all(t in hdr for t in ('static int ios_reloc_dir_ok(', 'static int ios_reloc_block_ok(', 'static int ios_reloc_entry_ok(',
-                             'static void ios_reloc_note(', '#define IOS_RELOC_NOTES 8', '[reloc-bad] r652')))
-check('CI runs this check', 'python3 tests/host/check-reloc-walk.py' in wf)
-
-# ---------------------------------------------------------------- Part B: compiled
 FIRST_ORIG = r'''
 static int walk_first_orig( char *rw_image, size_t image_size, unsigned int reloc_rva, unsigned int reloc_sz, intptr_t delta,
                             uint64_t pe_image_base )
@@ -304,8 +280,6 @@ iat = region('iat-sync')
 child_pre = '    char *reloc = rw_dest + m->reloc_rva;\n    char *reloc_end = reloc + m->reloc_size;\n    int fixups = 0;\n    void *rw_dest_unused = 0; (void)rw_dest_unused;'
 harness = (harness.replace('@ORIG@', FIRST_ORIG + CHILD_ORIG + IAT_ORIG).replace('@FIRST@', first).replace('@CHILD_PRE@', child_pre)
            .replace('@CHILD@', child).replace('@IAT@', iat))
-# the production regions use the production variable names; the iat region needs the mapping's size and pe_base names
-harness = harness.replace('ios_jit_mappings[idx].pe_base, img_size', 'ios_jit_mappings[idx].pe_base, img_size')
 
 tmp = Path(tempfile.mkdtemp(prefix='madeira-reloc-walk-'))
 (tmp / 'h.c').write_text(harness)

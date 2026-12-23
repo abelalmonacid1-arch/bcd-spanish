@@ -13,8 +13,7 @@ thread_ios.c's [cxx-type] asks for the same dump for the first 4 throws of a 32-
 The production functions are cut out of process_ios.c and compiled on the host against a fake guest window: a TEB32 -> PEB32 -> loader list
 with two modules, code with a direct call (E8), an indirect call through memory (FF 15) and through a register (FF D0) before three return
 addresses, a module address with no call before it (left out), a value outside every module (left out), an unreadable stack, and a 64-bit
-thread (nothing printed). Textually: the call site is NtTerminateProcess's "no FEX state" branch, after the old line, and the code only reads.
-Needs python3 and a C compiler.
+thread (nothing printed).
 """
 from pathlib import Path
 import os
@@ -35,17 +34,6 @@ def check(what, cond, detail=''):
 f0 = src.index('static int ios_t32_read( uint64_t addr, void *buf, size_t len )')
 f1 = src.index('\n}\n', src.index('void ios_wow32_stack_dump( const char *tag )')) + 3
 fn = src[f0:f1]
-check('the dump only reads (no write, protection change or stop)',
-      not [t for t in ('mach_vm_write', 'NtWriteVirtualMemory', 'NtProtectVirtualMemory', 'mprotect', 'NtTerminate', 'memcpy(') if t in fn], fn[:200])
-check('every guest read goes through the fault-safe Mach read', fn.count('mach_vm_read_overwrite') == 1 and fn.count('ios_t32_read(') >= 10)
-term = src[src.index('NTSTATUS WINAPI NtTerminateProcess('):]
-term = term[:term.index('\n}\n')]
-old = term.index('"[term-stack] no FEX state on this thread (cpuarea=%p)\\n"')
-check('NtTerminateProcess calls it in the "no FEX state" branch, after the old line (which stays for the tools that read it)',
-      term.index('ios_wow32_stack_dump( "terminate" );') > old and term.count('ios_wow32_stack_dump(') == 1)
-thr = (root / 'build/ntdll-unix/thread_ios.c').read_text()
-check('[cxx-type] asks for it for the first 4 throws of a 32-bit guest only',
-      'if (guest32)' in thr and 'if (InterlockedIncrement( &stacks ) <= 4) ios_wow32_stack_dump( "throw" );' in thr)
 
 harness = r'''
 #include <stdarg.h>

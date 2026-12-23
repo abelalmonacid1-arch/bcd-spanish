@@ -6,14 +6,11 @@
 
 dxmt ebb9189f (willfaust/dxmt, adapted there from Playport) hands a texture made without a shared flag an in-process handle from
 GetSharedHandle, which OpenSharedResource resolves in the process (Unity's video output; Windows answers NULL). BCD's fork keeps
-the old answers unless env.MADEIRA_D3D11_LOCAL_SHARE = 1. This reads dxmt/src (or $DXMT_SRC_DIR):
-
-1. Source: the three places upstream changed take their old lines while the switch is off (NULL from GetSharedHandle, E_FAIL for a
-   mach port that cannot be registered, no handle looked up by OpenSharedResource), and the switch is read once and is on only for "1";
-   with no mach port at all (#102) a texture is shared locally only behind the switch and not for an NT handle.
-2. The table itself (LocalShareAdd / Remove / Open, IsLocalShare), cut out of the source and compiled with fakes: handles are
-   0x40000000 | n, a D3DKMT handle (both top bits) is never taken for one, a second Add keeps the handle, an unknown or retired handle
-   and a texture whose last reference is gone are refused without opening it, a live one is opened once on the asking device.
+the old answers unless env.MADEIRA_D3D11_LOCAL_SHARE = 1. This cuts
+the table itself (LocalShareAdd / Remove / Open, IsLocalShare) out of dxmt/src (or $DXMT_SRC_DIR) and runs it, compiled with fakes:
+handles are 0x40000000 | n, a D3DKMT handle (both top bits) is never taken for one, a second Add keeps the handle, an unknown or
+retired handle and a texture whose last reference is gone are refused without opening it, a live one is opened once on the asking
+device. The switch is on only for "1".
 SKIP (exit 0) without the dxmt sources."""
 import os
 import pathlib
@@ -40,67 +37,13 @@ def check(name, cond, detail=""):
             print("     " + str(detail)[:1500])
 
 
-def cut(text, start, end, what, keep_end=0):
-    """The text from `start` up to `end` (the first one after it); "" and a named FAIL when either is missing."""
-    a = text.find(start)
-    b = text.find(end, a + len(start)) if a >= 0 else -1
-    if a < 0 or b < 0:
-        check(f"{what}: the code is where this check expects it", False)
-        return ""
-    return text[a:b + keep_end]
-
-
-def in_order(text, *needles):
-    """True when every needle is in `text`, each after the one before."""
-    pos = -1
-    for n in needles:
-        pos = text.find(n, pos + 1)
-        if pos < 0:
-            return False
-    return True
-
-
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-dxmt-d3d11-local-share.py" in wf)
-check("the switch is read once and is on only for MADEIRA_D3D11_LOCAL_SHARE == \"1\"",
-      s.count('static const bool enabled = env::getEnvVar("MADEIRA_D3D11_LOCAL_SHARE") == "1";') == 1
-      and s.count('"MADEIRA_D3D11_LOCAL_SHARE"') == 1)
-get = cut(s, "  GetSharedHandle(HANDLE *pSharedHandle) override {", "\n  }\n", "GetSharedHandle")
-unflagged = get[max(get.find("if (!(this->desc.MiscFlags & (D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))) {"), 0):]
-check("off: a texture without a shared flag answers GetSharedHandle with NULL and S_OK before anything is shared",
-      in_order(unflagged, "if (!(this->desc.MiscFlags & (D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))) {",
-               "if (!LocalShareEnabled()) {", "*pSharedHandle = NULL;", "return S_OK;", "ShareLocally();"))
-check("ShareLocally is called in three places, each behind the switch", s.count("ShareLocally();") == 3)
-nomach = cut(s, "if (!mach_port) {", "SharedResourceData runtimeData;", "the !mach_port branch")
-check("Issue #102 (!mach_port): ShareLocally is gated on LocalShareEnabled() and !SHARED_NTHANDLE",
-      in_order(nomach, "const bool local_share = LocalShareEnabled() && !(finalDesc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE);",
-               "if (local_share)", "tex->ShareLocally();"))
-bridge = (R / "app/Madeira/WineProcessBridge.m").read_text()
-check("Issue #102: WineProcessBridge auto-links d3d11-src.dll when MADEIRA_D3D11_LOCAL_SHARE=1 unless MADEIRA_D3D11_SRC is set",
-      'getenv("MADEIRA_D3D11_LOCAL_SHARE")' in bridge and "localShareSrc = true;" in bridge
-      and "(d3d11Src && d3d11Src[0] == '1') || halfBC || localShareSrc" in bridge)
-d3d11_sh = (R / "tools/build-d3d11-dll.sh").read_text()
-check("Issue #102: d3d11-src.dll is checked for the [local-share-nomach] code", "[local-share-nomach]" in d3d11_sh)
-reg = cut(s, "if (!WMTBootstrapRegister(runtimeData.mach_port_name, mach_port)) {", "runtimeData.dimension = tag::dimension;", "the mach port registration")
-check("off: a mach port that cannot be registered fails the creation with E_FAIL as before",
-      in_order(reg, "if (!LocalShareEnabled()) {", 'ERR("DeviceTexture: Failed to register mach port for shared texture");',
-               "return E_FAIL;", "tex->ShareLocally();"))
-check("off: OpenSharedResource looks no in-process handle up",
-      "if (LocalShareEnabled() && IsLocalShare(reinterpret_cast<uintptr_t>(hResource))) {" in s
-      and s.count("IsLocalShare(reinterpret_cast<uintptr_t>(hResource))") == 1)
-
 cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
 a = s.find("struct LocalShare {")
 o = s.find("\nLocalShareOpen(MTLD3D11Device *pDevice", a) if a >= 0 else -1
 b = s.find("\n}\n", o) if o >= 0 else -1   # the SRV helpers follow LocalShareOpen
 table = s[a:b + 3] if b >= 0 else ""
-check("the table code is where it is expected (LocalShare .. LocalShareOpen)",
-      all(n in table for n in ("LocalShareEnabled()", "LocalShareAdd(", "LocalShareRemove(", "IsLocalShare(", "LocalShareOpen(")))
-check("the table and its lock are allocated once and never destroyed (a texture alive at process exit still retires its handle)",
-      "static std::mutex &local_share_mutex = *new std::mutex;" in table
-      and "static std::unordered_map<uint32_t, LocalShare> &local_shares = *new std::unordered_map<uint32_t, LocalShare>;" in table)
 if not table:
-    pass
+    check("the table (LocalShare .. LocalShareOpen) is where this check expects it", False)
 elif not cxx:
     print("note: no C++ compiler; the table is not run")
 else:

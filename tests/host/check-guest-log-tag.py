@@ -6,11 +6,6 @@
 
 Rockstar Games Launcher's launcher.log tags every non-error line "[DISPLAY]"; as the word "display" it used the whole
 64-line [guest-log] budget before the launcher's error text (19 of 20 GTA V / RDR2 logs of 2026-10-20).
-
-1. wine/dlls/ntdll/unix/file.c carries the tag rule once, inside ios_guest_log_keep.
-2. Compiles the helper region of that file and writes real launcher.log lines: default mode keeps "Display adapter" and
-   the [ ERROR ] lines but not "[DISPLAY] ... Opening log file."; MADEIRA_GUEST_LOG=all still mirrors every line;
-   a game log that says "display" in its own words (Ghost of Tsushima style) still matches; the budget holds.
 """
 from pathlib import Path
 import os, re, subprocess, sys, tempfile
@@ -23,16 +18,9 @@ if not real.is_file():
     sys.exit(0)
 
 
-def keep_function(text):
-    return text[text.index("static int ios_guest_log_keep"):text.index("/* A BOM can be its own NtWriteFile call.")]
-
-
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     patched = real.read_text()
-    assert patched.count("madeira-bcd: [guest-log] tag") == 1
-    assert "madeira-bcd: [guest-log] tag" in keep_function(patched)
-    print("ok   file.c: the tag rule is in ios_guest_log_keep, once")
 
     region = patched[patched.index("/* guest-log-test:begin"):patched.index("/* guest-log-test:end */")]
     harness = r"""

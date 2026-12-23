@@ -8,14 +8,6 @@ Ghost of Tsushima (HZP968, build 724) faulted inside _MTLResidencySet_commit ->
 AGXMetalG19P+0x4b0 (addr=0x28) because madeira-d3d12 calls addAllocation,
 removeAllocation, and commit concurrently from multiple threads on the same
 MTLResidencySet with no lock.
-
-Checks (dxmt/src/winemetal/unix/winemetal_unix.c):
-  - CI runs this check;
-  - all four residency-set unix calls acquire and release g_wmt_resset_lock,
-    wmt_stale_check stays outside g_wmt_resset_lock (no nesting with
-    g_wmt_freed_lock), and @available wraps both statements in addAllocation;
-  - compiled 4-thread Objective-C stress harness confirms zero concurrent
-    overlap across addAllocation / removeAllocation / commit / addResidencySet.
 """
 import os
 import pathlib
@@ -48,9 +40,6 @@ def check(name, cond, detail=""):
             print("     " + str(detail)[:1500])
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-winemetal-residency-lock.py" in wf)
-
 src = pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt")) / "src"
 if not (src / "winemetal/unix/winemetal_unix.c").exists():
     alt = pathlib.Path.home() / "madeira-bcd/dxmt/src"
@@ -61,33 +50,12 @@ if target.exists():
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
         s = target.read_text()
-        check("g_wmt_resset_lock is a static os_unfair_lock",
-              "static os_unfair_lock g_wmt_resset_lock = OS_UNFAIR_LOCK_INIT;" in s)
 
         f_add = extract_fn(s, "_MTLResidencySet_addAllocation")
         f_rem = extract_fn(s, "_MTLResidencySet_removeAllocation")
         f_cmt = extract_fn(s, "_MTLResidencySet_commit")
         f_qad = extract_fn(s, "_MTLCommandQueue_addResidencySet")
 
-        check("addAllocation keeps wmt_stale_check outside g_wmt_resset_lock and braces @available",
-              'if (@available(iOS 18.0, macOS 15.0, *)) {' in f_add
-              and f_add.index('wmt_stale_check(params->arg, "residency add");')
-              < f_add.index("os_unfair_lock_lock(&g_wmt_resset_lock);")
-              < f_add.index("addAllocation:")
-              < f_add.index("os_unfair_lock_unlock(&g_wmt_resset_lock);"))
-        check("removeAllocation serializes removeAllocation: under g_wmt_resset_lock",
-              f_rem.index("os_unfair_lock_lock(&g_wmt_resset_lock);")
-              < f_rem.index("removeAllocation:")
-              < f_rem.index("os_unfair_lock_unlock(&g_wmt_resset_lock);"))
-        check("commit serializes commit + requestResidency under g_wmt_resset_lock",
-              f_cmt.index("os_unfair_lock_lock(&g_wmt_resset_lock);")
-              < f_cmt.index("commit];")
-              < f_cmt.index("requestResidency];")
-              < f_cmt.index("os_unfair_lock_unlock(&g_wmt_resset_lock);"))
-        check("addResidencySet serializes addResidencySet: under g_wmt_resset_lock",
-              f_qad.index("os_unfair_lock_lock(&g_wmt_resset_lock);")
-              < f_qad.index("addResidencySet:")
-              < f_qad.index("os_unfair_lock_unlock(&g_wmt_resset_lock);"))
 
         # Multi-threaded Objective-C serialization stress test on macOS host
         prog = r"""

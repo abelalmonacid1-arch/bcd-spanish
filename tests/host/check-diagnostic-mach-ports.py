@@ -3,7 +3,6 @@
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """Exercise the diagnostic snapshots with Mach send-right reference counts."""
-import platform
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,17 +19,8 @@ def cut(src, start, end):
 
 snapshots = cut(sig, "#define IOS_PROF_BUCKETS", "void ios_dump_all_thread_stacks(void)\n{")
 dump = sig[sig.index("void ios_dump_all_thread_stacks(void)\n{"):]
-assert (snapshots + dump).count("thread_t self = pthread_mach_thread_np( pthread_self() );") == 3
-assert "mach_port_deallocate(mach_task_self(), self);" not in dump
-assert snapshots.count("if (th[i] == self) goto next_thread;") == 2
-assert "if (mach_port_mod_refs( mach_task_self(), tl[k], MACH_PORT_RIGHT_SEND, 1 ) == KERN_SUCCESS)" in server
 replace = cut(server, "                            if (best != MACH_PORT_NULL) {", "                            vm_deallocate(mach_task_self(), (vm_address_t)tlist,")
-assert "prof_held != best" not in replace
 retain = cut(server, "                if (mach_port_mod_refs( mach_task_self(), tl[k], MACH_PORT_RIGHT_SEND", "\n            }\n            thread_resume( tl[k] );")
-
-if platform.system() != "Darwin" or platform.machine() != "arm64":
-    print("PASS: diagnostic port ownership source checks. Real Mach counts require Apple Silicon.")
-    raise SystemExit
 
 # Actual task_threads and actual reference counts. Force the error exits before
 # reading another thread's registers, then exercise repeated selections of self.

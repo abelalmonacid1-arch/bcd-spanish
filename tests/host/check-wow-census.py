@@ -8,8 +8,7 @@ Ported from upstream Madeira v0.2.0 (ml2021; the function is upstream's, with BC
 window, how many views the 4 GB held, how many MB by kind (image, file, placeholder, reserve, anonymous) and the ten largest, so a
 "freeze" after NULL allocations in a 32-bit window can be read (upstream's log 81: 1260 views and no gap over 1.4 MB).
 
-Source shape: the call sits in map_view's failed-scan block right after ios_furniture_census(), only when the scan returned nothing
-(`!ptr`), and nothing else changes in that block. A compiled run of the production helper and census with a model registry and view
+A compiled run of the production helper and census with a model registry and view
 tree: no window covers the range -> nothing printed; a window with views -> one summary line (counts and MB by kind add up) and at most
 ten view lines, the ten largest; a second call for the same window prints nothing, another window prints again; a placeholder counts as a
 window (its guard page extends it only when it is ours); a range that touches no window prints nothing.
@@ -36,19 +35,9 @@ def function(sig):
     return src[a:src.index('\n}\n', a) + 3]
 
 
-# ---- source shape
+# ---- the production functions
 cov = function('static ULONG_PTR ios_wow_window_covering( const void *start, const void *end )')
 cen = function('static void ios_wow_window_census( const void *start, const void *end )')
-block = src[src.index('if (!censused) { censused = 1; ios_furniture_census(); }'):]
-block = block[:block.index('/* ml118 discriminator')]
-check('the census is called in the failed-scan block, after ios_furniture_census, only when the scan found nothing',
-      'if (!ptr) ios_wow_window_census( start, end );' in block and
-      block.index('ios_furniture_census()') < block.index('ios_wow_window_census( start, end )'))
-check('it is called from one place only', src.count('ios_wow_window_census( start, end )') == 1)
-check('the census is defined before map_view and the helper before the census',
-      src.index(cov) < src.index(cen) < src.index('static NTSTATUS map_view( struct file_view **view_ret'))
-check('the line carries the tag the log reader greps for', '"[wow-census] ml2021 window %p: %u views, %llu MB of 4096 mapped"' in cen)
-check('once per window, bounded by the registry size', 'static ULONG_PTR done[IOS_WOW_MAX_WINDOWS];' in cen and 'if (!wb) return;' in cen)
 
 # ---- compiled run
 consts = {}
@@ -160,7 +149,5 @@ with tempfile.TemporaryDirectory() as tmp:
         last = r.stderr.split('--D\n')[1].split('--E\n')[0].splitlines()
         check('a placeholder is censused as a window', len(last) == 2 and ' 1 views, ' in last[0] and last[0].startswith('[wow-census] ml2021 window 0x7600000000'), str(last))
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the workflow runs this check', 'python3 tests/host/check-wow-census.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

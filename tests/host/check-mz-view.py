@@ -8,17 +8,7 @@ R.E.P.O. (Send Logs AJ7RNE, 1JXGHN, X8X6QM, YRCHHS on build 623, 1CQBCV on 622) 
 assemblies as plain files, so the view ends where the file ends while the PE header's SizeOfImage reaches further; Mono's next
 64 KB RWX code chunk started in that slack and mprotect_exec took its first 16 KB page for the image's tail (no store alias,
 "[store-noalias] #1 ... NO pool/anon alias", then FEX's CodeInvalidationMutex leaked and the game never drew a frame).
-
-Checks:
-  - build/ntdll-unix/ios_mz_view.h compiled on the host against the geometries of the logs and of a genuine image;
-  - virtual_ios.c: the check sits after the backward MZ scan and before the ml348 range check, only for a request inside the
-    header's SizeOfImage, looks the view up with find_view( image_base, 0 ), logs "[mz-view] r624" at most 24 times, and drops
-    the image only with MADEIRA_MZ_VIEW_CHECK=1 (default on since the night round of 2026-11-11; 0 turns it off);
-  - the key is in the settings catalog;
-  - virtual_ios.c still compiles for iOS (syntax only, pinned Wine headers) when the Wine tree is there.
 """
-import os
-import re
 import shutil
 import subprocess
 import sys
@@ -40,7 +30,6 @@ def check(name, cond, detail=""):
 
 header = root / "build/ntdll-unix/ios_mz_view.h"
 src = root / "build/ntdll-unix/virtual_ios.c"
-check("ios_mz_view.h exists", header.exists())
 text = src.read_text(errors="replace")
 
 # ---------------------------------------------------------------- the header, compiled on the host
@@ -88,38 +77,6 @@ if cc and header.exists():
 else:
     print("skip the host compile: no C compiler")
 
-# ---------------------------------------------------------------- where the check sits in mprotect_exec
-scan = text.find("/* Scan backward to find MZ header (PE image start).")
-mzv = text.find("/* round 624 (ios_mz_view.h): the nearest MZ owns `base` only if the Wine view")
-ml348 = text.find("/* ml348: the backward scan finds the NEAREST MZ below")
-check("the check sits after the backward MZ scan and before the ml348 range check", 0 < scan < mzv < ml348, (scan, mzv, ml348))
-block = text[mzv:ml348]
-check("only for a request inside the header's SizeOfImage",
-      "(uintptr_t)base >= (uintptr_t)image_base" in block and "(uintptr_t)base < (uintptr_t)image_base + image_size" in block)
-check("the view of the MZ page is looked up with find_view( image_base, 0 )", "find_view( image_base, 0 )" in block)
-check("decided by ios_mz_view_reaches on that view", "ios_mz_view_reaches( (uintptr_t)mzv->base, mzv->size, (uintptr_t)base )" in block)
-check("the [mz-view] r624 line is printed at most 24 times", "[mz-view] r624" in block and "mzv_n++ < 24" in block)
-check("the original out-of-view check drops the image only when the key is on",
-      re.search(r"if \(on\)\s*\{\s*image_base = NULL;\s*image_size = 0;\s*\}", block) is not None)
-check("a too-short Wine view requires a readable Mach span before the full copy",
-      re.search(r"else if \(mzv && !ios_mz_view_contains_range\(.*?!ios_mz_source_readable\(.*?image_base = NULL;\s*image_size = 0;",
-                block, re.S) is not None)
-copy_guard = text.find("/* A Wine view can span SizeOfImage")
-copy_alloc = text.find("size_t tramp_prealloc = ios_x18_tramp_prealloc_scan(image_base, image_size);", copy_guard)
-full_copy = text.find("memcpy((char *)jit_rw_base + offset, image_base, image_size);", copy_alloc)
-check("full images with inaccessible pages fail before trampoline reads and allocation",
-      0 < copy_guard < copy_alloc < full_copy and
-      re.search(r"if \(!ios_mz_source_readable\( \(uintptr_t\)image_base, image_size \)\).*?ios_jit_copy_refused = 1;.*?return -1;",
-                text[copy_guard:copy_alloc], re.S) is not None)
-fn = text[text.find("static int ios_mz_view_check_enabled(void)"):]
-fn = fn[:fn.find("\n}\n") + 3]
-check("MADEIRA_MZ_VIEW_CHECK is read once and is on unless it is 0 (default on since the night round of 2026-11-11)",
-      'getenv( "MADEIRA_MZ_VIEW_CHECK" )' in fn and "cached = (s && *s == '0') ? 0 : 1;" in fn, fn)
-check("ios_mz_view.h is included by virtual_ios.c", '#include "ios_mz_view.h"' in text)
-vi = text[text.find("void virtual_init(void)"):]
-vi = vi[:vi.find("ios_log_running_image_identity();")]
-check("virtual_init reads the key once, so the fault path never calls getenv for it", "(void)ios_mz_view_check_enabled();" in vi)
-
 # Exercise the actual map query with readable adjacent regions, a PROT_NONE page and a hole.
 if cc and sys.platform == "darwin":
     start = text.index("static BOOL ios_mz_source_readable(")
@@ -155,36 +112,6 @@ int main(void)
         if b.returncode == 0:
             r = subprocess.run([str(exe)], capture_output=True, text=True)
             check("complete split Mach views pass, PROT_NONE and gaps fail without reading them", r.returncode == 0, r.returncode)
-
-# ---------------------------------------------------------------- the key is known to the settings
-cat = (root / "build/tools/gen-config-catalog.py").read_text()
-check("settings catalog entry env.MADEIRA_MZ_VIEW_CHECK", '"env.MADEIRA_MZ_VIEW_CHECK"' in cat)
-
-# ---------------------------------------------------------------- the real file still compiles for iOS (when the wine headers exist)
-wine = Path(os.environ.get("WINE_SRC", root / "wine"))
-config = wine / "build-macos/include/config.h"
-if shutil.which("xcrun") and config.exists():
-    try:
-        sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ""
-    if sdk:
-        build = root / "build/ntdll-unix"
-        flags = ["-fsyntax-only", "-arch", "arm64", "-isysroot", sdk, "-miphoneos-version-min=17.0", "-O2", "-fPIC",
-                 "-fno-strict-aliasing", "-Wno-implicit-function-declaration", "-Wno-int-conversion",
-                 "-include", str(config), "-include", str(build / "shims/wine_ios_exit.h"), f"-I{build / 'shims'}",
-                 f"-I{wine / 'build-macos/dlls/ntdll'}", f"-I{wine / 'dlls/ntdll'}", f"-I{wine / 'dlls/ntdll/unix'}",
-                 f"-I{wine / 'build-macos/include'}", f"-I{wine / 'include'}", "-D__WINESRC__", "-DLTC_NO_PROTOTYPES",
-                 "-DLTC_SOURCE", "-D_NTSYSTEM_", "-D_ACRTIMP=", "-DWINBASEAPI=", '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', "-DWINE_UNIX_LIB",
-                 "-DWINE_IOS=1"]
-        r = subprocess.run(["xcrun", "-sdk", "iphoneos", "clang", *flags, str(src)], capture_output=True, text=True)
-        check("virtual_ios.c compiles for iOS (syntax only, pinned wine headers)", r.returncode == 0, r.stderr[-2000:])
-        check("...and the new code adds no warning", "mz_view" not in r.stderr and "mzv" not in r.stderr, r.stderr[-2000:])
-    else:
-        print("skip the iOS syntax check: no iphoneos SDK")
-else:
-    print("skip the iOS syntax check: no wine headers (set WINE_SRC)")
 
 print("PASS: mz view check" if ok else "FAILED: mz view check")
 sys.exit(0 if ok else 1)

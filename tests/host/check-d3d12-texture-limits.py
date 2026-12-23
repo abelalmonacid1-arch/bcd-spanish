@@ -12,17 +12,6 @@ height is 0x80000300, and Metal's descriptor validation ends the whole process:
 Metal's: a 2D / 1D texture edge of 16384 (the A15 prints "maximum allowed size of 16384"; every Apple GPU BCD runs on but Apple10 is taken as that) or
 32768 on an Apple10 GPU (A19, A19 Pro, M5: the A19 log prints 32768), a 3D texture 2048 on each edge, an array 2048 slices. Only a description Metal aborts on
 reaches the new return; the GPU is asked for its limit only when a texture is past 16384, and the answer is remembered.
-
-Checks:
-  1. the source: the refusal in mad_create_resource_at follows the zero-extent refusal and precedes every Metal call of the texture branch (the placed heap
-     size query, the heap texture, newTexture), frees the half-built resource, logs through mad_refuse_log (the sizes are in that line) and returns
-     E_INVALIDARG; GetResourceAllocationInfo does not hand such a description to Metal's size query; the prototype comes before its first use;
-  2. the real mad_metal_max_edge and mad_texinfo_over_limits are cut out of madeira_d3d12.c and compiled on the host with a fake device (Apple10 or not,
-     counting the family queries): every size inside a GPU's limits (a grid of edges up to the limit, array lengths up to 2048, 3D edges up to 2048) is
-     NOT refused on either GPU; 16385 and 32768 / 32769 edges, 0x80000300, 3D edges and array lengths of 2049 are; the family is asked only for a texture past
-     16384 and only once;
-  3. the auto-tune rule is fixed in 652 with its fixture; CI runs this check.
-Needs python3 and a C compiler (SKIP of part 2 without one).
 """
 from pathlib import Path
 import os
@@ -50,34 +39,7 @@ def cut(text, start, end):
     return text[a:text.index(end, a) + len(end)]
 
 
-def ordered(text, *needles):
-    at = [text.find(n) for n in needles]
-    return all(a >= 0 for a in at) and at == sorted(at)
-
-
-# ---- 1. the source
-fn_start = src.find("static HRESULT mad_create_resource_at(struct mad_device *d, D3D12_HEAP_TYPE heap_type,\n"
-                    "                                      const D3D12_RESOURCE_DESC *desc, REFIID riid, void **out,\n"
-                    "                                      struct mad_memheap *ph, UINT64 poff) {")
-fn = src[fn_start:src.index("\n}\n", fn_start)] if fn_start >= 0 else ""
-tex = fn[fn.index("if (desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) {"):] if fn else ""
-guard_at = tex.find("if (mad_texinfo_over_limits(d, &ti, &edge)) {")
-guard = tex[guard_at:tex.index("\n            }\n", guard_at)] if guard_at >= 0 else ""
-check("the refusal follows the zero-extent refusal and precedes every Metal call of the texture branch",
-      ordered(tex, "if (!ti.width || !ti.height)", "if (mad_texinfo_over_limits(d, &ti, &edge)) {", "MTLDevice_heapTextureSizeAndAlign")
-      and guard_at < tex.find("MTLDevice_newTexture") and guard_at < tex.find("MTLHeap_newTextureAtOffset"))
-check("it frees the half-built resource, logs the sizes through mad_refuse_log and returns E_INVALIDARG",
-      "free(r); mad_refuse_log(desc, heap_type, why); return E_INVALIDARG;" in guard and "texture beyond Metal's limits: %ux%ux%u, array %u, limit %u per edge" in guard)
-ai = src[src.index("device_GetResourceAllocationInfo("):]
-ai = ai[:ai.index("\n}\n")]
-check("GetResourceAllocationInfo asks Metal's size query only for a texture inside the limits (and logs the other, four lines at most)",
-      "if (!mad_texinfo_over_limits(md, &ti, &edge))" in ai and ai.index("mad_texinfo_over_limits(md, &ti, &edge)") < ai.index("MTLDevice_heapTextureSizeAndAlign")
-      and "if (InterlockedIncrement(&said_limits) <= 4)" in ai)
-check("the prototype of mad_texinfo_over_limits comes before its first use (GetResourceAllocationInfo) and its definition before the creation",
-      src.index("static int mad_texinfo_over_limits(struct mad_device *d, const struct WMTTextureInfo *ti, UINT *edge);") < src.index("device_GetResourceAllocationInfo(")
-      and src.index("static int mad_texinfo_over_limits(struct mad_device *d, const struct WMTTextureInfo *ti, UINT *edge) {") < fn_start)
-
-# ---- 2. the real helpers on the host
+# ---- the real helpers on the host
 helpers = (cut(src, "static UINT mad_metal_max_edge(struct mad_device *d) {", "\n}\n") + "\n"
            + cut(src, "static int mad_texinfo_over_limits(struct mad_device *d, const struct WMTTextureInfo *ti, UINT *edge) {", "\n}\n"))
 fam = [ln for ln in src.splitlines() if ln.startswith("#define MAD_MTL_FAMILY_APPLE10_FV")][0]
@@ -173,15 +135,6 @@ else:
                 check(f"{gpu}: the family is asked only for a texture past 16384 and only once (at most 1 query in all)",
                       "family queries in all: 1" in out, out[-200:])
 
-# ---- 3. rule, fixture, CI
-rules = (root / "build/tools/autotune_rules.py").read_text()
-r0 = rules.find('"id": "d3d12-texture-beyond-metal-limits"')
-rb = rules[r0:rules.index("\n    },\n", r0)] if r0 >= 0 else ""
-check("the auto-tune rule is fixed in 652 (no line, no noFix), Direct3D 12 only, and its fixture is there",
-      '"fixedIn": 652' in rb and '"lines": []' in rb and '"noFix"' not in rb and '"api": "d3d12"' in rb
-      and (root / "tests/fixtures/autotune/shadow-of-the-tomb-raider-texture-limit-2026-10-26.expect").is_file())
-ci = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d3d12-texture-limits.py" in ci)
 
 print("PASS: d3d12 texture limits" if ok else "FAILED: d3d12 texture limits")
 sys.exit(0 if ok else 1)

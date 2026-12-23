@@ -5,27 +5,11 @@ GTA V Enhanced build 422 (2026-10-07 07:59): 454 MiB of the 889 MiB pool span
 were copies of pure-x64 images (libcef, the game exe, steamclient64, Launcher
 ...) that the emulator never executes from -- FEX compiles x64 at the PE VA and
 redirects a pool-copy RIP back to it ([pool-rip-fix]) -- and the game died at
-its third steamclient64.dll copy. Behind the switch, map_image_into_view marks
-such a view VPROT_X64DATA and mprotect_exec drops PROT_EXEC for it, as ml1030
-already does for i386 image pages, so no copy is made and Wine still records
-VPROT_EXEC.
-
-Checks, without a Wine run:
-  - the view flag is a fresh bit;
-  - the mark is set in map_image_into_view after update_arm64ec_ranges (a
-    hybrid image carries VPROT_ARM64EC by then) and before the section
-    protections and the eager copy loop, and only for machine AMD64 / PE32+ /
-    not hybrid / not builtin / not a resource-only map / not WoW64;
-  - mprotect_exec consults the mark after the ml1030 block and before the
-    resource-only refusal and the JIT-pool arm, clears PROT_EXEC and never sets
-    ios_jit_copy_refused;
-  - the switch is exactly "1" (compiled and run against a stub getenv);
-  - the catalog overlay documents the key; the CI workflow runs this check.
-Needs python3 and a C compiler.
+its third steamclient64.dll copy. Compiled from virtual_ios.c and run here: the
+switch, the test that a request belongs to an image view, and the two decisions
+that an image's copy cannot fit the pool.
 """
 from pathlib import Path
-import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -38,59 +22,6 @@ def function(source, signature):
     start = source.index(signature)
     return source[start:source.index('\n}', start) + 2] + '\n'
 
-
-# --- the view flag ------------------------------------------------------------
-m = re.search(r'#define VPROT_X64DATA\s+(0x[0-9a-fA-F]+)', native)
-assert m, 'VPROT_X64DATA defined'
-flag = int(m.group(1), 16)
-others = {int(v, 16) for n, v in re.findall(r'#define (VPROT_\w+)\s+(0x[0-9a-fA-F]+)', native) if n != 'VPROT_X64DATA'}
-assert flag not in others and flag & (flag - 1) == 0, hex(flag)
-assert flag > 0x0800, 'above the per-mapping flags that exist'
-
-# --- the mark in map_image_into_view ------------------------------------------
-mapper = function(native, 'static NTSTATUS map_image_into_view(')
-mark = mapper.index('view->protect |= VPROT_X64DATA;')
-# round 625 (owner's item 22, agent E1 S14-b): one guard for both marks; inside it the switch, else the image that can never fit
-cond_start = mapper.rindex('if (!ios_map_resource_view && !ios_wow_base() &&', 0, mark)
-cond = mapper[cond_start:mark]
-branch = mapper[cond_start:mapper.index('#endif', cond_start)]
-# round 707 (agent S1 S1): a third mark, for an image that cannot fit what is left of the pool now (ios_x64_image_copy_cannot_fit_now)
-assert branch.count('view->protect |= VPROT_X64DATA;') == 3, 'three marks under the one guard'
-assert branch.index('if (ios_x64_image_nocopy_enabled())') < branch.index('else if (ios_x64_image_copy_can_never_fit( total_size ))') \
-    < branch.index('if (ios_x64_image_copy_cannot_fit_now( total_size, &room ))'), 'the switch first, then the two fallbacks'
-assert 'NOCOPY fallback; MADEIRA_X64_IMAGE_NOCOPY_AUTO=0 turns it off' in branch, 'the fallback says so in its [x64-image] line'
-for need in ('!ios_map_resource_view', '!ios_wow_base()', 'nt->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64',
-             'nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC', '!(view->protect & VPROT_ARM64EC)',
-             '!image_info->is_hybrid', '!image_info->wine_builtin'):
-    assert need in cond, need
-assert mapper.index('update_arm64ec_ranges( view, nt, dir, &image_info->entry_point );') < mark, 'after the EC ranges'
-assert mapper.index('ios_sc_render_handler_patch( ptr, total_size, nt, sec, nt_name );') < mark, 'after [sc-rph]'
-# (the comment "set the image protections" appears twice in the file; the header set_vprot is unique)
-assert mark < mapper.index('set_vprot( view, ptr, ROUND_SIZE( 0, header_size, align_mask ), VPROT_COMMITTED | VPROT_READ );'), \
-    'before the section protections'
-assert mark < mapper.index('mprotect_exec(sec_addr, sec_size, prot);'), 'before the eager copy loop'
-assert '[x64-image]' in mapper[mark:mark + 600], 'names the image'
-print('PASS: the mark is set after the EC ranges, before the protections, with the full guard')
-
-# --- mprotect_exec ------------------------------------------------------------
-prot = function(native, 'static inline int mprotect_exec(')
-x64 = prot.index('ios_x64_image_is_host_data( base, size )')
-assert prot.index('ios_guest_image_is_host_data( base, size )') < x64, 'after the ml1030 block'
-assert x64 < prot.index('(unix_prot & PROT_EXEC) && ios_map_resource_view'), 'before the resource-only refusal'
-assert x64 < prot.index('if (unix_prot & PROT_EXEC)\n'), 'before the JIT-pool arm'
-block = prot[x64:prot.index('ios_map_resource_view', x64)]
-assert 'unix_prot &= ~PROT_EXEC;' in block and 'if (!unix_prot) unix_prot = PROT_READ;' in block
-assert 'ios_jit_copy_refused' not in block, 'a dropped bit is not a refusal'
-assert '!ios_in_mach_exc' in block, 'silent on the Mach exception thread (ml374)'
-
-helper = function(native, 'static int ios_x64_image_is_host_data(')
-# round 625: the view's mark alone decides (only the switch or the fallback sets it), so a fallback image drops EXEC like a switched one
-assert 'ios_x64_image_nocopy_enabled()' not in helper
-# build 423: a host-page rounded request for the last section runs past a 4 KB
-# aligned SizeOfImage; the view must be found by its start, not by the range
-assert 'find_view( base, 0 )' in helper and 'find_view( base, size )' not in helper
-assert 'view->protect & VPROT_X64DATA' in helper and 'ios_x64_image_view_covers(' in helper
-print('PASS: mprotect_exec drops EXEC for a marked view and copies nothing')
 
 # --- the host-page tail, compiled ---------------------------------------------
 covers = native[native.index('#define IOS_X64_IMAGE_HOST_PAGE'):]
@@ -248,12 +179,3 @@ with tempfile.TemporaryDirectory() as d:
     assert run('7') == '0 0 0 0 286', "the low pool's part for images counts"
 print('PASS: an image that cannot fit what is left of the JIT pool runs from its file (round 707); one that may fit keeps its copy')
 
-# --- catalog and CI -----------------------------------------------------------
-gen = (root / 'build/tools/gen-config-catalog.py').read_text()
-assert '"env.MADEIRA_X64_IMAGE_NOCOPY"' in gen, 'catalog overlay'
-assert '"env.MADEIRA_X64_IMAGE_NOCOPY_AUTO"' in gen, 'catalog overlay of the round 625 fallback switch'
-swift = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-assert 'env.MADEIRA_X64_IMAGE_NOCOPY' in swift, 'generated catalog carries the key'
-yml = (root / 'build/obj/build-definition.txt').read_text()
-assert 'tests/host/check-x64-image-nocopy.py' in yml, 'CI gate'
-print('PASS: [x64-image] pure-x64 images run from their PE view without a pool copy, behind MADEIRA_X64_IMAGE_NOCOPY')

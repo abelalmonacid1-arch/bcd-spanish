@@ -14,19 +14,9 @@ size; a commit that grows past the head hits the guard and fails ([thin] OVERFLO
 
 A program that commits more than a head into each of those blocks would meet the guard, which a device with a large address
 space never asks of it today, so in BCD this is OFF unless env.MADEIRA_THIN_RESERVE = 1 in the game's own file.
-
-  1. ios_thin_config, cut out of virtual_ios.c and run on the host: unset, empty, 0, anything but 1: off, nothing logged, the
-     settings of the head are not even read into effect; 1: on, a 63 MB head by default (MADEIRA_THIN_RESERVE_MB 16..512),
-     8 GB first (MADEIRA_THIN_RESERVE_AFTER_GB), one log line, read once;
-  2. the source: the only entry is ios_thin_reserve (called for a NULL-base MEM_RESERVE with no limits), every other thin hook
-     is guarded by ios_thin_live_n (0 with the switch off), the thin arena type is initialised at every place a reserved area
-     is made, and generic placement never searches a thin arena;
-  3. the device program tests/x64/thinreserve-x64.c is there.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -47,7 +37,7 @@ a = src.index("static int ios_thin_config(void)")
 fn = src[a:src.index("\n}\n", a) + 3]
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if not cc:
-    print("SKIP host run: no C compiler")
+    check("a C compiler for the host run", False)
 else:
     harness = r'''
 #include <stdio.h>
@@ -88,36 +78,6 @@ int main(void)
                   run(MADEIRA_THIN_RESERVE="1", MADEIRA_THIN_RESERVE_MB="128", MADEIRA_THIN_RESERVE_AFTER_GB="4") == "1 1 1 127 4"
                   and run(MADEIRA_THIN_RESERVE="1", MADEIRA_THIN_RESERVE_MB="2").split()[3] == "15"
                   and run(MADEIRA_THIN_RESERVE="1", MADEIRA_THIN_RESERVE_MB="9999").split()[3] == "511")
-
-# ---- the source
-check("the switch is read once and only '1' turns it on", src.count('getenv( "MADEIRA_THIN_RESERVE" )') == 1
-      and "ios_thin_mode = (e && e[0] == '1');" in fn)
-check("the only entry is ios_thin_reserve, for a NULL-base MEM_RESERVE with no limits",
-      "if (!*ret && type == MEM_RESERVE && !limit_low && !limit_high && !align && !attributes)" in src
-      and src.count("ios_thin_reserve( ret, size_ptr, protect, &thin_status )") == 1)
-body = src[src.index("static BOOL ios_thin_reserve( void **ret, SIZE_T *size_ptr, ULONG protect, NTSTATUS *status )"):]
-body = body[:body.index("\n}\n")]
-check("ios_thin_reserve asks the switch before anything else", body.index("if (!ios_thin_config()) return FALSE;") < body.index("ios_thin_seen"))
-check("the commit, decommit, release and query hooks run only with a thin reservation live",
-      "&& ios_thin_live_n)\n        ios_thin_note_commit( *ret, *size_ptr );" in src
-      and "if (ios_thin_live_n && type == MEM_DECOMMIT && base && ios_thin_decommit_fixup( base, &size ))" in src
-      and "if ((type & MEM_RELEASE) && ios_thin_live_n) ios_thin_released( base );" in src
-      and "if (ios_thin_live_n) ios_thin_fix_query( addr, info );" in src)
-check("every reserved area is made with thin_only set (0 for generic, FEX and x64 hook-zone areas)",
-      len(re.findall(r"area->thin_only = 0;", src)) == 3 and "new_area->thin_only = area->thin_only;" in src
-      and src.count("area->thin_only = 1;") == 1)
-check("generic placement never searches a thin arena", src.count("if (area->thin_only) continue;") == 2)
-check("the device program is there", (R / "tests/x64/thinreserve-x64.c").is_file())
-# Night round 2026-11-11 (agent G7 S4, Mewgenics 15JZMN/GBQWP3/ZQX5PG): the game's list carries the two lines from build 652 and two auto-tune rules offer them
-# after the crash that game shows (the 42nd 1 GB reservation fails); no other list and no other rule does.
-import json as _json
-_recs = _json.loads((R / "recommended/recommendations.json").read_text())
-_rules = (R / "build/tools/autotune_rules.py").read_text()
-check("only Mewgenics' list (from build 652) and the two reserve-1gb-refused rules set it",
-      [r["id"] for r in _recs["rules"] if "MADEIRA_THIN_RESERVE" in _json.dumps(r["config"])] == ["mewgenics"]
-      and {"line": "env.MADEIRA_THIN_RESERVE = 1", "minBuild": 652} in next(r for r in _recs["rules"] if r["id"] == "mewgenics")["config"]
-      and _rules.count('"env.MADEIRA_THIN_RESERVE_MB = 16"') == 2 and _rules.count('"env.MADEIRA_THIN_RESERVE = 1"') == 1
-      and 'reserve-1gb-refused-then-null-write' in _rules and 'reserve-1gb-refused-thin-slots-full' in _rules)
 
 print("PASS: thin reserve" if ok else "FAIL: thin reserve")
 sys.exit(0 if ok else 1)

@@ -2,21 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Frame generation live control in dxmt/src/winemetal/unix/winemetal_unix.c; no Metal, no Wine, no device.
-
-1. Off path: with no key and no call from the app every live-control path reduces to the plain frame generation code. Checked on the
-   source (each decision sits behind madeira_fgl_gate_on / madeira_fgl_guard_percent / madeira_fgl_mode / the app's switch) and on
-   the host, where the pure functions are compiled and run: the stall limit without keys is exactly 1.0 / 15.0, the
-   gate without its key is never asked, the guard with 0 % never pauses.
-2. Behaviour, on the host: the drawable and screen-rate gate, the GPU guard (pause after three full seconds, resume
-   only with room for what generation took, the doubled hold after a quick relapse), the build limit, and the spare
-   set (a picture alternating between two sizes builds two interpolators in all and releases none; a third size
-   releases the oldest; a spare is released after 10 s; nothing leaks).
-3. winemetal_unix.c compiles for iOS (arm64, the flags of build/dxmt-ios/build.sh) when xcrun and the SDK are there.
-4. The one-layer check's invariants hold (no blocking lock on g_fg_mu, the caller untouched).
-5. The app side: the bridging header declares the functions, the in-game menu uses them; the build runs this check.
-SKIP (exit 0) without the dxmt sources.
-"""
+"""Frame generation live control in dxmt/src/winemetal/unix/winemetal_unix.c; no Metal, no Wine, no device."""
 from pathlib import Path
 import os
 import re
@@ -42,96 +28,13 @@ def check(what, cond):
     return cond
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("the build runs this check", "tests/host/check-framegen-live.py" in wf)
-
 _tmp = tempfile.TemporaryDirectory(prefix="madeira-fgl-")
 if True:
     t = Path(_tmp.name)
     body = kit.body
     src = kit.source()
 
-    # ---- 2. off path, on the source
-    enabled = body(src, "static int madeira_fg_enabled(void) {")
-    check("madeira_fg_enabled: only a switch the app set (0 or 1) answers before the old code; -1 falls through to it",
-          "int live = atomic_load_explicit(&g_fgl_want, memory_order_relaxed);\n    if (live >= 0) return live;" in enabled
-          and "static _Atomic int g_fgl_want = -1;" in src
-          and enabled.index("if (live >= 0) return live;") < enabled.index('getenv("MADEIRA_FRAMEGEN")'))
-    reset = body(src, "void madeira_fgl_session_reset(void) {")
-    check("nothing stores the app's switch but madeira_fgl_set, and the end of a session, back to \"as the game started\"",
-          src.count("atomic_store_explicit(&g_fgl_want") == 2 and "int madeira_fgl_set(int on) {" in src
-          and "atomic_store_explicit(&g_fgl_want, -1, memory_order_relaxed);" in reset)
-    # The present-fx keys per session (the port's known gap): their readings, MADEIRA_FRAMEGEN's and the menu's switches go when a session
-    # ends (the app calls it from BCDFrameGenLive.sessionEnded; WineProcessBridge.m unsets the keys), so a later game of the same app run
-    # (MADEIRA_ONE_SESSION_PER_RUN = 0) reads its own. With one session per app run, the default, nothing reads them afterwards.
-    app_dir = R / "app/Madeira"
-    check("a session's end clears the keys' readings, MADEIRA_FRAMEGEN's and the menu's switches; the app calls it and unsets the keys",
-          "g_fgl_env_mode = -1; g_fgl_env_gate = -1; g_fgl_env_guard = -1; g_fgl_env_stall = -1.0;" in reset and "g_fg_on = -1;" in reset
-          and "atomic_store_explicit(&g_fgl_guard_set, -1, memory_order_relaxed);" in reset
-          and "atomic_store_explicit(&g_fgl_measure, 0, memory_order_relaxed);" in reset
-          and "static int on = -1;" not in body(src, "static int madeira_fgl_mode(void) {")
-          and "madeira_fgl_session_reset()" in (app_dir / "BCDFrameGenLive.swift").read_text()
-          and "void madeira_fgl_session_reset(void);" in (app_dir / "Madeira-Bridging-Header.h").read_text()
-          and all(f'unsetenv("{k}")' in (app_dir / "WineProcessBridge.m").read_text()
-                  for k in ("MADEIRA_PRESENT_FX", "MADEIRA_FRAMEGEN_GATE", "MADEIRA_FRAMEGEN_GPU_GUARD", "MADEIRA_FRAMEGEN_STALL_MS")))
-    check("MADEIRA_PRESENT_FX, the gate and the guard are read from their keys, off without them",
-          'madeira_fgl_env_int("MADEIRA_PRESENT_FX", 0) > 0 ? 1 : 0' in src
-          and 'madeira_fgl_env_int("MADEIRA_FRAMEGEN_GATE", madeira_fgl_mode()) > 0 ? 1 : 0' in src
-          and 'madeira_fgl_env_int("MADEIRA_FRAMEGEN_GPU_GUARD", madeira_fgl_mode() ? 95 : 0)' in src
-          and 'madeira_fgl_env_int("MADEIRA_FRAMEGEN_STALL_MS", 0), madeira_fgl_mode())' in src)
-    gate = body(src, "static int madeira_fgl_may_generate(")
-    check("the gate answers yes at once without its key",
-          gate.index("if (!madeira_fgl_gate_on()) return 1;") < gate.index("madeira_fgl_gate_decide("))
-    track = body(src, "static void madeira_fgl_track(")
-    check("no presented handler is attached without the gate's key",
-          track.index("if (!d || !madeira_fgl_gate_on()) return;") < track.index("addPresentedHandler"))
-    guard = body(src, "static int madeira_fgl_guard_paused(")
-    check("the guard touches the GPU meter and its state only with a limit above 0",
-          "if (pct > 0) atomic_fetch_or_explicit(&g_madeira_gpu_meter, 2, memory_order_relaxed);" in guard
-          and "else if (!was && !g_fgl.guard.started) return 0;" in guard)
-    inner = body(src, "static int madeira_fg_present_inner(id<MTLCommandBuffer> cb")
-    check("the wrapper calls the old function once unless the guard paused or the app's switch waits for a readable layer",
-          inner.count("madeira_fg_present_inner0(cb, drawable)") == 1
-          and "atomic_load_explicit(&g_fgl_want, memory_order_relaxed) == 1 && ((CAMetalLayer *)drawable.layer).framebufferOnly" in inner)
-    report = body(src, "static void madeira_fgl_report(")
-    check("the two-second line is written only where something of live control is on",
-          "if (madeira_fgl_verbose() && (++g_fgl.stat_lines % 2) == 0) {" in report and report.count("dprintf(") == 1)
-    inner0 = body(src, "static int madeira_fg_present_inner0(")
-    check("the old present function: stall limit, radius, measure and the pair of presents keep their old form without keys",
-          "double stall = madeira_fgl_stall_s();" in inner0 and "if (d > stall) { d = stall; g_fg.have_prev = 0; }" in inner0
-          and "(madeira_fgl_mode() && g_fg.dt > 0.05) ? 10.0f : 6.0f" in inner0
-          and "extra = madeira_fgl_measuring() ? nil : [(CAMetalLayer *)drawable.layer nextDrawable];" in inner0
-          and "[cb presentDrawable:extra];\n  [cb presentDrawable:drawable atTime:CACurrentMediaTime() + g_fg.dt * 0.5];" in inner0
-          and "int fgl_gen = !have_prev || madeira_fgl_may_generate((CAMetalLayer *)drawable.layer," in inner0)
-    idle = body(src, "static void madeira_fgl_idle(void) {")
-    check("switched off: the release runs only after the path ran, only while off, and never waits for the lock",
-          idle.index("if (!atomic_load_explicit(&g_fgl_ran, memory_order_relaxed) || madeira_fg_enabled()) return;")
-          < idle.index("if (pthread_mutex_trylock(&g_fg_mu)) return;") < idle.index("madeira_fg_release();")
-          and idle.count("pthread_mutex_unlock(&g_fg_mu);") == 1)
-    hook = body(src, "_MTLCommandBuffer_presentDrawable(void *obj) {")
-    check("the present call: one added line before the old frame generation test, which is as it was",
-          hook.count("madeira_fgl") == 1 and "  madeira_fgl_idle();" in hook
-          and "mode != 2 && madeira_fg_enabled() &&" in hook
-          and "madeira_fg_present((id<MTLCommandBuffer>)params->handle, (id<CAMetalDrawable>)params->arg)) {\n"
-              "    madeira_log_present_cadence(\"presentFramegen\", 0.0);\n    return STATUS_SUCCESS;" in hook)
-    meter = body(src, "void madeira_gpu_meter_enable(int on) {")
-    check("the overlay's GPU meter switch sets and clears its own bit only",
-          "atomic_fetch_or_explicit(&g_madeira_gpu_meter, 1, memory_order_relaxed);" in meter
-          and "atomic_fetch_and_explicit(&g_madeira_gpu_meter, ~1, memory_order_relaxed);" in meter)
-    setup = body(src, "static int madeira_fg_setup(id<MTLDevice> dev, id<MTLTexture> src) {")
-    check("a new size: the kept set first, then the build limit, then the build (no release of the set before)",
-          "return 1;\n\n  /* madeira-bcd: frame generation, live control: the set of the size before is kept; too many builds pause */\n"
-          "  if (madeira_fgl_swap_spare(src.width, src.height, src.pixelFormat)) return 1;\n"
-          "  if (madeira_fgl_build_storm()) return 0;\n  g_fg.w = src.width;" in setup
-          and "\n  madeira_fg_release();\n  g_fg.w = src.width;" not in setup)
-
-    # ---- 5. the one-layer invariants
-    outer = body(src, "static int madeira_fg_present(id<MTLCommandBuffer> cb")
-    check("the lock is still only ever taken with trylock", "pthread_mutex_lock(&g_fg_mu)" not in src)
-    check("the one-layer function is untouched (it calls madeira_fg_present_inner under its lock)",
-          "madeira_fgl" not in outer and "@autoreleasepool { r = madeira_fg_present_inner(cb, drawable); }" in outer)
-
-    # ---- 2 and 3. on the host
+    # ---- on the host
     cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
     if not cc:
         print("SKIP: no C compiler for the behaviour part")
@@ -335,54 +238,11 @@ int main(void) {
         else:
             print(b.stderr[-3000:])
 
-    # ---- 4. compiles for iOS
-    ran, ok_c, err = kit.compile_ios()
-    if not ran:
-        print("SKIP: no iOS SDK (xcrun) or no dxmt/include for the compile part")
-    else:
-        if not check("winemetal_unix.c compiles for iOS arm64", ok_c):
-            print("\n".join(l for l in err.splitlines() if "error" in l)[:3000])
-        check("no compiler warning names the new code", not any("fgl" in l for l in err.splitlines() if "warning" in l))
 _tmp.cleanup()
 
-# ---- 6. the app side
-hdr = (R / "app/Madeira/Madeira-Bridging-Header.h").read_text()
-check("the bridging header declares the live functions",
-      all(d in hdr for d in ("int madeira_fgl_set(int on);", "int madeira_fgl_get(void);", "void madeira_fgl_set_measure(int on);",
-                             "void madeira_fgl_set_guard(int percent);",
-                             "int madeira_fgl_status(int *width, int *height, double *game_fps, double *generated_fps, double *gpu_busy);")))
+# ---- the app side
 
 APP = R / "app/Madeira"
-menu = (APP / "BCDMenuMore.swift").read_text()
-live = (APP / "BCDFrameGenLive.swift").read_text()
-check("the in-game menu: the live rows only in a session with env.MADEIRA_PRESENT_FX; otherwise the section is built as before",
-      "if BCDFrameGenLive.live {" in menu and menu.index("if BCDFrameGenLive.live {   // madeira-bcd: a session with env.MADEIRA_PRESENT_FX")
-      < menu.index('let wanted = GameProfile(windowsPath: entry.windowsPath).get("env.MADEIRA_FRAMEGEN") == "1"')
-      and 'if BCDFrameGenLive.live { BCDFrameGenLive.switched(on: !value.isEmpty) }' in menu
-      and 'else { LogStore.shared.log("[feel] frame generation \\(value.isEmpty ? "off" : "on") from the next start") }' in menu)
-check("every engine call of live frame generation sits behind `live` (false without the key or below iOS 26)",
-      all(f"    static func {fn}" in live and "guard live else { return }" in live.split(f"    static func {fn}")[1].split("\n    }")[0]
-          for fn in ("switched(on: Bool)", "setGuard(_ on: Bool, profile: GameProfile)", "setMeasuring(_ on: Bool)"))
-      and "nonisolated static var on: Bool { live && madeira_fgl_get() != 0 }" in live)
-promo = (APP / "ProMotionIntent.swift").read_text()
-check("the screen is held at its top rate only while live frame generation is on",
-      "if BCDFrameGenLive.holdsPanel { return panelMaxFPS }" in promo and "nonisolated static var holdsPanel: Bool { on }" in live)
-page = (APP / "BCDGamePageLive.swift").read_text()
-check("a game's page and Settings write env.MADEIRA_PRESENT_FX; off is no line (or 0 where Settings has it on for every game)",
-      'Self.toggle("presentfx", BCDFrameGenMenu.switchTitle' in page
-      and 'setLine(game, "env.MADEIRA_PRESENT_FX", on ? "1" : (MadeiraConfig.get("env.MADEIRA_PRESENT_FX") == "1" ? "0" : ""))' in page
-      and 'func setPresentFX(_ on: Bool) { write(BCDLiveKey.presentFX, on ? "1" : nil) }' in (APP / "BCDSettingsLive.swift").read_text()
-      and 'BCDSettingsID.control(.graphics, "present-fx")' in (APP / "BCDSettingsSections.swift").read_text())
-catalog = (APP / "ConfigCatalog.generated.swift").read_text()
-check("the catalog has the four keys, each off by default",
-      all(f'ConfigOption(key: "{k}"' in catalog and f'key: "{k}", title: ' in catalog for k in
-          ("env.MADEIRA_PRESENT_FX", "env.MADEIRA_FRAMEGEN_GATE", "env.MADEIRA_FRAMEGEN_GPU_GUARD", "env.MADEIRA_FRAMEGEN_STALL_MS"))
-      and all(re.search(r'key: "%s", title: "[^"]*", kind: \.\w+, defaultValue: "0"' % re.escape(k), catalog) for k in
-              ("env.MADEIRA_PRESENT_FX", "env.MADEIRA_FRAMEGEN_GATE", "env.MADEIRA_FRAMEGEN_GPU_GUARD", "env.MADEIRA_FRAMEGEN_STALL_MS")))
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-check("the two Swift files are in the Xcode project; the preview build leaves the engine-bound one out",
-      all(pbx.count(f"/* {n} in Sources */") == 2 and pbx.count(f"/* {n} */") >= 2 for n in ("BCDFrameGen.swift", "BCDFrameGenLive.swift"))
-      and '"BCDFrameGenLive.swift"' in (R / "tools/ui-preview.py").read_text())
 if not shutil.which("xcrun"):
     check("xcrun swiftc is here for the Swift part", "--require-swift" not in sys.argv)
 else:

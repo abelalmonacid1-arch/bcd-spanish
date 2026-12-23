@@ -4,30 +4,9 @@
 # Modified by BCD (thebcd69), 2026-11-11: HEAD's ios_pool_preserve_big_carve is part of the fixture.
 """env.MADEIRA_POOL_CODE_FOREGROUND = 1: the session's other programs get FEX code buffers of at most 16 MB, and a buffer the
 program being played freed or left behind is held for it for 120 s (virtual_ios.c pool-fg).
-
-Checks:
-  1. the pool-code-policy-test region and ios_pool_fg_class, with a scripted TEB/PEB per process: OFF unless
-     env.MADEIRA_POOL_CODE_FOREGROUND is exactly "1" and BCD_GAME_FOLDER is usable (not unset, empty, a drive root, non-ASCII
-     or too long); GAME for an image inside the folder (ASCII case ignored, '/' and '\\' alike, a separator must follow:
-     "Far Cry 3" does not hold "Far Cry 3 Blood Dragon"), else OTHER (also with no TEB or no process parameters); both
-     variables read at each call; one [pool-fg] line per process; the hold ends at exactly 120 s;
-  2. the real EC_CODE allocation prefix, MEM_RELEASE carve block, merge, cut and exit retire with the real class, on a model of
-     the pool (-Wall -Wextra -Werror, and ASan + UBSan): another program is clamped to 16 MB before the budget, gets no cap
-     lift for a ready free 128 MB carve but a 16 MB piece cut from it, while the game gets the lift (and so does everyone with
-     the switch unset or no game folder); region C's room is no way past the 16 MB either; a carve the game freed is not
-     another program's for 120 s, the game takes it back at once; a run merged from the game's carve and another program's
-     keeps the hold until the game's carve's own 120 s end, and a spent hold is not renewed by such a merge; a new or reused carve takes its
-     holder's class; Far Cry 4 relaunched through Ubisoft Connect: FarCry4.exe #1 exits leaving 128 MB, upc.exe asks 22 s
-     later and gets 16 MB elsewhere, FarCry4.exe #2 gets the 128 MB back (with the switch unset upc.exe takes it, the game
-     starts on 16 MB);
-  3. wiring: every new carve of the tail and region C paths takes the caller's class (the model's tail stands in for the
-     production one); the catalog documents the key (off by default), the session end clears it and
-     BCD_GAME_FOLDER; mk/checks.txt runs this check and check-pool-carve-merge.py in one block.
-NOT covered: the folder the app publishes (check-frontend.py); reading a live PEB; fresh tail placement (a model: bump down
-from the pool's end, no holes); thread scans (stubs); the log text beyond the [pool-fg] count; a device run.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "build/ntdll-unix/virtual_ios.c").read_text()
@@ -134,7 +113,7 @@ static int tail_fg;
 static int allocate(size_t *size_ptr, void **ret)
 {
 ''' + ec + r'''
-    tail_fg = carve_fg;     /* the production tail path gives its new carve .fg = carve_fg (pinned below) */
+    tail_fg = carve_fg;     /* the production tail path gives its new carve .fg = carve_fg */
     (void)kept_big_carve;   /* read by the production tail path after this prefix */
     return FALLBACK_TAIL;
 }
@@ -435,7 +414,7 @@ int main(void)
 }
 '''
 
-# 1-2. the class and the allocator, built twice: warnings as errors, then ASan + UBSan
+# the class and the allocator, built twice: warnings as errors, then ASan + UBSan
 if not cc:
     check("a C compiler for the host test", False)
 else:
@@ -455,22 +434,5 @@ else:
                 print("".join(f"  [{name}] {line}\n" for line in r.stdout.splitlines()), end="")
                 check(f"the scenarios pass ({name})", r.returncode == 0, r.stderr)
 
-# 3. wiring
-check("every new carve takes the caller's class (region C, ml1039 and tail), a skipped piece none",
-      src.count("ios_tail_carves[ios_tail_carve_n].fg = carve_fg;") == 3 and
-      src.count("ios_tail_carves[ios_tail_carve_n].fg = 0;") == 1)
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-bridge = cut((root / "app/Madeira/WineProcessBridge.m").read_text(), "static void wine_session_end(void)\n{")
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the catalog documents the key, off by default; the session end clears it and the game folder",
-      re.search(r'"env\.MADEIRA_POOL_CODE_FOREGROUND": \{[^}]*"default": "0"', gen) is not None
-      and re.search(r'key: "env\.MADEIRA_POOL_CODE_FOREGROUND"[^\n]*defaultValue: "0"', cat) is not None
-      and 'unsetenv("MADEIRA_POOL_CODE_FOREGROUND");' in bridge and 'unsetenv("BCD_GAME_FOLDER");' in bridge)
-step = re.search(r"^## Check the code-buffer merge and the policy for the program being played\n(.*?)(?=^## |\Z)",
-                 wf, re.S | re.M)
-check("mk/checks.txt runs this check and check-pool-carve-merge.py in one block",
-      step is not None and "python3 tests/host/check-pool-code-policy.py" in step.group(1)
-      and "python3 tests/host/check-pool-carve-merge.py" in step.group(1))
 print("PASS: pool-code-policy" if ok else "FAILED: pool-code-policy")
 sys.exit(0 if ok else 1)

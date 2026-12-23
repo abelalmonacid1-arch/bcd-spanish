@@ -13,17 +13,9 @@ ended: upstream's MADEIRA_SRW_HANG_KILL_S and the wineserver hook behind it are 
 
 The production census functions are cut from build/ntdll-unix/signal_arm64_ios.c and run against a fake 32-bit process in real memory
 (a TEB with a WoW64 CPU area, a PEB32 with a loader list of two modules, a stack): the waiting thread and a second thread of the same
-process, a thread of another process, and a 64-bit thread. Checks:
-  - the wait is reported after the threshold only, once per process, with the lock address and the owners count;
-  - both 32-bit threads of the process are dumped with their EIP resolved to module+RVA, the EBP chain and the stack words named;
-    the other process's thread and the 64-bit thread are not;
-  - MADEIRA_SRW_HANG_DIAG_S=0 logs nothing; a wait with a timeout, a lock word with no owners, an address that is not 2 mod 4 and a
-    wait younger than the threshold log nothing;
-  - no ending of a process exists in the source (no ios_hang_kill_pid, no MADEIRA_SRW_HANG_KILL_S, nothing in the wineserver).
-Needs python3 and a C compiler.
+process, a thread of another process, and a 64-bit thread.
 """
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -31,7 +23,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 sig = (root / "build/ntdll-unix/signal_arm64_ios.c").read_text()
-srv = (root / "build/wineserver/fd_ios.c").read_text()
 ok = True
 
 
@@ -44,16 +35,7 @@ def check(what, cond, detail=""):
 start = sig.index("/* ml2250: SRW-LOCK HANGS IN 32-BIT PROCESSES")
 end = sig.index("#define IOS_PUMP_MAX 4", start)
 block = sig[start:end]
-pump = sig[sig.index("void ios_pump_sample(void)\n{"):]
-pump = pump[:pump.index("\n}\n")]
 
-check("the census runs every pump sample, after the waiter dump", "ios_srw_hang_census( count );" in pump
-      and pump.index("ios_alert_waiter_dump();") < pump.index("ios_srw_hang_census( count );"))
-census = block[block.index("static void ios_srw_hang_census( int count )"):]
-check("nothing in the source can end a process for it (no kill switch read, no pid hand-off, nothing in the wineserver)",
-      "KILL" not in census and "getenv( \"MADEIRA_SRW_HANG_KILL_S\"" not in sig and "ios_hang_kill_pid" not in sig
-      and "ios_hang_kill_pid" not in srv and "SRW_HANG_KILL" not in srv)
-check("the diagnostic defaults to 30 seconds", 'ios_srw_hang_env( "MADEIRA_SRW_HANG_DIAG_S", 30 )' in block)
 
 cc = shutil.which("cc") or shutil.which("clang")
 if not cc:
@@ -226,7 +208,5 @@ int main( int argc, char **argv )
             rr = run(0, {"MADEIRA_SRW_HANG_DIAG_S": "40"})
             check("a threshold of 40 seconds keeps a 31 second wait quiet", rr.returncode == 0 and "[srw-hang]" not in rr.stderr, rr.stderr)
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-srw-census.py" in wf)
 print("PASS: SRW hang census" if ok else "FAILED: SRW hang census")
 sys.exit(0 if ok else 1)

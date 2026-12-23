@@ -4,21 +4,6 @@
 """env.MADEIRA_UBI_CEF (on unless 0): Ubisoft Connect's browser upc.exe gets Chromium's process-count switches
 (process_ios.c ubi_cef_cmdline), and a checked libcef.dll build keeps them (virtual_ios.c ios_ubi_cef_patch: for a build
 listed in ios_ubi_cef_builds the je that discards the command line becomes nop; jmp, in the process's own view).
-
-Checks (the production functions cut from the source into one harness, -Wall -Wextra -Werror, ASan + UBSan):
-  1. ubi_cef_kind: upc.exe without --type= is the browser, upc.exe --type= and UplayWebCore.exe are helpers, others not CEF;
-     ubi_cef_cmdline: a plain line gets exactly the five switches, a line that has some keeps them and gets only the missing
-     ones, its own --js-flags= gets no --jitless, jitless 0 adds none, a bare "--" gives -2, a too-small buffer -1;
-  2. ios_ubi_cef_locate + ios_ubi_cef_apply on a synthetic PE32 DLL: the listed build (export name libcef.dll, stamp, size,
-     the ten bytes at the RVA and the jump target's) is located and exactly 0f 84 -> 90 e9 changes; a wrong stamp, size,
-     site bytes or jump target, PE32+, x64, not a DLL or another export name: nothing located or changed; truncated headers
-     and views: nothing located, no read past the view; ios_ubi_cef_browser_process: upc.exe without --type= only; with
-     UBI_LIBCEF_PATH=<a 32-bit libcef.dll> (only read): the listed build is accepted at RVA 0x287464, two bytes change;
-  3. wiring: the call right after ios_sc_render_handler_patch in map_image_into_view, before the section protections; the
-     switch read with getenv at each call, off only for exactly "0", in both files; the [ubi-cef] tail goes through
-     ios_cmdline_tail; the catalog (default 1), the session end, CI; no MADEIRA_UBI_CEF_FLAGS in build/ntdll-unix.
-NOT covered: running the NtCreateUserProcess block and ios_ubi_cef_patch (neither file builds on a host; checked as text); a
-real libcef.dll unless UBI_LIBCEF_PATH is set; that FEX and Chromium then behave (device only). Needs a C compiler.
 """
 from pathlib import Path
 import os, re, shutil, struct, subprocess, sys, tempfile
@@ -202,34 +187,5 @@ else:
             for (what, _, want), got in zip(CASES, r.stdout.splitlines() + [None] * len(CASES)):
                 check(what, got is not None and (want.fullmatch(got) if isinstance(want, re.Pattern) else got == want), got)
 
-# ---- wiring -----------------------------------------------------------------------------------------------------------
-mapper = cut(virt, "static NTSTATUS map_image_into_view(")
-call = re.search(r"\n\s*ios_sc_render_handler_patch\( ptr, total_size, nt, sec, nt_name \);\n(?:\s*/\*.*\*/\n)*"
-                 r"\s*ios_ubi_cef_patch\( ptr, total_size, nt, nt_name \);\n", mapper)
-check("ios_ubi_cef_patch is called once, right after ios_sc_render_handler_patch, before the section protections",
-      call is not None and mapper.count("ios_ubi_cef_patch(") == 1
-      and call.end() < mapper.index("set_vprot( view, ptr + sec[i].VirtualAddress") < mapper.index("mprotect_exec("))
-create = cut(proc, "NTSTATUS WINAPI NtCreateUserProcess(")
-block = create[create.rindex("{", 0, create.index('getenv( "MADEIRA_UBI_CEF" )')):]
-block = block[:block.index("\n    }\n")]
-for what, body in (("virtual_ios.c ios_ubi_cef_patch", cut(virt, "static void ios_ubi_cef_patch(")),
-                   ("process_ios.c NtCreateUserProcess", block)):
-    var = re.search(r'const char \*(\w+) = getenv\( "MADEIRA_UBI_CEF" \);', body)
-    check(f'{what}: the switch is read with getenv at each call, off only for exactly "0"',
-          var is not None and body.count('getenv( "MADEIRA_UBI_CEF" )') == 1
-          and not re.search(r"\bstatic\b", body.split("\n", 1)[1])
-          and re.search(r"\(\s*{0} && {0}\[0\] == '0' && !{0}\[1\]\s*\)".format(var.group(1)), body) is not None)
-check("the process block rewrites only the browser's line, refuses nothing, logs its tail via ios_cmdline_tail( nbuf, o, tail )",
-      "kind == UBI_BROWSER" in block and "ubi_cef_cmdline( params->CommandLine.Buffer, cl_len," in block
-      and "ios_cmdline_tail( nbuf, o, tail );" in block and "return" not in block)
-gen, cat = ((root / f).read_text() for f in ("build/tools/gen-config-catalog.py", "app/Madeira/ConfigCatalog.generated.swift"))
-check("the catalog documents env.MADEIRA_UBI_CEF, default 1; the session end clears it; CI runs this check",
-      re.search(r'"env\.MADEIRA_UBI_CEF": \{[^}]*"default": "1"', gen) is not None
-      and re.search(r'key: "env\.MADEIRA_UBI_CEF",[^\n]*defaultValue: "1"', cat) is not None
-      and 'unsetenv("MADEIRA_UBI_CEF");' in (root / "app/Madeira/WineProcessBridge.m").read_text()
-      and "python3 tests/host/check-ubi-cef.py" in (root / "build/obj/build-definition.txt").read_text())
-stale = [p.name for p in sorted((root / "build/ntdll-unix").iterdir()) if p.is_file()
-         and "MADEIRA_UBI_CEF_FLAGS" in p.read_text(errors="replace")]
-check("no MADEIRA_UBI_CEF_FLAGS in build/ntdll-unix", not stale, stale)
 print("PASS: ubi-cef" if ok else "FAILED: ubi-cef")
 sys.exit(0 if ok else 1)

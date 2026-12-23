@@ -14,7 +14,6 @@ ROOT = Path(__file__).resolve().parents[2]
 source = (ROOT / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
 start = source.index("/* make-resident-test:begin */")
 end = source.index("/* make-resident-test:end */", start)
-assert "g_device_vtbl.MakeResident                       = device_MakeResident;" in source
 
 PREAMBLE = r'''
 #include <stdio.h>

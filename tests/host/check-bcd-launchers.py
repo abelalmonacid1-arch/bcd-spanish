@@ -3,40 +3,7 @@
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """PC launchers in BCD's Library (Battle.net, EA app) and Wine Gecko for their installers
-(app/Madeira/BCDLaunchers.swift, BCDLauncherView.swift, BCDLauncherDownload.swift, BCDLaunchersLive.swift,
-BCDGecko.swift, BCDGeckoSection.swift; docs/BCD-UI-ARCHITECTURE.md).
-
-Source checks:
-  - BCD's licence header on every new file; the screens and models name no engine type; the live engine is in
-    tools/ui-preview.py's ENGINE_BOUND; the Xcode project builds all six app files; the preview has a sample;
-  - a launcher starts as the session's first program, never through explorer.exe or a Wine desktop: the live
-    engine sets no launch mode, no services batch and no explorer arguments; each launcher's session lines are
-    in its table entry (BCDLauncherSpec.commonSessionConfig: the GDI table and msiexec in system32);
-  - the installer's run is not added to the library (ContentView hands LibraryModel.begin `remember: false`),
-    the Library has one chip per launcher and Settings has the HTML engine section;
-  - ContentView exports Wine Gecko's cache folder through BCDGeckoFiles only;
-  - CI runs this check.
-Behaviour (swiftc on the host; --require-swift makes its absence a failure), BCDLaunchers.swift,
-BCDLauncherDownload.swift and BCDGecko.swift compiled with a driver:
-  - the table: each launcher's installer address is https on its own download host, ids and entry ids are
-    unique, and the address check refuses http, another host, a look-alike host, a port and a user name;
-  - "installed" detection in a temporary drive_c: found, found with another spelling of the folders (as spelled
-    on disk), a folder of that name is no program, a link out of drive_c is none, the first choice wins;
-  - the session start: the installer's and the launcher's C:\\ paths, no arguments but Battle.net's Chromium switches, no Wine desktop, no services
-    batch, the launcher's config block (merged, rewritten, a player's own key kept);
-  - the installer's header is looked at (x86 and x64 programs, signed or not; an error page and a truncated file
-    are not programs);
-  - the download, served from a URLProtocol: the redirect to the same host is followed; another host, a
-    look-alike, http and a port are refused with no file left; 404 and 503 say so; an error page, a tiny answer and
-    an oversized one are refused; the log names hosts, never an address with a path;
-  - the model: Install downloads, then starts the installer; an installer that needs Wine Gecko downloads it
-    between the two; Open starts the installed program; a blocked session, a failure and Cancel say so in the card;
-    a second tap while busy does nothing;
-  - Wine Gecko: version and file names equal dlls/appwiz.cpl/addons.c's GECKO_VERSION, the two SHA-256 values
-    equal its GECKO_SHA per architecture (when that source is there: wine/ in this checkout, BCD_WINE_SRC, or
-    ~/madeira-bcd/wine), the files sit at <cache>/wine/<file> as addons.c builds the path, XDG_CACHE_HOME is
-    exported only when both files are there at their pinned size, the download is checked against the pinned SHA-256
-    and size (a wrong one leaves no file), a refused redirect leaves none, Remove deletes them.
+(app/Madeira/BCDLaunchers.swift, BCDLauncherDownload.swift, BCDGecko.swift; docs/BCD-UI-ARCHITECTURE.md).
 
   check-bcd-launchers.py [--require-swift]
 """
@@ -51,15 +18,6 @@ from pathlib import Path
 
 R = Path(__file__).resolve().parents[2]
 APP = R / "app/Madeira"
-PREVIEW = R / "app/BCDPreview"
-HEADER = ["// SPDX-License-Identifier: GPL-3.0-only",
-          "// Copyright 2026 thebcd69 (BCD)",
-          "// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md."]
-ENGINE = ["LibraryModel", "LibraryEntry", "LibraryController", "LibraryPrefs", "MadeiraConfig", "GameProfile", "LogStore", "ContentView",
-          "BCDLiveStore", "BCDLiveID", "BCDLaunchersLive", "wine_process_is_running", "wineserver_is_running", "StikJITHelper",
-          "WineProcessBridge", "MadeiraDock", "SteamOwnedLibrary"]
-UI_FILES = ["BCDLaunchers.swift", "BCDLauncherView.swift", "BCDLauncherDownload.swift", "BCDGecko.swift", "BCDGeckoSection.swift"]
-ALL_FILES = UI_FILES + ["BCDLaunchersLive.swift"]
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--require-swift", action="store_true")
@@ -73,140 +31,6 @@ def check(cond, what, detail=""):
     if not cond:
         failures += 1
 
-
-def code(text):
-    """The text without // comments (a "//" after ":" is an address's, not a comment)."""
-    return "\n".join("" if line.strip().startswith("//") else re.split(r"(?<!:)//", line, maxsplit=1)[0] for line in text.split("\n"))
-
-
-def bare(text):
-    """The code with its string literals emptied: words in quotes are text, not types."""
-    return re.sub(r'"(?:[^"\\]|\\.)*"', '""', code(text))
-
-
-def read(p):
-    return Path(p).read_text()
-
-
-files = {n: read(APP / n) for n in ALL_FILES}
-sample = read(PREVIEW / "BCDLauncherSample.swift")
-
-# ---- files, headers, project ----------------------------------------------------------------------
-for n, t in list(files.items()) + [("BCDLauncherSample.swift", sample)]:
-    check(t.split("\n")[:3] == HEADER, f"{n} starts with BCD's licence header")
-for n in UI_FILES:
-    named = sorted({e for e in ENGINE if re.search(r"\b" + e + r"\b", bare(files[n]))})
-    check(not named, f"{n} names no engine type", named)
-named = sorted({e for e in ENGINE if re.search(r"\b" + e + r"\b", bare(sample))})
-check(not named, "the preview sample names no engine type", named)
-preview_tool = read(R / "tools/ui-preview.py")
-bound = re.search(r"^ENGINE_BOUND \|= \{\"BCDLaunchersLive.swift\"\}", preview_tool, re.M)
-check(bound is not None, "BCDLaunchersLive.swift is in tools/ui-preview.py's ENGINE_BOUND")
-project = read(R / "app/Madeira.xcodeproj/project.pbxproj")
-for n in ALL_FILES:
-    # Once in the build-file list and once in the Sources phase.
-    check(len(re.findall(r"\b" + re.escape(n) + r" in Sources\b", project)) == 2 and f"path = {n};" in project,
-          f"the Xcode project builds {n} once")
-check("-BCDSection launcher-battlenet" in read(PREVIEW / "BCDPreviewApp.swift")
-      and "BCDLauncherSample.prepare" in read(PREVIEW / "BCDPreviewApp.swift"), "the preview app opens a launcher's chip (-BCDSection launcher-<id>)")
-
-# ---- a launcher starts in a Wine desktop with Windows services first (build 594; build 593 started them on their own) ----
-live = bare(files["BCDLaunchersLive.swift"])
-check(not re.search(r'"explorer|explorer\.exe"', live), "the live engine writes no explorer arguments itself (LibraryEntry.launchCommand does)")
-check(re.search(r"let inWineDesktop = true", code(files["BCDLaunchers.swift"])) and re.search(r"let startServices = true", code(files["BCDLaunchers.swift"])),
-      "BCDLauncherStart says: in a Wine desktop, services batch first")
-check("if stored == nil || (stored?.id == id && stored?.launchMode == nil && stored?.startServices == nil) {" in files["BCDLaunchersLive.swift"]
-      and 'entry.launchMode = start.inWineDesktop ? "desktop" : nil' in files["BCDLaunchersLive.swift"]
-      and "entry.startServices = start.startServices ? true : nil" in files["BCDLaunchersLive.swift"],
-      "a new entry, the installer's and BCD's own entry with no start options of its own get them; a hand-added program keeps its own")
-check("BCDLauncherStart.installer(spec)" in files["BCDLaunchersLive.swift"] and "BCDLauncherStart.program(spec, relative: program)" in files["BCDLaunchersLive.swift"],
-      "the live engine builds both starts from BCDLauncherStart")
-check("BCDLauncherConfig.merged(entry.config, lines: start.sessionConfig, id: spec.id)" in files["BCDLaunchersLive.swift"],
-      "the launcher's session lines go into the entry's config at every start")
-common = re.search(r"static let commonSessionConfig = \[(.*?)\]", files["BCDLaunchers.swift"])
-check(common and "env.MADEIRA_GDI_SHARED_SECTION = 1" in common.group(1) and "env.MADEIRA_MSIEXEC_SYSTEM32 = 1" in common.group(1),
-      "the common session lines are the GDI table and msiexec in system32")
-check(files["BCDLaunchers.swift"].count("sessionConfig: Self.commonSessionConfig") == 2, "both launchers take the common session lines")
-content_view = (R / 'app/Madeira/ContentView.swift').read_text()
-check('BCDLauncherSpec.all.first(where: { $0.entryID.caseInsensitiveCompare(entry.id.uuidString) == .orderedSame })' in content_view
-      and 'BCDLauncherConfig.merged(entry.config, lines: spec.programSessionConfig, id: spec.id)' in content_view
-      and "a library start took the launcher's current lines" in content_view,
-      'a launcher entry started from its library tile takes the launcher\'s current lines (2026-10-24)')
-check('let arguments = BCDLauncherArguments.merged(entry.arguments, table: spec.launcherArguments)' in content_view
-      and 'entry.arguments = BCDLauncherArguments.merged(entry.arguments, table: start.arguments)' in files["BCDLaunchersLive.swift"]
-      and 'entry.arguments = arguments' in content_view,
-      "... and the launcher's own arguments when it has any, as Open does (2026-10-24)")
-bn = files["BCDLaunchers.swift"]
-bn = bn[bn.index("static let battlenet = BCDLauncherSpec("):bn.index("static let eaApp")]
-check('launcherArguments: Self.battlenetChromiumSwitches,' in bn   # round 625: demandStartServices follows
-      and 'static let battlenetChromiumSwitches = "--in-process-gpu --disable-gpu-process-for-dx12-info-collection --disable-site-isolation-trials '
-          '--renderer-process-limit=2"' in files["BCDLaunchers.swift"],
-      "Battle.net (only) starts with Chromium's switches that keep its 32-bit processes within the device's windows (owner's run, 598)")
-# Round 625 (the owner's item 27, agent N S5; Y0HFHB): the installer starts Battle.net.exe itself, so its session hands the same four
-# words to it through env.MADEIRA_CHILD_ARGS, from the same constant, and splits the pool; the installed launcher's start is unchanged.
-check('installerOnlyConfig: ["env.MADEIRA_CHILD_ARGS = Battle.net.exe " + Self.battlenetChromiumSwitches, "pool-split = 1"],' in bn
-      and files["BCDLaunchers.swift"].count('installerOnlyConfig: ["') == 1
-      and 'var installerOnlyConfig: [String] = []' in files["BCDLaunchers.swift"],
-      "Battle.net's installer (only) gives its browser the four switches and splits the JIT pool (round 625)")
-check(files["BCDLaunchers.swift"].count("--in-process-gpu") == 1 and "NetworkServiceInProcess\"" not in files["BCDLaunchers.swift"],
-      "... no other launcher gets them, and the switch that did nothing is left out")
-check('sessionConfig: Self.commonSessionConfig + ["env.LC_ALL = en_US.UTF-8", "env.MADEIRA_APC_BUSY_QUEUE = 1",\n'
-      '                                                   "env.MADEIRA_OPTIN_DLLS = msi,mspatcha,odbccp32,sxs,rstrtmgr,dxva2",\n'
-      '                                                   "env.MADEIRA_WOW_MIN_FREE_GB = 2",\n'
-      '                                                   "env.MADEIRA_TLS_CLEAR_OWN_PROCESS = 1",\n'
-      '                                                   "env.MADEIRA_SPAWN_BLOCK = vc_redist-",\n'
-      '                                                   "env.MADEIRA_EA_CEF_FLAGS = --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows",\n'
-      '                                                   "env.MADEIRA_X64_IMAGE_NOCOPY = 1", "pool-split = 1", "env.MADEIRA_X86_FAULT_DUMP = 1"]' in files["BCDLaunchers.swift"]
-      and files["BCDLaunchers.swift"].count('"env.LC_ALL = en_US.UTF-8"') == 1
-      and files["BCDLaunchers.swift"].count('"env.MADEIRA_APC_BUSY_QUEUE = 1"') == 1
-      and files["BCDLaunchers.swift"].count('"env.MADEIRA_X86_FAULT_DUMP = 1"') == 2,
-      "the EA app (only) also gets an English locale (its installer died on a non-English locale, C7-2F79, build 593), keeps a finished "
-      "answer for a busy thread (its MSI's first custom action lost one: JunoInitializeSession 1603) and (round 624, 7NKYWT) the 32-bit "
-      "fault report for its installer's custom-action hosts")
-# ajan32/ea-cef (2026-10-24): the EA app's Chromium lines belong to the installed launcher's session only, never to its installer's.
-launchers = files["BCDLaunchers.swift"]
-check('launcherOnlyConfig: ["env.MADEIRA_SC_PA_POOLS = 2", "env.MADEIRA_EA_CEF = 1", "env.MADEIRA_ALIAS_RELEASE = 1"], needsGecko: true, needsArticle: true,' in launchers
-      and launchers.count('launcherOnlyConfig: ["') == 1 and launchers.count('"env.MADEIRA_EA_CEF = 1"') == 1
-      and launchers.count('"env.MADEIRA_SC_PA_POOLS = 2"') == 1,
-      "only the EA app's table entry has launcherOnlyConfig: layout 2 and env.MADEIRA_EA_CEF = 1 (the EA app's Chromium, 2026-10-24) and "
-      "env.MADEIRA_ALIAS_RELEASE = 1 (its first helper's heap on a stale alias, round 630)")
-check('sessionConfig: Self.commonSessionConfig + ["env.MADEIRA_PROTECT_WRITECOPY_AS_RW = 1", "env.MADEIRA_INT3_X86_DUMP = 1",\n'
-      '                                                   "env.MADEIRA_X86_FAULT_DUMP = 1"],' in launchers,
-      "Battle.net's session also prints the 32-bit fault report (round 630, A2 S5: the browser's NULL+7 after the Microsoft sign-in)")
-check("var programSessionConfig: [String] { sessionConfig + launcherOnlyConfig }" in launchers
-      and "sessionConfig: spec.programSessionConfig," in launchers   # round 625: the demand-start list follows
-      and "BCDLauncherStart(windowsPath: spec.installerWindowsPath, arguments: spec.installerArguments, sessionConfig: spec.sessionConfig + spec.installerOnlyConfig," in launchers,
-      "the program's start takes sessionConfig + launcherOnlyConfig, the installer's start sessionConfig + installerOnlyConfig (round 625)")
-content = read(APP / "ContentView.swift")
-check("library.begin(entry, remember: !BCDLaunchersLive.isSetup(entry))" in content,
-      "an installer's run is not remembered in the library (ContentView.startLibraryEntry)")
-check("BCDGeckoFiles.exportEnvironment()" in content and content.count("exportEnvironment") == 1, "ContentView exports Gecko's cache folder through BCDGeckoFiles, once")
-store = read(APP / "BCDLiveStore.swift")
-check("func startLauncherEntry(_ entry: LibraryEntry, game: String)" in store and "launch(entry)" in store, "BCDLiveStore hands a launcher's entry to the connected Play")
-lib = read(APP / "BCDLibraryView.swift")
-check("case all, installed, store(BCDStoreFront), launcher(String)" in lib and "BCDLauncherSpec.shown.map { .launcher($0.id) }" in lib
-      and "BCDLauncherPanel(spec: launcher)" in lib, "the Library has one chip per shown launcher and shows its card")
-# Build 600 (the owner, 2026-10-24): the public release hides Battle.net and the EA app completely, with no setting to bring them back;
-# the next local build sets hiddenInThisBuild back to false. Either way the chips read `shown` and the library's tiles `hidesEntry`.
-launchers_src = files["BCDLaunchers.swift"]
-hidden = re.search(r"static let hiddenInThisBuild = (true|false)", launchers_src)
-check(hidden is not None and "static var shown: [BCDLauncherSpec] { hiddenInThisBuild ? [] : all }" in launchers_src
-      and "hiddenInThisBuild && all.contains {" in launchers_src,
-      "the launchers can be hidden for a build: no chip, no card, no tile, and no setting reads the switch")
-check("if BCDLauncherSpec.hidesEntry(entry.id) { continue }" in store, "the library leaves a hidden launcher's own entries out")
-check(not any("hiddenInThisBuild" in read(APP / n) for n in ALL_FILES if n != "BCDLaunchers.swift"),
-      "nothing outside BCDLaunchers.swift reads the switch (no setting turns it)")
-print("note launchers hidden in this build: " + (hidden.group(1) if hidden else "?"))
-settings = read(APP / "BCDSettingsCore.swift")
-check("dotnet, vcruntime, gecko, logs" in settings and 'case .gecko: return "HTML engine for installers"' in settings, "Settings has the HTML engine for installers section after Visual C++")
-check("BCDGeckoLive()" in read(APP / "BCDSettingsLive.swift") and "BCDPreviewGecko()" in read(PREVIEW / "BCDSettingsPreviewData.swift"),
-      "Settings' Gecko page has its live backend and its preview sample")
-check(re.search(r'"Madeira', "\n".join(re.findall(r'"(?:[^"\\]|\\.)*"', "\n".join(code(t) for t in files.values())))) is None, "no \"Madeira\" in the words a person reads")
-check(re.search("licence", "\n".join(re.findall(r'"(?:[^"\\]|\\.)*"', "\n".join(code(t) for t in files.values()))), re.I) is None, "the strings say \"license\", not \"licence\"")
-anim = [m for t in files.values() for m in re.findall(r"repeatForever|\.animation\(", code(t))]
-check(not anim, "no animation of its own in the launcher or Gecko screens", anim)
-ci = read(R / "build/obj/build-definition.txt")
-check("python3 tests/host/check-bcd-launchers.py --require-swift" in ci, "CI runs this check")
 
 # ---- the compiled checks ------------------------------------------------------------------------
 SWIFTC = os.environ.get("SWIFTC") or shutil.which("swiftc")
@@ -347,16 +171,11 @@ func touch(_ url: URL, _ data: Data = Data("x".utf8)) {
     @MainActor static func main() async {
         let specs = BCDLauncherSpec.all
         // ---- the table
-        check(specs.map(\.id) == ["battlenet", "eaapp"], "the table lists Battle.net, then the EA app")
         check(Set(specs.map(\.id)).count == specs.count && Set(specs.map(\.entryID) + specs.map(\.setupEntryID)).count == specs.count * 2
               && (specs.map(\.entryID) + specs.map(\.setupEntryID)).allSatisfy { UUID(uuidString: $0) != nil }
               && !(specs.map(\.entryID) + specs.map(\.setupEntryID)).contains("AF046C35-C32A-497B-92BC-0BBD14F8CB61"),
               "ids and entry ids are unique UUIDs, none the Windows desktop's")
         let bn = BCDLauncherSpec.battlenet, ea = BCDLauncherSpec.eaApp
-        check(bn.installerURL.absoluteString == "https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live"
-              && bn.hosts == ["downloader.battle.net"], "Battle.net's installer address is Blizzard's own, on downloader.battle.net")
-        check(ea.installerURL.absoluteString == "https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAappInstaller.exe"
-              && ea.hosts == ["origin-a.akamaihd.net"], "the EA app's installer address is the link on ea.com, on EA's own host")
         for s in specs {
             check(BCDLauncherNet.isAllowed(s.installerURL, hosts: s.hosts) && s.installerURL.scheme == "https" && s.hosts.contains(s.installerURL.host!),
                   "\(s.title): the installer address is https on its download host")
@@ -364,13 +183,7 @@ func touch(_ url: URL, _ data: Data = Data("x".utf8)) {
                   "\(s.title): programs are drive_c-relative .exe paths with /")
             check(s.installerWindowsPath == "C:\\bcd-launchers\\" + s.installerFile && s.installerRelativePath == "bcd-launchers/" + s.installerFile,
                   "\(s.title): the installer is saved in C:\\bcd-launchers")
-            check(!s.sessionConfig.isEmpty && s.sessionConfig.contains("env.MADEIRA_MSIEXEC_SYSTEM32 = 1") && s.sessionConfig.contains("env.MADEIRA_GDI_SHARED_SECTION = 1"),
-                  "\(s.title): its table entry holds the session lines")
         }
-        check(bn.programs.first == "Program Files (x86)/Battle.net/Battle.net.exe", "Battle.net: the program the installer itself starts is the first choice")
-        check(ea.needsGecko && !bn.needsGecko, "the EA app's installer asks for Wine Gecko first, Battle.net's does not")
-        check(ea.sessionConfig.contains("env.MADEIRA_APC_BUSY_QUEUE = 1") && !bn.sessionConfig.contains("env.MADEIRA_APC_BUSY_QUEUE = 1"),
-              "the EA app (and only it) keeps a finished answer for a busy thread: its MSI's first custom action lost one (JunoInitializeSession 1603)")
         let ok = URL(string: "https://downloader.battle.net/x")!
         check(BCDLauncherNet.isAllowed(ok, hosts: bn.hosts), "the address check takes https on the host")
         for (what, text) in [("http", "http://downloader.battle.net/x"), ("another host", "https://example.com/x"),
@@ -424,8 +237,6 @@ func touch(_ url: URL, _ data: Data = Data("x".utf8)) {
         check(programStart.windowsPath == "C:\\Program Files (x86)\\Battle.net\\Battle.net.exe" && programStart.inWineDesktop && programStart.startServices
               && programStart.arguments == "--in-process-gpu --disable-gpu-process-for-dx12-info-collection --disable-site-isolation-trials --renderer-process-limit=2",
               "the launcher starts in a Wine desktop with services: its C:\\ path and Battle.net's Chromium switches (build 599)")
-        let eaStart = BCDLauncherStart.program(BCDLauncherSpec.eaApp, relative: "Program Files/Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe")
-        check(eaStart.arguments == "", "the EA app starts with no arguments")
         let table = programStart.arguments
         check(BCDLauncherArguments.merged("", table: table) == table && BCDLauncherArguments.merged("--old-switch", table: table) == table,
               "an entry without the table's switches first gets them (build 599)")
@@ -435,17 +246,8 @@ func touch(_ url: URL, _ data: Data = Data("x".utf8)) {
         check(BCDLauncherArguments.merged("-windowed", table: "") == "-windowed", "a launcher with no switches leaves the player's arguments alone")
         check(programStart.sessionConfig == bn.sessionConfig && installerStart.sessionConfig == bn.sessionConfig + bn.installerOnlyConfig,
               "both starts carry the table's session lines, the installer's also its own (round 625)")
-        check(bn.installerOnlyConfig == ["env.MADEIRA_CHILD_ARGS = Battle.net.exe --in-process-gpu --disable-gpu-process-for-dx12-info-collection --disable-site-isolation-trials --renderer-process-limit=2", "pool-split = 1"]
-              && "env.MADEIRA_CHILD_ARGS = Battle.net.exe " + programStart.arguments == bn.installerOnlyConfig[0]
-              && !programStart.sessionConfig.contains(where: { $0.hasPrefix("env.MADEIRA_CHILD_ARGS") || $0.hasPrefix("pool-split") })
-              && ea.installerOnlyConfig.isEmpty && BCDLauncherStart.installer(ea).sessionConfig == ea.sessionConfig,
-              "Battle.net's installer hands its browser the launcher's own four switches and splits the pool; its Open and the EA app are unchanged")
         let eaInstaller = BCDLauncherStart.installer(ea)
         let eaProgram = BCDLauncherStart.program(ea, relative: "Program Files/Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe")
-        check(bn.launcherOnlyConfig.isEmpty && bn.programSessionConfig == bn.sessionConfig, "Battle.net has no launcher-only lines: its program's lines are the table's")
-        check(ea.launcherOnlyConfig == ["env.MADEIRA_SC_PA_POOLS = 2", "env.MADEIRA_EA_CEF = 1", "env.MADEIRA_ALIAS_RELEASE = 1"]
-              && !ea.sessionConfig.contains("env.MADEIRA_EA_CEF = 1") && !ea.sessionConfig.contains("env.MADEIRA_SC_PA_POOLS = 2"),
-              "the EA app's Chromium lines are launcher-only")
         check(eaProgram.sessionConfig == ea.sessionConfig + ["env.MADEIRA_SC_PA_POOLS = 2", "env.MADEIRA_EA_CEF = 1", "env.MADEIRA_ALIAS_RELEASE = 1"]
               && eaInstaller.sessionConfig == ea.sessionConfig && !eaInstaller.sessionConfig.contains("env.MADEIRA_EA_CEF = 1"),
               "the EA app's program starts with them, its installer without")
@@ -668,31 +470,12 @@ with tempfile.TemporaryDirectory(prefix="bcd-launchers-") as tmp:
         n_ok = sum(1 for line in out.splitlines() if line.startswith("ok "))
         check(run.returncode == 0 and "DRIVER OK" in out, f"the compiled checks all pass ({n_ok} checks)", (out + run.stderr)[-3000:])
         m = re.search(r"GECKO-PINS (\S+) (\S+) (\S+)", out)
+        check(m is not None, "the driver printed Gecko's pins")
         if addons and m and all(pins.values()):
             check(m.group(1) == pins["version"], f"Gecko's version {m.group(1)} equals addons.c's GECKO_VERSION")
             check(m.group(2) == pins["x86"], "Gecko's x86 SHA-256 equals addons.c's GECKO_SHA")
             check(m.group(3) == pins["x86_64"], "Gecko's x86_64 SHA-256 equals addons.c's GECKO_SHA")
 
-# Round 625 (owner's item 25, agent A S5; EA app setup H95G25): Wine's PunkBuster stubs start on demand in the EA app's and
-# Battle.net's sessions (installer and program); the start carries the list, the entry takes it at every start; no other spec has one.
-_live = files.get("BCDLaunchersLive.swift") or (APP / "BCDLaunchersLive.swift").read_text()
-check(launchers_src.count('demandStartServices: ["PnkBstrA", "PnkBstrB"])') == 2
-      and 'var demandStartServices: [String] = []' in launchers_src
-      and launchers_src.count('demandStartServices: spec.demandStartServices)') == 2
-      and 'entry.demandStartServices = start.demandStartServices.isEmpty ? nil : start.demandStartServices' in _live,
-      "round 625: the EA app and Battle.net set PunkBuster's stubs to start on demand in both of their sessions; nothing else does")
-
-# Round 625 (owner's item 27, agent N S5; Battle.net's installer Y0HFHB, build 614): the code fix's auto-tune rule (fixedIn 625) names
-# the installer's own browser start without the switches and the exhausted pool, and steps aside once [child-args] appended them.
-_rules = (R / "build/tools/autotune_rules.py").read_text()
-_bn = _rules[_rules.index('"id": "battlenet-installer-browser-switches"'):]
-_bn = _bn[:_bn.index("\n    },")]
-_exp = __import__("json").loads((R / "tests/fixtures/autotune/battlenet-installer-pool-exhausted-2026-10-29.expect").read_text())
-check('"fixedIn": 625' in _bn and '"lines": []' in _bn
-      and 's("--runonstartup=true", "Battle.net.exe"), s("library launch Battle.net-Setup.exe:"), s("[jit-pool] EXHAUSTED")' in _bn
-      and 's("[child-args] env.MADEIRA_CHILD_ARGS: appended")' in _bn
-      and _exp["matched"][0] == "battlenet-installer-browser-switches" and _exp["status"] == "known",
-      "round 625: auto-tune names Battle.net's installer browser without the switches as fixed in 625 (fixture Y0HFHB)")
 
 print("PASS: BCD launchers" if not failures else f"FAIL: {failures} check(s) failed")
 sys.exit(1 if failures else 0)

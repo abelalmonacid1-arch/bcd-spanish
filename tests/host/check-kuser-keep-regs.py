@@ -12,10 +12,7 @@ address and the TLS pointer it computed was off by exactly the relocation.
 
 That rebase is also what lets the next read through a rebased register go straight to the real page instead of faulting into
 the service again, so every game that reads KUSER often runs with it today. In BCD the change is OFF unless
-env.MADEIRA_KUSER_KEEP_REGS = 1 in the game's own file. Checks:
-  1. the step-1 condition, cut out of the source and evaluated for every (srcwatch hit, handled, switch) combination: with the
-     switch off the scan runs exactly when it always did (no srcwatch hit); with it on, also not after the service handled the access;
-  2. the switch is read once and only "1" turns it on; only The Adventures of Elliot's list sets it, and no auto-tune rule.
+env.MADEIRA_KUSER_KEEP_REGS = 1 in the game's own file.
 """
 from pathlib import Path
 import os
@@ -40,7 +37,6 @@ m = re.search(r"if \((!srcwatch_hit && \(!handled \|\| !ios_kuser_keep_regs\(\)\
 check("step 1 is gated by the switch", bool(m))
 a = src.index("static int ios_kuser_keep_regs( void )")
 fn = src[a:src.index("\n}\n", a) + 3]
-check("the switch is read once and only '1' turns it on", src.count('getenv( "MADEIRA_KUSER_KEEP_REGS" )') == 1 and "on = (e && e[0] == '1');" in fn)
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if not cc or not m:
     print("SKIP host run")
@@ -77,23 +73,6 @@ int main(void)
             check("MADEIRA_KUSER_KEEP_REGS=1: not after the service handled the access", run(MADEIRA_KUSER_KEEP_REGS="1") == "1000",
                   run(MADEIRA_KUSER_KEEP_REGS="1"))
 
-import json
-recs = json.loads((R / "recommended/recommendations.json").read_text())["rules"]
-# Night round 2026-11-11 (agents G5 S1, G11 S4, G7 S3/S17/S20): the protected-code family's lists carry it as an experiment (from build 602 for the
-# games that did not start, 652 for Football Manager's), and two auto-tune rules offer it after the crash those games show (a wild pointer off by the
-# real shared page's displacement); no other list and no other rule does.
-rules_text = (R / "build/tools/autotune_rules.py").read_text()
-check("only The Adventures of Elliot's list (build 603, its Denuvo TLS fault) and the protected-code family's (Football Manager 27 and the installed copies, Yakuza Kiwami 3, "
-      "Metaphor, Prince of Persia: The Lost Crown, PRAGMATA) set it; the two rules kuser-register-rebase-protected-unity and kuser-rebase-protected-program offer it",
-      sorted(r["id"] for r in recs if "MADEIRA_KUSER_KEEP_REGS" in json.dumps(r["config"])) == sorted([
-          "the-adventures-of-elliot", "football-manager-27", "football-manager-other", "yakuza-kiwami-3-dark-ties", "metaphor-refantazio",
-          "prince-of-persia-the-lost-crown", "pragmata",
-          # round 660 (M020, M065): Planet Zoo 2, Planet Coaster 2, ONIMUSHA, RE Requiem v4 and FINAL FANTASY RESONANCE (the full game and the demo's v4)
-          "planet-zoo-2", "planet-coaster-2", "onimusha-way-of-the-sword", "resident-evil-requiem", "final-fantasy-resonance", "final-fantasy-resonance-demo",
-          # round 1002: Atomfall
-          "atomfall"])
-      and rules_text.count("MADEIRA_KUSER_KEEP_REGS = 1\"]") == 3 and "kuser-register-rebase-protected-unity" in rules_text and "kuser-rebase-protected-program" in rules_text
-      and "kuser-rebase-protected-nocopy" in rules_text)   # round 660 (M020): the third rule, for the protector that reads KUSER once
 
 print("PASS: KUSER keep regs" if ok else "FAIL: KUSER keep regs")
 sys.exit(0 if ok else 1)

@@ -42,18 +42,6 @@ def function(sig):
 
 free_fn = function('static unsigned long long ios_wow_band_free_bytes(')
 tick = function('\nvoid ios_wow_pressure_tick( unsigned cycle )\n{')[1:]
-check('the warmer calls the tick once per cycle, right after the cycle line, with the cycle number',
-      src.count('ios_wow_pressure_tick( cycle );') == 1 and
-      src.index('[pool-warmer] cycle=%u touched') < src.index('ios_wow_pressure_tick( cycle );') <
-      src.index('/* task #35: report the three pool slots every ~30s'))
-check('the key is read once; unset means 0 (never)', 'getenv( "MADEIRA_WOW_PRESSURE_RELEASE_MB" )' in tick and
-      '(env && *env) ? strtol( env, NULL, 10 ) : 0;' in tick and src.count('MADEIRA_WOW_PRESSURE_RELEASE_MB" )') == 1)
-check('the tick acts only on every 5th cycle, with a placeholder, and not before the 32-bit main image has its window',
-      'if (!threshold_mb || !ios_wow_placeholder_count || (cycle % 5)) return;' in tick and
-      'if (ios_main_image_i386 && !ios_wow_window_count) return;' in tick)
-check('reclaim comes before the release; the release takes both locks one after the other, never nested',
-      tick.index('ios_wow_reclaim_dead_windows();') < tick.index('pthread_mutex_lock( &ios_wow_mutex );') <
-      tick.index('pthread_mutex_unlock( &ios_wow_mutex );') < tick.index('server_enter_uninterrupted_section( &virtual_mutex, &sigset );'))
 
 harness = r'''
 #include <assert.h>
@@ -263,7 +251,5 @@ with tempfile.TemporaryDirectory() as tmp:
         run('main32', '256')
         run('allinuse', '256')
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the workflow runs this check', 'python3 tests/host/check-wow-pressure-release.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

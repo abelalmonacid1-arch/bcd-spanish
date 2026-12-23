@@ -11,23 +11,6 @@ S1: the helper's reservations of 128 MB up to 1 GB below the FEX arena are liste
 0xE0000008, its own views in those ranges (create_view tags each view with its maker's PEB) are released before the
 next helper starts, after a grace of 3 s. Any other end keeps today's behaviour. env.MADEIRA_SC_REAP_DEAD = 0: off.
 S3: with env.MADEIRA_SC_ALIGN1G = 1, a table the band refuses gets a 512 MB slot of the idle 3 GB of that key's hold.
-
-Checks, without Wine:
-1. The wiring, textually: the owner tag in struct file_view, set by create_view and kept by remove_pages_from_view
-   (the only two alloc_view callers); the ledger noted at both reservation paths; forgotten only on a plain
-   MEM_RELEASE (a placeholder split frees nothing) under virtual_mutex; the death hook before the grant ledger's
-   early return; the OOM note in NtTerminateProcess's 0xE0000008 branch; the spawn hook before the helper's command
-   line; both jumbo-ask reapers; the zone call only after STATUS_NO_MEMORY for the helper's placeholder table ask with
-   the key's hold; the zone's re-hold after a release there; the CI step.
-2. The production ledger, reaper and zone, compiled against a model view tree, Mach map and clock: notes only the
-   helper's 128 MB..1 GB reserves below the arena; a normal exit drops the entries and releases nothing; an
-   out-of-memory exit releases exactly the dead helper's views inside its ranges (a view of another owner, one that
-   reaches in from outside, an image view and a quarantined stack stay), after the grace (the spawn waits for it;
-   the jumbo-ask path leaves young entries); a PEB that runs again is skipped; forget keeps an entry while a piece is
-   left; the key's "0" turns it all off; the zone gives the lowest free slot (256 MB: the lower half only), refuses
-   when all six are in use, puts a blocked slot's hold back, and holds a slot again once it is empty (a release, or
-   the reap of a dead helper's table there).
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import os
@@ -37,59 +20,14 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-process = (root / 'build/ntdll-unix/process_ios.c').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
 
 
-def function(signature, text=native):
-    start = text.index(signature + '\n{')
-    return text[start:text.index('\n}\n', start) + 3]
+def function(signature):
+    start = native.index(signature + '\n{')
+    return native[start:native.index('\n}\n', start) + 3]
 
 
-# 1. Wiring.
-struct = native[native.index('struct file_view\n{'):]
-struct = struct[:struct.index('};')]
-assert 'void         *ios_owner;' in struct, 'struct file_view needs the owner tag'
-cv = function('static NTSTATUS create_view( struct file_view **view_ret, void *base, size_t size, unsigned int vprot )')
-assert '    view->ios_flags = 0;\n    view->ios_owner = ios_jit_current_peb();' in cv
-rp = function('static NTSTATUS remove_pages_from_view( struct file_view *view, char *base, size_t size )')
-assert 'new_view->ios_owner = view->ios_owner;' in rp
-assert len(re.findall(r'\balloc_view\(\)', native)) == 2 and native.count('alloc_view(void)') == 1, \
-    'alloc_view: the two callers above only, so every view gets its owner'
-died = function('static void ios_sc_grants_owner_died( void *peb )')
-assert died.index('ios_sc_tbl_owner_died( peb );') < died.index('if (!peb || !ios_sc_grant_n) return;')
-note_site = ('        if (!st && *size_ptr >= 0x10000000 && *size_ptr < 0x40000000 && (type & MEM_RESERVE))\n'
-             '            ios_bigres_note( *ret, *size_ptr );\n'
-             '        if (!st) ios_sc_tbl_note( *ret, *size_ptr, type );')
-assert native.count(note_site) == 2, 'both reservation paths note the helper\'s ranges'
-free = function('NTSTATUS WINAPI NtFreeVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_T *size_ptr, ULONG type )')
-fg = free.index('if (type == MEM_RELEASE && ios_sc_tbl_n) ios_sc_tbl_forget( base );')
-assert free.rindex('if (status == STATUS_SUCCESS)', 0, fg) > free.index('server_enter_uninterrupted_section( &virtual_mutex, &sigset );')
-assert fg < free.rindex('server_leave_uninterrupted_section( &virtual_mutex, &sigset );'), 'forget runs under virtual_mutex'
-assert free.count('ios_sc_tbl_forget') == 1
-rh = free.index('ios_sc2_tbl_rehold_empty();')
-assert rh > free.rindex('server_leave_uninterrupted_section( &virtual_mutex, &sigset );'), 'the zone re-hold runs after the mutex'
-assert 'if (status == STATUS_SUCCESS && (type & MEM_RELEASE) && ios_sc2_tbl_given_n' in free
-for site in ('            if (sc2 && (ios_sc_grant_dead_n || ios_sc_tbl_dead_n))\n            {\n                ios_sc_reap_dead();\n'
-             '                ios_sc_tbl_reap( 0 );',
-             '        if (is_jumbo && (ios_sc_grant_dead_n || ios_sc_tbl_dead_n) && ios_sc_cef_enabled() && ios_sc_current_is_helper())\n'
-             '        {\n            ios_sc_reap_dead();\n            ios_sc_tbl_reap( 0 );'):
-    assert native.count(site) == 1, site
-zone_call = native.index('if (ios_sc2_table_zone( ret, size_ptr, type, protect ))')
-gate = native[native.rindex('st = allocate_virtual_memory( ret, size_ptr, type, protect,', 0, zone_call):zone_call]
-for need in ('st == STATUS_NO_MEMORY', '!ask_at', 'ios_sc2_a1g_on', 'ios_sc_layout_mode == 2',
-             'type == (MEM_RESERVE | MEM_RESERVE_PLACEHOLDER)', 'protect == PAGE_NOACCESS',
-             '(ask_sz == 0x20000000 || ask_sz == 0x10000000)', 'ios_sc_current_is_helper()'):
-    assert need in gate, need
-term = function('NTSTATUS WINAPI NtTerminateProcess( HANDLE handle, LONG exit_code )', process)
-oom = term[term.index('if ((unsigned int)exit_code == 0xE0000008u && handle == NtCurrentProcess())'):]
-oom = oom[:oom.index('    }\n')]
-assert 'ios_term_oom_record( NtCurrentTeb() );' in oom and 'ios_sc_note_oom_exit();' in oom
-spawn = process[process.index('        if (kind == SC_BROWSER)\n'):]
-assert spawn.index('ios_sc_reap_before_spawn();') < spawn.index('o = sc_browser_cmdline(')
-assert 'python3 tests/host/check-sc-reap-tables.py' in workflow
-
-# 2. The production code against a model.
+# The production code against a model.
 sigs = ('static int ios_sc_reap_key( void )',
         'static void ios_sc_tbl_note( void *ret, SIZE_T size, ULONG type )',
         'static struct file_view *ios_lowest_view_in( char *lo, char *hi )',

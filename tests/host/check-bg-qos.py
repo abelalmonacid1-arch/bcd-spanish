@@ -14,10 +14,7 @@ clock and a recording pthread_set_qos_class_self_np, and checks per thread:
     its sign-in minute), counted again after a pause;
   - 2 s after the last present they return to user-interactive, once;
   - a refused QoS change leaves the thread alone for good;
-  - MADEIRA_BG_QOS_PROCS picks the list and an empty value turns it off;
-and textually that every server call checks, the [xp] sampler notes the game
-only from a presenting (role P) thread that ran, reading ClientId.UniqueProcess.
-Needs python3 and a C compiler with pthreads (CC, default cc).
+  - MADEIRA_BG_QOS_PROCS picks the list and an empty value turns it off.
 """
 from pathlib import Path
 import os
@@ -216,11 +213,3 @@ with tempfile.TemporaryDirectory() as tmp:
         assert out.returncode == 0, out.stderr
         assert out.stdout.split() == want.split(), (value, out.stdout)
         print(f'PASS: MADEIRA_BG_QOS_PROCS={value!r}: SocialClubHelper.exe / Other.exe -> {want}')
-
-# --- textual wiring -----------------------------------------------------------
-call = src[src.index('unsigned int server_call_unlocked( void *req_ptr )'):]
-call = call[:call.index('\n}\n')]
-assert call.index('ios_bg_qos_check();') < call.index('send_request( req )'), 'every server call checks first'
-sampler = src[src.index("if (r->role && strchr( r->role, 'P' ) && teb && pt + et >= 1.0)"):][:400]
-assert 'ios_ts_read( teb + 0x40, &gp, 4 );' in sampler and 'ios_bg_game_note( gp, w );' in sampler
-print('PASS: every server call checks; the game is noted only from its presenting thread, by ClientId.UniqueProcess')

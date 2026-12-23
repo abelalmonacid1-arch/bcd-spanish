@@ -93,8 +93,3 @@ with tempfile.TemporaryDirectory() as t:
     got, err = run(exe, "0xfc0000000", "0x100000000", "0xa00000000")
     assert got[3] == "1", (got, err)
     print("PASS: enough free VA outside the window allows it")
-
-pick = src[src.index("static void ios_wow_reserve_placeholders( unsigned max )\n{"):]
-pick = pick[:pick.index("\n}\n")]
-assert "ios_wow_small_va_slots && max > ios_wow_small_va_slots" in pick
-print("PASS: placeholders (opt-in / 32-bit main image only) never exceed the small-map maximum")

@@ -21,12 +21,7 @@ root = Path(__file__).resolve().parents[2]
 FRAME = 'FEXCore/include/FEXCore/Core/CoreState.h'
 BRANCH = 'FEXCore/Source/Interface/Core/JIT/BranchOps.cpp'
 MODULE = 'Source/Windows/ARM64EC/Module.cpp'
-EXPORT = 'Source/Windows/ARM64EC/libarm64ecfex.def'
-sources = {name: (root / 'FEX' / name).read_text() for name in (FRAME, BRANCH, MODULE, EXPORT)}
-MARKER = 'madeira-bcd: guest branch history v1'
-assert all(MARKER in source for source in sources.values()), 'FEX does not carry the guest branch history'
-assert 'IosGuestBranchHistoryType' in sources[FRAME] and 'IosGuestBranchTraceEnabled' in sources[FRAME]
-assert '  IosGuestBranchTraceLayout DATA' in sources[EXPORT]
+sources = {name: (root / 'FEX' / name).read_text() for name in (FRAME, BRANCH, MODULE)}
 
 
 def block(text, start):
@@ -36,8 +31,6 @@ def block(text, start):
 
 BRANCH_ADD = block(sources[BRANCH], '#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)\n  /* madeira-bcd: guest branch history v1.')
 MODULE_ADD = block(sources[MODULE], '#ifdef FEX_IOS_HOST\n/* madeira-bcd: guest branch history v1. DATA')
-assert 'IosGuestBranchTraceLayout[3]' in MODULE_ADD and 'IosGuestBranchTraceEnabled = 0;' in MODULE_ADD
-assert 'MADEIRA_FEX_BRANCH_HISTORY' in sources[MODULE] and 'Launcher.exe' in sources[MODULE]
 
 prefix = r'''
 #include <FEXCore/Core/CoreState.h>

@@ -5,10 +5,7 @@ Compiles the production vmon-test region against stubs and checks the strings
 NtUserEnumDisplayDevices hands out for the monitor under "\\\\.\\DISPLAY1" -- the
 same ones this fork answered before the build 222 switch (device interface
 path with EDD_GET_DEVICE_INTERFACE_NAME, MONITOR\\... instance id without, the
-monitor class key) -- and that MADEIRA_VMON_IDS=0 turns them off. Then checks
-the wiring in the file: GetMonitorInfo names the virtual monitor
-"\\\\.\\DISPLAY1" (not "WinDisc") unless switched off, the synthesized monitor
-gets those ids, the adapter keeps its PCI id / Video key and no interface name.
+monitor class key) -- and that MADEIRA_VMON_IDS=0 turns them off.
 """
 from pathlib import Path
 import os, re, subprocess, tempfile
@@ -16,21 +13,6 @@ import os, re, subprocess, tempfile
 root = Path(__file__).resolve().parents[2]
 src = (root / "build/win32u-unix/sysparams_ios.c").read_text()
 region = src[src.index("/* vmon-test:begin"):src.index("/* vmon-test:end */")]
-
-# Wiring, read from the file itself.
-info = src[src.index("static void monitor_get_info("):]
-info = info[:info.index("\n}\n")]
-assert re.search(r'else if \(monitor == &virtual_monitor && ios_vmon_ids_enabled\(\)\) strcpy\( buffer, "\\\\\\\\\.\\\\DISPLAY1" \);\n'
-                 r'#endif\n        else strcpy\( buffer, "WinDisc" \);', info), "monitor_get_info: virtual monitor name"
-edd = src[src.index("NTSTATUS WINAPI NtUserEnumDisplayDevices("):]
-edd = edd[:edd.index("if (!lock_display_devices( FALSE )) return STATUS_UNSUCCESSFUL;")]
-assert "else if (!is_adapter && ios_vmon_ids_enabled()) ios_vmon_device_id( flags, id, sizeof(id) );" in edd
-assert "else if (ios_vmon_ids_enabled()) ios_vmon_device_key( key, sizeof(key) );" in edd
-assert "if (is_adapter && !(flags & EDD_GET_DEVICE_INTERFACE_NAME))" in edd
-assert 'PCI\\\\VEN_%04X&DEV_%04X&SUBSYS_00000000&REV_00' in edd
-assert '"{8C0C2A5B-0E7E-4B0E-9E3F-1D0A6B5C4D21}"' in edd
-# The first static definition of the helpers precedes both users.
-assert src.index("static int ios_vmon_ids_enabled(void)") < src.index("static void monitor_get_info(")
 
 consts = "\n".join(l for l in src.splitlines()
                    if re.match(r"static const char\s+(control_keyA|guid_devclass_monitorA|guid_devinterface_monitorA)\[\]", l))
@@ -72,5 +54,5 @@ with tempfile.TemporaryDirectory() as t:
     assert run({"MADEIRA_VMON_IDS": "1"})[0] == "1"
     assert run({"MADEIRA_VMON_IDS": "0"})[0] == "0"
 
-print("PASS: virtual monitor named \\\\.\\DISPLAY1 by GetMonitorInfo; EnumDisplayDevices gives it the pre-222 "
-      "interface path, instance id and class key; adapter ids unchanged; MADEIRA_VMON_IDS=0 restores upstream")
+print("PASS: the virtual monitor's interface path, instance id and class key are as expected and fit 128 "
+      "characters; MADEIRA_VMON_IDS=0 turns the ids off")

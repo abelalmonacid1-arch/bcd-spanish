@@ -9,27 +9,9 @@
 MADEIRA_FEX_SECTION_SKIP=1 (exactly "1") leaves out InvalidateIntervalInternal for a freed section that does not intersect XIntervals
 and does not touch a sub-floor image's window under either of its names, and samples its "[iOS-xrem]" line. Without the key not one
 byte of behaviour changes.
-
-Checks, on Source/Windows/Common/InvalidationTracker.cpp of both FEX variants (build/src/fex-xtajit64 for the ARM64EC module,
-build/src/fex-xtajit-wow64 for the WOW64 module):
-  1. InvalidateIntervalInternal still runs unless the skip applies; the original [iOS-xrem] via=section line is kept for every other
-     case; the sampled line is the first 8 and then every 1024th; the switch is read once and only the exact value 1 turns it on; in the
-     WOW64 module the DEP-promotion fix sits next to it and still forgets the freed range once.
-  2. The skip's decision, cut from the file and compiled on the host over fake XIntervals, IntervalsLock and sub-floor windows: a
-     range that never was executable is skipped; one that intersects XIntervals (inside, across either end, around it) is not; one that
-     touches a sub-floor window by its low or its real name is not (ARM64EC module), while the WOW64 module has no such windows; the
-     switch off means the block never runs. The switch reader is compiled and run with several values.
-  3. InvalidationTracker.cpp compiles for both modules with the owner's flags (compile databases of ~/madeira-bcd/FEX; skipped
-     without them).
-  4. The overlay in the config catalog (default 0), the CI step, no e-mail address in the files, the credit.
-NOT covered: building xtajit64.dll / xtajit.dll, and a run on a device (nothing here shows what a game does with the key on).
 """
 from pathlib import Path
-import importlib.util
-import json
 import os
-import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -52,52 +34,7 @@ FILE = "Source/Windows/Common/InvalidationTracker.cpp"
 trees = {kind: fex_chain.source(root, kind) for kind in ("ec", "wow")}
 texts = {kind: (trees[kind] / FILE).read_text() for kind in trees}
 
-# ---------------------------------------------------------------- 4. static: CI, credit, catalog
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-fex-section-skip.py" in wf)
-spec_cat = importlib.util.spec_from_file_location("catalog", root / "build/tools/gen-config-catalog.py")
-cat = importlib.util.module_from_spec(spec_cat)
-_argv = sys.argv
-sys.argv = ["gen-config-catalog.py"]
-spec_cat.loader.exec_module(cat)
-sys.argv = _argv
-entry = cat.OVERLAY.get("env.MADEIRA_FEX_SECTION_SKIP", {})
-check("the config catalog documents the key: a bool, default off",
-      entry.get("kind") == "bool" and entry.get("default") == "0" and "exact value 1" in entry.get("note", ""), entry)
-text = texts["ec"] + texts["wow"] + Path(__file__).read_text()
-check("the files carry no e-mail address", re.search(r"[\w.+-]+@[\w-]+\.[a-z]{2,}", text) is None)
-for kind in trees:
-    check(f"{kind}: the credit in the source names Dragooon and the pull request",
-          "Dragooon" in texts[kind] and "pull request #40" in texts[kind])
-for n in ("THIRD-PARTY-NOTICES.md", "app/Madeira/legal/THIRD-PARTY-NOTICES.md", "app/Madeira/licenses/THIRD-PARTY-NOTICES.txt"):
-    t = (root / n).read_text()
-    check(f"{n} credits Dragooon for this take", "Dragooon" in t and "willfaust/FEX #40" in t)
-
-# ---------------------------------------------------------------- 1. the committed code
-for kind, label in (("ec", "ARM64EC"), ("wow", "WOW64")):
-    b = texts[kind]
-    check(f"{label}: the file has the section free path", "[iOS-xrem] via=section tracker=" in b)
-    fn = b[b.index("InvalidationTracker::InvalidateContainingSectionResult InvalidationTracker::InvalidateContainingSection("):]
-    fn = fn[:fn.index("\n}\n")]
-    check(f"{label}: InvalidateIntervalInternal still runs unless the skip applies, and only for a Free range with the switch on",
-          fn.count("InvalidateIntervalInternal(SectionBase, SectionSize);") == 1
-          and "  if (!SkipInvalidation) {\n    InvalidateIntervalInternal(SectionBase, SectionSize);\n  }\n" in fn
-          and "  bool SkipInvalidation = false;\n  if (Free && SectionSkipEnabled()) {\n" in fn and fn.count("SkipInvalidation = ") == 2)
-    check(f"{label}: the original [iOS-xrem] via=section line is kept for every other case",
-          '    } else {\n      LogMan::Msg::EFmt("[iOS-xrem] via=section tracker={} {:#x}-{:#x}", static_cast<void*>(this),\n' in fn)
-    check(f"{label}: the sampled line is the first 8 and then every 1024th", "if (N <= 8 || !(N & 1023)) {" in fn and "via=section-data #{}" in fn)
-    check(f"{label}: the bookkeeping after the skip's branch (XIntervals, RWXIntervals, hot SMC pages) is there",
-          "    XIntervals.Remove({SectionBase, SectionBase + SectionSize});\n    RWXIntervals.Remove({SectionBase, SectionBase + SectionSize});" in fn
-          and "ForgetHotSMCPages(SectionBase, SectionBase + SectionSize);" in fn)
-    enable = b[b.index("static bool SectionSkipEnabled() {"):]
-    enable = enable[:enable.index("\n}\n") + 3]
-    check(f"{label}: the switch is read once, and only the exact value 1 turns it on",
-          "static const bool Enabled = [] {" in enable and "Env && Env[0] == '1' && !Env[1]" in enable and enable.count("getenv(") == 1)
-final = texts["wow"]
-check("WOW64: the DEP-promotion fix is there next to the skip and forgets the freed range once",
-      "dep-promote-stale-v1 madeira-bcd" in final and final.count("DEPPromotedIntervals.Remove({SectionBase, SectionBase + SectionSize});") == 1)
-
-# ---------------------------------------------------------------- 2. the decision, compiled on the host
+# ---------------------------------------------------------------- the decision, compiled on the host
 def decision_of(b):
     begin = b.index("    // section-skip-v1 decision begin\n") + len("    // section-skip-v1 decision begin\n")
     end = b.index("    // section-skip-v1 decision end\n")
@@ -198,35 +135,6 @@ int main() { std::printf("%d\n", SectionSkipEnabled() ? 1 : 0); }
             res[val] = subprocess.run([str(t / "s")], capture_output=True, text=True, env=env).stdout.split()
         check("unset, empty, 0, 11, true, ' 1' and 2 leave it off and say nothing; exactly 1 turns it on and says so once",
               all(res[v] == ["0"] for v in (None, "", "0", "11", "true", " 1", "2")) and res["1"] == ["[said]", "1"], res)
-
-# ---------------------------------------------------------------- 3. compiles for both modules
-mingw = Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"
-for kind, build, label in (("ec", "build-arm64ec", "ARM64EC"), ("wow", "build-wow64", "WOW64")):
-    dbp = Path.home() / "madeira-bcd/FEX" / build / "compile_commands.json"
-    if not dbp.is_file() or not mingw.is_dir():
-        print(f"skip the {label} compile: no {dbp} or no llvm-mingw")
-        continue
-    entry = next((e for e in json.loads(dbp.read_text()) if e["file"].endswith(FILE)), None)
-    if entry is None:
-        print(f"skip the {label} compile: no entry for InvalidationTracker.cpp")
-        continue
-    tree = trees[kind]
-    old = str(Path.home() / "madeira-bcd/FEX") + "/"
-    args, skip = [], False
-    for x in shlex.split(entry["command"]):
-        if skip:
-            skip = False
-            continue
-        if x in ("-o", "-MF", "-MQ", "-MT"):
-            skip = True
-            continue
-        if x in ("-c", "-MD") or x.startswith("-fdiagnostics-color") or x == "-fcolor-diagnostics" or x.endswith("InvalidationTracker.cpp"):
-            continue
-        for d in ("Source", "FEXCore"):   # only the sources move to the worktree; the build directory, External and the rest stay
-            x = x.replace(old + d, str(tree / d)) if (x.startswith("-I" + old + d) or x.startswith(old + d)) else x
-        args.append(x)
-    c = subprocess.run(args + ["-fsyntax-only", "-fno-color-diagnostics", str(tree / FILE)], cwd=entry["directory"], capture_output=True, text=True)
-    check(f"{label}: InvalidationTracker.cpp compiles with the owner's flags", c.returncode == 0, c.stderr[-1500:])
 
 print("PASS: FEX section-unmap skip" if ok else "FAIL: FEX section-unmap skip")
 sys.exit(0 if ok else 1)

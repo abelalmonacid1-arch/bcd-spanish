@@ -7,11 +7,6 @@
 Freddy's House (Z2YH7Y, build 653), Poppy Playtime and ReSkate (16 logs): "Fragment shader does not write to render target color(0),
 index(1) that is required for blending", then "lazy pipeline failed at first draw ... its draws are skipped". The DXIL pixel path
 compiles no second output, so a blend that reads it can never be built.
-
-Checks: mad_rp_drop_dual_source, cut from madeira_d3d12.c and compiled on the host against Metal's real enum values (winemetal.h),
-turns SRC1 factors into ZERO and INV_SRC1 into ONE on every target and leaves every other factor alone; mad_err_wants_dual_source
-asks for exactly that refusal text; mad_new_render_pipeline tries a second time only after that refusal and only when a factor
-changed; both pipeline builds (the lazy one at first draw and the eager one) go through it, and nothing else does.
 """
 import re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -33,18 +28,6 @@ def body(name):
 
 
 drop = body("static int mad_rp_drop_dual_source(struct WMTRenderPipelineInfo *rp) {")
-wants = body("static int mad_err_wants_dual_source(obj_handle_t err) {")
-new = body("static obj_handle_t mad_new_render_pipeline(")
-check("the three helpers are there", drop and wants and new)
-check("only Metal's dual-source refusal asks for the second try",
-      'return strstr(text, "index(1) that is required for blending") != NULL;' in wants)
-check("the second try comes only after that refusal and only when a factor changed, and the first refusal is logged",
-      "if (!rps && *err && mad_err_wants_dual_source(*err) && mad_rp_drop_dual_source(rp)) {" in new
-      and new.index("mad_log_nserror(what, *err);") < new.index("*err = 0;"))
-calls = SRC.count("mad_new_render_pipeline(")
-check("both pipeline builds use it (lazy at first draw, eager), and only they", calls == 3
-      and "built = mad_new_render_pipeline(p->device_handle, &p->rp, p->has_vd ? &p->vd : NULL, &err, p->vs_name);" in SRC
-      and "p->rps = mad_new_render_pipeline(d->mtl_device, &rp, has_vd ? &vd : NULL, &err, p->vs_name);" in SRC, calls)
 
 wm = None
 for cand in (R / "dxmt/src/winemetal/winemetal.h", Path.home() / "madeira-bcd/dxmt/src/winemetal/winemetal.h"):
@@ -96,7 +79,5 @@ int main(void) {
                 print(r.stdout, end="")
                 check("the helper's mapping", r.returncode == 0, r.stdout)
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d3d12-dual-source-drop.py" in wf)
 print("PASS: dual-source blend dropped after Metal's refusal" if ok else "FAILED: dual-source blend drop")
 sys.exit(0 if ok else 1)

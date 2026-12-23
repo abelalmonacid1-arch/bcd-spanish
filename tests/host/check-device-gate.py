@@ -14,22 +14,13 @@ no word why. Compiles the gate's own decision code with swiftc and checks the de
     the Desktop starts;
   - env.MADEIRA_DEVICE_GATE = 0 refuses nothing; a CPU that does not answer is never refused;
   - the program explorer is asked to start is the first quoted path of its arguments.
-And, from the sources: what the facts are read from (argument-buffer tier, Apple7, the two
-sysctls; no GPU or no answer refuses nothing); the hooks in ContentView (library Play before JIT is
-asked for; every launch after the JIT check and before the session counts; a refused Dock launch
-leaves no request behind; the log line at start-up); the Xcode project; the catalog; CI.
 """
 from pathlib import Path
-import re, shutil, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / "app/Madeira"
 gate = (app / "DeviceCapability.swift").read_text()
-content = (app / "ContentView.swift").read_text()
-dock = (app / "MadeiraDock.swift").read_text()
-pbx = (root / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-catalog = (app / "ConfigCatalog.generated.swift").read_text()
-workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -48,57 +39,6 @@ def function(source, start):
         k += 1
     return source[i:k]
 
-
-# ---- sources ---------------------------------------------------------------------------------
-check("Tier 2 argument buffers and Apple7 come from the GPU; without one nothing is refused",
-      "tier2: gpu.map { $0.argumentBuffersSupport == .tier2 } ?? true" in gate
-      and "apple7: gpu.map { $0.supportsFamily(.apple7) } ?? true" in gate)
-check("LSE and LRCPC come from the kernel's FEAT sysctls; an unknown answer is nil and never refuses",
-      'cpuFeature("hw.optional.arm.FEAT_LSE")' in gate and 'cpuFeature("hw.optional.arm.FEAT_LRCPC")' in gate
-      and "guard sysctlbyname(name, &value, &size, nil, 0) == 0 else { return nil }" in gate
-      and "var x64: Bool { lse != false && lrcpc != false }" in gate)
-check("env.MADEIRA_DEVICE_GATE: the game's own file first, then madeira.cfg / the environment, on by default",
-      'MadeiraConfig.gameValue("env.MADEIRA_DEVICE_GATE")' in gate and 'return MadeiraConfig.flag("MADEIRA_DEVICE_GATE")' in gate)
-lib = function(gate, "static func libraryRefusal(_ entry: LibraryEntry) -> String? {")
-check("library Play: a Steam game through BCD Dock is a 64-bit launch; the Desktop entry is the Desktop",
-      "let dock = entry.steamAppID != nil && !entry.startsSteamGameDirectly" in lib
-      and "let desktop = entry.desktop == true" in lib and "x64: dock ||" in lib)
-any_launch = function(gate, "static func launchRefusal(desktopEntry: Bool, dock: Bool) -> String? {")
-check("any launch: explorer without a program of its own is the Desktop, never a Dock launch",
-      "let desktop = !dock && (desktopEntry || (viaExplorer && program == nil))" in any_launch
-      and "x64: dock ||" in any_launch)
-check("on an A13 or later device both entry points return before reading anything (no config, no PE header)",
-      lib.startswith("static func libraryRefusal(_ entry: LibraryEntry) -> String? {\n        guard !facts.tier2 || !facts.x64 else { return nil }")
-      and any_launch.startswith("static func launchRefusal(desktopEntry: Bool, dock: Bool) -> String? {\n        guard !facts.tier2 || !facts.x64 else { return nil }")
-      and "guard let text = refusal(facts, launch, gateOn: true), gateOn else { return nil }" in gate)
-check("a refusal is logged with the way out", '"[device] \\(via) refused (desktop=' in gate
-      and "env.MADEIRA_DEVICE_GATE = 0 starts it anyway" in gate)
-check("the start-up line names the family, the argument-buffer tier and the CPU features",
-      '"[device] gpu=\\"' in gate and "argument-buffers=tier" in gate and "cpu-lse=" in gate and "cpu-lrcpc=" in gate)
-check("the A13 notice is shown once, through the library's alert",
-      "!UserDefaults.standard.bool(forKey: noticeKey)" in gate and "LibraryModel.shared.error = text" in gate)
-
-play = function(content, "private func launchLibraryEntry(_ entry: LibraryEntry) {")
-check("library Play asks the gate first, before the recommended settings and before JIT",
-      play.index("DeviceCapability.libraryRefusal(entry)") < play.index("GameRecommendations.prepare(")
-      and play.index("DeviceCapability.libraryRefusal(entry)") < play.index("jitReadyForLaunch("))
-run = function(content, "private func runWineFullSequence(profile: LibraryEntry? = nil) {")
-check("every launch: after the JIT check, before the session counts as started",
-      run.index("guard jit_check_debugged() else {") < run.index("DeviceCapability.launchRefusal(")
-      < run.index("Self.wineSequenceStarted = true"))
-refuse = run[run.index("DeviceCapability.launchRefusal("):run.index("if Self.wineSequenceStarted {")]
-check("a refusal clears a Dock request, returns the library and hides the starting screen (BCDStartingHost)",
-      "_ = MadeiraDock.takeLaunchRequest()" in refuse and "LibraryModel.shared.launchFailed(refusal)" in refuse
-      and "BCDStartingHost.hide()" in refuse and "dock: MadeiraDock.launchPending" in refuse)
-check("MadeiraDock.launchPending reads the request without taking it",
-      "static var launchPending: Bool { launchRequest.dock }" in dock)
-check("the start-up line is logged after the device's own lines",
-      "DeviceDiagnostics.logStartup()\n                DeviceCapability.logStartup()" in content)
-check("the Xcode project builds DeviceCapability.swift",
-      pbx.count("/* DeviceCapability.swift in Sources */") == 2 and pbx.count("path = DeviceCapability.swift;") == 1)
-check("the settings catalog lists env.MADEIRA_DEVICE_GATE, on by default",
-      re.search(r'ConfigOption\(key: "env\.MADEIRA_DEVICE_GATE", [^\n]*kind: \.bool, defaultValue: "1"', catalog) is not None)
-check("CI runs this check", "python3 tests/host/check-device-gate.py" in workflow)
 
 # ---- the decision, compiled -----------------------------------------------------------------
 pure = gate[gate.index("enum DeviceCapability {"):gate.index("    // MARK: - This device")]

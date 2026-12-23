@@ -16,7 +16,7 @@ later (3 s, the JIT pool's grace) it counts the views the process made inside th
 is released. env.MADEIRA_FEX_ARENA_REAP = 1 releases them through NtFreeVirtualMemory(MEM_RELEASE) as the emulator's own free would; 2 only says
 "would be released".
 
-Part A reads the wiring (where the process is queued, the hook, the key's three values, the lock-free fast path). Part B compiles the production
+Compiles the production
 functions against a model view tree, clock and lock counter: a view of another process, one of the same process that is an image, quarantined or
 that reaches in from outside the arena, a view with no owner, and a PEB that runs again are never released; the grace is kept; the queue is capped
 and deduplicated; nothing is queued without an arena; and the release runs without virtual_mutex held.
@@ -30,7 +30,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
 ok = True
 
 
@@ -45,33 +44,7 @@ def function(signature, text=native):
     return text[start:text.index('\n}\n', start) + 3]
 
 
-# ---------------------------------------------------------------- Part A: wiring
-reclaim = function('void ios_jit_reclaim_process( void *peb )')
-check('every ended process is queued before the early return of ios_jit_reclaim_process',
-      reclaim.index('ios_fexreap_note_dead( peb );') < reclaim.index('if (!peb || !rx_base) return;'))
-alloc = function('static inline __attribute__((always_inline)) NTSTATUS ios_nt_impl_NtAllocateVirtualMemoryEx( HANDLE process, PVOID *ret, SIZE_T *size_ptr, ULONG type,\n'
-                 '                                           ULONG protect, MEM_EXTENDED_PARAMETER *parameters,\n'
-                 '                                           ULONG count )')
-hook = 'if (__atomic_load_n( &ios_fexreap_n, __ATOMIC_ACQUIRE ) && limit_high && fex_arena_covers( (void *)limit_low, (void *)limit_high ))\n        ios_fex_arena_reap_run();'
-check('the hook is one atomic load in a request the arena serves, after the parameter checks and before any lock, and calls the runner',
-      hook in alloc and alloc.index('if (!*size_ptr) return STATUS_INVALID_PARAMETER;') < alloc.index(hook) and
-      alloc.index('get_extended_params( parameters, count') < alloc.index(hook) and 'server_enter_uninterrupted_section' not in alloc[:alloc.index(hook)])
-mode = function('static int ios_fexreap_mode( void )')
-check('the key has three values: unset or 0 = never release, 1 = release, 2 = count only; read once',
-      'getenv( "MADEIRA_FEX_ARENA_REAP" )' in mode and "e[0] == '1' && !e[1] ? 1" in mode and "e[0] == '2' && !e[1] ? 2 : 0" in mode and 'static int mode = -1;' in mode)
-one = function('static void ios_fex_arena_reap_one( void *peb, unsigned long long died_ms, unsigned long long now )')
-check('the release only runs with mode 1, one view at a time, each time the lookup under virtual_mutex and the free without it',
-      'if (mode == 1)\n    {\n        cur = lo;' in one and one.count('NtFreeVirtualMemory(') == 1 and
-      one.index('server_leave_uninterrupted_section( &virtual_mutex, &sigset );', one.index('while (cur < hi')) < one.index('NtFreeVirtualMemory('))
-check('a view is released only when its owner is the dead process and it is a plain allocation inside the arena (not an image, a system view or a quarantined stack)',
-      one.count('v->ios_owner == peb && is_view_valloc( v ) && !(v->protect & (SEC_IMAGE | VPROT_SYSTEM)) &&') == 2 and
-      one.count('own = v->ios_owner == peb && is_view_valloc( v ) && !(v->protect & (SEC_IMAGE | VPROT_SYSTEM)) &&') == 1 and
-      one.count('!(v->ios_flags & IOS_VIEW_QUARANTINED) && (char *)v->base + v->size <= hi') == 2)
-check('a PEB that is not dead (a new process took its address) is skipped', '!ios_peb_is_dead( peb )' in one)
-check('the count of threads still listed walks teb_list for the process', 'LIST_FOR_EACH_ENTRY( thread_data, &teb_list' in function('static unsigned ios_fexreap_listed_threads( void *peb )'))
-check('CI runs this check', 'python3 tests/host/check-fex-arena-reap.py' in workflow)
-
-# ---------------------------------------------------------------- Part B: compiled against a model
+# ---------------------------------------------------------------- compiled against a model
 sigs = ['static int ios_fexreap_mode( void )', 'static void ios_fexreap_note_dead( void *peb )',
         'static struct file_view *ios_lowest_view_in( char *lo, char *hi )',
         'static void ios_fex_arena_reap_one( void *peb, unsigned long long died_ms, unsigned long long now )',

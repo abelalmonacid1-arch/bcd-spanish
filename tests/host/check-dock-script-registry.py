@@ -23,7 +23,7 @@ MadeiraDock.swift) with the stubs check-dock-installers.py uses, under AddressSa
   * the default scripts(folder:) is unchanged: it lists "Run Process" scripts only.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
@@ -39,39 +39,6 @@ def require(condition, label):
 
 
 dock = (app / 'MadeiraDock.swift').read_text(encoding='utf-8')
-installers = (app / 'DockInstallers.swift').read_text(encoding='utf-8')
-content = (app / 'ContentView.swift').read_text(encoding='utf-8')
-
-# ------------------------------------------------------------------ static rules
-prep = installers[installers.index('    static func prepare(_ game: DockGame, drive: URL, prefix: URL, others: [DockGame] = []'):]
-prep = prep[:prep.index('\n    }\n')]
-require(prep.index('absorbResults(') < prep.index('DockScriptRegistry.prepare(game, drive: drive, prefix: prefix)') < prep.index('guard enabled else'),
-        'DockInstallers.prepare writes the registry values right before it looks at the installers switch (so also with installers off)')
-require(installers.count('SteamSignIn.flag("MADEIRA_DOCK_SCRIPT_REGISTRY", default: false)') == 1,
-        'the environment / bcd.cfg switch is read once, off by default')
-info_text = (app / 'SwiftSteam/Library/SteamAppInfo.swift').read_text(encoding='utf-8')
-steam_languages = set(re.findall(r'\("([a-z]+)", "[^"]+"\)', info_text[info_text.index('static let all: [(code: String, name: String)]'):info_text.index('static func name(')]))
-reader_languages = set(re.findall(r'"([a-z]+)"', installers[installers.index('private static let languageNames: Set<String> = ['):][:900].split(']')[0]))
-require(steam_languages and steam_languages == reader_languages,
-        'round 632: the install-script reader knows exactly the Steam language names of SteamLanguage.all (%d)' % len(steam_languages))
-require('reg.exe' not in installers, 'nothing runs reg.exe (it is not in the bundle); the files are rewritten while no session runs')
-require(content.index('DockInstallers.prepare(game, drive: MadeiraDock.drive') < content.index('runWineFullSequence(profile: profile)', content.index('private func startDock(')),
-        'a Dock start plans its installs (and so writes the values) before the session begins')
-reg = installers[installers.index('enum DockScriptRegistry {'):]
-require('wine_session' not in reg and 'wineserver' not in reg.lower().replace('the wineserver keeps', ''), 'the writer touches no running session')
-require(re.search(r'static func scripts\(folder: URL, depth: Int = 1, containing needle: String = "run process"\)', installers) is not None,
-        "SteamInstallScripts.scripts looks for 'run process' unless asked otherwise")
-gen = (root / 'build/tools/gen-config-catalog.py').read_text()
-require(re.search(r'"env\.MADEIRA_DOCK_SCRIPT_REGISTRY": \{[^}]*"kind": "bool", "default": "0"', gen, re.S) is not None,
-        'the settings catalog documents env.MADEIRA_DOCK_SCRIPT_REGISTRY, off by default')
-rules = (root / 'build/tools/autotune_rules.py').read_text()
-block = rules[rules.index('"id": "install-script-registry-missing"'):] if '"id": "install-script-registry-missing"' in rules else ''
-block = block[:block.index('\n    },\n')] if block else ''
-require('"lines": ["env.MADEIRA_DOCK_SCRIPT_REGISTRY = 1"]' in block and '"session": "dock"' in block
-        and 'does not appear to be installed and the installer could not be found' in block and '[msgbox-origin] box' in block
-        and 'none": [s("[dock-script-registry] app=")]' in block, 'auto-tune: rule install-script-registry-missing proposes the switch for the launcher\'s box')
-require((root / 'tests/fixtures/autotune/fallout-new-vegas-install-script-registry-2026-10-22.log').exists()
-        and (root / 'tests/fixtures/autotune/fallout-new-vegas-install-script-registry-2026-10-22.expect').exists(), '  with the log of the game that showed it')
 
 # ------------------------------------------------------------------ compiled Swift
 game_src = dock[dock.index('/// A game Steam\'s client has installed'):dock.index('/// Madeira Dock: a small headless host')]

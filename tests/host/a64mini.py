@@ -8,9 +8,7 @@ It runs exactly the instructions the ARM64EC exit and return stubs of Module.S u
 ADR/ADRP, ADD/SUB (immediate, shifted register; with flags), AND/ORR/EOR/ANDS (immediate, shifted register), MOVZ/MOVN/MOVK,
 UBFM/SBFM, LDR/STR/LDRB/STRB/LDRH/STRH and the signed loads (unsigned offset, unscaled, pre- and post-index, register
 offset), LDADD/STADD and the other LSE fetch-and-op forms, B, BL, B.cond, CBZ/CBNZ, TBZ/TBNZ, BR/BLR/RET, MRS/MSR of FPCR,
-NZCV and TPIDRRO_EL0, NOP. Any other word raises Unsupported: the interpreter never guesses. Its own correctness is checked by
-tests/host/check-a64mini.py (every encoding against the assembler's own words and hand-computed results) and by the lean
-exit's check, whose two stubs it runs to the same end (they are proved on devices).
+NZCV and TPIDRRO_EL0, NOP. Any other word raises Unsupported: the interpreter never guesses.
 """
 import struct
 

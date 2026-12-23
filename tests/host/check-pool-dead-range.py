@@ -12,9 +12,6 @@ pages BORN NON-EXEC", then [exec-recover] mprotect_rx=-1 errno=13 and 2000 redel
 virtual_ios.c now (1) gives up a head range that is already dead when ntdll's per-child copy is made and
 takes the next one that can execute (default on: such a copy always dies), and (2) can keep a writable
 section's mprotect inside its copy (env.MADEIRA_POOL_CLAMP_SECTIONS = 1, default off).
-
-Source checks (every host) hold the shape; the helpers are then compiled and run against fakes, and, on a
-Darwin host, against real Mach memory whose max protection was lowered to RW (a lost-EXEC page).
 """
 from pathlib import Path
 import os
@@ -43,44 +40,6 @@ on_fn = function('static int ios_pool_clamp_sections_on(')
 skip_fn = function('static size_t ios_pool_skip_dead_ranges(')
 typedefs = source[source.index('typedef size_t (*ios_pool_take_fn)'):source.index('static size_t ios_pool_skip_dead_ranges(')]
 first_nonexec = function('static int ios_pool_range_first_nonexec(')
-
-# ---- source shape ----------------------------------------------------------------------------------------------
-check('the helpers never write, map or protect memory',
-      all(m not in clamp_fn + skip_fn for m in ('mprotect(', 'vm_protect(', 'mmap(', 'memset(', 'memcpy(', 'madvise(')))
-check('the clamp key is read once and is off unless it is "1"',
-      'getenv( "MADEIRA_POOL_CLAMP_SECTIONS" )' in on_fn and "on = (e && e[0] == '1');" in on_fn
-      and 'static int on = -1;' in on_fn)
-
-parent = source[source.index('static inline int mprotect_exec('):source.index('int ios_jit_copy_module_for_child(')]
-site = parent[parent.index('size_t sec_page_size = sec_abs_end - (uintptr_t)target;'):]
-site = site[:site.index('ERR("iOS JIT:     → mprotect RW FAILED')]
-check('parent section loop: the bound is the copy end rounded up to the page (what a normal image can reach)',
-      '(char *)jit_rx_base + offset + image_size' in site and 'page_size - 1) & ~(uintptr_t)(page_size - 1);' in site)
-check('parent section loop: the range is cut only when the key is on, and only past the bound',
-      'if ((uintptr_t)target + sec_page_size > sec_limit)' in site and 'int clamp = ios_pool_clamp_sections_on();' in site
-      and 'if (clamp)\n' in site and 'sec_page_size = ios_pool_section_clamp( (uintptr_t)target, sec_page_size, sec_limit );' in site)
-check('parent section loop: a section left with no bytes skips the mprotect, a normal one is called as before',
-      'if (!sec_page_size)' in site and 'else if (mprotect(target, sec_page_size, PROT_READ | PROT_WRITE) == 0)' in site)
-
-child_fn = source[source.index('int ios_jit_copy_module_for_child('):]
-child_fn = child_fn[:child_fn.index('\n}\n#endif  /* WINE_IOS */')]
-check('child copy: same bound, same key, cut only past the bound',
-      'uintptr_t c_lim = ((uintptr_t)rx_dest + m->size + pg - 1) & ~(uintptr_t)(pg - 1);' in child_fn
-      and 'if (c_beg + p_sz > c_lim)' in child_fn and 'if (clamp) p_sz = ios_pool_section_clamp( c_beg, p_sz, c_lim );' in child_fn
-      and 'if (p_sz && mprotect(rx_dest + p_off, p_sz, PROT_READ | PROT_WRITE) != 0)' in child_fn)
-
-alloc_at = child_fn.index('offset = ios_pool_alloc_range(alloc_size, head_limit);')
-skip_at = child_fn.index('ios_pool_skip_dead_ranges(')
-delta_at = child_fn.index('if (offset != (size_t)-1 && data_delta) offset += data_delta;')
-check('child copy: a dead range is skipped right after the allocation, before the data-align shift and any write',
-      alloc_at < skip_at < delta_at and 'memcpy(rw_dest, src, m->size);' in child_fn
-      and child_fn.index('memcpy(rw_dest, src, m->size);') > delta_at)
-check('child copy: the skip logs only when it skipped or found nothing', 'if (skipped || still_dead)' in child_fn)
-check('the skip is made nowhere else (the parent image path and the anon ranges are unchanged)',
-      source.count('= ios_pool_skip_dead_ranges(') == 1)   # the one call; its definition is `static size_t ...`
-check('at most 512 further ranges', '#define IOS_POOL_DEAD_SKIP_MAX 512' in source)
-check('the dead test is the existing read-only first-non-exec walk over the whole copy',
-      'return ios_pool_range_first_nonexec( off, size, size, bad_at, cur, max );' in source)
 
 # ---- compiled helpers against fakes ------------------------------------------------------------------------------
 fakes = r'''

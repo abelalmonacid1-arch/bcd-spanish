@@ -8,11 +8,6 @@ LEGO Batman, Silent Hunter 3 ("pink popping textures") and Requiem: Avenging Ang
 DXMT's 32-bit Direct3D 9, and no log line says which formats they create. The dxmt submodule's CreateTexture, CreateCubeTexture and
 CreateVolumeTexture report each distinct (kind, format, pool, usage), first sight and the 100th and 1000th creation, 40 lines at
 most, as part of the D3D9 census (off with MADEIRA_D3D9_CENSUS=0).
-
-Checks, on dxmt/src/d3d9 (or $DXMT_SRC_DIR/src/d3d9): CI runs this check; each create reports right after its format lowering, with
-its kind and sizes; textureFormat itself cut from the census and compiled on the host (C++20), driven: the line's fields, a FOURCC
-by its letters, a format DXMT cannot create, the 100th and 1000th creations, the 40-line budget, the 64-key table, nothing while the
-census is off. SKIP of the source part (exit 0) when no dxmt sources are available.
 """
 import os
 import pathlib
@@ -32,35 +27,13 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d9-texfmt.py" in wf)
-
 if not (src / "d3d9" / "d3d9_census.cpp").is_file():
-    print(f"SKIP: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)")
-    print("PASS: d3d9 texture formats (static part)" if ok else "FAIL: d3d9 texture formats")
-    sys.exit(0 if ok else 1)
+    print(f"FAIL: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)")
+    sys.exit(1)
 
 with tempfile.TemporaryDirectory() as tmp:
     t = pathlib.Path(tmp)
-    d9 = src / "d3d9"
-    after = {f: (d9 / f).read_text() for f in ("d3d9_census.hpp", "d3d9_census.cpp", "d3d9_device.cpp")}
-
-    dev = after["d3d9_device.cpp"]
-    def fbody(sig):
-        a = dev.index(sig)
-        return dev[a:dev.index("\n}\n", a)]
-    tex, vol, cube = fbody("MTLD3D9Device::CreateTexture(\n"), fbody("MTLD3D9Device::CreateVolumeTexture(\n"), fbody("MTLD3D9Device::CreateCubeTexture(\n")
-    check("CreateTexture reports right after its format lowering (the NULL render target folded in), before the reject",
-          tex.count("census::textureFormat(0, (unsigned)Format, (unsigned)Pool, (unsigned)Usage, (unsigned)pixelFormat, Width, Height, 1,") == 1
-          and tex.index("pixelFormat = WMTPixelFormatBGRA8Unorm;") < tex.index("census::textureFormat(0,")
-          < tex.index("if (pixelFormat == WMTPixelFormatInvalid && !IsScratchableUnsupportedFormat(Format)) {"))
-    check("CreateVolumeTexture and CreateCubeTexture report right after theirs, with depth and the six faces",
-          vol.count("census::textureFormat(2, (unsigned)Format, (unsigned)Pool, (unsigned)Usage, (unsigned)pixelFormat, Width, Height, Depth,") == 1
-          and vol.index("D3DFormatToMetal(Format, D3D9FormatUsage::SampleableTexture);") < vol.index("census::textureFormat(2,")
-          and cube.count("census::textureFormat(1, (unsigned)Format, (unsigned)Pool, (unsigned)Usage, (unsigned)pixelFormat, EdgeLength, EdgeLength, 6,") == 1
-          and cube.index("D3DFormatToMetal(Format, formatUsage);") < cube.index("census::textureFormat(1,"))
-
-    cpp = after["d3d9_census.cpp"]
+    cpp = (src / "d3d9" / "d3d9_census.cpp").read_text()
     fn = cpp[cpp.index("void textureFormat(unsigned kind, unsigned format, unsigned pool"):]
     fn = fn[:fn.index("\n}\n") + 3]
     harness = r'''

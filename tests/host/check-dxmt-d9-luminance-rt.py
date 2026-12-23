@@ -11,21 +11,8 @@ L8 / A8L8 / L16 (R8Unorm / RG8Unorm / R16Unorm) is colour-renderable on every Me
 them. isColorRTFormat() also decides CheckDeviceFormat's RENDERTARGET and AUTOGENMIPMAP answers, CheckDepthStencilMatch
 and the three create gates, so upstream's default-on would change what every Direct3D 9 game that probes L8 is told: BCD
 makes it opt-in.
-
-1. Source: the luminance case is the only change of isColorRTFormat(); it reads MADEIRA_D3D9_LUMINANCE_RT once and is on
-   only for exactly "1"; CheckDeviceFormatConversion keeps the three formats out on both sides (3d62913b).
-2. isColorRTFormat() is cut out and compiled on the host next to the same function without the luminance case (the code
-   before the change): for every D3DFORMAT value 0..255 and every FOURCC the frontend knows, the answers are identical for
-   MADEIRA_D3D9_LUMINANCE_RT unset, "", "0", "true", "2" and " 1"; with "1" only L8, A8L8 and L16 change, to TRUE.
-3. The conversion probe (CheckDeviceFormatConversionProbe's body) is cut out and compiled the same way, next to its form
-   before 3d62913b: for every pair of those formats it answers the same as before, with the switch on and off.
-4. The format layer still maps the three formats to R8Unorm / RG8Unorm / R16Unorm for a render target.
-5. The catalog, the session end and the CI step; the auto-tune rule that names the line on the refusal texts (noFix,
-   evaluateWhenRan: CZ4R49 is scored "ran") with its fixture; no rule's lines and no list row set the switch.
-SKIP of the compiled parts (exit 0) without the dxmt sources (dxmt/ or $DXMT_SRC_DIR), the Direct3D headers or a C++ compiler.
 """
 from pathlib import Path
-import importlib.util
 import os
 import re
 import shutil
@@ -52,45 +39,9 @@ def cut(text, a, b):
     return text[i:text.index(b, i) + len(b)]
 
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-dxmt-d9-luminance-rt.py" in wf)
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-ent = gen[gen.index('"env.MADEIRA_D3D9_LUMINANCE_RT"'):] if '"env.MADEIRA_D3D9_LUMINANCE_RT"' in gen else ""
-ent = ent[:ent.index("},") + 2] if ent else ""
-check("the catalog entry: Direct3D 9 category, a switch, default off, names the source",
-      '"category": "Direct3D 9/10/11 (DXMT)"' in ent and '"kind": "bool"' in ent and '"default": "0"' in ent
-      and "dxmt/src/d3d9/d3d9_format.cpp" in ent, ent[:600])
-bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-end = bridge[bridge.index("ml1184: these belong to the launch that just ended"):] if "ml1184: these belong to the launch that just ended" in bridge else ""
-check("the session end drops it, so a later game of the same app run does not inherit it",
-      'unsetenv("MADEIRA_D3D9_LUMINANCE_RT");' in end[:6000])
-spec = importlib.util.spec_from_file_location("autotune_rules", root / "build/tools/autotune_rules.py")
-rules_mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(rules_mod)
-# The rule only names the line (noFix + evaluateWhenRan): CZ4R49 was sent while the frozen game still ran, so auto-tune scores it "ran"
-# and never changes such a session; the player adds the line. The Steam copy of that game makes no L8 target (82MRGQ), so no list row
-# carries it either.
-rule = next((r for r in rules_mod.RULES if r["id"] == "d3d9-luminance-rt-refused"), {})
-texts = sorted(" ".join(x["has"]) for x in rule.get("any", []))
-want = sorted("d3d9: %s: format %s not render-target-capable" % (a, f) for a in ("CreateTexture", "CreateCubeTexture") for f in ("50", "51", "81"))
-check("the auto-tune rule names the line on the six refusal texts without changing anything (noFix, evaluateWhenRan, no lines)",
-      rule.get("noFix") is True and rule.get("evaluateWhenRan") is True and rule.get("lines") == [] and texts == want
-      and "env.MADEIRA_D3D9_LUMINANCE_RT = 1" in rule.get("reason", "")
-      and (root / "tests/fixtures/autotune/d3d9-luminance-rt-refused-2026-11-09.expect").is_file(), rule)
-check("no auto-tune rule's lines and no list row set the switch",
-      not any("MADEIRA_D3D9_LUMINANCE_RT" in " ".join(r.get("lines", [])) for r in rules_mod.RULES)
-      and "MADEIRA_D3D9_LUMINANCE_RT" not in (root / "recommended/recommendations.json").read_text())
-fixture = root / "tests/fixtures/autotune/d3d9-luminance-rt-refused-2026-11-09.expect"
-if fixture.is_file():
-    import json
-    exp = json.loads(fixture.read_text())
-    check("the fixture (CZ4R49) is scored ran and this rule speaks for it", exp.get("outcome") == "ran"
-          and "d3d9-luminance-rt-refused" in exp.get("matched", []) and exp.get("next") == [], exp)
-
 if not (d9 / "d3d9_format.cpp").is_file() or not (inc_dx / "d3d9.h").is_file():
-    print("SKIP: no dxmt checkout with the Direct3D headers (dxmt/ or DXMT_SRC_DIR)")
-    print("FAILED: D3D9 luminance render targets" if failures else "PASS: D3D9 luminance render targets (source part)")
-    sys.exit(1 if failures else 0)
+    print("FAILED: D3D9 luminance render targets: no dxmt checkout with the Direct3D headers (dxmt/ or DXMT_SRC_DIR)")
+    sys.exit(1)
 
 fmt = (d9 / "d3d9_format.cpp").read_text()
 itf = (d9 / "d3d9_interface.cpp").read_text()
@@ -98,24 +49,11 @@ itf = (d9 / "d3d9_interface.cpp").read_text()
 # ---- 1. source
 rt = cut(fmt, "bool\nisColorRTFormat(D3DFORMAT format) {", "\n}\n")
 lum = re.search(r"\n(  // Luminance formats as render targets:.*?\n  case D3DFMT_L8:\n  case D3DFMT_A8L8:\n  case D3DFMT_L16: \{\n.*?\n  \}\n)", rt, re.S)
-check("isColorRTFormat() has the L8 / A8L8 / L16 case (dxmt e82c8646)", lum is not None)
 if lum is None:
     print("FAILED: D3D9 luminance render targets: pin the dxmt fork at the commits that carry it")
     sys.exit(1)
 case = lum.group(1)
-check("... on only for exactly \"1\", read once",
-      'static const bool luminanceRT = env::getEnvVar("MADEIRA_D3D9_LUMINANCE_RT") == "1";\n    return luminanceRT;' in case
-      and fmt.count('"MADEIRA_D3D9_LUMINANCE_RT"') == 1 and "!= \"0\"" not in case)
-check("d3d9_format.cpp includes util_env.hpp for the switch", '#include "util_env.hpp"' in fmt)
-check("the conversion probe keeps the three formats out on both sides (dxmt 3d62913b)",
-      "return isColorRTFormat(f) && f != D3DFMT_L8 && f != D3DFMT_A8L8 && f != D3DFMT_L16;" in itf
-      and "(simple_rgb(SourceFormat) && !IsFloatColorFormat(SourceFormat));" in itf
-      and "if (!src_blittable || !simple_rgb(TargetFormat))" in itf)
 
-# ---- 4. the format layer maps them for a render target
-for name, metal in (("D3DFMT_L8", "WMTPixelFormatR8Unorm"), ("D3DFMT_A8L8", "WMTPixelFormatRG8Unorm"), ("D3DFMT_L16", "WMTPixelFormatR16Unorm")):
-    mm = re.search(r"case %s:.*?return usage == D3D9FormatUsage::DepthStencil \? WMTPixelFormatInvalid : (\w+);" % name, fmt, re.S)
-    check(f"{name} maps to {metal} for every usage but depth", mm is not None and mm.group(1) == metal)
 
 # ---- 2 + 3. the compiled harness
 cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
@@ -125,7 +63,6 @@ probe = cut(itf, "MTLD3D9Interface::CheckDeviceFormatConversionProbe(", "\n}\n")
 body = probe[probe.index("  // wined3d short-circuits the same-format case"):]
 lam = ("  const auto simple_rgb = [](D3DFORMAT f) {\n"
        "    return isColorRTFormat(f) && f != D3DFMT_L8 && f != D3DFMT_A8L8 && f != D3DFMT_L16;\n  };\n")
-check("the probe's body has the lambda once", body.count(lam) == 1)
 before_body = body.replace(lam, "", 1).replace("simple_rgb(", "isColorRTFormatBefore(")
 known = sorted(set(int(m) for m in re.findall(r"D3DFMT_\w+\s*=\s*(\d+),", (inc_dx / "d3d9types.h").read_text())) |
                set(range(256)))

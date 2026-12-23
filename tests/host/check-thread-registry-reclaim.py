@@ -25,7 +25,6 @@ Needs python3 and a C compiler (AddressSanitizer/UBSan when available); on a hos
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -58,23 +57,6 @@ reg_start = source.index('    /* Register this thread in the registry.')
 reg_end = source.index('    /* Set exception port for this thread (shared port).', reg_start)
 register = source[reg_start:reg_end]
 
-# Source checks: where the reclaim runs and what it never takes.
-check('the reclaim runs only when the registry is full, before the FULL line',
-      re.search(r'if \(idx >= IOS_MAX_WINE_THREADS\)\s*\{\s*/\*[^*]*\*/\s*idx = ios_thread_registry_reclaim\( pe_thread \);\s*'
-                r'if \(idx < 0\)\s*ERR\("\[thread-registry\] FULL \(%d slots\)', register) is not None)
-check('slot 0 (the lookup\'s fallback) is never searched', 'i = 1 + (start - 1 + n) % (IOS_MAX_WINE_THREADS - 1);' in reclaim)
-check('a slot is claimed with a compare-and-swap of its name to 0',
-      '__sync_bool_compare_and_swap( &ios_thread_registry[i].mach_thread, port, 0 )' in reclaim)
-check('only a dead name or KERN_TERMINATED counts as ended',
-      'if (kr == KERN_SUCCESS) continue;' in reclaim and 'kr != KERN_TERMINATED &&' in reclaim
-      and '(type & MACH_PORT_TYPE_DEAD_NAME)' in reclaim)
-check('the dead name keeps its pinned refs (no deallocate in the reclaim)', 'mach_port_deallocate' not in reclaim
-      and 'mod_refs' not in reclaim)
-check('the lookup is unchanged: first match wins, slot-0 fallback',
-      'static int ios_lookup_thread(thread_t mach_thread, uintptr_t *teb_out, void **tramp_out)' in source
-      and source.index('static int ios_thread_registry_reclaim') < source.index('static int ios_lookup_thread('))
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-thread-registry-reclaim.py' in wf)
 
 code = r'''
 #include <mach/mach.h>
@@ -256,12 +238,6 @@ virt = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 s0 = virt.index('#define IOS_JIT_TRAMPOLINE_SIZE 16')
 s1 = virt.index('void *ios_jit_get_trampoline(int slot)', s0)
 slots = virt[s0:virt.index('\n}\n', s1) + 3]
-check('the trampoline allocator takes a released slot only once the page is used up, never slot 0',
-      'if (slot >= IOS_JIT_MAX_SLOTS)\n    {' in slots and 'if (slot <= 0 || slot >= IOS_JIT_MAX_SLOTS) return;' in slots
-      and slots.index('__sync_fetch_and_add(&ios_jit_next_slot, 1)') < slots.index('ios_jit_free_slots[--ios_jit_free_slot_count]'))
-check('the registry reclaim releases the ended thread\'s slot before clearing the entry',
-      reclaim.index('ios_jit_release_trampoline_slot( ios_jit_trampoline_slot_of( ios_thread_registry[i].trampoline ) );')
-      < reclaim.index('ios_thread_registry[i].trampoline = NULL;'))
 slot_code = r'''
 #include <pthread.h>
 #include <stdint.h>

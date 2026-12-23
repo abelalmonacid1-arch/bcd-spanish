@@ -10,10 +10,6 @@ later, finds every candidate taken ("BOOT FAILED at stage 'guest-window-reserve'
 chain in S59TH0). Now env.MADEIRA_WOW_HOLD_FOR (a Windows folder), or env.MADEIRA_WOW_HOLD_FOR_GAME = 1 (the folder BCD Dock already
 exports as MADEIRA_STEAM_HOST_EXPECTED_INSTALL), makes the held placeholder adoptable only by a program whose image path lies inside it;
 a program from elsewhere gets any other free slot, as before. Off unless a folder is named.
-
-This check joins the two sides: process_ios.c's ios_child_image_path (X7, the accessor) compiled with the production child-slot table, and
-virtual_ios.c's matcher compiled against it. The registry paths (adoption, the session-start parser, end to end with two processes) are
-in check-wow-guard.py and check-lazy-windows.py.
 """
 from pathlib import Path
 import os
@@ -41,20 +37,6 @@ def function(src, sig):
 accessor = function(proc, 'const char *ios_child_image_path( void )')
 table_decl = re.search(r'static struct \{ char name\[64\]; char path\[IOS_CHILD_PATH\];[^\n]*\} ios_child_slots\[IOS_CHILD_SLOTS\];', proc)[0]
 matcher = function(virt, 'static int ios_wow_child_in_hold_folder(')
-check('the accessor reads the calling boot thread\'s slot without a lock and returns NULL for a thread without a slot or an unused one',
-      'int slot = ios_child_slot_current;' in accessor and 'if (slot < 0 || slot >= IOS_CHILD_SLOTS || !ios_child_slots[slot].used) return NULL;' in accessor and
-      'return ios_child_slots[slot].path;' in accessor and 'pthread_mutex' not in accessor)
-check('the accessor is the only new exported symbol of process_ios.c and virtual_ios.c declares it as that', proc.count('const char *ios_child_image_path( void )') == 1 and
-      'extern const char *ios_child_image_path( void );   /* process_ios.c */' in matcher)
-sess = function(virt, 'static void ios_wow_session_start(void)')
-check('the session start reads the folder after the placeholders are reserved, only for SLOTS placeholders, never for a 32-bit main image or MADEIRA_WOW_PLACEHOLDERS=1',
-      sess.index('ios_wow_reserve_placeholders( want );') < sess.index('getenv( "MADEIRA_WOW_HOLD_FOR" )') and
-      'if (slots && !ios_main_image_i386 && ios_wow_env_ulong( "MADEIRA_WOW_PLACEHOLDERS", 0 ) != 1)' in sess)
-check('MADEIRA_WOW_HOLD_FOR_GAME = 1 falls back to the Dock\'s MADEIRA_STEAM_HOST_EXPECTED_INSTALL, and only when no folder is named',
-      'if ((!folder || !folder[0]) && ios_wow_env_ulong( "MADEIRA_WOW_HOLD_FOR_GAME", 0 ) == 1)' in sess and
-      'folder = getenv( ios_wow_dock_folder_var );' in sess and
-      'static const char ios_wow_dock_folder_var[] = "MADEIRA_STEAM_HOST_EXPECTED_INSTALL";' in virt)
-check('a folder too long to match reliably leaves the window shared (as before)', 'if (folder[n]) { ios_wow_hold_for[0] = 0; return; }' in sess)
 
 harness = r'''
 #include <assert.h>
@@ -122,7 +104,5 @@ with tempfile.TemporaryDirectory() as tmp:
         check('no slot, unused slot, out-of-range slot: NULL; a slot: its path; the matcher: folder, slashes, case, prefixes, siblings, unknown',
               r.returncode == 0 and r.stdout.strip() == 'ok', r.stdout + r.stderr[-1200:])
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the workflow runs this check', 'python3 tests/host/check-wow-hold-for.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

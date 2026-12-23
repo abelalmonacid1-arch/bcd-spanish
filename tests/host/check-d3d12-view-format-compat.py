@@ -26,8 +26,6 @@ fn = src[start:src.index("\n}\n", start) + 3]
 level_beyond = src[src.index("/* mip0-view-test:begin */"):src.index("/* mip0-view-test:end */") + len("/* mip0-view-test:end */")]
 swz_macro = [ln for ln in src.splitlines() if ln.startswith("#define MAD_SWZ_IDENTITY")][0]
 
-check("format-compatibility guard exists in mad_texture_view_id",
-      "[madeira-d3d12] view-format-incompatible r#%u" in fn and "s_grp != w_grp" in fn)
 
 harness = r'''
 #include <stdarg.h>

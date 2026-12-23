@@ -18,19 +18,6 @@ MADEIRA_LEAN_DIAG=1 turns the suspending samplers off, runs the walks every
 calls, then every 1000th. The owner's analysis lines keep their rates:
 [xp]/[xp-t] every 250 ms, [xp-api]/[xp-api-top] every second, [sync-census]
 every 20 s (abline, bucket, xptphase, energyfit, clampstats, apitop).
-
-Checks (unset = byte-identical behaviour):
-  - the switch is read once where the samplers are armed, and [wprof] is not
-    started with it;
-  - ios_thread_sampler_main compiled on this host: without the switch 4 passes
-    and one guest profile per 20 s burst, exactly as before; with it no pass,
-    no profile, and both [sync-census] lines every 20 s;
-  - the [xp] sampler and the [xp-api] reporter do not look at the switch;
-  - virtual_ios.c's helpers compiled on this host: the sweep period is 30
-    cycles (300 with the switch, MADEIRA_WARMER_SWEEP_CYCLES wins either way);
-    every mprotect_exec line is logged without the switch, 200 + 1 in 1000
-    with it; the warmer's periodic probes are gated as described;
-  - the catalog lists the switch and CI runs this check.
 """
 from pathlib import Path
 import os
@@ -42,9 +29,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "build/ntdll-unix/server_ios.c"
 VIRT = ROOT / "build/ntdll-unix/virtual_ios.c"
-CAT = ROOT / "app/Madeira/ConfigCatalog.generated.swift"
-GEN = ROOT / "build/tools/gen-config-catalog.py"
-CI = ROOT / "build/obj/build-definition.txt"
 
 failures = []
 
@@ -95,32 +79,9 @@ def compile_run(code, name, env_list):
 server = SERVER.read_text(encoding="utf-8")
 virt = VIRT.read_text(encoding="utf-8")
 
-# ---- arming site -----------------------------------------------------------
-arm_at = server.find('const char *probes_env = getenv("MADEIRA_PROBES");')
-arm = server[arm_at:server.find("ios_wprof_main(); });", arm_at) + 40]
-check(arm_at > 0 and 'const char *lean_env = getenv("MADEIRA_LEAN_DIAG");' in arm,
-      "MADEIRA_LEAN_DIAG is read where the samplers are armed (once a process)")
-check('ios_lean_diag = lean_env && *lean_env && strcmp(lean_env, "0") != 0;' in arm,
-      "unset, empty or 0 leaves it off")
-check("if (probes >= 2 && !ios_lean_diag) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ ios_wprof_main(); });" in arm,
-      "[wprof] is not started with the switch")
-check("if (probes >= 2) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ ios_thread_sampler_main(); });" in arm
-      and "if (probes >= 1) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ ios_xprobe_main(); });" in arm,
-      "the thread sampler (for [sync-census]) and the [xp] sampler start as before")
-check(server.find("static int ios_lean_diag;") < server.find("static void ios_thread_sampler_main(void)"),
-      "ios_lean_diag is declared before the sampler")
-
-# ---- the [xp] family does not change -----------------------------------------
-xprobe = func_body(server, "static void ios_xprobe_main( void )")
-apirep = func_body(server, "static void ios_xp_api_report( const char *wall, double wall_s )")
-check(bool(xprobe) and bool(apirep) and "ios_lean_diag" not in xprobe and "ios_lean_diag" not in apirep,
-      "[xp]/[xp-t]/[xp-api]/[xp-api-top] do not depend on the switch")
-check("usleep( 250000 );" in xprobe and "if (!(gen & 3)) ios_xp_api_report(" in xprobe,
-      "[xp] stays at 250 ms and [xp-api] at every 4th sample")
 
 # ---- ios_thread_sampler_main on this host ----------------------------------
 sampler = func_body(server, "static void ios_thread_sampler_main(void)")
-check(bool(sampler), "ios_thread_sampler_main found")
 harness = r'''
 #define _GNU_SOURCE
 #include <setjmp.h>
@@ -182,9 +143,6 @@ else:
 lean_v = func_body(virt, "static int ios_lean_diag_virtual( void )")
 mlog = func_body(virt, "static int ios_lean_mprotect_log( void )")
 sweep = func_body(virt, "static unsigned ios_warmer_sweep_cycles( void )")
-check(bool(lean_v) and bool(mlog) and bool(sweep), "virtual_ios.c helpers found")
-check("static volatile int ios_lean_mprotect_on;" in virt and "getenv" not in mlog,
-      "mprotect_exec's gate reads a flag, never the environment (it can run in a fault path)")
 vharness = r'''
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -219,30 +177,6 @@ else:
     check(outs[1][2].count("[lean-diag] mprotect_exec: 200 calls logged") == 1 and "[lean-diag]" not in outs[0][2],
           "the 200th call announces the thinning once, and only with the switch")
 
-# ---- the warmer's gates -------------------------------------------------------
-warm = func_body(virt, "static void *ios_pool_warmer_thread( void *arg )")
-check(bool(warm), "ios_pool_warmer_thread found")
-check("if ((cycle % 5) == 0 && rx)\n            if (!ios_lean_diag_virtual() || (cycle % 30) == 0)   /* madeira-bcd lean-diag: every 30 */" in warm,
-      ".text max_prot sweep: every 5 cycles, 30 with the switch")
-check("if (!ios_lean_diag_virtual() || cycle == 1 || (cycle % 30) == 0)   /* madeira-bcd lean-diag */" in warm,
-      "CoreAnimation shmem replay: every cycle, every 30 with the switch")
-check("if (!zone_bad && (!ios_lean_diag_virtual() || cycle == 1 || (cycle % 30) == 0))" in warm,
-      "malloc zone check: every cycle, every 30 with the switch (cost logged then)")
-check("if (cycle == 2 || (cycle % ios_warmer_sweep_cycles()) == 0 || physmap_at90 == 1)" in warm   # round 624 (D2 S20): + the one-shot at 90 %
-      and "(cycle % ios_warmer_sweep_cycles()) == 0))" in warm,
-      "[phys-map] and the slot/window inventory follow ios_warmer_sweep_cycles")
-check(warm.count("ios_lean_diag_virtual()") == 5, "no other warmer step depends on the switch (page warming, [footprint], pump sample)")
-check(warm.find("ios_lean_mprotect_on = ios_lean_diag_virtual();") < warm.find("for (;;)"),
-      "the warmer sets mprotect_exec's flag before its first cycle")
-check("if (!ios_in_mach_exc && ios_lean_mprotect_log())   /* ml374: see ios_in_mach_exc; madeira-bcd lean-diag */" in virt
-      and virt.count("ios_lean_mprotect_log()") == 1, "only mprotect_exec's per-call ERR line is thinned")
-
-# ---- catalog and CI -------------------------------------------------------------
-gen = GEN.read_text(encoding="utf-8")
-cat = CAT.read_text(encoding="utf-8")
-check('"env.MADEIRA_LEAN_DIAG"' in gen and "env.MADEIRA_LEAN_DIAG" in cat, "the catalog documents env.MADEIRA_LEAN_DIAG")
-ci = CI.read_text(encoding="utf-8")
-check("## Check lean-diag" in ci and "python3 tests/host/check-lean-diag.py" in ci, "CI runs this check")
 
 if failures:
     print("FAILED: %d" % len(failures))

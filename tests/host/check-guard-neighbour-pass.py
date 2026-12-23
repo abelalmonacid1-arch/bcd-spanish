@@ -21,7 +21,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
 ok = True
 
 
@@ -43,17 +42,6 @@ sigs = ['static BYTE get_page_vprot( const void *addr )',
         'static int ios_guard_neighbour_on( void )', 'static int ios_guard_neighbour_pass( void *addr, char *host_page )']
 pieces = {s: function(s) for s in sigs}
 ring = native[native.index('#define IOS_GUARD_HIST_N 32'):native.index(sigs[1])]
-
-# wiring: both fault paths ask the helper before raising the violation, outside a thread stack only
-for name, head, stack in (('the signal path', 'NTSTATUS virtual_handle_fault( EXCEPTION_RECORD *rec, void *stack )', 'is_inside_thread_stack( page, &stack_info )'),
-                          ('the Mach path', 'NTSTATUS ios_virtual_handle_fault_for_thread( EXCEPTION_RECORD *rec, TEB *teb )', 'is_inside_thread_stack_teb( page, &stack_info, teb )')):
-    body = function(head)
-    g = body[body.index('if (!' + stack + ')'):]
-    g = g[:g.index('else ret = grow_thread_stack')]
-    check(name + ' asks ios_guard_neighbour_pass first and keeps the violation otherwise, outside a thread stack only',
-          g.index('if (ios_guard_neighbour_pass( addr, page )) ret = STATUS_SUCCESS;') < g.index('ret = STATUS_GUARD_PAGE_VIOLATION;'), g)
-check('the key is read once, 1 only', 'getenv( "MADEIRA_GUARD_NEIGHBOUR_PASS" )' in pieces[sigs[4]] and "on = e && e[0] == '1' && !e[1];" in pieces[sigs[4]])
-check('CI runs this check', 'python3 tests/host/check-guard-neighbour-pass.py' in workflow)
 
 program = r'''
 #define _WIN64 1

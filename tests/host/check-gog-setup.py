@@ -13,20 +13,10 @@ redistributable the build names would have provided (log HSGX5P, build 622).
 
 Synthetic data only; GOG is never contacted.
 
-Source checks (every host):
-  - GOGSetup.swift is upstream Madeira's file with BCD's changes marked in its header; both it and its Playport credit stay;
-  - the services batch: LibraryEntry.servicesScript adds the installers between the services.exe line and the cd line, and only when
-    BCDGOG.prepareStart set some; with none the batch is the one it was; BCDGameStartLaunch follows the batch;
-  - prepareStart sets the installers for the game's own entry only, resets them at every start, and honours env.BCD_GOG_SETUP in the
-    game's lines; a folder name outside ASCII runs none;
-  - the plan asks for redistributables only when BCDGOG says so, and the chunk source uses GOG's open link for the "redist" group.
-Behaviour (swiftc; --require-swift makes its absence a failure): tests/host/gog-setup/bcd_main.swift.
-
   check-gog-setup.py [--require-swift]
 """
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -49,58 +39,6 @@ def check(cond, what, detail=""):
     if not cond:
         failures += 1
 
-
-UPSTREAM_HEADER = ("// SPDX-License-Identifier: GPL-3.0-or-later\n"
-                   "// Copyright 2026 Madeira contributors\n"
-                   "// Madeira Converter Exception: see LICENSE-EXCEPTION.md\n"
-                   "// The dependency repository's format and which redistributables are skipped follow\n"
-                   "// Playport's GOGDependencies (Playport 412de5f, as carried in willfaust/Madeira #479;\n"
-                   "// portions copyright the Playport authors, GPL-3.0-or-later).\n"
-                   "// Modified by BCD (build 632):")
-
-# ---- source checks ------------------------------------------------------------------------
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-setup = (GOG / "GOGSetup.swift").read_text()
-check(setup.startswith(UPSTREAM_HEADER), "GOGSetup.swift: upstream Madeira's licence header and the Playport credit, then BCD's change note")
-ok = ("A1000C22 /* BCDGOG/GOGSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000C22 /* GOGSetup.swift */; };" in pbx
-      and 'A2000C22 /* GOGSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BCDGOG/GOGSetup.swift"; sourceTree = "<group>"; };' in pbx
-      and pbx.count("A2000C22 /* GOGSetup.swift */,") == 1 and pbx.count("A1000C22 /* BCDGOG/GOGSetup.swift in Sources */,") == 1)
-check(ok, "GOGSetup.swift: built by the Xcode project (content ID range, group and Sources phase)")
-body = "\n".join(l for l in setup.splitlines() if not l.strip().startswith("//") and not l.strip().startswith("///"))
-check(not re.search(r"\b(GOGAPI|GOGCodec|LibraryEntry)\b", body), "GOGSetup.swift's code names none of upstream's app types (BCD's own helpers stand in)")
-check('static let resultFolder = "C:\\\\bcd-games\\\\gog-setup"' in setup and "madeira-games" not in body, "the installers' results go in C:\\bcd-games\\gog-setup")
-
-library = (APP / "Library.swift").read_text()
-script = library[library.index("    var servicesScript: String? {"):]
-script = script[:script.index("\n    }\n")]
-check("guard usesLaunchOptions, wantsServicesBatch else { return nil }" in script
-      and script.index('lines.append("start \\"\\" \\"C:\\\\windows\\\\system32\\\\services.exe\\"")') < script.index("if !setup.isEmpty { lines.append(setup) }") < script.index('lines.append(unicode ? "cd /d'),
-      "the services batch: the installers go between the services.exe line and the cd line")
-check("private var wantsServicesBatch: Bool {\n        startServices == true || wantsRockstarServices || !(Self.gogSetup(for: id) ?? \"\").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty\n    }" in library
-      and library.count("wantsServicesBatch") == 3, "a batch is wanted by startServices as before, by a keyed local Rockstar start (R1 S5), or by installers to run; nothing else changes")
-check("private static var gogSetup: [UUID: String] = [:]" in library and "never part of the saved entry" in library,
-      "the installers are kept in memory (a static table), never in the saved entry")
-launch = (APP / "BCDGameSetup/BCDGameStartLaunch.swift").read_text()
-check("let main: BCDStartScript.Main = entry.servicesScript != nil" in launch and "entry.startServices == true\n            ? .servicesBatch" not in launch,
-      "a start plan follows the services batch whenever there is one")
-
-goggle = (GOG / "BCDGOG.swift").read_text()
-prep = goggle[goggle.index("    func prepareStart(_ entry: LibraryEntry) {"):]
-prep = prep[:prep.index("\n    /// The library entry Play starts")]
-check("if record.entryID == entry.id { prepareSetup(entry, record) }" in prep, "installers are set for the game's own entry only (not for a program added from its folder)")
-setup_fn = prep[prep.index("    private func prepareSetup("):]
-check("LibraryEntry.setGOGSetup(lines.isEmpty ? nil : lines.joined(separator: \"\\r\\n\"), for: entry.id)" in setup_fn
-      and "Self.gameSwitch(\"BCD_GOG_SETUP\", for: entry) ?? true" in setup_fn and "record.windowsFolder.allSatisfy(\\.isASCII)" in setup_fn
-      and "GOGSetup.batchLines(programs, folder: record.windowsFolder, drive: LibraryEntry.hostDrive)" in setup_fn,
-      "prepareSetup: set (or cleared) at every start, off with the game's env.BCD_GOG_SETUP = 0, none for a folder outside ASCII")
-check('MadeiraConfig.flag("BCD_GOG_SETUP", fallback: true)' in goggle and "redistributables: Self.redistributables" in goggle
-      and "hasMsiexec: DockInstallers.bundleHasMsiexec" in goggle, "the plan asks for redistributables when env.BCD_GOG_SETUP is not 0 in bcd.cfg")
-check("product == BCDGOGContent.redistGroup" in goggle and "BCDGOGContent.openLinkURL, signedIn: false" in goggle, "the redistributables' chunks come from GOG's open link, no sign-in")
-gcontent = (GOG / "BCDGOGContent.swift").read_text()
-check("redistributables: Bool = false, hasMsiexec: Bool = false" in gcontent and "if redistributables, !manifest.dependencies.isEmpty" in gcontent,
-      "a plan made without the flag is what it was (no repository call)")
-ci = (R / "build/obj/build-definition.txt").read_text()
-check("python3 tests/host/check-gog-setup.py --require-swift" in ci, "mk/checks.txt runs this check")
 
 # ---- the Swift program ----------------------------------------------------------------------
 swiftc = os.environ.get("SWIFTC") or shutil.which("swiftc")

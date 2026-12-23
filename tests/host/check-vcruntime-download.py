@@ -7,33 +7,6 @@
 BCD's public builds carry no Microsoft binaries; the app downloads vc_redist.x64.exe from
 Microsoft and takes the fourteen x64 DLLs out of it on the device. WineProcessBridge.m links
 the bundle's copy when the build has one (the owner's builds), else the downloaded one.
-Checks:
-  1. BCDCab.c, built on the host with zlib (with AddressSanitizer and UBSan when clang has
-     them) into a small driver:
-     - synthetic cabinets (stored and MSZIP folders, reserved areas, back-references that
-       reach across small blocks into the previous 32 KB) unpack byte for byte, in any
-       order;
-     - damaged ones (truncated; bad signature, version, offsets, counts, names, folders,
-       blocks, checksums, deflate data; LZX and multi-cabinet sets) are refused with the
-       right error and without a crash, and random mutations never crash;
-  2. with the build's download (/tmp/vcr.exe, or VCRUNTIME_INSTALLER) the C driver and the
-     app's Swift extractor both give the fourteen DLLs byte for byte as the build's own
-     extraction (VCRUNTIME_REFERENCE, else this checkout's app/Madeira/x86_64-vcruntime,
-     /tmp/vcx, ~/madeira-bcd's); skipped, with a note, when there is no download;
-  3. Swift, compiled on the host with BCDCab.c: the PE checks (AMD64, PE32+, a DLL)
-     and the version; the download served by a URLProtocol
-     (only https to aka.ms and download.visualstudio.microsoft.com, every hop; the SHA-256
-     in the final URL; a 404; an oversized answer); the model's install, refused and failed
-     reinstalls (the installed copy untouched), remove, and a bundled copy winning, in a
-     temporary folder;
-  4. WineProcessBridge.m's madeira_vcruntime_dir, compiled on the host: the bundle's folder
-     when it holds vcruntime140.dll (the very path as before), else the download, else the
-     bundle's folder; one log line naming the source. The session uses it for the overlay
-     and for MADEIRA_WINE_VCRT and keeps MADEIRA_MFC and both exemptions; the settings
-     catalog's note for MADEIRA_WINE_VCRT is unchanged;
-  5. the licence headers, the Xcode project, the bridging header, the build step that runs the build's own download
-     (build/vcruntime/fetch.sh, whose fourteen DLLs the Swift side names) and mk/checks.txt.
-The Swift part needs swiftc (--require-swift makes its absence a failure).
 """
 import argparse
 import hashlib
@@ -67,13 +40,8 @@ def note(text):
     print("note " + text)
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
 fetch = (R / "build/vcruntime/fetch.sh").read_text()
 WANT = re.search(r'WANT="([^"]+)"', fetch).group(1).split()
-assert len(WANT) == 14, WANT
-swift_src = (APP / "VCRuntimeDownload.swift").read_text()
-cab_c = (APP / "BCDCab.c").read_text()
-cab_h = (APP / "BCDCab.h").read_text()
 bridge = (APP / "WineProcessBridge.m").read_text()
 
 # ---------------------------------------------------------------- 1. the cabinet reader
@@ -1031,23 +999,6 @@ int main(int argc, char **argv)
             check("session: %s" % what, out[:1] == [want_path] and err == ["[WineProc] VC++ runtime: %s" % want_source]
                   and (out[1:2] == ["as-before"]) == (want_dir == "bundle"), (out, err))
 
-blk = bridge[bridge.index('const char *wineVcrt = getenv("MADEIRA_WINE_VCRT");'):bridge.index('LOG("Symlinked %d MS VC++ Runtime DLLs')]
-check("the session takes the folder once, right after MADEIRA_WINE_VCRT, for x64 (ARM64EC) sessions only",
-      re.match(r'const char \*wineVcrt = getenv\("MADEIRA_WINE_VCRT"\);\n\s+NSString \*vcrtDir = use_arm64ec \? '
-               r'madeira_vcruntime_dir\(bundlePath,[^\n]*\n\s+NSSearchPathForDirectoriesInDomains\(NSApplicationSupportDirectory, '
-               r'NSUserDomainMask, YES\)\.firstObject\) : nil;\n\s+NSMutableDictionary<NSString \*, NSString \*> \*vcrtHome = '
-               r'\[NSMutableDictionary dictionary\];[^\n]*\n\s+NSUInteger vcrtFromDocs = 0;\n\s+NSArray<NSString \*> \*vcrtDlls = '
-               r'use_arm64ec \? madeira_vcruntime_dlls\(fm, vcrtDir,\n(?:.*\n)*?'
-               r'\s+if \(use_arm64ec && wineVcrt && wineVcrt\[0\] == \'1\'\) \{', blk) is not None)
-check("MADEIRA_WINE_VCRT=1 keeps the builtins for that folder's names; the overlay links from it",
-      "for (NSString *dll in vcrtDlls) {" in blk and "madeira_vcruntime_dlls(fm, vcrtDir," in blk and "vcrtHome, &vcrtFromDocs)" in blk
-      and "NSString *src = vcrtHome[[dll lowercaseString]];" in blk
-      and "createSymbolicLinkAtPath:dst withDestinationPath:src" in blk)
-check("the bundle's x86_64-vcruntime is named only in madeira_vcruntime_dir",
-      bridge.count('@"x86_64-vcruntime"') == 1 and '@"x86_64-vcruntime"' in (fn.group(0) if fn else ""))
-check("MADEIRA_MFC and both exemptions (vcruntime140.dll, msvcp140.dll) are as they were",
-      "BOOL mfcOff = mfcEnv && mfcEnv[0] == '0';" in blk and 'if ([[dll lowercaseString] isEqualToString:@"vcruntime140.dll"]) {' in blk
-      and 'if ([[dll lowercaseString] isEqualToString:@"msvcp140.dll"]) {' in blk and blk.count("vcrtSkipped++;") == 3)
 sys.path.insert(0, str(R / "build/tools"))                  # the generator imports its neighbours
 gen_spec = importlib.util.spec_from_file_location("gen_catalog", R / "build/tools/gen-config-catalog.py")
 gen = importlib.util.module_from_spec(gen_spec)
@@ -1066,40 +1017,6 @@ rendered = gen.render([{"key": "env.MADEIRA_WINE_VCRT", "kind": "text", "default
 current = catalog_note((APP / "ConfigCatalog.generated.swift").read_text())
 check("the settings catalog's note for MADEIRA_WINE_VCRT still comes out the same",
       current is not None and catalog_note(rendered) == current, (catalog_note(rendered), current))
-fn_text = fn.group(0) if fn else ""
-check("the Swift side names the bridge's folder, marker and the build's fourteen DLLs (build/vcruntime/fetch.sh), in its order",
-      'appendingPathComponent("VCRuntime", isDirectory: true)' in swift_src
-      # round 625: the folder name is the package's (VCRuntimePackage.x64 "x86_64"; the 32-bit MFC's "x86", check-mfc32.py)
-      and 'root.appendingPathComponent(package.folderName, isDirectory: true)' in swift_src and 'folderName: "x86_64",' in swift_src
-      and '@"VCRuntime/x86_64"' in fn_text and 'static let marker = "vcruntime140.dll"' in swift_src
-      and '@"vcruntime140.dll"' in fn_text and 'Bundle.main.bundleURL.appendingPathComponent("x86_64-vcruntime"' in swift_src
-      and re.findall(r'"(\w+\.dll)"', swift_src[swift_src.index("static let dllNames"):swift_src.index("static let marker")]) == WANT)
-
-# ---------------------------------------------------------------- 5. the rest
-HEADER = ["// SPDX-License-Identifier: GPL-3.0-only", "// Copyright 2026 thebcd69 (BCD)",
-          "// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md."]
-for name, text in (("BCDCab.c", cab_c), ("BCDCab.h", cab_h), ("VCRuntimeDownload.swift", swift_src)):
-    check("%s carries the LICENSE-BCD.md header" % name, text.split("\n")[:3] == HEADER)
-me = Path(__file__).read_text().split("\n")
-check("this check carries the LICENSE-BCD.md header", me[1:4] == ["#" + h[2:] for h in HEADER])
-literals = re.findall(r'"((?:[^"\\\n]|\\.)*)"', re.sub(r"(?m)^\s*//.*$", "", swift_src))
-check("no user-visible string says Madeira", not [s for s in literals if "madeira" in s.lower()],
-      [s for s in literals if "madeira" in s.lower()])
-check("nothing else is downloaded and nothing is run: Microsoft's two links (x64; round 625 the 32-bit MFC's x86), no process, no dlopen",
-      re.findall(r'URL\(string: "([^"]+)"\)', swift_src) == ["https://aka.ms/vs/17/release/vc_redist.x64.exe",
-                                                           "https://aka.ms/vs/17/release/vc_redist.x86.exe"]
-      and not re.search(r"\bProcess\(|posix_spawn|dlopen|NSTask|\bsystem\(", swift_src + cab_c))
-project = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-sources = re.search(r"A3000002 /\* Sources \*/ = \{.*?files = \((.*?)\);", project, re.S).group(1)
-check("the Xcode project builds BCDCab.c and VCRuntimeDownload.swift in the app and lists BCDCab.h",
-      "/* BCDCab.c in Sources */" in sources and "/* VCRuntimeDownload.swift in Sources */" in sources
-      and "path = BCDCab.h;" in project and "path = BCDCab.c;" in project and "path = VCRuntimeDownload.swift;" in project
-      and len(set(re.findall(r"\b(A[12]000B0\d)\b", project))) == 5)
-check("the bridging header gives Swift the cabinet reader",
-      '#include "BCDCab.h"' in (APP / "Madeira-Bridging-Header.h").read_text())
-check("a build step (mk/steps) runs the build's own download, build/vcruntime/fetch.sh",
-      any(re.search(r"^bash build/vcruntime/fetch\.sh$", f.read_text(), re.M) for f in (R / "mk/steps").glob("*.sh")))
-check("mk/checks.txt runs this check", "python3 tests/host/check-vcruntime-download.py" in wf)
 
 tmp_root.cleanup()
 print("PASS: in-app VC++ runtime download" if ok else "FAILED: in-app VC++ runtime download")

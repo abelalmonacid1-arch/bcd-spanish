@@ -164,7 +164,6 @@ class LiveLogServerTest(unittest.TestCase):
             self.assertEqual(response.read(), b"")
 
     def test_lan_live_stream(self):
-        self.assertIn("BCDLiveLogAccess.shared.restore()", (APP / "MadeiraApp.swift").read_text())
         with tempfile.TemporaryDirectory(prefix="bcd-live-log-") as directory:
             folder = Path(directory)
             source, binary = folder / "main.swift", folder / "live-log-server"

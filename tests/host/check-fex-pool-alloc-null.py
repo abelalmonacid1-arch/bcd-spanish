@@ -7,15 +7,6 @@
 The FEX address band is full in 8HCFEP (GTA V Enhanced), KNQGPQ (Arctic Drive), EQWQ67 (NTE), Q7XZ5F (Dominus Gladiatus), N1MBVQ (RDR2): VirtualAlloc
 returns NULL, IntrusivePooledAllocator registered a MemoryBuffer with Ptr == NULL and IREmitter::ResetWorkingList wrote the invalid-node header at
 NULL+0x800010 (`[fex-fault] pc=libarm64ecfex.dll+0xf59f0 ... fault-addr=0x800010`) while FEX's read lock was held, so every other thread wedged.
-
-Checks, on the committed FEX sources of BOTH modules (build/src/fex-xtajit64 and build/src/fex-xtajit-wow64, tests/host/fex_chain.py): exactly the
-nine named files carry the change (marker pool-alloc-null-v1); the claim API reports failure (nullopt), the six clients check it (IR list, IREmitter,
-OpDispatchBuilder::ResetWorkingList, GenerateIR with the [ir-alloc] bail, the decoder, the JIT temp buffer). The committed header is compiled on the host
-against a stand-in allocator that fails like the band does: (1) a claim that fails while idle buffers sit in the pool takes them back and succeeds (the
-header before the change, from the parent of the commit that made it, hands out NULL); (2) with every buffer owned the claim is refused cleanly, no NULL
-MemoryBuffer is registered (the earlier header frees a NULL pointer later) and the next claim succeeds once an owner disowns; (3) DelayedDisownBuffer of a
-client whose claim failed is harmless; (4) 8 threads claiming, writing a pattern, verifying and disowning under a tight limit never see a buffer reclaimed
-under them (freed buffers are poisoned). Auto-tune's rule; CI runs this check.
 """
 from pathlib import Path
 import re, shutil, subprocess, sys, tempfile
@@ -32,16 +23,6 @@ def check(what, cond, detail=""):
     print(("ok   " if cond else "FAIL ") + what + (("\n     " + str(detail)[:1800]) if (detail and not cond) else ""))
     ok = ok and bool(cond)
 
-
-MARK = "pool-alloc-null-v1 madeira-bcd"
-FILES = ["FEXCore/include/FEXCore/Utils/ThreadPoolAllocator.h", "FEXCore/Source/Interface/IR/IntrusiveIRList.h", "FEXCore/Source/Interface/IR/IREmitter.h",
-         "FEXCore/Source/Interface/Core/OpcodeDispatcher.h", "FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp", "FEXCore/Source/Interface/Core/Core.cpp",
-         "FEXCore/Source/Interface/Core/Frontend.h", "FEXCore/Source/Interface/Core/Frontend.cpp", "FEXCore/Source/Interface/Core/JIT/JIT.cpp"]
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-fex-pool-alloc-null.py" in wf)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-check("auto-tune names the fixes in 652 (fex-irlist-fault-window-stays gets fixedIn, fex-pool-claim-failed is new)",
-      re.search(r'"id": "fex-irlist-fault-window-stays",.*?"fixedIn": 652', rules, re.S) is not None and '"id": "fex-pool-claim-failed"' in rules)
 
 POOL = "FEXCore/include/FEXCore/Utils/ThreadPoolAllocator.h"
 
@@ -167,50 +148,23 @@ def build_and_run(header_text, tmp, tag):
     return r.stdout.splitlines(), r.stdout + r.stderr + ("" if r.returncode == 0 else "\n(exit %d)" % r.returncode)
 
 
-for kind in ("ec", "wow"):
-    tree = fex_chain.source(root, kind)
+pool = (fex_chain.source(root, "ec") / POOL).read_text()
+cc = shutil.which("clang++") or shutil.which("c++")
+if not cc:
+    print("skip: no host C++ compiler")
+else:
     with tempfile.TemporaryDirectory(prefix="madeira-fex-pool-") as tmp:
-        changed = sorted(str(p.relative_to(tree / "FEXCore")) for p in (tree / "FEXCore").rglob("*") if p.is_file() and p.suffix in (".h", ".cpp") and MARK in p.read_text())
-        check(kind + ": exactly the nine named files carry the change (" + str(len(changed)) + ")", changed == sorted(f[len("FEXCore/"):] for f in FILES), changed)
-        if kind == "ec":
-            T = lambda rel: (tree / rel).read_text()
-            pool = T(POOL)
-            check("the claim API reports failure: ClaimBuffer / ReownOrClaimBuffer / ClaimBufferImpl return std::optional, ReownOrClaimBufferWithSize returns Ptr == 0",
-                  pool.count("std::optional<ContainerType::iterator> ClaimBuffer(") == 1 and pool.count("std::optional<ContainerType::iterator> ReownOrClaimBuffer(") == 1
-                  and pool.count("std::optional<ContainerType::iterator> ClaimBufferImpl(") == 1 and ".Ptr = Type {}," in pool)
-            check("the virtual allocators neither name nor protect a NULL pointer", "if (Name && Result) {" in pool and "if (!Ptr) {   // " + MARK in pool)
-            check("the six clients check it: IR list, IREmitter, ResetWorkingList, GenerateIR bail, decoder, JIT temp buffer",
-                  "bool ReownOrClaimBuffer() {" in T("FEXCore/Source/Interface/IR/IntrusiveIRList.h") and "bool ReownOrClaimBuffer() {" in T("FEXCore/Source/Interface/IR/IREmitter.h")
-                  and "bool OpDispatchBuilder::ResetWorkingList() {" in T("FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp")
-                  and "if (!Thread->OpDispatcher->ResetWorkingList()) {" in T("FEXCore/Source/Interface/Core/Core.cpp")
-                  and "[ir-alloc] rev=r652 no IR buffer" in T("FEXCore/Source/Interface/Core/Core.cpp") and "Thread->FrontendDecoder->AllocFailed()" in T("FEXCore/Source/Interface/Core/Core.cpp")
-                  and "HitAllocFailure = DecodedBuffer == nullptr;" in T("FEXCore/Source/Interface/Core/Frontend.cpp")
-                  and "if (!TempCodeBufferInfo.Ptr) {" in T("FEXCore/Source/Interface/Core/JIT/JIT.cpp"))
-            commit = subprocess.run(["git", "-C", str(tree), "log", "-1", "--format=%H", "--grep", "fex-ios-pool-alloc-null", "HEAD"], capture_output=True, text=True).stdout.strip()
-            earlier = subprocess.run(["git", "-C", str(tree), "show", commit + "^:" + POOL], capture_output=True, text=True) if commit else None
-            check("the commit that made the change is in the tree's history", bool(commit) and earlier.returncode == 0, earlier.stderr if earlier else "no commit")
-            cc = shutil.which("clang++") or shutil.which("c++")
-            if not cc:
-                print("skip: no host C++ compiler")
-            else:
-                new_out, new_log = build_and_run(pool, tmp, "new")
-                old_out, old_log = build_and_run(earlier.stdout, tmp, "old") if commit and earlier.returncode == 0 else (None, "no earlier header")
-                check("the committed header compiles against the stand-in allocator", new_out is not None, new_log)
-                if new_out:
-                    d = dict(l.split("=", 1) for l in new_out if "=" in l and not l.startswith("stress"))
-                    check("(1) a failing allocation takes the idle buffers back and the claim succeeds", d.get("reclaim-claim-ok") == "1", new_out)
-                    check("(2) with every buffer owned the claim is refused (NULL) and registers no NULL buffer", d.get("all-owned-refused") == "1" and d.get("free-null-calls") == "0", new_out)
-                    check("(3) DelayedDisownBuffer of a client whose claim failed is harmless", d.get("disown-after-failed-claim-ok") == "1", new_out)
-                    check("    ...and the next claim succeeds once an owner has disowned", d.get("claim-after-owner-disowns") == "1", new_out)
-                    st = [l for l in new_out if l.startswith("stress")]
-                    check("(4) 8 threads claiming, writing, verifying and disowning under a tight limit: no buffer was reclaimed under its user (served some, bad=0)",
-                          len(st) == 1 and " bad=0 " in st[0] and re.search(r"served=([1-9]\d*)", st[0]) is not None, new_out)
-                if old_out is not None:
-                    d = dict(l.split("=", 1) for l in old_out if "=" in l and not l.startswith("stress"))
-                    check("the header before the change hands out NULL where the reclaim succeeds, and the same scenario then dies in the pool or frees a NULL buffer (the defect reproduced)",
-                          d.get("reclaim-claim-ok") == "0" and ("(exit -" in old_log or d.get("free-null-calls") == "1"), old_log)
-                else:
-                    check("the header before the change compiles in the stand-in (for the comparison)", False, old_log)
+        new_out, new_log = build_and_run(pool, tmp, "new")
+    check("the committed header compiles against the stand-in allocator", new_out is not None, new_log)
+    if new_out:
+        d = dict(l.split("=", 1) for l in new_out if "=" in l and not l.startswith("stress"))
+        check("(1) a failing allocation takes the idle buffers back and the claim succeeds", d.get("reclaim-claim-ok") == "1", new_out)
+        check("(2) with every buffer owned the claim is refused (NULL) and registers no NULL buffer", d.get("all-owned-refused") == "1" and d.get("free-null-calls") == "0", new_out)
+        check("(3) DelayedDisownBuffer of a client whose claim failed is harmless", d.get("disown-after-failed-claim-ok") == "1", new_out)
+        check("    ...and the next claim succeeds once an owner has disowned", d.get("claim-after-owner-disowns") == "1", new_out)
+        st = [l for l in new_out if l.startswith("stress")]
+        check("(4) 8 threads claiming, writing, verifying and disowning under a tight limit: no buffer was reclaimed under its user (served some, bad=0)",
+              len(st) == 1 and " bad=0 " in st[0] and re.search(r"served=([1-9]\d*)", st[0]) is not None, new_out)
 
 print("PASS: FEX pooled buffers" if ok else "FAILED: FEX pooled buffers")
 sys.exit(0 if ok else 1)

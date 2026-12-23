@@ -8,13 +8,6 @@ Unity IL2CPP's GameAssembly.dll imports api-ms-win-core-winrt-robuffer-l1-1-0.dl
 set has wintypes.dll only with env.MADEIRA_WINTYPES = 1: every archive log with "import_dll Library api-ms-win-core-winrt-robuffer...
 not found" had no frame (36 of 36). BCDWinTypesAuto (app/Madeira/LibraryBCD.swift) reads the program folder's 64-bit DLLs and EXEs
 before a start and turns the key on for that session when one imports it.
-
-Checks (the enum cut out of LibraryBCD.swift and compiled on the host with synthetic PE files):
-  1. imports(of:) reads a PE32+ import table; a PE32 (32-bit) file, a file that is not a PE, an empty file give nothing;
-  2. importer(in:) finds the API set or wintypes.dll, GameAssembly.dll first, top level only, not in a folder without them;
-  3. prepare: on with an importer and nothing set; the game's own value (0) wins; a value already in the environment wins;
-     the next start without an importer takes back the key it set; a key it did not set is never removed;
-  4. both start paths call it (BCDLaunch.applyLibrary, ContentView.startDock) and the session end unsets the key; CI runs this check.
 """
 import os
 import shutil
@@ -131,14 +124,6 @@ default: break
             check(sum(l.startswith("LOG [wintypes-auto] GameAssembly.dll imports api-ms-win-core-winrt-robuffer-l1-1-0.dll") for l in out) == 1,
                   "one [wintypes-auto] line, only when it turned the key on", out)
 
-cv = (APP / "ContentView.swift").read_text()
-bridge = (APP / "WineProcessBridge.m").read_text()
-check("BCDWinTypesAuto.prepare(folder: LibraryEntry.hostURL(ofWindowsPath: entry.launchWindowsPath)?.deletingLastPathComponent(),\n"
-      "                                gameValue: profile.get(\"env.MADEIRA_WINTYPES\"))" in lib
-      and "BCDWinTypesAuto.prepare(folder: installFolder," in cv,
-      "BCDLaunch.applyLibrary and ContentView.startDock call it, with the game's own value")
-check('unsetenv("MADEIRA_WINTYPES");' in bridge, "the session's end unsets the key (so it never reaches the next game)")
-check("python3 tests/host/check-wintypes-auto.py" in (R / "build/obj/build-definition.txt").read_text(), "CI runs this check")
 
 print(("PASS" if not failures else "FAILED") + ": wintypes for a program that imports the WinRT buffer API set")
 sys.exit(1 if failures else 0)

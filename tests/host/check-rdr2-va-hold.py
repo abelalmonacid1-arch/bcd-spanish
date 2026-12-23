@@ -22,9 +22,7 @@ against a fake Mach map that starts with the app's PROT_NONE hold over
   - a jumbo-mb in bcd.cfg does not replace that hold;
   - a mapping in the way leaves no holdback and says so, the slots stay held;
   - a slot released and held again goes back to the same place;
-  - another layout ignores the env;
-and textually that the grant path takes the slot geometry from the table.
-Needs python3 and a C compiler (CC, default cc).
+  - another layout ignores the env.
 """
 from pathlib import Path
 import os
@@ -354,13 +352,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-rdr2-va-hold-') as directory:
         run = subprocess.run([str(exe), scenario], capture_output=True, text=True, env=env)
         print(run.stdout, end='')
         assert run.returncode == 0, (scenario, run.stdout + run.stderr)
-
-route = src[src.index('static int ios_sc2_route('):]
-route = route[:route.index('\n}\n')]
-assert 'base = ios_sc2_slots[k].base;' in route and 's = ios_sc2_slots[k].size;' in route, \
-    'the grant path takes the slot geometry from the table'
-boot = src[src.index('static void ios_sc2_boot_holds(void)\n{'):]
-boot = boot[:boot.index('\n}\n')]
-assert boot.index('if (ios_sc_layout() != 2) return;') < boot.index('if (ios_sc2_rdr2_hold_enabled()) ios_sc2_rdr2_geometry();') \
-    < boot.index('for (k = IOS_SC2_E; k <= IOS_SC2_OILPAN; k++)'), 'the geometry is set for layout 2 only, before any hold'
-print('PASS: the grant path takes the slot geometry from the table, set for layout 2 only before any hold')

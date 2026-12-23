@@ -9,19 +9,6 @@ it. InvalidateCache cleared only the index of the size in force, so an entry mad
 block: when the cache came back to that size the address found the entry again and ran the block's old translation. The change is for
 the Windows modules only (_WIN32) and keeps the old statement for every other build. No setting: it clears entries whose GuestCode is
 exactly the address being invalidated and nothing else, so it can only stop a stale translation from running.
-
-Checks (FEX tree: $FEX_SRC, FEX/ of this checkout, ~/madeira-bcd/FEX; skipped without it):
-  - the source: one _WIN32 block in InvalidateCache, the old statement kept in the #else branch, the loop walks MIN_L1_ENTRIES up to the
-    size in force when the cache is dynamic and visits only the size in force when it is not, nothing else in the file reads the L1 any
-    differently (FindBlock, CacheBlockMapping and the mask accessors are unchanged);
-  - the L1 part of InvalidateCache, cut out of the file and run on the host (the _WIN32 branch for the Windows build, none for the old statement):
-      * the old statement leaves a stale entry behind for every (size it was made under, size at invalidation) pair that differs, so the
-        harness reproduces the bug; the new block leaves none, for every size the cache goes to afterwards (all 5 x 5 x 5 size walks);
-      * an entry for another block that shares an index survives (only exact matches are cleared);
-      * with the dynamic cache off, 200,000 random insert/invalidate/lookup steps end in the same memory image, byte for byte, with both;
-      * the new block never touches an index at or past the end of the array (AddressSanitizer + UBSan run);
-  - CI runs this check.
-The host run is skipped when no C++ compiler is found.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -36,9 +23,6 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-fex-l1-invalidate.py" in wf)
-
 cands = ([Path(os.environ["FEX_SRC"]).expanduser()] if os.environ.get("FEX_SRC") else []) + [root / "FEX", Path("~/madeira-bcd/FEX").expanduser()]
 fex = next((c for c in cands if (c / "FEXCore/Source/Interface/Core/LookupCache.h").is_file()), None)
 if fex is None:
@@ -48,30 +32,12 @@ if fex is None:
 
 src = (fex / "FEXCore/Source/Interface/Core/LookupCache.h").read_text()
 head = "  void InvalidateCache(uint64_t Address, const LookupCacheWriteLockToken& lk) {\n"
-check("InvalidateCache is there once", src.count(head) == 1)
 start = src.index(head)
 body_end = src.index("\n  }\n", start)
 body = src[start:body_end]
 l1_a = body.index("    // Do L1\n")
 l1_b = body.index("    if (!DisableL2Cache()) {")
 block = body[l1_a:l1_b]
-
-check("one _WIN32 block", block.count("#if defined(_WIN32)") == 1 and block.count("#else") == 1 and block.count("#endif") == 1)
-win, old = block.split("#if defined(_WIN32)\n")[1].split("#else\n")
-old = old.split("#endif\n")[0]
-check("the loop starts at MIN_L1_ENTRIES when the cache is dynamic and at the size in force when it is not",
-      "for (size_t Entries = DynamicL1Cache() ? MIN_L1_ENTRIES : L1PointerMask + 1; Entries <= L1PointerMask + 1; Entries <<= 1) {" in win)
-check("it reads the index under that size", "[Address & (Entries - 1)]" in win)
-check("the old statement is kept for every other build",
-      "[Address & L1PointerMask];" in old and old.strip().startswith("{"))
-check("an entry is cleared only when it holds exactly this block", block.count("if (L1Entry.GuestCode == Address) {") == 1
-      and block.count("L1Entry.GuestCode = 0;") == 1 and "HostCode = 0" not in block)
-find = src.index("  uintptr_t FindBlock(")
-find_end = src.index("\n  }", find)
-check("FindBlock still reads one index",
-      src[find:find_end].count("reinterpret_cast<LookupCacheEntry*>(L1Pointer)[Address & L1PointerMask]") == 1)
-check("the dynamic sizing is untouched",
-      "L1PointerMask = CurrentL1Entries - 1;" in src and "VirtualDontNeed(FirstZeroL1Entry, ZeroMemorySize, false)" in src)
 
 cxx = shutil.which("clang++") or shutil.which("c++") or shutil.which("g++")
 if not cxx:

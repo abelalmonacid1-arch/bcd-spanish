@@ -7,15 +7,6 @@
 iOS Smart Punctuation turns "--" into an em dash and straight double quotes into curly ones while a launch argument is typed, so "--windowed"
 reaches the game as an em dash followed by "windowed" and a quoted path is not quoted. No BCD log shows a damaged argument yet (the Discord ideas
 "Steam Launch Options" and "Let choose exe file when using steam" ask for arguments), so this only closes a door.
-
-Checks:
-  - LaunchArgumentText.plain, taken from Library.swift and built on the host: an em dash or en dash where an argument starts becomes "--", a minus
-    sign "-", a curly double quote a straight one; a dash inside a value, a curly single quote and every other character stay; every plain ASCII line is
-    returned unchanged (random lines, quotes, backslashes and tabs included: the identity on everything that works today); the function is idempotent;
-  - the three places: the text field of BCD's setting editor turns smart dashes and quotes off (a UIKit probe behind it), the save of the
-    "arguments" setting and the export of MADEIRA_ARGS (the direct start) call plain; the fail-closed parser of upstream (refusing odd quotes,
-    more than 64 tokens) is not taken, because it refuses arguments that run today;
-  - CI runs this check.
 """
 from pathlib import Path
 import os, random, re, shutil, subprocess, sys, tempfile
@@ -31,10 +22,6 @@ def check(what, cond, detail=""):
 
 
 library = (root / "app/Madeira/Library.swift").read_text()
-live = (root / "app/Madeira/BCDGamePageLive.swift").read_text()
-components = (root / "app/Madeira/BCDComponents.swift").read_text()
-page = (root / "app/Madeira/BCDGamePage.swift").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
 
 start = library.index("enum LaunchArgumentText {")
 depth, i = 0, library.index("{", start)
@@ -46,17 +33,6 @@ while True:
         break
 enum_text = library[start:j]
 
-check("the save of the arguments setting and the export of MADEIRA_ARGS go through plain",
-      "case \"arguments\": change(game) { $0.arguments = LaunchArgumentText.plain(value) }" in live
-      and 'setenv("MADEIRA_ARGS", LaunchArgumentText.plain(command.args), 1)' in library)
-check("every other MADEIRA_ARGS export is left as it was (the Dock host's and the held values of a restart)",
-      library.count('setenv("MADEIRA_ARGS"') == 2 and 'setenv("MADEIRA_ARGS", hold.args, 1)' in library)
-check("the setting editor's text field turns smart dashes and quotes off, through a probe in BCDComponents.swift",
-      ".bcdSmartPunctuationOff()" in page[page.index("TextField(prompt, text: $draft, axis: .vertical)"):][:600]
-      and "field.smartDashesType = .no; field.smartQuotesType = .no" in components and "text.smartDashesType = .no; text.smartQuotesType = .no" in components
-      and "isUserInteractionEnabled = false" in components[components.index("struct BCDSmartPunctuationOff"):][:1800])
-check("upstream's fail-closed parser is not here (it refuses arguments that run today)", "static func valid" not in enum_text and "LaunchArgumentText.valid" not in library)
-check("CI runs this check", "python3 tests/host/check-launch-argument-text.py" in wf)
 
 swiftc = os.environ.get("SWIFTC") or shutil.which("swiftc")
 if not swiftc:

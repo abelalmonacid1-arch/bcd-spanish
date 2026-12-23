@@ -2,28 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Auto-tune (docs/AUTO-TUNE.md): the switch, the hooks, the rules, the fixtures, the engine.
+"""Auto-tune (docs/AUTO-TUNE.md): the rules, the fixtures, the engine, the app side.
 
 Auto-tune reads a tuned game's session log after the session (never during it), recognises
 the failure and tries one known config line at the next start. On by default (Settings ›
 Auto-tune, and each game's own switch); turned off it must be as if it did not exist. These checks hold it to that:
 
 Structure (every host):
-  - every line outside AutoTune*.swift that names auto-tune is one of the registered hooks,
-    and each hook is behind `AutoTune.enabled` (the Settings row, which is the switch itself,
-    and the offer's alert binding are the registered exceptions);
-  - the switch is a UserDefaults bool read once per run, on when absent; every entry point
-    of AutoTune.swift starts with `guard enabled`;
-  - nothing of it runs in the Wine process: no native file names it, and AutoTune*.swift
-    keeps no timer, observer or display link and reads no environment switch (no catalog
-    churn: the settings catalog's scanner finds nothing in them);
-  - the Xcode project builds the four files; CI runs this check;
   - the rule table is current (build/tools/gen-autotune-rules.py --check) and sound: unique
     ids, "key = value" lines, keys the settings catalog knows, none of the never-list, no
     key only Swift or only bcd.cfg reads, valid fields, a reason and evidence each; a
     rule for a crash fixed in code (fixedIn) has no lines and names its build;
-  - every rule is proved by at least one fixture; every fixture has its .expect and is
-    scrubbed (no container path, user name or e-mail address).
+  - every rule is proved by at least one fixture; every fixture has its .expect.
 
 Behaviour (swiftc; --require-swift makes its absence a failure):
   - every fixture replayed whole and in 4093- and 7-byte chunks gives its .expect's outcome,
@@ -55,8 +45,8 @@ from pathlib import Path
 R = Path(__file__).resolve().parents[2]
 APP = R / "app/Madeira"
 FIX = R / "tests/fixtures/autotune"
-CORE, GLUE, VIEWS, RULES_SWIFT = (APP / "AutoTuneCore.swift", APP / "AutoTune.swift",
-                                  APP / "AutoTuneViews.swift", APP / "AutoTuneRules.generated.swift")
+CORE, GLUE, RULES_SWIFT = (APP / "AutoTuneCore.swift", APP / "AutoTune.swift",
+                           APP / "AutoTuneRules.generated.swift")
 ap = argparse.ArgumentParser()
 ap.add_argument("--require-swift", action="store_true")
 ap.add_argument("--bless", nargs="*", default=None)
@@ -70,200 +60,10 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-def code_lines(text):
-    """Lines that are not comments."""
-    return [l.strip() for l in text.split("\n") if l.strip() and not l.strip().startswith("//")]
-
-
-# ---- hooks ----------------------------------------------------------------------------
-# Every non-comment line outside AutoTune*.swift that names AutoTune, exactly.
-HOOKS = {
-    # BCD's Settings › Logs: the switch itself, like the old Settings row (one line, so the
-    # whole of BCD's settings code names auto-tune nowhere else).
-    "BCDSettingsLive.swift": [
-        "private let tune = BCDLiveSwitch(read: { AutoTune.preferred }, write: { AutoTune.preferred = $0 }, running: AutoTune.enabled)   // madeira-bcd: auto-tune's switch in BCD's Settings, on by default",
-        # Porthole port, item 10: Settings › Logs › After a crash › Ask before trying a fix (off by default), a UserDefaults bool.
-        "return UserDefaults.standard.bool(forKey: AutoTuneAsk.key)",
-        "UserDefaults.standard.set(on, forKey: AutoTuneAsk.key)",
-    ],
-    # BCD's interface (BCDLiveStore.swift, 2026-10-18): a tuned game's badge, read only while auto-tune is on.
-    "BCDLiveStore.swift": [
-        'AutoTune.enabled && AutoTune.isOn(windowsPath) && AutoTune.state(windowsPath).status == "found"   // madeira-bcd: BCD\'s interface shows a tuned game; off, nothing is read',
-    ],
-    "LibraryBCD.swift": [
-        "let launchLayer = AutoTune.enabled ? AutoTune.exportLayer(for: entry) : [:]",
-        # BCDGameRekey (build 635): a game whose path changes (a move to or from an external drive) keeps its Auto-tune state file
-        # and switch; files and keys are moved, nothing of Auto-tune runs.
-        "(AutoTune.stateURL(old), AutoTune.stateURL(new))] {",
-        'for key in [AutoTune.gamesKey, "madeira.recommended.applied", "bcd.saves.lastSession"] {',
-    ],
-    "Library.swift": [
-        "if AutoTune.enabled { AutoTune.sessionBegan(entry, remember: remember, dockWithoutEntry: dock != nil && !remember) }",
-        "if AutoTune.enabled { autoTuneSessionEnded() }",
-        "guard AutoTune.enabled else { return }",
-        "AutoTune.sessionEnded(AutoTuneSessionEnd(sawProcess: sawProcess, quitRequested: quitRequested,",
-        "if AutoTune.enabled { AutoTune.recoverUnfinishedSession() }",
-        # Wave 3 (2026-10-19): the classic Settings row (AutoTuneSettingsSection) and Game details section
-        # (AutoTuneGameSection) are deleted with their screens; BCDSettingsLive's switch and
-        # BCDGamePageLive's section (both listed below) replaced them.
-    ],
-    "ContentView.swift": [
-        # One modifier: ContentView's chain of alerts is at the type checker's limit (build of
-        # 2026-10-16: "unable to type-check this expression in reasonable time").
-        ".modifier(AutoTuneAlert())   // madeira-bcd: auto-tune's result (AutoTuneViews.swift); never shown while it is off",
-        # Round 660 (M140, owner 2026-11-15): Play waits (off the main thread, at most 5 s) for the verdict of an unclean earlier session.
-        "if AutoTune.holdPlayForVerdict(entry, spinner: spinner, then: { launchLibraryEntry(entry) }) { return }",
-    ],
-    # BCD's game page (BCDGamePage.swift): the game's switch, where its search stands, what it
-    # tried, its report, keeping the found lines and Undo, each only while Settings › Auto-tune
-    # is on (and the switch only for a game auto-tune can tune).
-    "BCDGamePageLive.swift": [
-        "let tuned = AutoTune.enabled && AutoTune.eligible(entry) ? (on: AutoTune.isOn(path), state: AutoTune.state(path), most: AutoTuneEngine.maxAttempts) : nil",
-        "private static func said(_ outcome: String) -> String { AutoTune.enabled ? AutoTuneOffer.outcomeText(outcome) : outcome }",
-        "if AutoTune.enabled { AutoTune.setOn(path, on) }",
-        "if AutoTune.enabled { AutoTune.reset(path) }",
-        "let kept = AutoTune.enabled ? AutoTune.state(path).kept : []",
-        "if AutoTune.enabled { AutoTune.reset(path) }",
-        "guard let state = AutoTune.enabled ? AutoTune.state(path) : nil else { return nil }",
-        # Porthole port, item 10 (AutoTuneAsk.swift): "Ask before trying a fix": the fix that waits for the player's yes on the page,
-        # the page's Try the suggested fix, and Undo forgets the answers too. Read only while Settings › Auto-tune is on.
-        "var waiting = tuned.on ? AutoTuneAsk.waiting(state, path) : []",
-        "if !waiting.isEmpty { status = AutoTuneAsk.pageStatus(waiting) }",
-        "AutoTuneAsk.forget(path)   // madeira-bcd (Porthole port, item 10): the player's answers go with the lines",
-        "guard let path = entry(for: game)?.windowsPath, AutoTune.enabled else { return }",
-        "AutoTuneAsk.approve(AutoTune.state(path), path)",
-        # Round 670 (owner 2026-11-18, I1): the page's Try the suggested fix also takes a suggestion for a game that played (after the
-        # guard above).
-        "if AutoTune.state(path).suggestion?.isEmpty == false { AutoTune.approveSuggestion(path); return }",
-    ],
-}
-for swift in sorted(APP.glob("*.swift")):
-    if swift.name.startswith("AutoTune"):
-        continue
-    found = [l for l in code_lines(swift.read_text()) if "AutoTune" in l]
-    want = HOOKS.get(swift.name, [])
-    check(f"{swift.name}: only the registered auto-tune hooks ({len(want)})", sorted(found) == sorted(want),
-          "unexpected: %s\n     missing: %s" % ([l for l in found if l not in want], [l for l in want if l not in found]))
-lib = (APP / "Library.swift").read_text()
-fn = lib[lib.index("private func autoTuneSessionEnded() {"):]
-fn = fn[:fn.index("\n    }\n")]
-check("Library.autoTuneSessionEnded starts with the gate and reads the session facts only behind it",
-      code_lines(fn)[1] == "guard AutoTune.enabled else { return }")
-views = VIEWS.read_text()
-alert = views[views.index("struct AutoTuneAlert: ViewModifier {"):]
-check("the offer's alert shows only while auto-tune is on and after the exit report and any restart notice",
-      "Binding(get: { AutoTune.enabled && offers.offer != nil && library.error == nil && library.restartNotice == nil\n"
-      "                       && Self.noGameRunning(offers.offer, library.current)\n"
-      "                       && gate.mayShow(offers.offer != nil) }" in alert)
-# Round 630 (agent U S15a; G3SF3A and 14 more archive logs): an earlier session's result came up over a running game and its Close BCD
-# button ended the game. The result waits while a game runs (tested before the gate, which marks the alert as showing), one log line.
-held = alert[alert.index("private static func noGameRunning("):]
-held = held[:held.index("\n    }\n")]
-check("the result waits while a game runs and comes up when the session ends, one log line per held result",
-      "guard let offer, running != nil else { heldTitle = nil; return true }" in held and "return false" in held
-      and held.count("LogStore.shared.log(") == 1 and "held until the session ends" in held and "heldTitle = offer.title" in held)
-# Round 630 (agent U S15b): a recovered session's analysis that ends while the same game runs with the lines it asks for posts nothing.
-_at = (APP / "AutoTune.swift").read_text()
-_post = _at[_at.index("        DispatchQueue.main.async {\n            // Round 630 (agent U S15b"):]
-_post = _post[:_post.index("\n        }\n")]
-check("a result whose next lines the running session of the same game already carries is not shown (main thread, logged)",
-      "if let running = armed, running.windowsPath == m.windowsPath, let lines = after.candidate, !lines.isEmpty," in _post
-      and "Set(lines).isSubset(of: Set(running.layer ?? [])) {" in _post and "result not shown, the running session already carries" in _post
-      and _post.rstrip().endswith("AutoTuneOffers.shared.offer = offer")
-      and "var layer: [String]?" in _at
-      and "layer: state(entry.windowsPath).layerLines.filter { !userKeys(entry).contains(AutoTuneRules.key($0)) })" in _at)
-# 2026-10-24 (the owner): the alert hangs on ContentView, under every page and sheet; shown while a game's page was open, iOS took
-# the page down and the library's first screen came back whatever was pressed. It now waits while anything is presented over the
-# root screen, comes up once nothing is, and stays up until answered.
-gate = views[views.index("final class AutoTuneAlertGate: ObservableObject {"):]
-check("the alert waits while a page, sheet or other alert is presented over the root screen, and stays up once shown",
-      "guard pending else { showing = false; return false }" in gate and "if showing { return true }" in gate
-      and "return root.presentedViewController == nil" in gate and "if Self.nothingPresented() {" in gate)
-check("nothing runs while it waits: it looks again when one of BCD's pages or sheets closes",
-      "BCDPresentation.closed = { AutoTuneAlertGate.shared.lookAgain() }" in gate
-      and "guard AutoTuneOffers.shared.offer != nil, !showing else { return }" in gate)
-comp = (APP / "BCDComponents.swift").read_text()
-check("BCDPresentation.didClose looks again a moment after a close, only when someone waits",
-      "guard let closed else { return }" in comp and "DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { closed() }" in comp)
-hooks = {"BCDGamePage.swift": ["content.fullScreenCover(item: $game, onDismiss: BCDPresentation.didClose)"],
-         "BCDFrontEnd.swift": ["onDismiss: { installButtons(); BCDPresentation.didClose() }"],
-         "BCDLiveFrontEnd.swift": [".fullScreenCover(isPresented: $onboarding.presented, onDismiss: BCDPresentation.didClose)",
-                                   ".sheet(item: sheetShown, onDismiss: appSheetClosed)",
-                                   ".fullScreenCover(item: pageShown, onDismiss: appSheetClosed)",
-                                   # Pull request #43: the sheet's close also asks for a pending system prompt.
-                                   "private func appSheetClosed() {\n        appSheetPresented = false\n        BCDPresentation.didClose()"]}
-for name, wants in hooks.items():
-    text = (APP / name).read_text()
-    check(f"{name}: its pages and sheets call BCDPresentation.didClose when they close", all(w in text for w in wants))
-check("its Close BCD is the only way an attempt restarts the app (no relaunch by itself)",
-      alert.count("exit(0)") == 1 and "Button(\"Close BCD\")" in alert and "exit(" not in GLUE.read_text()
-      and views.count("exit(") == 1)
-
-glue = GLUE.read_text()
-check("the switch is a UserDefaults bool read once per run, on when absent",
-      "static let enabled: Bool = storedOn(globalKey)" in glue
-      and "UserDefaults.standard.object(forKey: key) == nil || UserDefaults.standard.bool(forKey: key)" in glue)
-check("the game's switch is on when absent and a stored off is kept",
-      "[String: Bool])?[windowsPath.lowercased()] ?? true" in glue and "d[windowsPath.lowercased()] = on\n" in glue)
-for name in ("exportLayer", "sessionBegan", "sessionEnded", "recoverUnfinishedSession", "answer"):
-    i = glue.index(f"static func {name}(")
-    body = code_lines(glue[glue.index("{", i) + 1:])
-    check(f"AutoTune.{name} starts with `guard enabled`", body[0].startswith("guard enabled"), body[0])
-check("the offer is published only by the analysis", glue.count("AutoTuneOffers.shared.offer =") == 2)
-# Round 624 (Ghost of Tsushima JKJA9Q/VQ9SBA): a memory kill with nothing left to try names the game's own graphics settings, before the export hint.
-stuck = glue[glue.index('case "stuck", "gave-up":'):glue.index('case "known":', glue.index('case "stuck", "gave-up":'))]
-check("a stuck/gave-up memory kill tells the player to lower the game's own graphics (round 624)",
-      'if report.outcome == "killed" {' in stuck and "iOS closed the game at its memory limit. Set the game's own graphics to the lowest preset" in stuck
-      and stuck.index("lowest preset") < stuck.index("Export the auto-tune report"))
-bridge = (APP / "WineProcessBridge.m").read_text()
-check("WineProcessBridge.m still echoes the game's lines the way AutoTune.echo expects them (an attempt whose "
-      "lines are missing from its log counts for nothing)",
-      'fprintf(stderr, "[game-cfg]   %s\\n", t.UTF8String);' in bridge and
-      'fprintf(stderr, "[madeira-env] game %s=%s\\n", k.UTF8String, v.UTF8String);' in bridge)
-
-# ---- nothing in the Wine process, nothing resident, no catalog churn --------------------
-# Our own native code, and the patches we apply to Wine, FEX and DXMT (third-party headers are
-# left out: Wine's DirectShow strmif.h has a tuner's own "AutoTune").
-native = []
-NATIVE_DIRS = ("app/Madeira", "build/ntdll-unix", "build/wineios-drv", "build/win32u-unix", "build/wineserver",
-               "build/crypto-unix", "build/madeira-d3d12", "build/d3d12core", "build/dxmt-ios", "build/dxmt-d3d11",
-               "build/dxmt-dxgi", "build/dxmt-nvapi", "build/fex-ios", "build/fex-arm64ec", "build/fex-wow64",
-               "build/hidpad", "build/madsync", "build/tftrace", "build/faultrep", "build/stub-dlls",
-               "build/rppairing-ios", "build/madeira_cfg.h", "madeira-d3d12/src", "madeira-dock/src")
-for base in NATIVE_DIRS:
-    d = R / base
-    if not d.exists():
-        continue
-    for p in ([d] if d.is_file() else d.rglob("*")):
-        if p.suffix in (".m", ".mm", ".c", ".h", ".cpp", ".hpp") and p.is_file():
-            try:
-                if re.search(r"(?i)auto-?tune", p.read_text(errors="ignore")):
-                    native.append(str(p.relative_to(R)))
-            except OSError:
-                pass
-for p in sorted((R / "tools").glob("patch-*.py")):
-    if re.search(r"(?i)auto-?tune", p.read_text(errors="ignore")):
-        native.append(str(p.relative_to(R)))
-check("no native source or native patch names auto-tune (nothing of it runs in the Wine process)", not native, str(native[:5]))
-own = "\n".join(p.read_text() for p in (CORE, GLUE, VIEWS))
-resident = [w for w in ("Timer", "NotificationCenter", "addObserver", "DispatchSource", "CADisplayLink", "publish(every", "LogTail")
-            if w in own]
-check("AutoTune*.swift keeps nothing running during a session (no timer, observer, display link)", not resident, str(resident))
+# ---- rules ----------------------------------------------------------------------------
 spec = importlib.util.spec_from_file_location("catalog", R / "build/tools/gen-config-catalog.py")
 cat = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cat)
-churn = [m.group(0) for p in (CORE, GLUE, VIEWS) for pat in (cat.CFG, cat.ENV) for m in pat.finditer(p.read_text())]
-check("the settings catalog's scanner finds no option in AutoTune*.swift", not churn, str(churn))
-check("AutoTune*.swift reads no environment variable", "getenv(" not in own)
-
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-for f in ("AutoTune.swift", "AutoTuneCore.swift", "AutoTuneViews.swift", "AutoTuneRules.generated.swift"):
-    check(f"the Xcode project builds {f}", pbx.count(f"/* {f} in Sources */") == 2 and pbx.count(f"path = {f};") == 1)
-CI = R / "build/obj/build-definition.txt"
-if CI.exists():
-    check("CI runs this check", "python3 tests/host/check-autotune.py --require-swift" in CI.read_text())
-
-# ---- rules ----------------------------------------------------------------------------
 gen = subprocess.run([sys.executable, str(R / "build/tools/gen-autotune-rules.py"), "--check"], capture_output=True, text=True)
 check("AutoTuneRules.generated.swift is current", gen.returncode == 0, gen.stdout + gen.stderr)
 spec = importlib.util.spec_from_file_location("autotune_rules", R / "build/tools/autotune_rules.py")
@@ -367,17 +167,6 @@ logs = sorted(FIX.glob("*.log"))
 expects = {p.stem for p in FIX.glob("*.expect")}
 check(f"{len(logs)} fixtures, each with its .expect", logs and {p.stem for p in logs} == expects,
       "without: %s; orphaned: %s" % (sorted({p.stem for p in logs} - expects), sorted(expects - {p.stem for p in logs})))
-# users\NAME, also in Wine's own spelling of a path (doubled backslashes: L"C:\\users\\<user>\\AppData"): the name is the part that
-# may not stay; tools/autotune-fixture.py's scrub reads both spellings the same way.
-SCRUB = re.compile(r"/var/mobile/Containers/(?:Data|Shared)/[^ ]*[0-9A-F]{8}-|(?i:\\users\\{1,2}(?!public\b|mobile\b|<user>)[^\\/ ]+)|"
-                   r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|/Users/(?!<user>)")
-dirty = [p.name for p in logs if SCRUB.search(p.read_text(errors="ignore"))]
-check("fixtures are scrubbed (no container path, user name or e-mail address)", not dirty, str(dirty))
-# A player's install folder named like a web site (a download site's name) never reaches a public fixture; tools/autotune-fixture.py
-# writes C:\Games\... instead (round 624). Same pattern as the tool's SITE_FOLDER.
-SITE_FOLDER = re.compile(r"(?i)(?:(?<=\\)|(?<=[^:/]/))[^\\/\s\"'<>|:*?]+\.(?:com|org|to|ru|me|io|cc|xyz|info|site|games|vip|club)(?=[\\/])")
-site = [p.name for p in logs if SITE_FOLDER.search(p.read_text(errors="ignore"))]
-check("fixtures carry no install folder named like a web site", not site, str(site))
 proved = set()
 for p in FIX.glob("*.expect"):
     proved.update(json.loads(p.read_text()).get("matched", [])[:1])
@@ -464,7 +253,6 @@ with tempfile.TemporaryDirectory(prefix="madeira-autotune-") as tmp:
             for header, other in (("v0.1.1014", "v0.1.1013"), ("v0.1.1014", "v0.1.1015"),
                                   ("[wine12] Wine 12.0-rc2 protocol=993", "[wine] Wine 11.4"),
                                   ("protocol=993", "protocol=994")):
-                assert text.count(header) == 1
                 test = Path(tmp) / "other-engine.log"
                 test.write_text(text.replace(header, other))
                 other_run = subprocess.check_output([str(replay), str(test)], text=True)

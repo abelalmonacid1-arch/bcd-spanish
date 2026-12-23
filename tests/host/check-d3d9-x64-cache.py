@@ -4,7 +4,7 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """The 64-bit Direct3D 9 default (BCDGraphicsDefaults.swift, round 602) remembers each game's answer, so only the first start after an
 install or an update pays for the folder scan (up to its 4 s limit). The remembered answer is keyed by the folder and a signature of the
-folder's and the started program's modification time and size; the game's own word and the master switch are still read first.
+folder's and the started program's modification time and size.
 The cache functions are compiled with swiftc and run against a temporary folder."""
 import os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -15,12 +15,6 @@ def check(name, cond):
     global ok
     print(('ok   ' if cond else 'FAIL ') + name)
     ok = ok and cond
-body = src[src.find('static func applyD3D9X64'):src.find('// MARK: the remembered answers')]
-check('the own word and the master switch come before the cache', body.find('MadeiraConfig.flag(d3d9X64AutoKey)') < body.find('cachedDecision(')
-      and body.find('if let own {') < body.find('cachedDecision('))
-check('the library gate comes before the cache', body.find('known.contains("D3D11")') < body.find('cachedDecision('))
-check('a scan result is remembered', 'remember(root, signature: signature, dxmt: dxmt, why: why)' in body)
-check('a remembered answer is logged as remembered', body.count('remembered)') == 2)
 m = src[src.find('// MARK: the remembered answers'):src.find('/// The folder tree of the game an entry starts')]
 swiftc = shutil.which('swiftc')
 if not swiftc:

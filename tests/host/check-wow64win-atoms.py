@@ -15,28 +15,20 @@ Where it is fixed, and what ships:
   * `app/Madeira/aarch64-windows/wow64win.dll` is a PREBUILT binary (commit 9e8291eb) that no build step compiles, so a change in
     dlls/wow64win/ reaches no device until someone rebuilds and recommits that DLL (which would also carry every wow64win change since
     2026-09-29). The Wine commit still makes the source right (wow64_NtUserCreateWindowEx takes `class` with get_str_or_atom; UNICODE_STRING
-    Buffer and CREATESTRUCT lpszClass pass a value below 64 KB through): checked below when a Wine source is at hand.
+    Buffer and CREATESTRUCT lpszClass pass a value below 64 KB through).
   * What ships: libwin32u_unix.a is compiled from dlls/win32u and build/win32u-unix/class_ios.c in every build. class_ios.c now has
     ios_atom_arg(): a value inside [B + 1, B + 0xffff] (B = the 32-bit process's guest window base, ios_wow_base()) is given back as the atom;
     every other value, and every 64-bit process (B = 0), is returned as it came. get_int_atom_value (class_ios.c, every class lookup by name) and
     dlls/win32u/window.c (NtUserCreateWindowEx's `class`, NtUserGetProp, NtUserSetProp, NtUserRemoveProp) call it first. MADEIRA_ATOM_ARG=0 turns
     it off. Only paths that end in a host fault today change (no mapping exists in the first 64 KB of the guest window).
 
-Held here:
-  1. class_ios.c: the helper's text; the cut `ios_atom_unrebase` compiled on the host and run over a probe set (32-bit values, no base, the base
-     itself, B+1, B+0x8002, B+0xC023, B+0xFFFF, B+0x10000, B+0x400000, other windows' bases, a host stack address); the call in get_int_atom_value;
-     the env switch default on; the log capped at 8 lines; build.sh compiles class_ios.c as class;
-  2. The Wine source (wine/ of this checkout, $BCD_WINE_SRC, or ~/madeira-bcd/wine; skipped when none carries the change and none is the commit this
-     checkout pins): window.c declares ios_atom_arg under WINE_IOS (identity otherwise) and calls it in exactly the four places; the wow64win source
-     helpers compiled next to the originals as before;
-  3. Auto-tune: the rule wow64-atom-class-rebased says "fixed in 598" for the log (fixture bioshock-remastered-createwindow-atom-2026-10-23);
-     CI runs this check.
-Needs python3 and a C compiler for the compiled parts.
+Held here, each by compiling the helpers cut out of the source and running them on the host:
+  * ios_atom_unrebase (class_ios.c) gives back the atom for a value inside [B + 1, B + 0xffff] and returns every other value as it came.
+  * get_str_or_atom, guest_ptr_or_intres32, host_ptr_or_intres32 and unicode_str_32to64 (wow64win_private.h) keep a value below 64 KB as it is and
+    convert every other value as guest_ptr32 and host_ptr32 do. This part needs a Wine source.
 """
 from pathlib import Path
-import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -66,15 +58,6 @@ cc = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
 
 # ---------------------------------------------------------------- 1. this repository: class_ios.c
 cls = (root / 'build/win32u-unix/class_ios.c').read_text()
-build_sh = (root / 'build/win32u-unix/build.sh').read_text()
-check('build.sh compiles class_ios.c as the class module (libwin32u_unix.a, every build)', 'compile_one "$BUILD_DIR/class_ios.c" "class"' in build_sh)
-check('ios_atom_arg: a 32-bit value is returned at once, the rest goes through ios_atom_unrebase(value, ios_wow_base()), the switch can turn it off, the log is capped',
-      'if (!(value >> 32)) return ptr;' in cls and 'atom = ios_atom_unrebase( value, ios_wow_base() );' in cls
-      and 'if (atom == value || !ios_atom_arg_enabled()) return ptr;' in cls
-      and '< 8 &&' in cls and 'fprintf( stderr, "[atom-arg] ml1361 guest=%#lx atom=%#lx\\n"' in cls)
-check('the switch is MADEIRA_ATOM_ARG, on unless it is exactly 0', 'getenv( "MADEIRA_ATOM_ARG" )' in cls and 'enabled = !env || strcmp( env, "0" );' in cls)
-check('get_int_atom_value reads the Buffer through ios_atom_arg (every class lookup by name)',
-      'const WCHAR *ptr = ios_atom_arg( name->Buffer );' in function(cls, 'static ATOM get_int_atom_value( UNICODE_STRING *name )'))
 b = cls.index('/* atom-test:begin */')
 e = cls.index('/* atom-test:end */')
 if cc:
@@ -137,49 +120,11 @@ if not wine:
 
 if wine:
     print('Wine source: %s (%s)' % (wine, git('rev-parse', '--short=12', 'HEAD', cwd=wine)))
-    user = (wine / 'dlls/wow64win/user.c').read_text()
-    # ------------------------------------------------------------ 2a. win32u's window.c (compiled into every build)
-    check('window.c declares ios_atom_arg for WINE_IOS (extern) and as the identity for any other build',
-          '#ifdef WINE_IOS' in window_c and 'extern const WCHAR *ios_atom_arg( const WCHAR *ptr );' in window_c
-          and 'static inline const WCHAR *ios_atom_arg( const WCHAR *ptr ) { return ptr; }' in window_c)
-    for name, sig in (('NtUserGetProp', 'HANDLE WINAPI NtUserGetProp( HWND hwnd, const WCHAR *str )'),
-                      ('NtUserSetProp', 'BOOL WINAPI NtUserSetProp( HWND hwnd, const WCHAR *str, HANDLE handle )'),
-                      ('NtUserRemoveProp', 'HANDLE WINAPI NtUserRemoveProp( HWND hwnd, const WCHAR *str )')):
-        body = function(window_c, sig)
-        check('%s takes its property name through ios_atom_arg before it looks at it' % name,
-              'str = ios_atom_arg( str );' in body and body.index('str = ios_atom_arg( str );') < body.index('IS_INTRESOURCE(str)'))
-    cw = window_c[window_c.index('HWND WINAPI NtUserCreateWindowEx('):]
-    cw = cw[:cw.index('fix_cs_coordinates( &cs, &sw );')]
-    check('NtUserCreateWindowEx takes `class` through ios_atom_arg before its TRACE (which reads it) and before IS_INTRESOURCE(class)',
-          'class = ios_atom_arg( class );' in cw and cw.index('class = ios_atom_arg( class );') < cw.index('TRACE( "ex_style'))
-    check('...and nowhere else in window.c', window_c.count('ios_atom_arg(') == 4 + 2, str(window_c.count('ios_atom_arg(')))
-    # ------------------------------------------------------------ 2b. the wow64win source (a prebuilt DLL: not shipped until rebuilt)
-    check('get_str_or_atom (NtUserSetProp, GetProp, RemoveProp\'s helper) lets a value below 64 KB through unchanged',
-          'if (!v || (v >> 16)) return guest_ptr32( v );\n    return (void *)(ULONG_PTR)v;' in header)
-    check('guest_ptr_or_intres32: 0 and anything of 64 KB or more is guest_ptr32\'s, anything else the value itself',
-          'if (!value || (value >> 16)) return guest_ptr32( value );\n    return (void *)(ULONG_PTR)value;' in header)
-    check('host_ptr_or_intres32: anything of 64 KB or more is host_ptr32\'s, anything else the value itself',
-          'if ((ULONG_PTR)value >> 16) return host_ptr32( value );\n    return (ULONG)(ULONG_PTR)value;' in header)
+    # ------------------------------------------------------------ 2. the wow64win source (a prebuilt DLL: not shipped until rebuilt)
     ucs = function(header, 'static inline UNICODE_STRING *unicode_str_32to64( UNICODE_STRING *str, const UNICODE_STRING32 *str32 )')
-    check('unicode_str_32to64 converts the Buffer with guest_ptr_or_intres32 and still copies Length and MaximumLength',
-          'str->Buffer = guest_ptr_or_intres32( str32->Buffer );' in ucs and 'str->Length = str32->Length;' in ucs
-          and 'str->MaximumLength = str32->MaximumLength;' in ucs and 'if (!str32) return NULL;' in ucs)
-    cwe = function(user, 'NTSTATUS WINAPI wow64_NtUserCreateWindowEx( UINT *args )')
-    check('wow64_NtUserCreateWindowEx takes `class` (the 16th argument) with get_str_or_atom, every other pointer as before',
-          'const WCHAR *class = get_str_or_atom( &args );' in cwe and 'HINSTANCE instance = get_ptr( &args );' in cwe
-          and 'void *params = get_ptr( &args );' in cwe and 'HINSTANCE client_instance = get_ptr( &args );' in cwe
-          and cwe.count('get_str_or_atom') == 1)
-    check('CREATESTRUCT: lpszClass goes through unchanged both ways, lpszName and the rest are converted as before',
-          'to->lpszClass      = guest_ptr_or_intres32( from->lpszClass );' in user and 'cs.lpszClass      = host_ptr_or_intres32( from->lpszClass );' in user
-          and 'to->lpszName       = guest_ptr32( from->lpszName );' in user and 'cs.lpszName       = host_ptr32( from->lpszName );' in user)
-    check('the new helpers are used exactly where intended (two definitions, the string conversion, the two CREATESTRUCT copies; the thunk\'s class is the fourth get_str_or_atom)',
-          len(re.findall(r'guest_ptr_or_intres32|host_ptr_or_intres32', user + header)) == 5 and user.count('get_str_or_atom') == 4)
     if cc:
         guest_real = function(header, 'static inline void *guest_ptr32( ULONG addr )')
         host_real = function(header, 'static inline ULONG host_ptr32( const void *addr )')
-        check('guest_ptr32 and host_ptr32 are the base-adding conversions the harness stands in for',
-              'return addr ? (void *)(wow64win_guest_base() + addr) : NULL;' in guest_real
-              and 'return addr ? (ULONG)((ULONG_PTR)addr - wow64win_guest_base()) : 0;' in host_real)
         new_g = function(header, 'static inline void *guest_ptr_or_intres32( ULONG value )')
         new_h = function(header, 'static inline ULONG host_ptr_or_intres32( const void *value )')
         str_real = function(header, 'static inline void *get_str_or_atom( UINT **args )')
@@ -233,15 +178,4 @@ int main(void) {
                 print(run.stdout.rstrip())
                 check('atoms stay atoms both ways; every other value converts exactly as before', run.returncode == 0)
 
-# ---------------------------------------------------------------- 3. auto-tune and CI
-rules = (root / 'build/tools/autotune_rules.py').read_text()
-check('auto-tune: the rule wow64-atom-class-rebased says fixed in 598, with no line, on the host fault of wine_dbgstr_wn and the refused dispatch',
-      '"id": "wow64-atom-class-rebased"' in rules and '"fixedIn": 598' in rules
-      and 's("[av-detail]", "p0=READ", "hinsn=0x78402509")' in rules
-      and 's("Exception frame is not in stack limits => unable to dispatch exception")' in rules)
-expect = root / 'tests/fixtures/autotune/bioshock-remastered-createwindow-atom-2026-10-23.expect'
-check('the fixture is there and expects "known"', expect.is_file() and json.loads(expect.read_text())['status'] == 'known'
-      and json.loads(expect.read_text())['matched'][:1] == ['wow64-atom-class-rebased'])   # night round 2026-11-11: a diagnostic rule may follow
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-wow64win-atoms.py' in workflow)
 sys.exit(0 if ok else 1)

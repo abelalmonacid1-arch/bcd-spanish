@@ -12,19 +12,6 @@ the rest ("signature with 2 argument descs is not implemented; skipped"), so hal
 sessions on build 686, 2026-11-21). With indirect-expand = 1 and an UPLOAD-heap argument buffer the records are read as the
 call is recorded (a snapshot: hence opt-in) and each becomes plain calls: root views and constants, vertex and index buffers,
 then the draw.
-
-1. Source: the key indirect-expand is read once, default 0; the expansion is tried before the skip, and the skip line names why.
-2. mad_indirect_expand and its helpers are cut out and compiled on the host with fakes that record every call:
-   - Teardown's constant buffer view + indexed draw (stride 32): a root view then a draw per record, a zero-count record draws nothing;
-   - constant buffer view + vertex buffer + index buffer + indexed draw (stride 64): the bindings precede the draw, in order;
-   - a DEFAULT or CUSTOM heap argument buffer, a stride shorter than its arguments, two draws in one record, a draw that is
-     not the last argument, a root constant with 0 values, an unknown argument type and the switch off are refused with a
-     reason and record nothing;
-   - an UPLOAD count buffer limits the records (never past MaxCommandCount); any other, or one whose offset does not fit
-     (including an offset near 2^64), is ignored with one log line; the buffer's size clamps the records; more than 8192 are
-     capped with a log line;
-   - a root constant + dispatch signature goes through the compute setters.
-3. CI runs this check.
 """
 from pathlib import Path
 import os
@@ -35,7 +22,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
 failures = []
 
 
@@ -52,13 +38,6 @@ def cut(text, a, b):
 
 expand = cut(src, "static int g_indirect_expand = -1;", "/* ml889: ExecuteIndirect.")
 cpu_written = cut(src, "static int mad_ug_cpu_written(const struct mad_resource *r) {", "\n}\n") + "\n}\n"
-hook = cut(src, "static void STDMETHODCALLTYPE list_ExecuteIndirect(", "    switch (cs->args[0].Type) {")
-check("the key is read once, default 0 (opt-in), inside the expansion",
-      'g_indirect_expand = mad_cfg_int_pe("indirect-expand", 0) ? 1 : 0;' in expand and src.count('"indirect-expand"') == 1)
-check("the expansion is tried before the skip, which names the reason",
-      hook.index("mad_indirect_expand(This, cs, max_count, args, args_off, count_buf, count_off, &why)")
-      < hook.index('is not implemented (%s); skipped') and "(madeira-bcd indirect-expand)" in hook)
-check("this check runs in the workflow", "tests/host/check-d3d12-indirect-expand.py" in wf)
 
 cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if not cc:

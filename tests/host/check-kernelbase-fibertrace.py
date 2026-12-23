@@ -12,33 +12,6 @@ one call each in debug.c, file.c and sync.c); build/wine12/profiles.py builds
 it as kernelbase-fibertrace.dll next to the untouched kernelbase.dll;
 app/Madeira/WineProcessBridge.m links it as sysx64's kernelbase.dll (and
 system32's in an ARM64EC session) only for env.MADEIRA_FIBER_TRACE = 1.
-
-Checks:
-  - the worktree's kernelbase carries the trace: every fiber function calls it,
-    UnhandledExceptionFilter dumps the table, the reads and completion-port
-    calls are counted; its commit only adds lines (one line of
-    GetQueuedCompletionStatusEx becomes a block);
-  - the trace block, cut out of the worktree's thread.c and compiled on the host
-    with stubs, logs: the banner, CreateFiberEx and ConvertThreadToFiberEx, a
-    summary every 2 s with the read and completion-port counts, a fiber parked
-    3 s with the x64 calls on its stack (call rel32, an import through
-    [rip+disp32] resolved to its module, call [reg+disp8]; a value without a
-    call before it is skipped), its next run, a switch into a running fiber,
-    into one still being left and into a deleted one, DeleteFiber, and every
-    fiber once at an unhandled exception; an unhandled MSVC C++ exception's
-    thrown types, what() for a std::exception, the object's vftable and the
-    x64 calls on the throwing stack (no what() for another type, nothing for
-    a code that is not 0xe06d7363); no line reaches 720 bytes;
-  - tools/verify-wine-kernelbase-fibertrace.py accepts a DLL with the marker and
-    the shipped exports and refuses one without the marker or with other
-    exports (synthetic PEs);
-  - WineProcessBridge.m links the DLL only for MADEIRA_FIBER_TRACE=1, as sysx64's
-    kernelbase.dll in any session and system32's too in an ARM64EC one (a
-    Steam game runs in the Dock's aarch64 session), and says so either way, and drops the switch after the
-    session; CI runs this check; the catalog documents the switch; .gitignore
-    keeps the built DLL out of git.
-The host compile is skipped when no C compiler is found. MADEIRA_WINE_SRC
-names another Wine tree (the worktree's by default).
 """
 from pathlib import Path
 import os
@@ -51,8 +24,6 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 verifier = root / 'tools/verify-wine-kernelbase-fibertrace.py'
 MARKER = 'fiber-trace-v1 madeira-bcd'
-FILES = ('dlls/kernelbase/thread.c', 'dlls/kernelbase/debug.c', 'dlls/kernelbase/file.c', 'dlls/kernelbase/sync.c',
-         'dlls/kernelbase/kernelbase.h')
 if not os.environ.get('MADEIRA_WINE_SRC') and not (root / 'build/src/wine-pe-kernelbase-fibertrace/dlls').is_dir():
     subprocess.run(['bash', str(root / 'tools/src.sh'), 'wine-pe-kernelbase-fibertrace'], capture_output=True)
 wine = Path(os.environ.get('MADEIRA_WINE_SRC', root / 'build/src/wine-pe-kernelbase-fibertrace'))
@@ -66,28 +37,7 @@ def check(what, cond):
 
 
 # ---- the source -------------------------------------------------------------
-assert (wine / 'dlls/kernelbase/thread.c').is_file(), 'Wine tree missing (tools/src.sh wine-pe-kernelbase-fibertrace): ' + str(wine)
-after = {name: (wine / name).read_text() for name in FILES}
-diff = subprocess.run(['git', '-C', str(wine), 'log', '-1', '--format=', '-p', '--grep=kernelbase-fibertrace', '--'] + list(FILES),
-                      capture_output=True, text=True)
-removed = [l[1:] for l in diff.stdout.split('\n') if l.startswith('-') and not l.startswith('---')]
-check('its commit only adds lines (one GetQueuedCompletionStatusEx line becomes a block)',
-      diff.returncode == 0 and 'fiber trace' in diff.stdout and removed == ['    if (ret == STATUS_SUCCESS) return TRUE;'])
-thread = after['dlls/kernelbase/thread.c']
-check('every fiber function calls the trace',
-      all(s in thread for s in ('    ft_switch( current_fiber, new_fiber );\n',
-                                '    ft_after_switch( current_fiber );\n}\n',
-                                '    ft_after_switch( fiber );\n    __TRY\n',
-                                '    ft_created( fiber, stack_commit, stack_reserve );\n',
-                                '    ft_converted( fiber );\n    return fiber;\n',
-                                '    if (!fiber) return;\n    ft_gone( fiber, TRUE );\n',
-                                '    ft_gone( fiber, FALSE );\n',
-                                '    LONG                  ft_index;')))
-check('UnhandledExceptionFilter dumps the table first, with the exception\'s context',
-      '    BOOL nested;\n\n    madeira_fibertrace_dump( rec, epointers->ContextRecord );' in after['dlls/kernelbase/debug.c'])
-check('the reads and completion-port calls are counted',
-      after['dlls/kernelbase/file.c'].count('madeira_fibertrace_io(') == 4 and
-      after['dlls/kernelbase/sync.c'].count('madeira_fibertrace_io(') == 2)
+thread = (wine / 'dlls/kernelbase/thread.c').read_text()
 begin = thread.index('/* madeira-bcd fiber trace begin')
 block = thread[begin:thread.index('/* madeira-bcd fiber trace end */', begin)]
 
@@ -331,30 +281,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-fibertrace-pe-') as directory:
     check('the verifier accepts the marker with the shipped exports', verify('good.dll') == 0)
     check('the verifier refuses a DLL without the marker', verify('plain.dll') != 0)
     check('the verifier refuses other exports', verify('other.dll') != 0)
-
-# ---- app, CI, catalog ---------------------------------------------------------
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-blk = bridge[bridge.index('const char *fiberTrace = getenv("MADEIRA_FIBER_TRACE");'):]
-blk = blk[:blk.index('\n            }\n')]
-check('WineProcessBridge links it for MADEIRA_FIBER_TRACE=1: sysx64 in any session (a Steam game\'s '
-      'x64 process in the Dock\'s aarch64 session loads it there), system32 too in an ARM64EC one',
-      "if (fiberTrace && fiberTrace[0] == '1')" in blk and 'use_arm64ec && fiberTrace' not in blk and
-      'stringByAppendingPathComponent:@"kernelbase-fibertrace.dll"' in blk and
-      '[prefix stringByAppendingPathComponent:@"drive_c/windows/sysx64"]];' in blk and
-      'if (use_arm64ec) [dirs addObject:sys32Dir];' in blk and
-      'for (NSString *dir in dirs)' in blk and 'sys32Dir, [prefix' not in blk and
-      'stringByAppendingPathComponent:@"kernelbase.dll"' in blk)
-check('and says so either way',
-      'MADEIRA_FIBER_TRACE=1: kernelbase.dll -> kernelbase-fibertrace.dll' in blk and
-      'MADEIRA_FIBER_TRACE=1 but this build has no kernelbase-fibertrace.dll' in blk)
-check('the switch ends with the session', 'unsetenv("MADEIRA_FIBER_TRACE");' in bridge)
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-kernelbase-fibertrace.py' in wf)
-cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-check('the catalog documents env.MADEIRA_FIBER_TRACE (default 0)',
-      'ConfigOption(key: "env.MADEIRA_FIBER_TRACE", title: "Log the fiber calls (kernelbase)", kind: .bool, defaultValue: "0"' in cat)
-check('.gitignore keeps the built DLL out of git',
-      'app/Madeira/arm64ec-windows/kernelbase-fibertrace.dll' in (root / '.gitignore').read_text().split('\n'))
 
 print('PASS: kernelbase fiber trace' if ok else 'FAIL: kernelbase fiber trace')
 sys.exit(0 if ok else 1)

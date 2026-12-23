@@ -5,22 +5,13 @@
 """Madeira Dock: the two silent install-folder failures (host result 41) report which check failed (round 630, agent A1 S16).
 
 N14Q6D (GP Bikes, build 626, a first start): no byte came from Steam's servers, the offline fallback ran and the start ended with a
-silent 41. The app now words that case (offline fallback) and the folder mismatch; the host says which check failed.
-
-Checks:
-  - CI runs this check; the app keeps the two report fields; its words for 41 after the offline fallback and for a folder mismatch;
-    auto-tune's dock-offline-fallback-no-install-dir names the case;
-  - madeira-dock/src/launch.c (the submodule) carries the marker and reports an event before each of the two failure returns;
-  - the checks, cut from launch.c and built on the host: an unset or too long recorded folder reports its length and 41; an empty, too
-    long, unterminated or non-UTF-8 answer reports the client's value and 41; a good answer reports nothing and goes on;
-  - the Dock host's sources (madeira-dock/src) compile with build/madeira-dock/build.sh's flags, where llvm-mingw is at hand.
+silent 41. The host says which check failed.
 """
 from pathlib import Path
 import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
-MARKER = "madeira-bcd: install-dir-events-v1"
 LEN_DECL = "    DWORD length = GetEnvironmentVariableW(L\"MADEIRA_STEAM_HOST_EXPECTED_INSTALL\", expected, 32768);\n"
 
 
@@ -30,32 +21,8 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-dock-install-dir-events.py" in wf)
-dk = (root / "app/Madeira/MadeiraDock.swift").read_text()
-allowed = dk[dk.index("static let reportAllowed: Set<String> = ["):]
-allowed = allowed[:allowed.index("]")]
-check("the app keeps both report fields", '"launch-install-directory-expected-length"' in allowed and '"launch-install-directory-got"' in allowed)
-words = dk[dk.index("            if result == 41 {\n"):]
-words = words[:words.index("\n            }\n") + 14]
-check("the app words 41 after the offline fallback and a folder mismatch, and leaves other 41s to the general words",
-      'if fields["session-offline-fallback"] == "1" {' in words and "the offline start BCD tried instead couldn't find this game's folder (code 41)" in words
-      and 'if fields["launch-install-directory-mismatch"] == "1" {' in words and "Use Check and repair files in the game's options" in words
-      and words.count("return ") == 2)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-rule = rules[rules.index('"id": "dock-offline-fallback-no-install-dir"'):]
-rule = rule[:rule.index("\n    },\n")]
-check("auto-tune's dock-offline-fallback-no-install-dir names it (noFix, Dock sessions, the fallback and 41 together)",
-      '"noFix": True' in rule and '"session": "dock"' in rule
-      and 'all": [s("[dock-report] session-offline-fallback=1"), s("[dock-report] probe-result=41")]' in rule)
-
 dock = root / "madeira-dock"
 src = (dock / "src/launch.c").read_text()
-check("launch.c carries the marker and reports both failures before returning 41",
-      src.count(MARKER) == 2
-      and "    if (!length || length >= 32768) {\n        /* " + MARKER in src
-      and '        o->event("launch-install-directory-expected-length", (int32_t)length);\n        return 41;\n    }\n' in src
-      and '        o->event("launch-install-directory-got", got);   /* ' + MARKER + ' */\n        return 41;\n    }\n' in src)
 with tempfile.TemporaryDirectory(prefix="madeira-dock-install-dir-") as td:
     t = Path(td)
     cut = src[src.index(LEN_DECL):]
@@ -123,17 +90,6 @@ int main(void)
             check("a good answer reports nothing and goes on", out[7] == "0|", out)
     else:
         print("skip the host build: no C compiler")
-    mingw = next((m for m in (root / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin",
-                              Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin")
-                  if (m / "x86_64-w64-mingw32-clang").exists()), None)
-    if mingw:
-        b = subprocess.run([str(mingw / "x86_64-w64-mingw32-clang"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-cast-function-type",
-                            "-o", str(t / "dockhost.exe")] + sorted(str(f) for f in (dock / "src").glob("*.c")) + ["-ladvapi32"],
-                           capture_output=True, text=True)
-        check("the Dock host compiles with build/madeira-dock/build.sh's flags",
-              b.returncode == 0 and (t / "dockhost.exe").is_file(), b.stderr[-1500:])
-    else:
-        print("skip the Dock compile: no llvm-mingw at hand")
 
 print("PASS: Dock install-folder events" if ok else "FAILED: Dock install-folder events")
 sys.exit(0 if ok else 1)

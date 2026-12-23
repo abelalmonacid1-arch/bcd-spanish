@@ -2,24 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Russell Barton
 # Modified by BCD (thebcd69), 2026-11-11: HEAD's ios_pool_preserve_big_carve is part of the fixture (the cut skips keep-big when the merge is on).
-"""env.MADEIRA_POOL_CARVE_MERGE = 1: free FEX code buffers merge, and a free one is cut to the size asked (virtual_ios.c pool-merge).
-
-Checks:
-  1. the switch (ios_pool_carve_merge_enabled): only "1" turns it on, read at each call; where the source has the policy for
-     the program being played (ios_pool_fg_class), env.MADEIRA_POOL_CODE_FOREGROUND = 1 turns it on as well;
-  2. the pool-carve-merge-test region with the real EC_CODE allocation prefix (cap, lift, reuse and its cut), the real
-     MEM_RELEASE carve block (and its merge) and the real exit retire, on a model of the pool (-Wall -Wextra -Werror, and
-     ASan + UBSan): neighbours released in any order form one run with the latest release time; a dead process's carve stays
-     apart until reused; region C and the pool never merge (C ends where the pool begins); 128 MB from a free 160 MB run is
-     cut from its top (only that piece NOP-filled, the tail cursor untouched) and merges back; 16 KB takes 16 KB of a free
-     32 MB carve; exactly 1 MB larger is cut, less is handed out whole, as with the carve table full; with the switch unset
-     nothing merges and nothing is cut;
-  3. wiring: the cut and the merge run under ios_tail_carve_lock; the catalog documents the key (off by default), the session end clears it; mk/checks.txt runs this check.
-NOT covered: fresh tail placement (a model: bump down from the pool's end, no holes); thread scans (stubs); the log text; the
-policy for the program being played (check-pool-code-policy.py); a device run.
-"""
+"""env.MADEIRA_POOL_CARVE_MERGE = 1: free FEX code buffers merge, and a free one is cut to the size asked (virtual_ios.c pool-merge)."""
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "build/ntdll-unix/virtual_ios.c").read_text()
@@ -389,25 +374,5 @@ else:
                 print("".join(f"  [{name}] {line}\n" for line in r.stdout.splitlines()), end="")
                 check(f"the scenarios pass ({name})", r.returncode == 0, r.stderr)
 
-# 3. wiring
-lock, unlock = "pthread_mutex_lock( &ios_tail_carve_lock );", "pthread_mutex_unlock( &ios_tail_carve_lock );"
-reuse = ec[ec.index("retry_code_carve_reuse:"):]
-use = reuse.index("ios_tail_carve_cut( ios_tail_carves, &ios_tail_carve_n, IOS_TAIL_CARVE_MAX, best, alloc_size );")
-hand_out = reuse.index("if (best != ~0u)\n")
-check("the cut runs where the reuse path hands a carve out, under the carve lock, once",
-      ec.count("ios_tail_carve_cut(") == 1 and reuse.index(lock) < hand_out < use < reuse.index(unlock, hand_out))
-use = release_block.index("ios_tail_carves_merge( ios_tail_carves, &ios_tail_carve_n, i );")
-check("the merge runs in the release under the carve lock, once, after the carve is marked free",
-      release_block.count("ios_tail_carves_merge(") == 1 and
-      release_block.index(lock) < release_block.index("ios_tail_carves[i].free = 1;") < use < release_block.index(unlock))
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-bridge = cut((root / "app/Madeira/WineProcessBridge.m").read_text(), "static void wine_session_end(void)\n{")
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the catalog documents the key, off by default; the session end clears it",
-      re.search(r'"env\.MADEIRA_POOL_CARVE_MERGE": \{[^}]*"default": "0"', gen) is not None
-      and re.search(r'key: "env\.MADEIRA_POOL_CARVE_MERGE"[^\n]*defaultValue: "0"', cat) is not None
-      and 'unsetenv("MADEIRA_POOL_CARVE_MERGE");' in bridge)
-check("mk/checks.txt runs this check", "python3 tests/host/check-pool-carve-merge.py" in wf)
 print("PASS: pool-carve-merge" if ok else "FAILED: pool-carve-merge")
 sys.exit(0 if ok else 1)

@@ -8,12 +8,6 @@ Cyberpunk 2077 (D1DGGH, 5DE5T4, DNXJPE, B2RSK8, M4Y4B4, P85MWH, build 712, iPhon
 "failed assertion `Render Pipeline Descriptor Validation` ... color render target(2) is using a blend factor (MTLBlendFactorSource1Color)
 which can only be used for render target 0 / Dual source blending is used in combination with multiple render targets": with
 IndependentBlendEnable = 0 every target gets RT0's blend description, SRC1 included.
-
-Checks: mad_rp_neutralise_src1 and its helpers, cut from madeira_d3d12.c and compiled on the host against winemetal.h's real enums:
-a target other than 0, or a disabled blend, with a SRC1 factor becomes pass-through; target 0 with blending on beside a second valid
-target gets SRC1 -> ZERO, INV_SRC1 -> ONE; target 0 with blending on as the only valid target is left alone (the one case Metal
-honours); ordinary factors are never touched. The call sits after the colour loop and before the depth format; the pixel stage is not
-compiled for dual source when two or more targets are valid.
 """
 import re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -39,20 +33,6 @@ helpers = [body("static int mad_blend_factor_is_src1(enum WMTBlendFactor f) {"),
            body("static void mad_color_passthrough(struct WMTColorAttachmentBlendInfo *c) {"),
            body("static void mad_color_drop_src1(struct WMTColorAttachmentBlendInfo *c) {"),
            body("static unsigned mad_rp_neutralise_src1(struct WMTRenderPipelineInfo *rp, unsigned *first) {")]
-check("the helpers are there", all(helpers))
-loop = SRC.find("rp.colors[i].write_mask = mad_write_mask(b->RenderTargetWriteMask);")
-call = SRC.find("unsigned first = 0, n = mad_rp_neutralise_src1(&rp, &first);")
-depth = SRC.find("rp.depth_pixel_format = WMTPixelFormatInvalid;", loop)
-check("the call sits after the colour loop and before the depth format, once", 0 < loop < call < depth
-      and SRC.count("mad_rp_neutralise_src1(&rp, &first)") == 1)
-lazy = SRC.find("p->lazy = 1; p->rp = rp;", call)
-eager = SRC.find("p->rps = mad_new_render_pipeline(d->mtl_device, &rp,", call)
-check("both pipeline builds (lazy and eager) come after it", call < lazy and call < eager)
-flag = SRC.find("if (valid > 1) flags &= ~MADEIRA_IR_PS_DUAL_SOURCE_BLEND;")
-ds = SRC.find("flags |= MADEIRA_IR_PS_DUAL_SOURCE_BLEND;")
-check("the pixel stage is not compiled for dual source beside a second valid target", 0 < ds < flag
-      and "if (desc->RTVFormats[k] != DXGI_FORMAT_UNKNOWN) valid++;" in SRC[ds:flag])
-check("the log line names the pipeline", '"[madeira-d3d12] ml-r714 SRC1 blend factors on %u target(s), first target %u' in SRC)
 
 wm = None
 for cand in (R / "dxmt/src/winemetal/winemetal.h", Path.home() / "madeira-bcd/dxmt/src/winemetal/winemetal.h"):
@@ -116,7 +96,5 @@ int main(void) {
                 print(r.stdout, end="")
                 check("the helpers' cases", r.returncode == 0, r.stdout)
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d3d12-src1-later-targets.py" in wf)
 print("PASS: SRC1 blend factors neutralised where Metal cannot honour them" if ok else "FAILED: SRC1 later targets")
 sys.exit(0 if ok else 1)

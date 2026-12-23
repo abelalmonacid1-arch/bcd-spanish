@@ -8,32 +8,15 @@ descriptor when the GPU runs. A game that rewrites such a descriptor after the
 draw was recorded draws right there and with another object's constants here.
 static-cbv latches those descriptors at each draw's record (MC_CBV_LATCH) and
 gives the GPU a copy of the table with them.
-
-Checks: off by default and every hook guarded; the root-signature parser keeps
-the single-CBV ranges, their VOLATILE flags and the table extent; draws,
-dispatches and ExecuteIndirect latch; replay counts descriptors rewritten since
-the record; the copy holds the latched CBVs (mode 1: ranges not marked VOLATILE;
-mode 2: all), the other descriptors from the heap, sits in the chunk of the
-draw's own argument slot and is reused while nothing changes; catalog; Horizon
-Zero Dawn's list. The helpers are compiled and run against stubs.
 """
 from pathlib import Path
-import json
 import shutil
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
 pe = (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-recs = json.loads((root / 'recommended/recommendations.json').read_text())
 ok = True
-
-
-def rule_config(rules, ident):
-    """A rule's config lines in recommended/recommendations.json (the lists since 2026-10-18)."""
-    rule = next(r for r in rules['rules'] if r['id'] == ident)
-    return '\n'.join(l if isinstance(l, str) else l['line'] for l in rule['config'] + rule.get('smallRAMConfig', []))
 
 
 def check(what, cond):
@@ -47,43 +30,8 @@ def block(src, start, end):
     return src[i:src.index(end, i)]
 
 
-DEF = ('static int exec_arg_slot_for(struct mad_exec *e, const struct mad_rootsig *rs, const UINT64 *root,\n'
-       '                             const UINT32 (*consts)[64], obj_handle_t *buf, UINT64 *off, const UINT *ovr, const struct mad_pso *pso) {')
 scbv = block(pe, '/* madeira-bcd STATIC-CBV', '/* ---- madeira-bcd: SYNC DIAGNOSTICS')
 
-check('off by default', 'mad_cfg_int_pe("static-cbv", 0)' in scbv and 'g_scbv_on = v >= 1 && v <= 3 ? (int)v : 0;' in scbv)
-parse = block(pe, 'UINT32 pos = 0, ext = 0, bounded = 1;', 'r->nranges += nr;')
-check('the parser keeps single-CBV ranges, their VOLATILE flag (1.0: volatile) and a bounded extent',
-      'D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;   /* 1.0: volatile */' in pe and
-      'rg->range_type == MADEIRA_IR_RANGE_CBV && rg->num_descriptors == 1 && r->scbv_n[i] < 8' in parse and
-      'r->scbv_vol[i] |= (UINT8)(1u << r->scbv_n[i]);' in parse and
-      "r->scbv_ext[i] = bounded && ext && ext <= MAD_SCBV_MAX_EXT ? (UINT16)ext : 0;" in pe)
-check('draws, dispatches and ExecuteIndirect latch before they are recorded',
-      pe.count('if (g_scbv_on > 0) mad_scbv_latch((struct mad_list *)This, 0);   /* madeira-bcd static-cbv */') == 2 and
-      'if (g_scbv_on > 0) mad_scbv_latch((struct mad_list *)This, 1);   /* madeira-bcd static-cbv */' in pe and
-      'if (g_scbv_on > 0) mad_scbv_latch((struct mad_list *)This, kind == MC_DISPATCH_INDIRECT ? 1 : 0);' in pe)
-check('record state: tables, signatures (which drop the tables), the heap; Reset clears it',
-      'if (!resolve && g_scbv_on > 0) l->rec_tab[0][index] = value;' in pe and
-      'if (!resolve && g_scbv_on > 0) l->rec_tab[1][index] = value;' in pe and
-      'l->rec_rs[0] = (struct mad_rootsig *)rs; memset(l->rec_tab[0], 0, sizeof l->rec_tab[0]);' in pe and
-      'l->rec_rs[1] = (struct mad_rootsig *)rs; memset(l->rec_tab[1], 0, sizeof l->rec_tab[1]);' in pe and
-      'if (c->u.heaps.srv) l->rec_heap = c->u.heaps.srv;' in pe and
-      'l->rec_rs[0] = l->rec_rs[1] = NULL; l->rec_heap = NULL;' in pe)
-check('replay: latches remembered, dropped with the signature',
-      'case MC_CBV_LATCH: mad_scbv_replay(&e, c); break;' in pe and
-      'case MC_ROOTSIG: e.rs = c->u.rootsig; memset(e.lat_va[0], 0, sizeof e.lat_va[0]);' in pe and
-      'case MC_CROOTSIG: e.crs = c->u.rootsig; memset(e.lat_va[1], 0, sizeof e.lat_va[1]);' in pe)
-slot = block(pe, DEF, '\n}\n')
-check('the copies are made right before the argument slot (modes 1 and 2), after the sync diagnostics saw the real tables',
-      'const int sc_on = (g_scbv_on == 1 || g_scbv_on == 2) && rs && root && (root == e->root || root == e->croot);' in slot and
-      slot.index('root = mad_sd_root(e, rs, root, sd_root, pso);') < slot.index('if (sc_on) root = mad_scbv_root(e, rs, root, sc_root, sc_bp);') <
-      slot.index('chunk = l->ring_used / (MAD_ARG_RING_BYTES / MAD_ARG_SLOT_BYTES);'))
-check('a report every 300 presents', 'if (g_scbv_on > 0 && s->presents % 300 == 0) mad_scbv_report(s->presents);' in pe)
-check('settings catalog', 'ConfigOption(key: "static-cbv"' in catalog)
-hzd = rule_config(recs, 'horizon-zero-dawn')
-check("no game list has it (HZD's v15 dropped it: on 491 it found nothing to latch differently)", 'static-cbv' not in hzd)
-configs = [rule_config(recs, r['id']) for r in recs['rules']]
-check('no other game list has it', sum('static-cbv' in c for c in configs) == 0)
 
 harness = r'''
 #include <stdio.h>

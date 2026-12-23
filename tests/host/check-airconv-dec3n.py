@@ -6,15 +6,7 @@
 
 Battlefield 2 (12 logs) and Cold Fear (0KQ7V8) aborted with
   Assertion failed: (0 && "unused"), function unpack_fvec4_from_addr, file air_operations.cpp
-(DEC3N = Int1010102Normalized); UDEC3 (dxmt's 0x1000) aborted the same way at assert(value). Checks, on
-dxmt/src (or $DXMT_SRC_DIR/src):
-  - the DEC3N branch sits before `std::string op;` and the 0x1000 case before `case MTLAttributeFormat::Invalid:`;
-    the old assert stays as the unreachable default;
-  - CI runs this check; the auto-tune rule is fixed in 652 with its fixtures;
-  - with a host LLVM (LLVM_CONFIG, or Homebrew's llvm): a harness builds pull_vec4_from_addr for formats 40, 0x1000 and 41
-    against the source: 40 and 0x1000 verify and give the D3D9 expansion (shl/ashr/sitofp/fdiv 511, clamp at -1, w = 1;
-    and/lshr 0x3ff lanes, w = 1); 41 verifies.
-SKIP (exit 0) of the source part when no dxmt sources are available.
+(DEC3N = Int1010102Normalized); UDEC3 (dxmt's 0x1000) aborted the same way at assert(value).
 """
 import os
 import pathlib
@@ -32,32 +24,12 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-airconv-dec3n.py" in wf)
-rules = (R / "build/tools/autotune_rules.py").read_text()
-rb = rules[rules.index('"id": "airconv-vertex-format-assert"'):]
-rb = rb[:rb.index("\n    },\n")]
-check("the auto-tune rule names both asserts, fixed in 652, and its fixtures are there",
-      '"fixedIn": 652' in rb and 'function unpack_fvec4_from_addr, file air_operations.cpp' in rb
-      and 'function pull_vec4_from_addr_checked, file air_operations.cpp' in rb
-      and all((R / "tests/fixtures/autotune" / (n + ".expect")).is_file()
-              for n in ("cold-fear-dec3n-assert-2026-11-08", "battlefield2-dec3n-assert-2026-11-04")))
-
 src = pathlib.Path(os.environ.get("DXMT_SRC_DIR", R / "dxmt")) / "src"
 OPS = "airconv/air_operations.cpp"
 if not (src / OPS).is_file():
     print(f"SKIP: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)")
     print("PASS: airconv DEC3N and UDEC3" if ok else "FAILED: airconv DEC3N and UDEC3")
     sys.exit(0 if ok else 1)
-text = (src / OPS).read_text()
-check("the source carries the DEC3N and UDEC3 change", "madeira-bcd: DEC3N and UDEC3 vertex formats" in text)
-un = text[text.index("AIRBuilderResult unpack_fvec4_from_addr("):]
-check("the DEC3N branch comes before `std::string op;`; the old assert stays as the unreachable default",
-      un.index("if (format == MTLAttributeFormat::Int1010102Normalized) {") < un.index("  std::string op;")
-      and 'assert(0 && "unused");' in un and "511.0f" in un and "CreateAShr" in un and "get_float(-1.0f)" in un)
-pc = text[text.index("AIRBuilderResult pull_vec4_from_addr_checked("):]
-check("the UDEC3 case (0x1000) comes before the Invalid case",
-      pc.index("case (MTLAttributeFormat)0x1000: {") < pc.index("case MTLAttributeFormat::Invalid:") < pc.index("assert(value);"))
 
 HARNESS = r'''
 #include "air_operations.hpp"

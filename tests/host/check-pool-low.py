@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Region C for FEX's code buffers (pool-low = 1) in virtual_ios.c and the handlers; no Wine runs.
+"""Region C for FEX's code buffers (pool-low = 1) in virtual_ios.c; no Wine runs.
 
 GTA V Enhanced, iPhone 17 Pro Max (build 374, 2026-10-04 09:25): the pool is 560 MB
 below the main thread's stack + 304 MB above it, the 240 MB big-image slot holds
@@ -26,11 +26,7 @@ the split-pool helpers) with AddressSanitizer/UBSan and checks:
     alone it would fall back to layout 1;
   - a build-374-shaped model: without C the tail carves eat the pool's head room and
     the head fails; with C every carve lands in C, the head gets the whole span, and
-    WoW64 carves still go to the tail;
-and textually that every "is this JIT code?" decision in virtual_ios.c,
-signal_arm64_ios.c and server_ios.c that the audit found asks about region C, and that
-the app takes C only on request and exports it only when it has it.
-Needs python3 and a C compiler.
+    WoW64 carves still go to the tail.
 """
 from pathlib import Path
 import re
@@ -39,117 +35,12 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-signal = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
-server = (root / 'build/ntdll-unix/server_ios.c').read_text()
-swift = (root / 'app/Madeira/StikJITHelper.swift').read_text()
-content = (root / 'app/Madeira/ContentView.swift').read_text()
 
 
 def function(source, signature):
     start = source.index(signature)
     return source[start:source.index('\n}', start) + 2] + '\n'
 
-
-# --- ntdll: init, carve, free, warmer, scans ---------------------------------
-init = native[native.index('/* madeira-bcd pool-low: region C (see ios_jit_low_rx_global). Taken only'):][:4200]
-assert 'ios_pool_low_parse( low, (uint64_t)(uintptr_t)jit_rx_base, (uint64_t)(uintptr_t)jit_rw_base,' in init
-assert '(ix.max_protection & VM_PROT_EXECUTE)' in init, 'C must be executable'
-assert '*pw = mark;' in init and 'ok = *px == mark;' in init and '*pw = keep;' in init, \
-    'a word written through C\'s RW alias must read back through its RX side'
-assert init.index('ios_jit_low_rw_global = lrw;') < init.index('ios_jit_low_size_global = (size_t)lsz;'), \
-    'the size is published last: it is what turns region C on'
-assert native.index('const char *big = getenv( "MADEIRA_POOL_BIG_SLOT_MB" );') < \
-    native.index('/* madeira-bcd pool-low: region C (see ios_jit_low_rx_global). Taken only') < \
-    native.index('pthread_create( &warm, NULL, ios_pool_warmer_thread, NULL )'), 'C is known before the warmer starts'
-
-ec = native[native.index('size_t alloc_size = (*size_ptr + 0x3FFF) & ~0x3FFFUL;'):]
-ec = ec[:ec.index('size_t pool_tail_off = ios_jit_pool_size_global - reserve_offset - alloc_size;')]
-assert 'int low_ok = ios_jit_low_size_global && !ios_wow_base();' in ec, 'WoW64 never gets a C carve'
-assert 'if (alloc_size > cap && !low_fits) {' in ec, 'the tail cap does not refuse what C can take'
-assert ec.count('(low_ok || !ios_tail_carve_in_low( ios_tail_carves[') == 2, \
-    'a freed C carve is neither reused by nor counted for a WoW64 process'
-low_carve = ec[ec.index('if (low_ok)\n'):]
-assert ec.index('/* ml438 (#74): serve from the free-list first') < ec.index('if (low_ok)\n') < \
-    ec.index('size_t reserve_offset, tail_added, tail_skipped = 0;'), 'reuse first, then C, then the tail'
-assert 'ios_pool_low_take( &ios_jit_low_reserved, ios_jit_low_size_global, alloc_size, &loff )' in low_carve
-assert 'ios_tail_carves[ios_tail_carve_n].off = (size_t)((uintptr_t)jit_rx - (uintptr_t)ios_jit_rx_base_global);' \
-    in low_carve, 'a C carve is recorded with its wrapping distance from the pool base'
-assert 'rw_words[w] = 0xd503201fu;' in low_carve, 'C carves are NOP-prefilled like tail carves'
-assert 'if (alloc_size > tail_cap)' in low_carve, 'a lost race for C still respects the tail cap'
-
-free_path = native[native.index('/* madeira-bcd pool-low: a carve in region C is released the same way'):][:900]
-assert 'ios_jit_low_contains( (uintptr_t)base )' in free_path
-lookup = function(native, 'int ios_tail_carve_lookup_trylock(')
-assert '(rx_addr < rx_base && !ios_jit_low_contains( (uintptr_t)rx_addr ))' in lookup
-warmer = function(native, 'static void *ios_pool_warmer_thread(')
-assert 'size_t used = ios_jit_low_reserved;' in warmer and 'sink += lrw[o]; sink += lrx[o];' in warmer
-scan = function(native, 'static void* try_map_free_area(')
-assert 'a < ios_jit_low_rx_global + low' in scan and 'pool_base = ios_jit_low_rw_global; pool_end = rw;' in scan, \
-    'Wine\'s free-area scan jumps over C\'s RX side and the RW reservation below the pool alias'
-assert 'if (ios_jit_low_overlaps( (uintptr_t)a, size )) return 1;' in function(native, 'static int ios_jit_pool_intersects(')
-assert 'ios_jit_low_overlaps( a, size ))) return;' in function(native, 'static void ios_jit_range_tripwire( const char *tag, const void *addr, size_t size,\n                                    int prot, void *retaddr )\n{')
-assert 'if (ios_jit_low_overlaps( b, size )) return 1;' in function(native, 'static int ios_swap_is_fexjit(')
-assert 'if (ios_jit_low_overlaps( p, host_page_size )) return 0;' in function(native, 'IOS_DC_INLINE int ios_dc_prepare(')
-assert '!ios_jit_low_contains( (uintptr_t)block_begin )' in function(native, 'void ios_mono_bridge_capture(')
-floor = function(native, 'static inline ULONG_PTR ios_usable_va_floor_get(void)')
-assert 'if (ios_jit_low_size_global && sz)' in floor, 'the furniture floor follows the moved pool alias'
-layout = function(native, 'static int ios_sc_layout(void)')
-assert 'ios_pool_alias_extent( x, a, n, lrx, lsz, &lo, &span );' in layout and 'm = ios_sc_layout_pick( e, lo, span );' in layout
-print('PASS: ntdll takes region C only when its alias proves out, carves code buffers there first (never for WoW64), '
-      'frees, reuses, warms and skips it')
-
-# --- the handlers: every pool-PC / pool-store decision also asks about C -----
-assert 'if ((rx && pc >= rx && pc < rx + sz) || ios_jit_low_contains( pc ))\n    {\n        REGn_sig(17, context) = pc;' \
-    in signal, 'x18 is restored for interrupted code in C (ios_fixup_x18_for_return)'
-deliver = function(signal, 'static int ios_mach_deliver_guest_exception_inner(')
-assert 'ios_jit_low_contains( (uintptr_t)pc ) ||   /* madeira-bcd pool-low: FEX code in region C */' in deliver, \
-    'a guest fault in C\'s code is claimed as guest-side'
-assert 'ios_jit_low_contains( (uintptr_t)pc );   /* madeira-bcd pool-low */' in deliver, 'native-thread decline'
-assert 'ios_jit_low_contains( (uintptr_t)frame->pc ))' in signal, 'NtContinue keeps a native resume into C native'
-assert 'int in_low = rx && rw && sz && ios_jit_low_contains( (uintptr_t)fault_addr );' in signal
-assert 'fault_addr >= rx && fault_addr < rx + sz) || in_low;' in signal, 'Mach store emulation into C'
-assert 'fault_addr - ios_jit_low_rx_global <= ios_jit_low_size_global - cas_width' in signal, 'CASAL lock word in C, bounded by C'
-assert "(in_low && !ios_jit_low_contains( (uintptr_t)fault_addr + 31 ))" in signal, 'STP Q never leaves C'
-assert signal.count('ios_jit_low_contains( (uintptr_t)fault_pc )') >= 2, 'Mach exec-fault branch and LDAPR backpatch'
-assert 'ios_jit_low_rw_contains( (uintptr_t)fault_pc )))   /* madeira-bcd pool-low */' in signal, 'RW-alias pc redirect'
-assert 'ios_jit_low_contains( (uintptr_t)fa );   /* madeira-bcd pool-low */' in signal, 'exec recovery'
-assert 'ios_jit_low_rw_contains( (uintptr_t)fa )))   /* madeira-bcd pool-low */' in signal, 'reclaim band never claims C\'s alias'
-foreign = function(signal, 'static int ios_fault_is_foreign(')
-assert foreign.count('ios_jit_low_contains(') == 2 and foreign.count('ios_jit_low_rw_contains(') == 2
-assert '!ios_jit_low_contains( sg_pc ) &&' in signal, 'sub-floor service stays off for C pcs (x17 is FEX state)'
-assert '(rx && rw && ios_jit_low_contains( fault )))' in signal, 'SIGBUS store emulation into C'
-assert '!(rx && rw && ios_jit_low_contains( fault )))   /* madeira-bcd pool-low */' in signal
-assert "ios_jit_low_contains( (uintptr_t)pc ))   /* madeira-bcd pool-low */\n            {\n                extern volatile uint64_t g_wine_return_pc;" \
-    in signal, 'an exec fault in C is fatal, never walked as stores'
-assert 'else if (ios_jit_low_contains( st.__pc )) c = 0;' in server and server.count('ios_jit_low_contains(') >= 3
-print('PASS: x18 restore, guest-fault claim, native resume, store/CAS/STP/backpatch emulation, exec recovery, '
-      'foreign-thread test, sub-floor gate and SIGBUS paths all treat region C as pool code')
-
-# --- the app ------------------------------------------------------------------
-assert 'MadeiraConfig.gameValue("pool-low") ?? MadeiraConfig.get("pool-low")' in swift
-assert 'MadeiraConfig.gameValue("pool-low-margin") ?? MadeiraConfig.get("pool-low-margin")' in swift
-take = function(swift, 'private static func takeLowRegion(')
-assert 'Int(marginText) ?? 128' in take, 'the margin defaults to 128 MB'
-assert 'guard poolRx >= exeWindow.base + exeWindow.size else {' in take, 'C only with the pool above the window'
-assert 'runs.contains(where: { $0.base < r.base && $0.size >= margin }) ? 0 : margin' in take, \
-    'a run keeps the margin unless a lower run alone holds it'
-assert 'let available = r.size > keep ? r.size - keep : 0' in take
-assert 'let pick = fits.max(by: { $0.size < $1.size })' in take, 'the run that leaves the largest C'
-assert 'poolRunSize(available: available, wanted: available, pageFit: pageFit)' in take
-assert 'let target = best.base + best.size - size' in take
-assert 'freeRuns(0x100000000, best.base, minSize: size)' in take and 'plugs.append(' in take
-assert 'if c < lowFloor || c + size > exeWindow.base || c + size > poolRx {' in take, 'a stray placement is released'
-alias = function(swift, 'private static func mapLowAlias(')
-assert 'let want = rw + (r.rx - first.rx)' in alias and 'VM_FLAGS_OVERWRITE' in alias, \
-    'one reservation, every region at its own RX offset: one RX->RW distance'
-assert 'rwAliasKeep(rw)' in alias and 'rwAliasDrop(kr)' in alias, 'layout 2 placement as mapSplitAlias'
-assert swift.count('dropLowRegion(') == 3 and swift.count('lowReady(rwLow, low, rw)') == 2
-assert swift.index('lowRegion = takeLowRegion(') < swift.index('poolHole = nil')
-low_env = content[content.index('if let low = StikJITHelper.poolLow {'):][:600]
-assert 'setenv("WINE_IOS_JIT_TAIL_REGION", String(format: "%lx:%lx", low.rx, low.size), 1)' in low_env
-assert 'unsetenv("WINE_IOS_JIT_TAIL_REGION")' in low_env
-print('PASS: the app takes region C only on request, at the top of the run below the window, aliases it with the '
-      'pool in one reservation and exports WINE_IOS_JIT_TAIL_REGION only when it has it')
 
 # --- compiled helpers -----------------------------------------------------------
 low_block = native[native.index('uintptr_t ios_jit_low_rx_global, ios_jit_low_rw_global;'):]

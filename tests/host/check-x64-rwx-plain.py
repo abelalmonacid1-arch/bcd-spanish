@@ -24,7 +24,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
 ok = True
 
 
@@ -46,17 +45,6 @@ sigs = ['static int ios_guest_rwx_data_mode(void)', 'static int ios_guest_rwx_da
         'static int ios_guest_anon_rwx_is_host_data( const void *base, size_t size )']
 pieces = {s: function(s) for s in sigs}
 
-# wiring
-isd = pieces[sigs[6]]
-check('the 64-bit plain rule runs after the 32-bit window rule and before the pool-path size rule, only for a 64-bit process, never for an EC_CODE request, the pool or an alias',
-      isd.index('ios_wow_rwx_plain_window( base )') < isd.index('ios_x64_rwx_plain_on() && !ios_alloc_ec_code && e > b && !ios_wow_base()') <
-      isd.index('if (!ios_guest_rwx_data_enabled() || ios_alloc_ec_code || !arm64ec_view) return 0;') and
-      '!(rx && e > rx && b < rx + ios_jit_pool_size_global)' in isd[isd.index('ios_x64_rwx_plain_on()'):] and
-      'ios_jit_anon_alias_find_cover( (void *)base, size, &cov_rw, &cov_rx ))' in isd[isd.index('ios_x64_rwx_plain_on()'):])
-vok = pieces[sigs[3]]
-check('mode 2 needs a 64-bit caller and 4 MB, and is tested only after the 64 KB-multiple rule said no', 'ios_guest_rwx_data_mode() == 2 && view->size >= 0x400000 && !ios_wow_base()' in vok and
-      vok.index('ok = (view->size & 0xffff) != 0;') < vok.index('ios_guest_rwx_data_mode() == 2'))
-check('CI runs this check', 'python3 tests/host/check-x64-rwx-plain.py' in workflow)
 
 program = r'''
 #define WINE_IOS 1

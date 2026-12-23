@@ -5,42 +5,9 @@
 """Library front end: launch profiles, controller navigation and the session
 exit report.
 
-1. Swift: compiles the production LibraryEntry and LibraryController
-   (app/Madeira/Library.swift) and the display layout (app/Madeira/
-   GuestDisplay.swift) with small stubs and checks the launch environment a
-   profile exports (executable, arguments, virtual monitor size for every
-   entry, x87 precision only when chosen, fastsync's switches only when
-   Settings chose Fastsync, nothing else for the engine), the
-   30 FPS fallback without DXMT's 30 FPS cap, profile validation, decoding of
-   library files that carry unknown or fork-written keys (display mode,
-   control opacity and size), the layout and touch-mapping math of every
-   Aspect & scaling mode, the pad-to-command mapping, (ml1163) a game in
-   the Wine desktop or direct, .bat/.cmd targets through cmd, the working
-   folder (MADEIRA_WORKDIR, exported when it differs from the folder of what
-   starts; the same variable as a Steam game's "The game"), the services batch,
-   the command line the details page shows, and which of them a Steam game
-   takes, and (ml1172) the Resolution choices and default built from an iPad's
-   and a phone's screen and the one-time reset of 1408x648 entries.
-2. C: compiles the session exit hook from app/Madeira/WineProcessBridge.m and
-   checks that only an NTSTATUS error of the launched program is recorded and
-   that a reset clears it.
-3. Source checks: ntdll reports only the launched (initial) process's exit
-   status, with no image names; the display-rate hold is opt-in and the 30 FPS
-   cap is detected; the app wires the library into ContentView and
-   GamepadInput; game details offer Resolution (ml1172: this device's
-   choices, grouped, plus a saved size none of them has, and the screen shape
-   for MetalFX 1.5× while a game uses it) for every entry, Aspect & scaling
-   and control opacity/size, and the Desktop's page every setting a game's
-   has (only program-specific sections left out); the in-game menu offers
-   Aspect & scaling, opacity, size and the Touch pointer mode; a session
-   saves those choices to the game; the starting screen's controls are one row
-   of glyph-only buttons with VoiceOver labels; and Settings ends with Credits
-   and no longer carries the drive_c note.
-
 Run from anywhere; needs `swift` and `cc` on PATH.
 """
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -49,19 +16,9 @@ root = Path(__file__).resolve().parents[2]
 lib = (root / 'app/Madeira/Library.swift').read_text()
 display = (root / 'app/Madeira/GuestDisplay.swift').read_text()
 bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-server = (root / 'build/ntdll-unix/server_ios.c').read_text()
-content = (root / 'app/Madeira/ContentView.swift').read_text()
-gamepad = (root / 'app/Madeira/GamepadInput.swift').read_text()
 fps = (root / 'app/Madeira/ProMotionIntent.swift').read_text()
 config = (root / 'app/Madeira/MadeiraConfig.swift').read_text()
-shim = (root / 'app/Madeira/IOSDisplayShim.m').read_text()
 failures = []
-
-
-def check(cond, what):
-    print(('PASS: ' if cond else 'FAIL: ') + what)
-    if not cond:
-        failures.append(what)
 
 
 def block(text, header):
@@ -606,143 +563,6 @@ with tempfile.TemporaryDirectory() as tmp:
         if r.returncode:
             failures.append('C harness')
 
-wrapper = block(server, 'void process_exit_wrapper( int status )')
-initial = wrapper[wrapper.index('    else\n    {'):]
-check('wine_launched_process_did_exit( status );' in initial and wrapper.count('wine_launched_process_did_exit( status );') == 1,
-      'ntdll reports only the initial (app-launched) process exit, from the no-slot branch')
-# (Scoped to the initial-process branch, which is what the hook is called from: the whole file names ImagePathName
-# elsewhere since the spawn-cwd line, so the old whole-file test had been failing without anything being wrong.)
-check('__attribute__((weak))' in initial and 'ImagePathName' not in initial and 'wine_process_did_' not in server,
-      'the hook is weak and gets no image name')
-check('madeira_exit_is_helper' not in bridge and '.exe"' not in bridge[bridge.index('static uint64_t g_launch_exit'):bridge.index('static char *g_prefix_path')],
-      'no program-name list in the exit report')
-check('MadeiraConfig.flag("MADEIRA_PROMOTE", fallback: false)' in fps,
-      'holding the display at its maximum rate is opt-in (MADEIRA_PROMOTE)')
-check('if mode == 1 { return holdMaximum ? panelMaxFPS : 0 }' in fps, 'no display link in the 60 cap by default')
-check('__attribute__((weak)) void madeira_set_display_max_fps' in shim and 'static var has30Cap' in fps
-      and 'ProMotionIntent.has30Cap || entry.fpsMode == 3' in (root / 'app/Madeira/BCDGamePageLive.swift').read_text(),
-      'the 30 FPS cap is offered only with DXMT support (BCD\'s game page; the classic picker is deleted)')
-check('__attribute__((weak)) int madeira_dxmt_has_40_cap(void) {\n    return 0;' in shim
-      and 'madeira_dxmt_has_40_cap() != 0 && panelMaxFPS >= 120' in fps
-      and 'ProMotionIntent.has40Cap || entry.fpsMode == 4' in (root / 'app/Madeira/BCDGamePageLive.swift').read_text(),
-      'the 40 FPS cap is offered only with DXMT support and a 120 Hz panel (BCD\'s game page)')
-check('BCDLiveFrontEnd(play: launchLibraryEntry' in content and 'LibraryView(' not in content,
-      "ContentView shows BCD's interface (the library engine's only face since wave 3, 2026-10-19)")
-check('runWineFullSequence(profile: entry)' in content and 'profile.applyEnvironment()' in content,
-      'library launches use the shared launch path with the profile applied')
-# (The developer interface and its Switch to the Library button are deleted in wave 3.)
-loop = bridge.index('for (NSString *raw in [text componentsSeparatedByCharactersInSet:')
-snap = bridge.find('game_set[i] = getenv(per_launch[i]) != NULL;')
-bat_add = lib[lib.index('if ["bat", "cmd"].contains(url.pathExtension.lowercased())'):]
-bat_add = bat_add[:bat_add.index('let h = try FileHandle(forReadingFrom: url)')]
-check('launchMode' not in bat_add, 'an added .bat/.cmd starts directly by default, like every entry (upstream has no other mode)')
-check(0 <= snap < loop and 'getenv(per_launch[i])' not in bridge[loop:bridge.index('setenv(k.UTF8String, v.UTF8String, 1);', loop)],
-      "ml1184: the per-launch keys a game set are noted before bcd.cfg's env lines run, so a later cfg line still wins")
-# ml1184: every switch a game's page exports is one of those keys, and is cleared when the session ends.
-per_launch = set(re.findall(r'"([A-Z0-9_]+)"', block(bridge, 'static const char *const per_launch[] =')))
-exported = set(re.findall(r'setenv\("([A-Z0-9_]+)"', block(lib, 'func applyEnvironment()')))
-# round 577: the end work lives in wine_session_end (shared by the boot thread's tail and wine_session_abandon)
-ended = bridge[bridge.index('static void wine_session_end(void)\n{'):]
-ended = set(re.findall(r'unsetenv\("([A-Z0-9_]+)"\)', ended[:ended.index('stopping wineserver')]))
-check(exported and exported <= per_launch and per_launch <= ended,
-      "ml1184: the per-launch list holds every key applyEnvironment exports, and the session's end unsets them "
-      "(missing: %s)" % sorted((exported - per_launch) | (per_launch - ended)))
-check('LibraryController.shared' in gamepad and 'library.ownsInput' in gamepad,
-      'player 1 pad drives the library and is neutral while the library owns input')
-
-# The options restored from the fork's app. Wave 3 (2026-10-19): the classic Game details page (LibraryDetail), the in-game
-# menu (LibraryHUD) and the Settings form are deleted; BCD's game page (BCDGamePageLive.swift) and in-game menu offer the
-# same options, checked below against its code.
-page = (root / 'app/Madeira/BCDGamePageLive.swift').read_text()
-model = block(lib, 'final class LibraryModel: ObservableObject')
-check('BCDGameSetting(id: "resolution", title: "Resolution"' in page and 'Desktop size' not in lib,
-      'game page: one Resolution choice for every entry (not only the Desktop)')
-check('ResolutionChoices.groups()' in page and 'ResolutionChoices.extra(entry.resolution, in: groups, note: "saved")' in page
-      and 'presetResolutions' not in lib and 'MADEIRA_SCREEN_SHAPE_RESOLUTION' not in lib,
-      "ml1172: the game page lists this device's Resolution choices, grouped")
-check('ResolutionChoices.metalFX(in: groups)' in page and 'entry.metalFXUpscale == 1.5 || entry.resolution == shape.value' in page,
-      'game page: the MetalFX 1.5× screen shape while MetalFX 1.5× is chosen (or saved), not also as "saved"')
-reset = block(model, 'private func resetPhoneResolution(')
-check('resetPhoneResolution()' in block(model, 'private init()') and 'ResolutionChoices.fills(1408, 648)' in reset
-      and 'madeira.ml1172.resolution-reset' in reset and 'guard persist(next) else { return }' in reset,
-      'ml1172: 1408x648 entries are reset once on a screen of another shape')
-check('id: "scaling", title: "Scaling"' in page and 'DisplayMode.allCases' in page, 'game page: Aspect & scaling')
-check('id: "opacity"' in page and 'id: "size"' in page and 'case "opacity":' in page and 'case "size":' in page,
-      'game page: touch-control opacity and size')
-sessionlive = (root / 'app/Madeira/BCDSessionLive.swift').read_text()
-check('MADEIRA_SESSION_TOOLS' in sessionlive and 'DisplayMode' in sessionlive,
-      'in-game menu: Aspect & scaling (MADEIRA_SESSION_TOOLS)')
-check('kind: .custom("touch")' in sessionlive and 'BCDTouchMenuSectionLive(closeMenu:' in sessionlive,
-      'in-game menu: the touch controls (opacity and size) are BCD\'s touch section')
-check('case .absolute: input.mode = .absolute' in (root / 'app/Madeira/BCDSettingsLive.swift').read_text()
-      and 'case .touch: input.mode = .touch' in (root / 'app/Madeira/BCDSettingsLive.swift').read_text()
-      and 'case .relative: input.mode = .relative' in (root / 'app/Madeira/BCDSettingsLive.swift').read_text(),
-      'pointer settings: Absolute, Relative and Touch (BCD\'s Settings › Controls)')
-save = block(model, 'func saveCurrentProfile()')
-check('entry.display = displayMode.rawValue' in save and 'entry.controlOpacity = opacity' in save
-      and 'entry.controlSize = controls.sizeScale' in save, 'a session saves display mode, opacity and size to the game')
-begin = block(model, 'func begin(_ entry: LibraryEntry')
-check('displayMode = entry.displayMode' in begin and 'controls.sizeScale =' in begin and 'opacity =' in begin,
-      "a session starts with the game's display mode, opacity and size")
-check('GuestDisplay.configureSessionDefault(' in block(lib, 'func configureLaunch('),
-      'every launch sets the virtual monitor from the Resolution')
-# ml1163: a game's launch options in its page.
-check('id: "start"' in page and 'case "start": change(game) { $0.launchMode = value == "desktop" ? "desktop" : nil }' in page
-      and 'entry.workingDirectory = ' in page.replace('$0.workingDirectory = ', 'entry.workingDirectory = ') and 'Self.toggle("services", "Start Windows services first"' in page,
-      'game page: start mode, working folder and services')
-check('settings.append(BCDGameSetting(id: "command", title: "What starts", kind: .info,\n'
-      '                                       value: dock ? "Steam starts the game (BCD Dock)" + (entry.arguments.isEmpty ? "" : " with " + entry.arguments) : entry.commandPreview))' in page,
-      'game page: the command line shows what the next start runs, launch mode included (2026-11-20: a Dock start says Steam starts it, with its arguments)')
-check('programExtensions: Set<String> = ["exe", "bat", "cmd"]' in model and 'programExtensions.contains(url.pathExtension.lowercased())' in lib,
-      'the launch check accepts .bat and .cmd')
-check('GameSurfaceLayout.rect(' in content and 'GameSurfaceLayout.map(' in content and 'effectiveDisplayMode()' in content
-      and '* 1024 / r.width' not in content, 'the game view lays out and maps touches through GameSurfaceLayout')
-check('if touchPointerMode && !pad && !onTV { touchModeBegan(touches); return }' in content,   # 2026-11-20: but for iPhone Duo's touchpad below the fold (BCDTabletopTouchpad); 2026-11-26: and TV mode's trackpad (BCDTVOutputLive)
-      'the game view handles the Touch pointer mode')
-check('static func diameter(' in content and 'library.opacity' in (root / 'app/Madeira/BCDTouchLive.swift').read_text(),
-      "touch controls follow the session's size and opacity (BCD's controls, BCDTouchLive.swift)")
-
-# Owner requests: Settings credits last, no drive_c note. Wave 3 (2026-10-19): the classic starting screen's glyph row
-# (LibraryHUD) is deleted (BCD's starting screen is checked in check-bcd-session.py); the classic Settings form's Credits
-# section is kept as a frozen reference (tests/fixtures/classic-credits.swift.txt, verbatim from the form at 0b287c31) and
-# BCD's Settings › About (BCDSettingsLive.swift) must carry every word of it (check-bcd-settings.py compares them in order).
-live_settings = (root / 'app/Madeira/BCDSettingsLive.swift').read_text()
-last = (root / 'tests/fixtures/classic-credits.swift.txt').read_text()
-check('header: { Text("Credits") }' in last, 'the classic Credits section (frozen) has its header')
-for who in ('name: "Will Faust", handle: "willfaust"', 'name: "Nick", handle: "125hz"',
-            'name: "Jfishin", handle: "Jfishin"', 'name: "Jesse", handle: "JesseLovelace"',
-            'name: "Dan Perks", handle: "danperks"',
-            'name: "spitefulowl", handle: "spitefulowl"',
-            'name: "meshoklv", handle: "meshoklv"',
-            'name: "TheHadesc", handle: "TheHadesc"'):
-    check('MadeiraCredit(' + who in last and 'MadeiraCredit(' + who in live_settings, 'Settings credits (About): ' + who)
-# The app is BCD, a fork (owner, 2026-10-18). Its credits start with the attribution
-# LICENSE-BCD.md section 4(b) requires, word for word; the owner's real name never.
-bcd = block(lib, 'struct BCDCredit: View')
-lic = (root / 'LICENSE-BCD.md').read_text()
-line = 'Includes work from BCD by thebcd69 (https://github.com/thebcd69/bcd-games)'
-about = block(live_settings, 'struct BCDAboutCreditsLive: View')
-check(line in lic and f'static let attribution = "{line}"' in bcd and 'Link(Self.attribution' in bcd
-      and about.index('BCDCredit()') < about.index('MadeiraCredit('),
-      'Settings credits: BCD first, with the LICENSE-BCD.md 4(b) attribution word for word')
-# The owner's private names (the list stays out of the repository, read only where it exists)
-# never appear in the credits.
-needles_file = Path.home() / 'madeira-local' / 'state' / 'alpha-needles.txt'
-private = ([l.strip().lower() for l in needles_file.read_text().splitlines() if l.strip() and not l.startswith('#')]
-           if needles_file.exists() else [])
-check(not any(n in about.lower() for n in private) and 'NO WARRANTY' in about and 'gnu.org/licenses/gpl-3.0' in about,
-      'Settings credits: no private name; the GPL notice says there is no warranty and where the licence is')
-# Credit where it is due, never renamed by a BCD sweep (legal audit, 2026-10-18): Madeira is
-# Will Faust's, Madeira Dock is 125hz's, and the app says it is a fork of Madeira.
-for words in ('role: "Created Madeira"', 'the game library and Madeira Dock (BCD Dock in this app)',
-              'Madeira Dock starts for games whose Steam launch entries', 'BCD and Madeira are built on Wine',
-              'A fork of Madeira by Will Faust and its contributors'):
-    check(words in lib + live_settings, 'Settings credits keep the original names: ' + words)
-check('Created BCD' not in lib + live_settings and 'BCD and BCD' not in lib + live_settings and 'fork of BCD' not in lib + live_settings,
-      'Settings credits: no original work credited to BCD')
-check('https://github.com/\\(handle)' in block(lib, 'struct MadeiraCredit: View'),
-      'a credit links the GitHub account')
-check('complete application folders' not in lib + live_settings, 'Settings: the drive_c note is removed')
 
 print('check-frontend:', 'FAIL' if failures else 'PASS')
 sys.exit(1 if failures else 0)

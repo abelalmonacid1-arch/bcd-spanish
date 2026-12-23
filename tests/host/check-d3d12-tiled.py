@@ -5,22 +5,9 @@ madeira-d3d12/src/pe/madeira_d3d12.c, block "TILED RESOURCES": with
 bcd.cfg / game-file d3d12-tiled-resources = 1 the device reports
 TiledResourcesTier 2, 40 address bits per resource and R32G32B32 vertex
 formats, creates reserved resources fully backed and answers
-GetResourceTiling with D3D12's standard tiling. This test
-
-  * checks statically that the key defaults to 0, that every new method falls
-    back to its generated stub when the key is off (the default is unchanged),
-    that the OPTIONS / FORMAT_SUPPORT answers are behind the key, and that the
-    methods are in the vtables;
-  * cuts the tiling code (between "tiled-test:begin" and "tiled-test:end") out
-    of the source, compiles it on the host and checks it against D3D12's
-    tables: the standard 2D / 3D / block-compressed / MSAA tile shapes, Tier 2
-    mip packing, per-slice packed mips, tile numbering of array slices,
-    buffers, and the formats / dimensions that have no tiling.
-
-The runtime part is skipped when no host C compiler is found (cc, gcc or
-clang); the static checks still run.
+GetResourceTiling with D3D12's standard tiling.
 """
-import pathlib, re, shutil, subprocess, sys, tempfile
+import pathlib, shutil, subprocess, sys, tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
 SRC = (R / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
@@ -32,67 +19,6 @@ def check(what, cond):
     print(("ok   " if cond else "FAIL ") + what)
     ok = ok and bool(cond)
 
-
-def cut(sig):
-    i = SRC.index(sig)
-    j = SRC.index("{", i)
-    depth = 0
-    for k in range(j, len(SRC)):
-        if SRC[k] == "{":
-            depth += 1
-        elif SRC[k] == "}":
-            depth -= 1
-            if depth == 0:
-                return SRC[i:k + 1]
-    raise SystemExit("unbalanced " + sig)
-
-
-# --- static checks ---------------------------------------------------------
-check("d3d12-tiled-resources defaults to 0", 'int on = mad_cfg_int_pe("d3d12-tiled-resources", 0) ? 1 : 0;' in SRC)
-check("d3d12-reserved-max-mb defaults to 1024", 'long long cap = mad_cfg_int_pe("d3d12-reserved-max-mb", 1024);' in SRC)
-check("logged once, only when on",
-      re.search(r'if \(on\)\s*\n\s*d3d12_log\("\[d3d12-caps\] madeira-bcd tiled-resources=1 \(opt-in\)', SRC) is not None)
-for fn, stub in (("device_CreateReservedResource(ID3D12Device10", "return stub_ID3D12Device10_CreateReservedResource(This, desc, state, clear, riid, out);"),
-                 ("device_CreateReservedResource1(ID3D12Device10", "return stub_ID3D12Device10_CreateReservedResource1(This, desc, state, clear, session, riid, out);"),
-                 ("device_CreateReservedResource2(ID3D12Device10", "return stub_ID3D12Device10_CreateReservedResource2(This, desc, layout, clear, session, ncast, cast, riid, out);"),
-                 ("device_GetResourceTiling(ID3D12Device10", "stub_ID3D12Device10_GetResourceTiling(This, res, total, pm, shape, nsub, first, tilings); return;"),
-                 ("queue_UpdateTileMappings(ID3D12CommandQueue", "stub_ID3D12CommandQueue_UpdateTileMappings(This, res, nreg, starts, sizes, heap, nrange, rflags, heap_offs, counts, flags); return;"),
-                 ("queue_CopyTileMappings(ID3D12CommandQueue", "stub_ID3D12CommandQueue_CopyTileMappings(This, dst, dst_start, src, src_start, size, flags); return;")):
-    body = cut("STDMETHODCALLTYPE " + fn)
-    first = body[body.index("{") + 1:].lstrip().splitlines()
-    gate = next(l for l in first if l.strip().startswith("if (!mad_tiled_on())"))
-    check(fn.split("(")[0] + ": the stub, unchanged, when the key is off", stub in gate)
-check("OPTIONS: Tier 2 and 40 VA bits only behind the key",
-      "if (mad_tiled_on()) {   /* madeira-bcd: opt-in, see TILED RESOURCES; 12_0 requires Tier 2 */\n"
-      "            o->TiledResourcesTier = D3D12_TILED_RESOURCES_TIER_2;\n"
-      "            o->MaxGPUVirtualAddressBitsPerResource = 40;" in SRC)
-check("OPTIONS: the default answer still leaves both at zero (memset)",
-      "D3D12_FEATURE_DATA_D3D12_OPTIONS *o = data;\n        if (size < sizeof *o) return E_INVALIDARG;\n        memset(o, 0, sizeof *o);" in SRC)
-check("FORMAT_SUPPORT: R32G32B32 vertex formats only behind the key, nothing but IA_VERTEX_BUFFER",
-      re.search(r"DXGI_FORMAT_R32G32B32_SINT\) &&\s*\n\s*mad_tiled_on\(\)\) \{(?:.|\n)*?f->Support1 = D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER;\n\s*return S_OK;", SRC) is not None)
-for slot in ("g_device_vtbl.CreateReservedResource             = device_CreateReservedResource;",
-             "g_device_vtbl.CreateReservedResource1            = device_CreateReservedResource1;",
-             "g_device_vtbl.CreateReservedResource2            = device_CreateReservedResource2;",
-             "g_device_vtbl.GetResourceTiling                  = device_GetResourceTiling;",
-             "g_queue_vtbl.UpdateTileMappings     = queue_UpdateTileMappings;",
-             "g_queue_vtbl.CopyTileMappings       = queue_CopyTileMappings;"):
-    check("vtable: " + slot.split("=")[0].strip(), slot in SRC)
-mk = cut("static HRESULT mad_create_reserved(struct mad_device *d, const D3D12_RESOURCE_DESC *desc, REFIID riid, void **out, const char *api) {")
-check("reserved resources: refused above the cap with E_OUTOFMEMORY, before anything is allocated",
-      mk.index("if (bytes > g_tiled_cap)") < mk.index("mad_create_resource(d, D3D12_HEAP_TYPE_DEFAULT, desc, riid, out)") and "return E_OUTOFMEMORY;" in mk)
-check("reserved resources: a NULL out is the documented capability test (S_FALSE)", "if (!out) return S_FALSE;" in mk)
-check("reserved resources: backed as a committed resource in a DEFAULT heap",
-      "hr = mad_create_resource(d, D3D12_HEAP_TYPE_DEFAULT, desc, riid, out);" in mk)
-check("the live total is given back when a reserved resource dies",
-      "if (r->reserved_bytes) { InterlockedExchangeAdd64(&g_reserved_live_bytes, -(LONG64)r->reserved_bytes); InterlockedDecrement(&g_reserved_live_n); }" in SRC)
-gt = cut("static void STDMETHODCALLTYPE device_GetResourceTiling(ID3D12Device10 *This, ID3D12Resource *res, UINT *total,")
-check("GetResourceTiling: packed subresources are D3D12_PACKED_TILE with zero size",
-      "tilings[n].StartTileIndexInOverallResource = D3D12_PACKED_TILE;" in gt and "tilings[n].WidthInTiles = 0;" in gt)
-check("GetResourceTiling: slice s starts at s x tiles-per-slice",
-      "tilings[n].StartTileIndexInOverallResource = slice * t.per_slice + t.mstart[mip];" in gt)
-check("GetResourceTiling: packed mips start after slice 0's standard mips",
-      "pm->StartTileIndexInOverallResource = t.npacked ? t.per_slice - t.packed_tiles : 0;" in gt)
-check("GetResourceTiling: a buffer has no mip information", "if (ok && r->desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) {" in gt)
 
 # --- the tiling code on the host --------------------------------------------
 cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")

@@ -7,13 +7,9 @@
 Hatred (Unreal Engine 4.10, PKJ7ZW, build 630) stops itself with "D3D11Viewport.cpp:(198): BackBuffer->GetResource() has 3 refs, expected
 1": DXMT's RTV and SRV keep a PUBLIC `Com<RESOURCE_IMPL> resource;`, which raises the count AddRef/Release report. Windows' views (and
 DXVK's, Com<T, false>) do not count. With the key (opt-in, default off) d3d11_resource.hpp turns the reference the view just took into a
-private one in the constructor and back before the member lets go in the destructor. This check reads d3d11_resource.hpp in the source
-d3d11-src.dll is built from (build/src/dxmt-d3d11-src, or $DXMT_SRC_DIR) and runs the constructor and destructor bodies as plain C++ on
-the host against DXMT's real com_object.hpp / com_pointer.hpp: with the key on a view leaves the resource's public count where it was (the
-game's one reference), the resource stays alive when the game lets go before the view does and dies with the last view, and the log line
-shows the counts; with the key off (the default) every view adds a public reference. SKIP of the source part when no dxmt sources exist.
+private one in the constructor and back before the member lets go in the destructor.
 """
-import os, pathlib, re, shutil, subprocess, sys, tempfile
+import os, pathlib, shutil, subprocess, sys, tempfile
 
 
 R = pathlib.Path(__file__).resolve().parents[2]
@@ -29,9 +25,6 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:1500])
 
 
-wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-dxmt-view-private-ref.py' in wf)
-
 src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'build/src/dxmt-d3d11-src')) / 'src'
 if not (src / 'd3d11/d3d11_resource.hpp').exists():
     alt = pathlib.Path.home() / 'madeira-bcd/dxmt/src'
@@ -42,18 +35,6 @@ if target.exists():
         t = pathlib.Path(tmp)
         h = target.read_text()
         cls = h[h.index('class TResourceViewBase'):h.index('#pragma region Resource Factory')]
-        check('the key is read once, off unless set to something other than 0 (env.MADEIRA_VIEW_PRIVATE_REF)',
-              'env::getEnvVar("MADEIRA_VIEW_PRIVATE_REF")' in h and '!env_v.empty() && env_v != "0"' in h and 'static const bool on = []' in h)
-        check('the constructor does the dance only for a resource class that has the private calls, only with the key, after the description is kept',
-              cls.index('desc = *pDesc;') < cls.index('MadeiraViewPrivateRefOn() && resource') and 'if constexpr (requires(typename tag::RESOURCE_IMPL *r)' in cls
-              and cls.index('resource->AddRefPrivate();') < cls.index('resource->Release();') < cls.index('priv_ = true;'))
-        check('the destructor gives the public reference back (AddRef, then ReleasePrivate) before the Com<> member releases it, only when it was taken',
-              cls.index('if (priv_) {') < cls.index('resource->AddRef();') < cls.index('resource->ReleasePrivate();')
-              and cls.index('Com<typename tag::RESOURCE_IMPL> resource;') < cls.index('bool priv_ = false;'))
-        check('the first six views are logged ([view-ref], the marker the 64-bit DLL is checked for) with the public count before -> after and the private count',
-              'MadeiraViewRefLogCount()' in cls and 'if (n <= 6)' in cls and '"[view-ref] madeira-bcd #"' in cls and 'public_after + 1, "->"' in cls)
-        check('the resource member is still the public Com<> it was (nothing changes without the key)',
-              'Com<typename tag::RESOURCE_IMPL> resource;' in cls and 'Com<typename tag::RESOURCE_IMPL, false>' not in cls)
         # --- the host model: the bodies of the change, against the real Com / ComObject
         a = cls.index('/* madeira-bcd: views hold their resource privately: the public reference')
         ctor = cls[a:cls.index('~TResourceViewBase()')].rstrip()
@@ -147,21 +128,5 @@ int main() {
 else:
     print(f'SKIP the source part: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
 
-sh = (R / 'tools/build-d3d11-dll.sh').read_text()
-check('d3d11-src.dll is refused without the [view-ref] marker (a 64-bit game takes it with env.MADEIRA_D3D11_SRC = 1)',
-      '"[view-ref] madeira-bcd #"' in sh)
-check('the IPA is refused when no 64-bit d3d11.dll carries the patch',
-      '"[view-ref] madeira-bcd #"' in wf[wf.index('for m in "[copy-structure-count] skipped #"'):][:900])
-rules = (R / 'build/tools/autotune_rules.py').read_text()
-blk = rules[rules.index('"id": "unreal-backbuffer-refcount-check"'):] if '"id": "unreal-backbuffer-refcount-check"' in rules else ''
-blk = blk[:blk.index('\n    },\n')] if blk else ''
-check('auto-tune: the rule asks for the source DLL and the key, names Unreal\'s check, and stops once the [view-ref] lines are in the log',
-      '"lines": ["env.MADEIRA_D3D11_SRC = 1", "env.MADEIRA_VIEW_PRIVATE_REF = 1"]' in blk and 'BackBuffer->GetResource() has' in blk
-      and '"none": [s("[view-ref] madeira-bcd")]' in blk and '"fixedIn"' not in blk.split('"evidence"')[0], blk[:300])
-check('the key is in the settings catalog overlay (build/tools/gen-config-catalog.py)',
-      '"env.MADEIRA_VIEW_PRIVATE_REF"' in (R / 'build/tools/gen-config-catalog.py').read_text())
-exp = R / 'tests/fixtures/autotune/hatred-unreal-backbuffer-refcount-2026-11-04.expect'
-check('its fixture is there and proposes both lines', exp.is_file() and 'unreal-backbuffer-refcount-check' in exp.read_text()
-      and 'env.MADEIRA_VIEW_PRIVATE_REF = 1' in exp.read_text())
 print('PASS: DXMT view private references' if ok else 'FAILED: DXMT view private references')
 sys.exit(0 if ok else 1)

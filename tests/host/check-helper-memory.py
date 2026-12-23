@@ -26,21 +26,7 @@ zero when it is handed out again; and a randomized take/give run against a model
 ends with the pool empty (bump pointer 0, no free entries); the guard lets a take through on free + file-backed pages, closes
 below the margin or at the system's critical level (not its warning) and logs both ways; with MADEIRA_POOL_MIN_KB set (opt-in), a reservation between 1 and
 4 MB is taken whole from the pool, or stays anonymous when the guard says no, never reaching the file; the margin and floor are read
-when the tier starts. Source checks cover the app's start and the pressure source.
-
-Round 625 (the owner's decision 38 b): all of that only with env.MADEIRA_POOL_MORE = 1 (bcd.cfg or the game's config; the app reads
-it with madeira_cfg_bool, the tier from the exported env). Without it helper memory works as in build 624 for every player who
-uses it today, and a second run of the same core proves that: a reservation larger than a region goes to the file, each range lies
-in one region (a bump pointer per region), the warning level closes the guard, the guard counts free pages only, the disk cap
-refuses before the pool is asked, a decommit inside a pool reservation is left to the caller (released), freed ranges are not
-merged, mempool-mb without swap-mb arms nothing, the margin is the one madeira_pool_add read. MADEIRA_POOL_MIN_KB and
-MADEIRA_POOL_FEX are opt-in keys of their own.
-
-Round 630 (the owner's go, 2026-11-03: "Evet, ekleyelim bunu da"): the key is on unless a config sets it. The app reads it with
-default 1 and exports MADEIRA_POOL_MORE=1/0 for the tier before the config's env lines (a user's own line is exported after it
-and wins); env.MADEIRA_POOL_MORE = 0 gives build 624's helper memory, which the second run still proves. Settings lets helper
-memory be chosen without the swap file and says what it adds; the catalog's default is 1.
-Device runs are still required: this proves the bookkeeping and the mappings, not iOS's footprint ledger.
+when the tier starts.
 """
 from pathlib import Path
 import re
@@ -673,19 +659,9 @@ int main( int argc, char **argv )
 }
 '''
 
-# Round 630 (agent T2 S1): env.MADEIRA_POOL_LAZY_WINDOWS: read by the bridge (off unless set), passed before the first region, in the
-# catalog.
-_bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-_mp = (root / 'app/Madeira/MemoryPool.m').read_text()
-check('MadeiraMemoryPoolLazy = madeira_cfg_bool("env.MADEIRA_POOL_LAZY_WINDOWS", 0);' in _bridge
-      and _bridge.index('MadeiraMemoryPoolLazy = madeira_cfg_bool(') < _bridge.index('long got = MadeiraMemoryPoolStart(poolMB);')
-      and _mp.index('madeira_pool_set_lazy_windows(MadeiraMemoryPoolLazy);') < _mp.index('if (madeira_pool_add(entry, region) != 0)'),
-      'lazy windows: the bridge reads env.MADEIRA_POOL_LAZY_WINDOWS (off unless set) and MemoryPool.m passes it before the first region')
-_cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-check(re.search(r'"env\.MADEIRA_POOL_LAZY_WINDOWS": \{[^}]*"default": "0"', _cat, re.S) is not None, 'lazy windows: the catalog (default off) knows the key')
 
 if sys.platform != 'darwin':
-    print('note: the runtime part needs Darwin (mach memory entries, F_PUNCHHOLE); source checks only')
+    check(False, 'the test needs Darwin (mach memory entries, F_PUNCHHOLE)')
 else:
     with tempfile.TemporaryDirectory() as tmp:
         c = Path(tmp) / 'helpermem.c'
@@ -738,95 +714,6 @@ else:
                   + ('' if not fails else ':\n' + '\n'.join(fails)))
             check(re.search(r'^\[swap\] ml1150 pool: regions of 32 MB, guard margin 0 MB$', r.stderr, re.M) is not None
                   and 'taking more' not in r.stderr, 'off: the regions are logged as before, nothing says "taking more"')
-
-# --------------------------------------------------------------- source checks
-take = body_of(virt, 'static uint64_t ios_pool_take( size_t len )\n{')
-check('if (!ios_pool_more && len > ios_pool_region) return (uint64_t)-1;' in take
-      and take.split('ios_pool_guarded++')[0].count('ios_pool_region)') == 1,
-      'a take is limited to one region only without MADEIRA_POOL_MORE')
-check('if (!ios_pool_more)' in take and 'ios_pool_reg[i].bump += len;' in take and 'ios_pool_bump += len;' in take
-      and take.index('ios_pool_reg[i].bump += len;') < take.index('ios_pool_bump += len;'),
-      '... where each region has its own bump pointer; with it one bump pointer runs across the regions')
-smap = body_of(virt, 'static int ios_swap_map( void *base, size_t size, int unix_prot, int committed )\n{')
-pool_at = smap.find('ios_pool_take( len )')
-old_disk = smap.find('if (!ios_pool_more && ios_swap_broad && ios_swap_disk_used() >= ios_swap_cap)')
-disk_at = smap.find('if (ios_pool_more && ios_swap_broad && ios_swap_disk_used() >= ios_swap_cap)')
-check(0 <= old_disk < pool_at < disk_at and smap.count('ios_swap_disk_used() >= ios_swap_cap') == 2,
-      'ios_swap_map asks the disk cap first without MADEIRA_POOL_MORE (as before), the pool first with it')
-punch = body_of(virt, 'static int ios_swap_punch_resv( char *lo, size_t len )\n{')
-check('if (ios_pool_zero( off, len ))' in body_of(virt, 'static void ios_pool_give( uint64_t off, size_t len )\n{'),
-      'space that could not be zeroed is not handed out again')
-check('ios_pool_zero(' in punch and 'if (ios_swap_ext[i].off & IOS_POOL_FLAG) return 0;' not in punch
-      and 'if (!ios_pool_more) return 0;' in punch and punch.index('if (!ios_pool_more) return 0;') < punch.index('ios_pool_zero('),
-      'a decommit inside a pool reservation is zeroed in place with MADEIRA_POOL_MORE, released without it (as before)')
-check('(ios_pool_more ? pressure >= 2 : pressure != 0) || avail < ios_pool_margin' in take,
-      'with MADEIRA_POOL_MORE only the system\'s critical level or the margin closes the guard; without it any level does')
-sysfree = body_of(virt, 'static uint64_t ios_pool_system_free( void )\n{')
-check('vm.free_count + vm.external_page_count' in sysfree
-      and 'if (!ios_pool_more) return (uint64_t)vm.free_count * vm_kernel_page_size;' in sysfree,
-      'the guard counts free and file-backed pages with MADEIRA_POOL_MORE, as jetsam does; free pages only without it')
-add = body_of(virt, 'int madeira_pool_add( unsigned int entry, unsigned long long size )\n{')
-cfg = body_of(virt, 'static void ios_pool_config( void )\n{')
-check('getenv( "MADEIRA_POOL_MARGIN_MB" )' in add and 'if (ios_pool_more && margin && *margin)' in cfg
-      and 'ios_pool_more = more && (!strcmp( more, "1" ) || !strcmp( more, "on" ) || !strcmp( more, "true" ) || !strcmp( more, "yes" ));' in cfg,
-      'madeira_pool_add reads the margin as before; ios_pool_config reads it again (bcd.cfg\'s line, exported) only with MADEIRA_POOL_MORE, '
-      'whose on values are madeira_cfg_bool\'s')
-fa = body_of(virt, 'static void ios_pool_free_add( uint64_t off, uint64_t len )\n{')
-check('int merged = ios_pool_more;' in fa and 'if (ios_pool_more && off + len == ios_pool_bump)' in fa,
-      'freed ranges are merged (and lower the bump pointer) only with MADEIRA_POOL_MORE')
-check(virt.index('static int ios_pool_more;') < virt.index('#ifdef __APPLE__\nextern kern_return_t mach_vm_map('),
-      'the flag is outside the Apple-only block (the tier\'s code outside it reads it)')
-whole = body_of(virt, 'static int ios_swap_whole_resv( struct file_view *view, unsigned int vprot )\n{')
-check('ios_swap_pool_only = pool_only;' in whole and 'view->size < ios_pool_min' in whole, 'broad takes reservations under its floor from the pool only')
-check('if (ios_swap_pool_only) return IOS_SW_SMALL;' in smap and smap.index('if (ios_swap_pool_only)') < disk_at,
-      '... and never from the file')
-pool_m = (root / 'app/Madeira/MemoryPool.m').read_text()
-src = body_of(pool_m, 'static void MPStartPressureSource(void) {')
-check('#define MP_MEMORYPRESSURE_PROC_LIMIT_WARN     0x10' in pool_m and '#define MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL 0x20' in pool_m,
-      "MemoryPool.m names libdispatch's process-limit bits")
-check('system | MP_MEMORYPRESSURE_PROC_LIMIT_WARN | MP_MEMORYPRESSURE_PROC_LIMIT_CRITICAL' in src,
-      "the pressure source asks for BCD's own limit events apart from the system's levels")
-old_src = src[src.index('if (!MadeiraMemoryPoolMore) {'):]
-old_src = old_src[:old_src.index('return;')]
-check('dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0, system, queue);' in old_src
-      and 'madeira_pool_set_pressure(level & DISPATCH_MEMORYPRESSURE_CRITICAL ? 2 : level & DISPATCH_MEMORYPRESSURE_WARN ? 1 : 0);' in old_src
-      and src.index('if (!MadeiraMemoryPoolMore) {') < src.index('system | MP_MEMORYPRESSURE_PROC_LIMIT_WARN'),
-      'without MADEIRA_POOL_MORE the pressure source is build 624\'s (the system\'s levels; any of them reaches the guard)')
-check('int MadeiraMemoryPoolMore;' in pool_m, 'MemoryPool.m holds the switch the app sets')
-limit = src[src.index('if (level & (MP_MEMORYPRESSURE_PROC_LIMIT_WARN'):]
-limit = limit[:limit.index('return;')]
-check('madeira_pool_set_pressure' not in limit, "BCD's own limit events never reach the guard")
-check('!split && system_level == 2 ? 1 : system_level' in src, 'without the split a CRITICAL reaches the guard as a warning')
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-check(re.search(r'if \(poolMore && capMB < 64 && poolMB >= 512\) \{\s*capMB = 64;', bridge) is not None,
-      'mempool-mb arms the tier without swap-mb, with MADEIRA_POOL_MORE only')
-check('int poolMore = madeira_cfg_bool("env.MADEIRA_POOL_MORE", 1);' in bridge
-      and 'MadeiraMemoryPoolMore = poolMore;' in bridge
-      and bridge.index('MadeiraMemoryPoolMore = poolMore;') < bridge.index('long got = MadeiraMemoryPoolStart(poolMB);'),
-      'the app reads the key from bcd.cfg or the game\'s config (on when unset, round 630) and sets the pressure source\'s switch before the pool starts')
-exp = 'setenv("MADEIRA_POOL_MORE", poolMore ? "1" : "0", 1);'
-check(bridge.count(exp) == 1
-      and bridge.index('int poolMore = madeira_cfg_bool("env.MADEIRA_POOL_MORE", 1);') < bridge.index(exp) < bridge.index('if (capMB >= 64) {')
-      and bridge.index(exp) < bridge.index('/* ml1062: environment exports'),
-      'round 630: the app exports the key\'s value for the tier (ios_pool_config reads the environment) before the tier is armed, '
-      'and before the config\'s own env lines, so a line of the user\'s is exported after it and wins')
-check(bridge.index('long poolMB = (long)madeira_cfg_int("mempool-mb", 0);') < bridge.index('if (capMB >= 64) {'),
-      'mempool-mb is read before the tier is armed')
-sections = (root / 'app/Madeira/BCDSettingsSections.swift').read_text()
-row = sections[sections.index('row(.memoryPool, "Helper memory"'):]
-row = row[:row.index(')\n')]
-cover = sections[sections.index('row(.swapCoverage, "What can move"'):]
-cover = cover[:cover.index(')\n')]
-check('Works without the swap file.' in row and 'Experimental.' in row and 'enabled:' not in row
-      and 'enabled: backend.value(.swap) != "" || backend.value(.memoryPool) != ""' in cover
-      and 'BCDSettingsInfoRow(title: "Helper memory adds"' in sections,
-      'Settings (round 630, the key on by default): helper memory can be chosen without the swap file, what can move applies '
-      'to either, and "This device" shows what helper memory adds')
-cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-check(re.search(r'"env\.MADEIRA_POOL_MORE": \{[^}]*?"kind": "bool", "default": "1"', cat, re.S) is not None,
-      'the settings catalog knows the key (bool, default 1 from round 630)')
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('python3 tests/host/check-helper-memory.py' in wf, 'CI runs this check')
 
 if failures:
     print('FAILED: helper memory')

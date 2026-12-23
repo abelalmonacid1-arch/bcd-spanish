@@ -15,12 +15,7 @@ anon_mmap_tryfixed that inserts into the map, and a fake monotonic clock.
     V8's 4 GB step reserves, releases and asks for the padded size ten times;
   - a new proof forgets those reservations, as it saw them mapped;
   - the proof growing older than IOS_PLACE_PROOF_NS walks again;
-  - MADEIRA_PLACE_PROOF=0 walks every time;
-and textually that every release path in the file bumps the epoch (unmap_area
-unless the range is such a reservation), allocate_virtual_memory notes its
-reservations, the NO GAP FITS line reports the largest gap and the walk time,
-and NtRaiseException names a Chromium out-of-memory exit's request size.
-Needs python3 and a C compiler (CC, default cc).
+  - MADEIRA_PLACE_PROOF=0 walks every time.
 """
 from pathlib import Path
 import os
@@ -29,7 +24,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-thread = (root / 'build/ntdll-unix/thread_ios.c').read_text()
 
 epoch = src[src.index('static unsigned long ios_va_release_epoch;'):]
 epoch = epoch[:epoch.index('\n}\n') + 3]
@@ -209,44 +203,3 @@ with tempfile.TemporaryDirectory() as tmp:
                          env=dict(env, MADEIRA_PLACE_PROOF='0'))
     print(out.stdout.strip() or out.stderr.strip())
     assert out.returncode == 0, out.stderr
-
-# --- textual wiring -----------------------------------------------------------
-def definition_index(text, signature):
-    """The definition of `signature` (a '{' follows), not a forward declaration (a ';' follows)."""
-    i = text.find(signature)
-    while i >= 0:
-        semi, brace = text.find(';', i), text.find('{', i)
-        if brace != -1 and (semi == -1 or brace < semi):
-            return i
-        i = text.find(signature, i + 1)
-    raise ValueError(signature)
-
-def body(name):
-    b = src[definition_index(src, name):]
-    return b[:b.index('\n}\n')]
-
-unmap = body('static void unmap_area( void *start, size_t size )')
-assert unmap.index('if (!ios_place_release_is_fresh( start, size )) ios_va_release_note();') < unmap.index('munmap(')
-alloc = body('static NTSTATUS allocate_virtual_memory(')
-assert alloc.index('base = view->base;') < alloc.index('ios_place_note_new( base, ROUND_SIZE( 0, view->size, host_page_mask ) );') \
-    < alloc.index('server_leave_uninterrupted_section( &virtual_mutex, &sigset );'), 'noted under virtual_mutex'
-assert 'ios_va_release_note();' in body('static void remove_reserved_area( void *addr, size_t size )')
-take = body('static uintptr_t ios_jumbo_holdback_take( size_t size )')
-assert take.index('munmap( (void *)base, ios_jumbo_hold_size );') < take.index('ios_va_release_note();')
-carve = body('static uintptr_t ios_jumbo_holdback_carve( size_t size )')
-assert carve.index('if (munmap( (void *)at, size ) != 0)') < carve.index('ios_va_release_note();')
-cage = body('static NTSTATUS ios_cage_grant(')
-assert cage.index('munmap( (void *)(uintptr_t)IOS_CAGE_BASE, IOS_CAGE_REAL_SIZE );') < cage.index('ios_va_release_note();')
-unhold = body('static void ios_sc2_unhold( int k )')
-assert unhold.index('mach_vm_deallocate(') < unhold.index('ios_va_release_note();')
-drop = body('static void ios_sc_pa_drop_hold(void)')
-assert drop.index('mach_vm_deallocate(') < drop.index('ios_va_release_note();')
-exe = body('static int ios_exe_win_claim( const void *addr, size_t size )')
-assert exe.count('ios_va_release_note();') == 2 and exe.count('vm_deallocate(') == 2
-walk = body('static void *ios_ml1027_place( size_t size, int prot )')
-assert walk.index('if (ios_place_proven_full( size, t0 ))') < walk.index('mach_vm_region_recurse(')
-assert 'largest gap "' in walk and 'walk %llu ms)' in walk
-raise_ = thread[thread.index('NTSTATUS WINAPI NtRaiseException( EXCEPTION_RECORD *rec, CONTEXT *context, BOOL first_chance )'):]
-raise_ = raise_[:raise_.index('status = send_debug_event(')]
-assert 'rec->ExceptionCode == 0xE0000008' in raise_ and '[chromium-oom]' in raise_
-print('PASS: every release bumps the epoch; the walk reports its largest gap and time; Chromium OOM sizes are logged')

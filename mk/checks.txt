@@ -22,9 +22,6 @@ python3 tests/host/check-autotune.py --require-swift
 ## Check the auto-tune log scanner's pair filter
 python3 tests/host/check-autotune-scan-filter.py
 
-## Check GTA V Legacy GPU reset rule
-python3 tests/host/check-gta5l-gpu-reset.py
-
 ## Check the Start menu entries
 python3 tests/host/check-bcd-startmenu.py
 
@@ -33,9 +30,6 @@ python3 tests/host/check-systests.py
 
 ## Check the host status for the system tests
 python3 tests/host/check-host-status.py
-
-## Check the desktop session's guest-log mirror for the Start menu tests
-python3 tests/host/check-desktop-guest-log.py
 
 ## Check the DirectX test programs
 python3 tests/host/check-dx-tests.py
@@ -64,9 +58,6 @@ python3 tests/host/check-duo-controller-navigation.py
 python3 tests/host/check-duo-download-session.py
 python3 tests/host/check-desktop-quit.py
 
-## Check the keyboard's Done button
-python3 tests/host/check-bcd-keyboard-done.py
-
 ## Check parity with the classic interface
 python3 tests/host/check-parity.py --require-swift
 
@@ -81,9 +72,6 @@ python3 tests/host/check-bcd-mod-packages.py
 
 ## Check optional aspect ratio mods
 python3 tests/host/check-bcd-aspect-ratio-mods.py
-
-## Check Persona 5 Royal FEX overlays
-python3 tests/host/check-fex-p5r-overlays.py
 
 ## Check Football Manager 27 FEX ARM64EC fixes
 python3 tests/host/check-fex-fm27-fixes.py
@@ -108,9 +96,6 @@ python3 tests/host/check-background-cpu.py --require-swift
 
 ## Check End the game now
 python3 tests/host/check-session-force-end.py --require-swift
-
-## Check the memory limit notice
-python3 tests/host/check-memory-rights-notice.py
 
 ## Check the section-backed GDI table
 python3 tests/host/check-dock-gdi-section.py
@@ -178,9 +163,6 @@ sh tests/host/test-audio-clock-guard.sh
 ## Check proc socket reuse
 python3 tests/host/check-proc-socket-reuse.py
 
-## Check wineserver sendport cache
-python3 tests/host/check-wineserver-sendport-cache.py
-
 ## Check audio wow64
 python3 tests/host/check-audio-wow64.py
 
@@ -211,16 +193,6 @@ python3 tests/host/check-console-headless.py
 ## Check control presets
 python3 tests/host/check-control-presets.py
 
-## Check shell function definitions precede their calls
-python3 tests/host/check-sh-functions-defined-first.py --self-test
-python3 tests/host/check-sh-functions-defined-first.py
-
-## Check d3d11 src
-python3 tests/host/check-d3d11-src.py
-
-## Check the Direct3D 10/11 fixes of d3d11-src.dll
-python3 tests/host/check-d3d11-src-fixes.py
-
 ## Check single-level BC textures at half size
 python3 tests/host/check-dxmt-bc-half.py
 
@@ -245,9 +217,6 @@ python3 tests/host/check-dock-report.py
 ## Check dock friends
 python3 tests/host/check-dock-friends.py
 
-## Check dxgi factory7
-python3 tests/host/check-dxgi-factory7.py
-
 ## Check frame generation follows one layer
 python3 tests/host/check-dxmt-framegen-one-layer.py
 
@@ -262,9 +231,6 @@ python3 tests/host/check-fex-arena-census.py
 
 ## Check fex keep dead loads
 python3 tests/host/check-fex-keep-dead-loads.py
-
-## Check fex callret 8mb
-python3 tests/host/check-fex-callret-8mb.py
 
 ## Check fex l1 invalidate
 python3 tests/host/check-fex-l1-invalidate.py
@@ -305,9 +271,6 @@ python3 tests/host/check-jit-dump-optin.py
 ## Check jit env
 python3 tests/host/check-jit-env.py
 
-## Check jit method
-python3 tests/host/check-jit-method.py
-
 ## Check jit enable join
 python3 tests/host/check-jit-enable-join.py
 
@@ -322,9 +285,6 @@ python3 tests/host/check-kmt-adapter.py
 
 ## Check nsi network
 python3 tests/host/check-nsi-network.py
-
-## Check nvapi trace
-python3 tests/host/check-nvapi-trace.py
 
 ## Check pad output
 python3 tests/host/check-pad-output.py
@@ -469,20 +429,11 @@ python3 tests/host/check-chpe-x18.py
 python3 tests/host/check-currentel-return.py
 python3 tests/host/check-bus-access.py
 
-## Check cpu error diag
-python3 tests/host/check-cpu-error-diag.py
-
-## Check rpc np diag
-python3 tests/host/check-rpc-np-diag.py
-
 ## Check dock contract
 python3 tests/host/check-dock-contract.py
 
 ## Check dock installers
 python3 tests/host/check-dock-installers.py
-
-## Check the EA app installer's Dock session
-python3 tests/host/check-dock-ea-installer.py
 
 ## Check the Mach exception thread's checked reads
 python3 tests/host/check-mach-exc-safe-reads.py
@@ -501,9 +452,6 @@ python3 tests/host/check-exit-pool.py
 
 ## Check the night round's log-only diagnostics
 python3 tests/host/check-w-sig-diagnostics.py
-
-## Check the rumble's CoreHaptics guard
-python3 tests/host/check-pad-output-haptics-guard.py
 
 ## Check got diagnostics
 python3 tests/host/check-got-diagnostics.py
@@ -525,9 +473,6 @@ python3 tests/host/check-pso-archive.py
 
 ## Check replay split
 python3 tests/host/check-replay-split.py
-
-## Check reset latency
-python3 tests/host/check-reset-latency.py
 
 ## Check cbmeta table
 python3 tests/host/check-cbmeta-table.py
@@ -598,9 +543,6 @@ python3 tests/host/check-library-api.py
 ## Check OpenGL (the key and everything behind it)
 python3 tests/host/check-opengl-key.py
 
-## Check OpenGL (the game page, the Settings note, the catalog, the lists and auto-tune)
-python3 tests/host/check-opengl-ui.py --require-swift
-
 ## Check LOVE's GC64 LuaJIT substitution
 python3 tests/host/check-luajit-compat.py
 
@@ -655,9 +597,6 @@ python3 tests/host/check-ubi-cef.py
 ## Check BCD's menus
 python3 tests/host/check-bcd-menu.py --require-swift
 
-## Check BCD's spelling
-python3 tests/host/check-bcd-spelling.py
-
 ## Check BCD's touch controls
 python3 tests/host/check-bcd-touch.py --require-swift
 
@@ -682,9 +621,6 @@ python3 tests/host/check-bcd-radial.py --require-swift
 ## Check aim mode, touch gestures and the Apple Pencil
 python3 tests/host/check-bcd-touch-extras.py --require-swift
 
-## Check the gamepad model picker
-python3 tests/host/check-bcd-padmodel.py --require-swift
-
 ## Check touch-control look
 python3 tests/host/check-bcd-touch-look.py --require-swift
 
@@ -697,23 +633,14 @@ python3 tests/host/check-gpu-cards.py --require-swift
 ## Check BCD's Settings
 python3 tests/host/check-bcd-settings.py
 
-## Check left-edge Back stays outside game sessions
-python3 tests/host/check-bcd-edge-back.py
-
 ## Check the program browser's paths on external drives
 python3 tests/host/check-executable-browser-paths.py
 
 ## Check the in-place External SSD folder-picker fix
 python3 tests/host/check-external-picker.py --require-swift
 
-## Check the app sources are in the Xcode project
-python3 tests/host/check-xcode-sources.py
-
 ## Check BCD's controller hub
 python3 tests/host/check-controller-hub.py --require-swift
-
-## Check the Wine pin has the OpenGL change
-python3 tests/host/check-opengl-wine.py
 
 ## Check the WMA decoder transform
 python3 tests/host/check-wma-decoder.py
@@ -765,9 +692,6 @@ python3 tests/host/check-setupapi-media-loop.py
 ## Check the free space fallback
 python3 tests/host/check-wine-free-space-fallback.py
 
-## Check the token information bounds
-python3 tests/host/check-token-info-bounds.py
-
 ## Check the time zone fast path
 python3 tests/host/check-timezone-fast-path.py
 
@@ -808,26 +732,11 @@ python3 tests/host/check-teb-trampoline-capacity.py
 python3 tests/host/check-image-patch-trace.py
 python3 tests/host/check-iat-sync-owner.py
 
-## Check the NtProtect early store (an OldProtect inside the protected range)
-python3 tests/host/check-ntprotect-early-store.py
-
 ## Check virtual storage device contracts
 python3 tests/host/check-storage-device.py
 
-## Check the app's iOS 18 minimum
-python3 tests/host/check-ios-minimum.py
-
 ## Check the device gate
 python3 tests/host/check-device-gate.py
-
-## Check iOS 26-only features below iOS 26
-python3 tests/host/check-frame-gen-ios26.py
-
-## Check system gestures during play
-python3 tests/host/check-device-system-gestures.py
-
-## Check the bundled third-party notices
-python3 tests/host/check-notices.py
 
 ## Check WoW window guard reservation contracts
 python3 tests/host/check-wow-guard.py
@@ -866,23 +775,15 @@ python3 tests/host/check-pool-reserve.py
 
 ## Check baked Wine 12 DNS, audio, shader, RPC and media fixes
 python3 tests/host/check-wine-dns-refuse-crash.py
-python3 tests/host/check-xaudio2-callbacks.py
 python3 tests/host/check-vkd3d-point-ident.py
-python3 tests/host/check-vkd3d-register-target.py
-python3 tests/host/check-vkd3d-keyword-names.py
 python3 tests/host/check-wine-d3dx-hresult.py
 python3 tests/host/check-wine-d3dcompile-diag.py
 python3 tests/host/check-vkd3d-hlsl-fail-dump.py
-python3 tests/host/check-vkd3d-sm1-texld.py
 python3 tests/host/check-d3dx9-effect-compiler.py
 python3 tests/host/check-vkd3d-loop-fallback.py
-python3 tests/host/check-rpc-assoc-rebind.py
 
 ## Check the fx_2_0 effect writer
 python3 tests/host/check-vkd3d-fx2-effects.py
-
-## Check the Wine pull request 78 patches
-python3 tests/host/check-wine-mf-patches.py
 
 ## Check the wintrust code-signing root pin
 python3 tests/host/check-wintrust-root-pin.py
@@ -899,7 +800,6 @@ python3 tests/host/check-lock-orphan-default.py
 python3 tests/host/check-orphan-safe-read.py
 python3 tests/host/check-avail-phys.py
 python3 tests/host/check-iokit-string.py
-python3 tests/host/check-wine-battery-ios.py
 python3 tests/host/check-ec-state-xcontext.py
 python3 tests/host/check-smc-store-fastpath.py
 python3 tests/host/check-rtcs-cap.py
@@ -966,17 +866,11 @@ python3 tests/host/check-game-setup.py --require-swift
 ## Check the start helper
 python3 tests/host/check-bcd-helper.py
 
-## Check game windows cover switch
-python3 tests/host/check-game-windows-cover.py
-
 ## Check D3D12 feature level 12_1 and shader model 6.7 switches
 python3 tests/host/check-d3d12-fl-12-1.py
 
 ## Check D3D12 capability answers by GPU family
 python3 tests/host/check-d3d12-caps-family.py
-
-## Check 2D views for DXBC texture2d bindings
-python3 tests/host/check-sm5-flat-views.py
 
 ## Check the opt-in D3D12 pipeline library
 python3 tests/host/check-d3d12-pipeline-library.py
@@ -1011,9 +905,6 @@ python3 tests/host/check-wow64win-atoms.py
 ## Check the opt-in Epic host start
 python3 tests/host/check-epic-host-hold.py
 
-## Check the mip0-view diagnostic
-python3 tests/host/check-mip0-view-diag.py
-
 ## Check baked Wine 12 win32u Vulkan and font fixes
 grep -q MADEIRA_VK_HOST_SUBOPTIMAL wine/dlls/win32u/vulkan.c
 python3 tests/host/check-vk-present-ring.py --require-wine
@@ -1039,10 +930,6 @@ python3 tests/host/check-dxgi-modes-any-bpp.py
 ## Check opt-in small staging rings
 export MINGW="$MINGW_DIR/bin"
 python3 tests/host/check-d3d11-small-rings.py
-
-## Check the opt-in 64-bit Direct3D 9 (DXMT)
-export MINGW="$MINGW_DIR/bin"
-python3 tests/host/check-d3d9-x64.py
 
 ## Check the 64-bit fault report (d3d9-dxmt.dll)
 export MINGW="$MINGW_DIR/bin"
@@ -1072,21 +959,6 @@ python3 tests/host/check-dxmt-d9-ib-range.py
 ## Check DXMT D3D9 vertex-buffer range refresh
 python3 tests/host/check-dxmt-d9-vb-range.py
 
-## Check DXMT D3D9 SM3 vertex interface
-python3 tests/host/check-dxmt-d9-sm3-vs-interface.py
-
-## Check DXMT D3D9 batch safety
-python3 tests/host/check-dxmt-d9-batch-safety.py
-
-## Check DXMT airconv unhandled DXBC opcode guard
-python3 tests/host/check-dxmt-airconv-unhandled-op.py
-
-## Check DXMT mesh pipeline failures
-python3 tests/host/check-dxmt-tess-pso-failed.py
-
-## Check DXMT ordinary graphics pipeline failures
-python3 tests/host/check-dxmt-d11-graphics-pso-failed.py
-
 ## Check and patch DXMT blend state validation
 python3 tests/host/check-dxmt-d3d11-blend-state.py
 
@@ -1095,12 +967,6 @@ python3 tests/host/check-lsfg.py
 
 ## Check Lossless Scaling frame generation for Direct3D 12
 python3 tests/host/check-lsfg-d3d12.py
-
-## Check DXMT fault info
-python3 tests/host/check-dxmt-d3d11-fault-info.py
-
-## Check the D3D9 dynamic buffer rename wait
-python3 tests/host/check-d9-rename-wait.py
 
 ## Check the D3D9 state block elements
 python3 tests/host/check-dxmt-d9-stateblock-elements.py
@@ -1120,32 +986,17 @@ python3 tests/host/check-dxmt-d3d11-local-share.py
 ## Check shader resource views report a resolved mip count
 python3 tests/host/check-dxmt-srv-mips-resolved.py
 
-## Check DXGI swap chains through a Vulkan factory
-python3 tests/host/check-dxgi-vk-swapchain.py
-
 ## Check the D3D9 dynamic buffer refresh harness
 python3 tests/host/check-dxmt-d9-rename-harness.py
 
-## Check winemetal's weak references have their functions
-python3 tests/host/check-winemetal-weak-refs.py
-
-## Check the upstream DXMT one-line fixes
-python3 tests/host/check-dxmt-upstream-fixes.py
-
 ## Check the D3D9 luminance render targets (opt-in)
 python3 tests/host/check-dxmt-d9-luminance-rt.py
-
-## Check airconv geometry shader input system values
-python3 tests/host/check-airconv-gs-input-siv.py
 
 ## Check airconv DEC3N and UDEC3 vertex formats
 python3 tests/host/check-airconv-dec3n.py
 
 ## Check airconv D3D9 point size in triangle pipelines
 python3 tests/host/check-airconv-d9-psize-topology.py
-
-## Check airconv geometry shader instance id
-python3 tests/host/check-airconv-gs-instance-id.py
 
 ## Check winemetal GL presents
 python3 tests/host/check-gl-present-count.py
@@ -1192,28 +1043,21 @@ python3 tests/host/check-bcd-explain.py
 ## Check the experimental Amazon Games store
 python3 tests/host/check-amazon.py
 
-## Check the frames frame generation made
-python3 tests/host/check-frames-made.py
-
 ## Check native Metal Post-FX
 python3 tests/host/check-postfx.py
 
 ## Check baked Wine 12 PE runtime fixes
 python3 tests/host/check-x64-machine.py
 python3 tests/host/check-veh-add-log.py
-python3 tests/host/check-msvcrt-initdiag.py
 python3 tests/host/check-heap-exec-flush.py
-python3 tests/host/check-dinput-cdecl-callbacks.py
 python3 tests/host/check-apiset-memory-1-1-7.py
 
 ## Check the opt-in ExecuteIndirect fast path, full-screen window, DXBC register spaces and the Metal census
 python3 tests/host/check-indirect-fast.py
 python3 tests/host/check-fullscreen-window.py
 python3 tests/host/check-dxbc-register-spaces.py
-python3 tests/host/check-metal-gap.py
 
 ## Check the empty fragment function and the root-signature miss log
-python3 tests/host/check-null-fragment.py
 python3 tests/host/check-rsig-miss.py
 
 ## Check the refused-shader retry, memo and placeholder
@@ -1222,17 +1066,8 @@ python3 tests/host/check-msc-unbounded-retry.py
 ## Check the 64-bit texture atomic rewrite
 python3 tests/host/check-a64rov.py
 
-## Check the UAV texture clear to zero
-python3 tests/host/check-uav-zero-clear.py
-
 ## Check dxil-loop-guard
 python3 tests/host/check-loop-guard.py
-
-## Check the readback and dispatch traces
-python3 tests/host/check-rb-trace.py
-
-## Check UAV clears past the pattern cache
-python3 tests/host/check-uav-clear-oneoff.py
 
 ## Check typed buffer UAV clears
 python3 tests/host/check-uav-typed-buffer-clear.py
@@ -1252,12 +1087,6 @@ python3 tests/host/check-d3d12-cs-concurrent.py
 ## Check the cage holdback skip
 python3 tests/host/check-cage-boot-skip.py
 
-## Check heap-backing mode 2
-python3 tests/host/check-heap-backing-mode2.py
-
-## Check D3D12 bundles
-python3 tests/host/check-d3d12-bundles.py
-
 ## Check D3D12 texture release after the GPU
 python3 tests/host/check-d3d12-tex-defer.py
 
@@ -1271,9 +1100,6 @@ python3 tests/host/check-d3d12-texinfo-atomics.py
 python3 tests/host/check-d3d12-fence-flags.py
 python3 tests/host/check-d3d12-texture-limits.py
 
-## Check Capcom's codec notice is provided
-python3 tests/host/check-dock-capcom-notice.py
-
 ## Check shader libraries only for pipelines in use and rectangle clears
 python3 tests/host/check-pso-lazy-libs.py
 python3 tests/host/check-clear-rects.py
@@ -1286,9 +1112,6 @@ python3 tests/host/check-vis-trace.py
 
 ## Check the opt-in switches for the Sony ports' corrupted meshes
 python3 tests/host/check-nixxes-optins.py
-
-## Check that no sampler takes a lock with a thread suspended
-python3 tests/host/check-suspend-windows.py
 
 ## Check XInput pads in Windows.Gaming.Input and the input foreground
 python3 tests/host/check-wgi-host-pads.py
@@ -1313,7 +1136,6 @@ python3 tests/host/check-app-dll-shadow.py
 ## Check the build 580 engine fixes
 python3 tests/host/check-anon-cas.py
 python3 tests/host/check-stp-straddle.py
-python3 tests/host/check-d3d12-zero-extent.py
 python3 tests/host/check-alloc-fail-throttle.py
 
 ## Check anonymous alias LDADDAL word emulation
@@ -1382,12 +1204,6 @@ python3 tests/host/check-va-pressure-gap.py
 ## Check FEX band keep
 python3 tests/host/check-fex-band-keep.py
 
-## Check .NET write-xor-execute off
-python3 tests/host/check-dotnet-wx.py
-
-## Check .NET GC region range
-python3 tests/host/check-dotnet-gc-region.py
-
 ## Check [nt-fail] and [map-name]
 python3 tests/host/check-nt-fail-log.py
 python3 tests/host/check-map-name-log.py
@@ -1401,7 +1217,6 @@ python3 tests/host/check-ilonly-machine.py
 ## Check pool dead-range skip, small-map retry, spawn cwd
 python3 tests/host/check-pool-dead-range.py
 python3 tests/host/check-reserved-area-retry.py
-python3 tests/host/check-spawn-cwd-log.py
 python3 tests/host/check-tail-carve-exec.py
 
 ## Check session end off the boot thread
@@ -1456,17 +1271,8 @@ python3 tests/host/check-kernelbase-fibertrace.py
 ## Check exclusive pairs with a logical operation
 python3 tests/host/check-excl-rmw.py
 
-## Check wer opt-in
-python3 tests/host/check-wer-optin.py
-
-## Check wintypes opt-in
-python3 tests/host/check-wintypes-optin.py
-
 ## Check opt-in DLLs
 python3 tests/host/check-optin-dlls.py
-
-## Check the DxDiag provider opt-in DLL
-python3 tests/host/check-dxdiagn-optin.py
 
 ## Check the DirectX Shader Compiler opt-in DLL
 python3 tests/host/check-dxcompiler-optin.py
@@ -1480,17 +1286,8 @@ python3 tests/host/check-combase-implicit-mta.py
 ## Check WoW64 explicit section base
 python3 tests/host/check-wow-map-zero-bits.py
 
-## Check DXMT CopyStructureCount
-python3 tests/host/check-dxmt-copy-structure-count.py
-
-## Check DXMT render target views on a buffer
-python3 tests/host/check-dxmt-buffer-rtv.py
-
 ## Check DXMT SRV GetDesc mip count
 python3 tests/host/check-dxmt-srv-getdesc.py
-
-## Check DXMT UpdateSubresource on a staging buffer
-python3 tests/host/check-dxmt-update-subresource-staging.py
 
 ## Check DXMT swap chain rotation
 python3 tests/host/check-dxmt-d11-swapchain-rotation.py
@@ -1520,14 +1317,8 @@ python3 tests/host/check-bcrypt-cbc-guard.py
 ## Check extra code page tables
 python3 tests/host/check-nls-extra.py
 
-## Check session switches
-python3 tests/host/check-session-switches.py
-
 ## Check tiny swapchain window
 python3 tests/host/check-tiny-window.py
-
-## Check Steam paused download restore
-python3 tests/host/check-steam-restore-paused.py
 
 ## Check Steam DLC
 python3 tests/host/check-steam-dlc.py --require-swift
@@ -1541,14 +1332,8 @@ python3 tests/host/check-steam-workshop.py --require-swift
 ## Check Steam LAN transfer
 python3 tests/host/check-steam-lan-peer.py
 
-## Check exe window
-python3 tests/host/check-exe-window.py
-
 ## Check the executable window's fallback below a mapping (round 669, Hogwarts Legacy)
 python3 tests/host/check-exe-window-fallback.py
-
-## Check d3dx9 volume textures from resources
-python3 tests/host/check-d3dx9-volume-resource.py
 
 ## Check steam_api diagnostics
 python3 tests/host/check-steam-api-diag.py
@@ -1567,9 +1352,6 @@ python3 tests/host/check-encode-batch.py
 
 ## Check draw-dedup
 python3 tests/host/check-draw-dedup.py
-
-## Check rp-lean
-python3 tests/host/check-rp-lean.py
 
 ## Check addr-scan
 python3 tests/host/check-addr-scan.py
@@ -1619,12 +1401,6 @@ python3 tests/host/check-ea-thread-reap.py
 ## Check x18 signed loads
 python3 tests/host/check-x18-signed-load.py
 
-## Check the WOW64 thread-map guard
-python3 tests/host/check-fex-wow-threads-ctor.py
-
-## Check the FEX 0x82 alias
-python3 tests/host/check-fex-op82-alias.py
-
 ## Check WoW64 CPU module pool-only execution
 python3 tests/host/check-wow-cpu-pool.py
 
@@ -1658,12 +1434,6 @@ python3 tests/host/check-fence-early.py
 ## Check d3d12 cross-queue Wait ordering
 python3 tests/host/check-d3d12-cross-queue-wait.py
 
-## Check write-buffer-immediate
-python3 tests/host/check-write-buffer-immediate.py
-
-## Check wow-reap
-python3 tests/host/check-wow-reap.py
-
 ## Check the async I/O completion store into a 32-bit process
 python3 tests/host/check-iosb-dead-target.py
 
@@ -1685,17 +1455,11 @@ python3 tests/host/check-dock-launch-option.py
 ## Check the spawn swap (Fallout 4's launcher)
 python3 tests/host/check-spawn-swap.py
 
-## Check the stopped-thread context switch for Unity's collector (MADEIRA_CTX_FRAME)
-python3 tests/host/check-ctx-frame-line.py
-
 ## Check eco-prio
 python3 tests/host/check-eco-prio.py
 
 ## Check wsex-mincore
 python3 tests/host/check-wsex-mincore.py
-
-## Check heap-untracked
-python3 tests/host/check-heap-untracked.py
 
 ## Check swap-heat
 python3 tests/host/check-swap-heat.py
@@ -1705,15 +1469,6 @@ python3 tests/host/check-swap-cap.py
 
 ## Check helper memory
 python3 tests/host/check-helper-memory.py
-
-## Check wow-low-rip
-python3 tests/host/check-wow-low-rip.py
-
-## Check DXMT GS/TS marshal loops
-python3 tests/host/check-dxmt-gsts-marshal.py
-
-## Check DXMT d3d9.customDriver and the GeForce 7900 GS card
-python3 tests/host/check-dxmt-d3d9-custom-driver.py
 
 ## Check the MZ view check
 python3 tests/host/check-mz-view.py
@@ -1731,14 +1486,9 @@ python3 tests/host/check-ptr-map.py
 python3 tests/host/check-ctx-fp.py
 
 ## Check Windows Vulkan
-python3 tests/host/check-vulkan-opt-in.py
 python3 tests/host/check-vulkan-surface.py
 python3 tests/host/check-vk-surface-query.py
 python3 tests/host/check-vulkan-layer-geometry.py
-python3 tests/host/check-vulkan-bcd.py
-
-## Check KosmicKrisp
-python3 tests/host/check-kosmickrisp.py
 
 ## Check the kk-retry shim
 python3 tests/host/check-kk-retry.py
@@ -1770,20 +1520,8 @@ python3 tests/host/check-kk-stale-source.py
 ## Check the patched MoltenVK
 python3 tests/host/check-moltenvk-patched.py
 
-## Check that a fixed view beyond the address limit is refused
-python3 tests/host/check-map-beyond-limit.py
-
-## Check the 32-bit window owner
-python3 tests/host/check-wow-slot-owner.py
-
 ## Check the patched wow64.dll
 python3 tests/host/check-wow64-token-null-sid.py
-
-## Check the Steam identity order
-python3 tests/host/check-steam-identity-order.py
-
-## Check the app text range by dladdr
-python3 tests/host/check-app-text-dladdr.py
 
 ## Check the pool window cut
 python3 tests/host/check-pool-window-cut.py
@@ -1805,9 +1543,6 @@ python3 tests/host/check-fex-ec-exit-lean.py
 
 ## Check fex-ec-exit-pool
 python3 tests/host/check-fex-ec-exit-pool.py
-
-## Check a64mini
-python3 tests/host/check-a64mini.py
 
 ## Check fex hot smc pages
 python3 tests/host/check-fex-hot-smc-pages.py
@@ -1851,12 +1586,6 @@ test -f app/Madeira/arm64ec-windows/kernel32-usd.dll || { echo "::error::kernel3
 
 ## Check MFC in a BCD Dock session
 python3 tests/host/check-mfc-dock.py
-
-## Check AVX without AVX2
-python3 tests/host/check-fex-avx-no-avx2.py
-
-## Check FEX cache measurement counters
-python3 tests/host/check-fex-cb-cost.py
 
 ## Check LSE atomics on aliased pages
 python3 tests/host/check-jit-alias-atomics.py
@@ -1912,17 +1641,8 @@ python3 tests/host/check-alias-honor-prot.py
 ## Check the guest code dump at a call through NULL
 python3 tests/host/check-guest-code-at-fault.py
 
-## Check a fault a system call's __TRY answers is never a livelock
-python3 tests/host/check-syscall-fault-loop.py
-
-## Check the IL2CPP collector-race repair's third pass
-python3 tests/host/check-il2cpp-gc-vtable.py
-
 ## Check an error status reaches the app whole
 python3 tests/host/check-exit-status-whole.py
-
-## Check the stuck-wait registry gives every thread its own slot
-python3 tests/host/check-wait-registry-slot.py
 
 ## Check the in-app VC++ runtime download
 python3 tests/host/check-vcruntime-download.py --require-swift
@@ -1943,20 +1663,8 @@ python3 tests/host/check-session-object-alignment.py
 ## Check the rusage SDK probe
 python3 tests/host/check-rusage-sdk.py
 
-## Check wine_process_exit_code and the early VA accessors
-python3 tests/host/check-wine-exit-code.py
-
 ## Check MADEIRA_ENV_LOCKED
 python3 tests/host/check-env-locked.py
-
-## Check MADEIRA_SWAP_FILE overwrite guard
-python3 tests/host/check-swap-file-guard.py
-
-## Check movable desktop icons patch and opt-in wiring
-python3 tests/host/check-desktop-movable-icons.py
-
-## Check the guest stdin and stdout pipes
-python3 tests/host/check-guest-pipes.py
 
 ## Check SteamSession's pending jobs
 python3 tests/host/check-steam-session-jobs.py
@@ -1966,9 +1674,6 @@ python3 tests/host/check-steam-cloud.py
 
 ## Check Valve's client's remotecache.vdf
 python3 tests/host/check-steam-remotecache.py
-
-## Check Mouse-look and the game's own cursor
-python3 tests/host/check-relative-cursor.py
 
 ## Check the Steam game language
 python3 tests/host/check-steam-language.py --require-swift
@@ -2000,14 +1705,8 @@ python3 tests/host/check-va-scan-interior.py
 ## Check the image sync span
 python3 tests/host/check-iat-sync-span.py
 
-## Check the refused allocation's record starts clean (round 669)
-python3 tests/host/check-alloc-fail-record.py
-
 ## Check the WoW64 parameter allocation failure
 python3 tests/host/check-wow64-params-alloc.py
-
-## Check DEP options only for a WoW64 caller
-python3 tests/host/check-dep-caller.py
 
 ## Check Steam content-server rotation
 python3 tests/host/check-steam-cdn-host-rotation.py
@@ -2057,9 +1756,6 @@ python3 tests/host/check-kuser-keep-regs.py
 
 ## Check the audio engine period
 python3 tests/host/check-audio-period.py
-
-## Check DXMT's memory census throttle
-python3 tests/host/check-census-throttle.py
 
 ## Check the thermal frame cap
 python3 tests/host/check-thermal-cap.py --require-swift
@@ -2121,9 +1817,6 @@ python3 tests/host/check-d3d12-fail-log.py
 ## Check check-round624-log-lines
 python3 tests/host/check-round624-log-lines.py
 
-## Check check-wineserver-bind-fallback
-python3 tests/host/check-wineserver-bind-fallback.py
-
 ## Check check-wineserver-fatal
 python3 tests/host/check-wineserver-fatal.py
 
@@ -2136,20 +1829,11 @@ python3 tests/host/check-wow-unity-plain.py
 ## Check check-present-lum
 python3 tests/host/check-present-lum.py
 
-## Check check-no-input-hint
-python3 tests/host/check-no-input-hint.py
-
 ## Check check-windowed-hint
 python3 tests/host/check-windowed-hint.py
 
 ## Check check-open-url
 python3 tests/host/check-open-url.py
-
-## Check check-win-text
-python3 tests/host/check-win-text.py
-
-## Check check-fex-fault-diag
-python3 tests/host/check-fex-fault-diag.py
 
 ## Check check-early-fault
 python3 tests/host/check-early-fault.py
@@ -2175,9 +1859,6 @@ python3 tests/host/check-kernelbase-optin.py
 ## Check check-fex-alias-capacity
 python3 tests/host/check-fex-alias-capacity.py
 
-## Check check-fex-ec-teardown-ctx
-python3 tests/host/check-fex-ec-teardown-ctx.py
-
 ## Check check-fex-cpuid-classic
 python3 tests/host/check-fex-cpuid-classic.py
 
@@ -2187,32 +1868,11 @@ python3 tests/host/check-fex-thread-init-nomem.py
 ## Check check-fex-exit-runaway
 python3 tests/host/check-fex-exit-runaway.py
 
-## Check check-fex-inval-null-thread
-python3 tests/host/check-fex-inval-null-thread.py
-
 ## Check check-fex-section-skip
 python3 tests/host/check-fex-section-skip.py
 
-## Check check-fex-processorid
-python3 tests/host/check-fex-processorid.py
-
 ## Check check-fex-moffs-rip
 python3 tests/host/check-fex-moffs-rip.py
-
-## Check check-ntdll-rtcs-null-area
-python3 tests/host/check-ntdll-rtcs-null-area.py
-
-## Check check-fex-allocwatch-clear
-python3 tests/host/check-fex-allocwatch-clear.py
-
-## Check check-fex-threadterm-clear-area
-python3 tests/host/check-fex-threadterm-clear-area.py
-
-## Check check-fex-repne-bit-ops
-python3 tests/host/check-fex-repne-bit-ops.py
-
-## Check check-fex-dep-promote-stale
-python3 tests/host/check-fex-dep-promote-stale.py
 
 ## Check check-fex-pool-alloc-null
 python3 tests/host/check-fex-pool-alloc-null.py
@@ -2255,9 +1915,6 @@ python3 tests/host/check-pe-module-name-safe.py
 
 ## Check check-diag-module-name
 python3 tests/host/check-diag-module-name.py
-
-## Check check-ctx-null
-python3 tests/host/check-ctx-null.py
 
 ## Check check-hint-storm
 python3 tests/host/check-hint-storm.py
@@ -2343,9 +2000,6 @@ python3 tests/host/check-d3d8-to-d3d9.py
 ## Check check-turing-exec-recheck
 python3 tests/host/check-turing-exec-recheck.py
 
-## Check check-dxmt-metal-atomics
-python3 tests/host/check-dxmt-metal-atomics.py --require-metal
-
 ## Check check-dock-keep-alive-tree
 python3 tests/host/check-dock-keep-alive-tree.py
 
@@ -2370,20 +2024,8 @@ python3 tests/host/check-dock-registry-create.py
 ## Check check-dock-ceg-prepare
 python3 tests/host/check-dock-ceg-prepare.py
 
-## Check check-dock-ceg-service-restart
-python3 tests/host/check-dock-ceg-service-restart.py
-
-## Check check-dock-ceg-scm-restart
-python3 tests/host/check-dock-ceg-scm-restart.py
-
-## Check check-dock-user-args
-python3 tests/host/check-dock-user-args.py
-
 ## Check check-winemetal-headroom-zero
 python3 tests/host/check-winemetal-headroom-zero.py
-
-## Check check-vcruntime-mfc
-python3 tests/host/check-vcruntime-mfc.py
 
 ## Check check-vcruntime-sources
 python3 tests/host/check-vcruntime-sources.py

@@ -10,9 +10,7 @@ then exit 0x80000101. Wine's create_view deletes an overlapping SYSTEM view (one
 any overlapping view is a system view; here a non-system view overlapped and the assert ended the whole process. Now the overlap is
 refused with STATUS_CONFLICTING_ADDRESSES and a line names both views and who made the old one.
 
-Source shape (every host): the assert is gone, the system-view recovery is unchanged, the refusal returns before anything is
-allocated or registered, and every caller of create_view handles a failure status (map_view unmaps what it mapped; free_pages'
-placeholder path and virtual_create_builtin_view pass the status on; map_dosmem returns it). A compiled run of the production loop
+A compiled run of the production loop
 with fake views: a system view is deleted and the loop goes on; a non-system view returns the status, deletes nothing, and prints
 the line (first four, then every 256th).
 
@@ -23,7 +21,6 @@ still deleted; switch off, a non-system view aborts (SIGABRT, the assert); switc
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import tempfile
 
@@ -41,36 +38,8 @@ def check(what, cond, detail=''):
 f0 = src.index('static NTSTATUS create_view( struct file_view **view_ret, void *base, size_t size, unsigned int vprot )')
 f1 = src.index('\n}\n', f0) + 3
 fn = src[f0:f1]
-cond = 'if (!(view->protect & VPROT_SYSTEM) && ios_create_view_refuse_enabled())'
-check('the refusal is taken only while env.MADEIRA_CREATE_VIEW_REFUSE is not 0; with it off Wine\'s assert stands (kill switch, #516)',
-      fn.count(cond) == 1 and fn.count('assert( view->protect & VPROT_SYSTEM );') == 1 and
-      fn.index(cond) < fn.index('assert( view->protect & VPROT_SYSTEM );') < fn.index('delete_view( view );'))
 sw0 = src.index('static int ios_create_view_refuse_enabled( void )')
-sw = src[sw0:src.index('\n}\n', sw0) + 3]
-check('the switch is read once, "0" alone turns it off (MADEIRA_CREATE_VIEW_REFUSE), default on',
-      'getenv( "MADEIRA_CREATE_VIEW_REFUSE" )' in sw and "on = !(e && e[0] == '0' && !e[1]);" in sw and 'static int on = -1;' in sw and
-      src.count('MADEIRA_CREATE_VIEW_REFUSE" )') == 1)
-check('the alignment asserts stay (they are about the caller, not about the memory)',
-      'assert( !((UINT_PTR)base & host_page_mask) );' in fn and 'assert( !(size & page_mask) );' in fn)
-check('a system view is still deleted, as Wine does', 'delete_view( view );' in fn and fn.index(cond) < fn.index('delete_view( view );'))
-check('the refusal returns STATUS_CONFLICTING_ADDRESSES before alloc_pages_vprot / alloc_view / register_view',
-      fn.index('return STATUS_CONFLICTING_ADDRESSES;') < fn.index('alloc_pages_vprot( base, size )') < fn.index('alloc_view()') < fn.index('register_view( view );'))
-check('the refusal does not delete the old view', 'delete_view' not in fn[fn.index(cond):fn.index('return STATUS_CONFLICTING_ADDRESSES;')])
-diag0 = src.index('static void ios_create_view_conflict')
-diag = src[diag0:src.index('\n}\n', diag0) + 3]
-check('the line names both views (base, size, protect), the thread and the guest rip, and the history of the old one',
-      all(t in diag for t in ('[create-view] build591', 'old->base', 'old->size', 'old->protect', 'vprot', 'ios_guest_rip_now()', 'ios_vh_dump( old->base )', 'ios_vhs_dump( old->base')))
-check('it is capped: the first four, then every 256th', 'if (c > 4 && (c & 255)) return;' in diag)
 
-calls = [m.start() for m in re.finditer(r'create_view\(', src)]
-sites = [src[i - 60:i + 200].replace('\n', ' ') for i in calls if src[i - 20:i].find('NTSTATUS') < 0 and 'static void' not in src[i - 20:i]]
-check('four call sites besides the definition', len(sites) == 4, str(len(sites)))
-mv = src[src.index('done:\n    status = create_view( view_ret, ptr, size, vprot );'):][:200]
-check('map_view: a failure unmaps what was mapped and returns the status', 'if (status != STATUS_SUCCESS) unmap_area( ptr, size );' in mv and 'return status;' in mv)
-check('free_pages placeholder path: the status is returned', 'status = create_view( &view, base, size, VPROT_PLACEHOLDER | VPROT_FREE_PLACEHOLDER );\n        if (status) return status;' in src)
-check('map_dosmem: the status is returned', '    return create_view( view, addr, size, vprot );' in src)
-bv = src[src.index('status = create_view( &view, base, size, SEC_IMAGE | SEC_FILE | VPROT_SYSTEM |'):][:2500]
-check('virtual_create_builtin_view: only a success continues; the status is returned', 'if (!status)' in bv and 'return status;' in bv)
 
 # ---------------------------------------------------------------- compiled run of the production loop
 w0 = fn.index('    while ((view = find_view_range( base, size )))')

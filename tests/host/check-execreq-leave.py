@@ -10,27 +10,6 @@ section 8). build/ntdll-unix/virtual_ios.c ios_patch_execreq_leave retargets the
 probe's three exits in the pool copy (opt-in, MADEIRA_EXECREQ_LEAVE=1). Wine
 38aa753f98b (ml1259) fixed the probe in source; the ntdll.dll shipped now already
 leaves the callback, and the patcher recognises that layout and writes nothing.
-
-This check compiles the production patch code with a model of the JIT pool (one
-RX/RW alias, owner-aware translation, a child copy, x18-patched instructions) and
-checks:
-  - the SHIPPED ntdll.dll: the old layout is absent and the fixed probe is found
-    exactly once; walking it from the probe's syscall result to `ret`, every path
-    passes leave_syscall_callback(); MADEIRA_EXECREQ_LEAVE unset/0: one "off"
-    line; =1: one "already leaves" line however many copies ask, nothing written
-    to the image or to any pool copy; a probe with an exit that skips the clear
-    is not taken for the fixed one;
-  - a SYNTHETIC old-layout image (a minimal PE holding the round-3 ntdll.dll's
-    probe at its VA, 0x1800573b8): unset/0: nothing written; =1: the three
-    branches hold the expected words and nothing else changes, the image is
-    untouched, a second call is a no-op, a child's copy is patched without
-    touching the parent's, a copy that differs from the image is refused, an
-    image without the probe is reported; control flow: the UNPATCHED code has a
-    path that never reaches the InSyscallCallback clear (the bug), the patched
-    code has none;
-  - ios_image_section_describe names .text / .data of the shipped image and a
-    pool copy, and the [prot-img] / [guest-rip-sec] call sites are in place.
-Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
 """
 from pathlib import Path
 import os
@@ -41,34 +20,13 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
-signal = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 ntdll = root / 'app/Madeira/arm64ec-windows/ntdll.dll'
-
-
-def function(source, signature):
-    start = source.index(signature)
-    return source[start:source.index('\n}', start) + 2] + '\n'
 
 
 def between(source, first, last):
     start = source.index(first)
     return source[start:source.index(last, start) + len(last)] + '\n'
 
-
-# Call sites: the session's ntdll (load_ntdll_functions), the EC child ntdll,
-# and a pseudo-process child's private copy before it runs.
-assert loader.count('ios_patch_execreq_leave( module );') == 2, 'session and EC-child ntdll must be patched'
-child = function(loader, 'DECLSPEC_EXPORT void wine_ios_child_main(')
-assert child.index('ios_jit_copy_module_for_child(pLdrInitializeThunk, child_peb)') \
-    < child.index('ios_patch_execreq_leave_current( pLdrInitializeThunk )') \
-    < child.index('server_init_process_done();'), 'the child copy must be patched before the child runs'
-protect = function(native, 'NTSTATUS WINAPI NtProtectVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_T *size_ptr,')
-# build 327: insc= was always 1 inside the syscall (the wrapper sets the flag
-# before it on the notified path too), so [prot-img] no longer prints it.
-assert '[prot-img] #%d tid=%04x' in protect and 'status=%#x | %s' in protect and 'insc=%d' not in protect
-assert protect.index('[prot-img]') < protect.index('server_leave_uninterrupted_section( &virtual_mutex, &sigset );')
-assert '[guest-rip-sec] rip=%p' in signal
 
 # The probe as the round-3 ntdll.dll (ef12368, shipped until 7b56800) had it, from
 # VA 0x1800573b8 to the epilogue's ret: the layout ios_patch_execreq_leave patches.

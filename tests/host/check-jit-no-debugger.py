@@ -5,21 +5,6 @@
 """JIT readiness, the trap fallback and the debugger-less pool (ios18-jit, 2026-10-18;
 docs/research/ios18-2026-10-18/runtime.md §2.3-2.5).
 
-Source contracts (every host):
-  - `ready` is CS_DEBUGGED plus P_TRACED (isDebuggerTraced), this run's pool, or the
-    debugger-less pool; the badge's isDebuggerAttached() keeps CS_DEBUGGED (b0ab3a3);
-  - the SIGTRAP fallback goes in at start-up also when CS_DEBUGGED is set (unless
-    MADEIRA_JIT_TRAP_FALLBACK=0), and the pool request arms it whenever no debugger is
-    traced and the pool is not built without one;
-  - no exit() in the pool request; detachDebugger sends its BRK only to a traced debugger
-    and sets MADEIRA_DETACHED either way;
-  - every pool region and RW alias goes through requestRegion/remapRW, whose debugger
-    branches are the calls the pool always made (jit26_prepare_region(nil, size); vm_remap,
-    copy = false, VM_INHERIT_NONE);
-  - StikDebug inside LiveContainer is not ruled out by canOpenURL;
-  - Wine's plain mprotect(PROT_EXEC) attempts are skipped only with MADEIRA_NO_PLAIN_EXEC=1;
-  - the pool size from the memory limit only with MADEIRA_POOL_FROM_LIMIT=1, never larger.
-
 Swift (swiftc; --require-swift makes its absence a failure): the pure decisions, compiled
 from the app's own source: StikDebug's script rule, the gate per OS and model (never on iOS
 27, never on a TXM device), readiness, the attach-and-leave poll, the pool size per limit,
@@ -31,8 +16,7 @@ self-test and not the process, with the old signal handlers back afterwards; a r
 where the debugger's _M (mach_vm_allocate ANYWHERE) would, also past a plug; the RW alias with
 ANYWHERE and with FIXED|OVERWRITE into a reservation; the trap handler's install rule; on an
 arm64 Mac, BRK #0xf00d with the handler returns 0. The mapping tests run on Intel only: the
-Dart VM reports kernel crashes from dual mappings on M4 Macs. With the iOS SDK,
-JITAllocator.c also compiles for arm64-apple-ios18.0 with -Wall -Werror.
+Dart VM reports kernel crashes from dual mappings on M4 Macs.
 """
 from pathlib import Path
 import argparse
@@ -46,11 +30,7 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 app = root / "app/Madeira"
 stik = (app / "StikJITHelper.swift").read_text()
-ent = (app / "EntitlementChecker.swift").read_text()
-content = (app / "ContentView.swift").read_text()
 alloc = (app / "JITAllocator.c").read_text()
-header = (app / "JITAllocator.h").read_text()
-virtual = (root / "build/ntdll-unix/virtual_ios.c").read_text()
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--require-swift", action="store_true")
@@ -81,108 +61,7 @@ def c_function(text, signature):
     return text[start:text.index("\n}", start) + 2] + "\n"
 
 
-def code(text):
-    """Swift text without its // comments (a // inside a string literal stays)."""
-    out = []
-    for line in text.splitlines():
-        head = line.split("//")[0]
-        out.append(line if head.count('"') % 2 else head)
-    return "\n".join(out)
-
-
-# ---- source contracts ---------------------------------------------------------------
-ready = braced(stik, "static var ready: Bool")
-check("ready: CS_DEBUGGED, then P_TRACED, this run's pool or the debugger-less pool (not the badge's reading)",
-      "guard SigningStatus.current.debugged else { return false }" in ready
-      and "traced: isDebuggerTraced()" in ready and "noDebuggerPool: JITNoDebuggerPool.usable" in ready
-      and "isDebuggerAttached()" not in ready)
-check("readiness: !attachCheck || poolTaken || traced || noDebuggerPool",
-      "!attachCheck || poolTaken || traced || noDebuggerPool" in braced(stik, "static func readiness("))
-attached = braced(ent, "func isDebuggerAttached() -> Bool")
-traced = braced(ent, "func isDebuggerTraced() -> Bool")
-check("the badge keeps CS_DEBUGGED first (b0ab3a3), P_TRACED second",
-      attached.index("if jit_is_debugged_quiet() { return true }") < attached.index("return isDebuggerTraced()"))
-check("isDebuggerTraced is the sysctl P_TRACED reading alone",
-      "KERN_PROC_PID" in traced and "(info.kp_proc.p_flag & P_TRACED) != 0" in traced and "jit_is_debugged" not in traced)
-check("flaggedWithoutDebugger is CS_DEBUGGED without `ready`",
-      "static var flaggedWithoutDebugger: Bool { SigningStatus.current.debugged && !ready }" in stik)
-
 install = c_function(alloc, "void jit_install_trap_handler(bool when_debugged)")
-check("the trap handler goes in also with CS_DEBUGGED set; only when_debugged=false keeps the old skip",
-      "if (debugged && !when_debugged) {" in install and install.count("return;") == 1
-      and "sigaction(SIGTRAP, &sa, NULL);" in install)
-check("JITAllocator.h declares the new signature", "void jit_install_trap_handler(bool when_debugged);" in header)
-check("start-up installs it through StikJITHelper.installTrapHandler (MADEIRA_JIT_TRAP_FALLBACK)",
-      "StikJITHelper.installTrapHandler()" in content and "jit_install_trap_handler(" not in content
-      and 'jit_install_trap_handler(MadeiraConfig.flag("MADEIRA_JIT_TRAP_FALLBACK"))' in stik)
-
-pool = braced(stik, "static func allocatePool(")
-check("the pool request asks P_TRACED, and only asks JITNoDebuggerPool with CS_DEBUGGED and nothing traced",
-      "let debuggerAttached = isDebuggerTraced()" in pool
-      and "noDebugger = !debuggerAttached && SigningStatus.current.debugged && JITNoDebuggerPool.takeForPool()" in pool
-      and "defer { releaseNoDebuggerEntries() }" in pool)
-check("it arms the trap fallback whenever nothing is traced and the pool is the debugger's",
-      'if !debuggerAttached && !noDebugger && MadeiraConfig.flag("MADEIRA_JIT_TRAP_FALLBACK") {' in pool
-      and pool.index("jit_arm_trap_fallback()") < pool.index("requestRegion(attemptSize, attempt: attempt, region: \"A\")"))
-check("no exit() in the pool request: a failure refuses the launch and keeps BCD up",
-      "exit(" not in code(pool) and "Killing in 10s" not in pool and "exiting now" not in pool)
-check("an unanswered request reads P_TRACED again before calling it 'no debugger'",
-      "if requestUnanswered && !isDebuggerTraced() {" in pool and "poolFailure = poolNoDebuggerMessage" in pool)
-# Round 630 (agent G3 S1; NKMBSV, 9202VT, RGRQCJ, S6JC0R): the attach's age goes into the log at the request, and a debugger that was
-# attached at the request and went away unanswered gets its own words (an attach 45 s old or more failed 14 of 27 times).
-wait = braced(stik, "static func waitForDebugger(")
-unanswered = pool[pool.index("if requestUnanswered && !isDebuggerTraced() {"):]
-unanswered = unanswered[:unanswered.index("return nil")]
-check("the attach's age: set when Enable JIT sees the debugger attach, else counted from the process start; one [jit-age] line at the request",
-      "if traced { debuggerAttachedAt = ProcessInfo.processInfo.systemUptime }" in wait
-      and "let attachAgeAtRequest = debuggerAttached ? attachAge() : nil" in pool
-      and '"[jit-age] attach age=\\(age.seconds)s source=\\(age.source)"' in pool
-      and pool.index("let attachAgeAtRequest") < pool.index("requestRegion(attemptSize, attempt: attempt, region: \"A\")")
-      and "info.kp_proc.p_un.__p_starttime" in braced(stik, "static func attachAge()"))
-check("an unanswered request from a debugger that was attached at it gets the stale-attach words and one log line",
-      "if debuggerAttached, let age = attachAgeAtRequest {" in unanswered
-      and "poolFailure = poolStaleDebuggerMessage(ageSeconds: age.seconds)" in unanswered
-      and "[jit-debugger] unanswered: traced at the request=1, traced now=0" in unanswered
-      and unanswered.index("poolFailure = poolNoDebuggerMessage") < unanswered.index("poolFailure = poolStaleDebuggerMessage("))
-counts = {k: code(stik).count(k) for k in ("jit26_prepare_region(", "vm_remap(", "requestRegion(", "remapRW(")}
-check("no direct region request or vm_remap left in StikJITHelper outside the two helpers",
-      counts == {"jit26_prepare_region(": 1, "vm_remap(": 1, "requestRegion(": 6, "remapRW(": 8}, str(counts))
-request = braced(stik, "private static func requestRegion(")
-remap = braced(stik, "private static func remapRW(")
-# round 624 (agent R S2): the debugger branch records the request first (BCDBrkTrail, an fsynced file line) and still makes the same call
-check("their debugger branches are the pool's old calls, unchanged (the request recorded first, round 624)",
-      "guard noDebugger else {" in request and "return jit26_prepare_region(nil, size)" in request
-      and request.index("BCDBrkTrail.begin(site: site, size: size, attempt: attempt, region: region)") < request.index("return jit26_prepare_region(nil, size)")
-      and "return vm_remap(mach_task_self_, &address, size, 0, flags, mach_task_self_, rx, 0, &cur, &max, VM_INHERIT_NONE)" in remap
-      and "if let region = noDebuggerEntries[rx] {" in remap)
-detach = braced(stik, "static func detachDebugger()")
-check("detachDebugger sends its BRK only to a traced debugger and sets MADEIRA_DETACHED either way",
-      detach.index("guard isDebuggerTraced() else {") < detach.index("jit26_detach()")
-      and detach.count('setenv("MADEIRA_DETACHED", "1", 1)') == 2)
-available = braced(stik, "static var isAvailable: Bool")
-check("LiveContainer: LC_HOME_PATH skips canOpenURL (the open decides)",
-      available.index('getenv("LC_HOME_PATH") != nil { return true }') < available.index("canOpenURL"))
-wait = braced(stik, "static func waitForDebugger(")
-check("Enable JIT ends early on attach-and-leave (3 s) and on the deadline names it when CS_DEBUGGED is set",
-      "attachPoll(ready: ready, flaggedAtStart: flaggedAtStart," in wait and "timeIntervalSince(since) >= 3" in wait
-      and "SigningStatus.current.debugged && !isDebuggerTraced() ? .attachedAndLeft : .timedOut" in wait)
-check("the gate never asks the device tree outside iOS 26",
-      "let tree = osMajor == 26 && !simulator && !onMac ? Int(jit_txm_in_device_tree()) : -1" in stik)
-check("the pool size from the limit: opt-in, never larger than the size it had",
-      'MadeiraConfig.flag("MADEIRA_POOL_FROM_LIMIT", fallback: false)' in stik
-      and "poolSizeMB = min(poolSizeMB, StikJITHelper.launchPoolMB(standard: 896))" in content
-      and content.index("DockPerformancePolicy.sessionPoolMB(standard: 896,") < content.index("StikJITHelper.launchPoolMB(")
-      < content.index('if let txt = gamePool ?? MadeiraConfig.get("pool"),'))   # gamePool is the game's own line, read only with pool-above-window (ContentView, upstream port)
-first = braced(content, "private func runWineFullSequence(")
-again = first[first.index("if Self.wineSequenceStarted {"):first.index("Self.wineSequenceStarted = true")]
-check("a second launch in the run is refused with a message, not a stuck starting screen",
-      "LibraryModel.shared.launchFailed(" in again)
-helper = c_function(virtual, "static int ios_no_plain_exec( void )")
-check("Wine: MADEIRA_NO_PLAIN_EXEC (unset or 0: as before) gates both plain mprotect(PROT_EXEC) attempts",
-      'getenv( "MADEIRA_NO_PLAIN_EXEC" )' in helper and 'cached = v && *v && strcmp( v, "0" ) ? 1 : 0;' in helper
-      and "if (!ios_no_plain_exec() && !mprotect( base, size, unix_prot | PROT_EXEC )) return 0;" in virtual
-      and "if (!ios_no_plain_exec() && !mprotect( base, size, unix_prot ))" in virtual
-      and virtual.count("ios_no_plain_exec()") == 2)
 
 # ---- Swift: the pure decisions ------------------------------------------------------
 enum_src = braced(stik, "enum JITNoDebuggerPool {")
@@ -436,17 +315,6 @@ int main(int argc, char **argv)
             check("they behave on this Mac" + ("" if intel else " (install rule and BRK only: the mapping tests run on "
                                                                 "Intel, M4 kernels crash on dual mappings)"),
                   r.returncode == 0 and "FAIL" not in r.stdout, r.stdout[-2500:] + r.stderr[-800:])
-
-    # ---- the whole file for the device ----------------------------------------------
-    sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True).stdout.strip() \
-        if shutil.which("xcrun") else ""
-    if sdk:
-        r = subprocess.run(["xcrun", "clang", "-target", "arm64-apple-ios18.0", "-isysroot", sdk, "-Wall", "-Wextra",
-                            "-Wno-unused-function", "-Werror", "-fsyntax-only", str(app / "JITAllocator.c")],
-                           capture_output=True, text=True)
-        check("JITAllocator.c compiles for arm64-apple-ios18.0 with -Wall -Wextra -Werror", r.returncode == 0, r.stderr[-3000:])
-    else:
-        print("SKIP: no iOS SDK for the device compile")
 
 print("check-jit-no-debugger: PASS" if ok else "check-jit-no-debugger: FAILED")
 sys.exit(0 if ok else 1)

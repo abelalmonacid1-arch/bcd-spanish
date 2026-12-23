@@ -10,15 +10,13 @@ printed "ended with status 0xc0000005" and auto-tune read a quit as a crash. NtT
 step, now records the code (build/ntdll-unix/process_ios.c ios_exiting_record), and the storm breaker reports it.
 
 Compiles the production table and checks: a recorded process is found with its code, an unknown one (and NULL) is not, the ninth
-record evicts the oldest; plus source checks: the record is the first thing NtTerminateProcess does for a NULL handle, and the storm
-breaker passes the recorded code (c0000005 only for a process that was not exiting).
+record evicts the oldest.
 """
 from pathlib import Path
 import os, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 proc = (root / "build/ntdll-unix/process_ios.c").read_text()
-sig = (root / "build/ntdll-unix/signal_arm64_ios.c").read_text()
 ok = True
 
 
@@ -31,16 +29,6 @@ def check(what, cond, detail=""):
 start = proc.index("static struct { void *peb; LONG code; } ios_exiting_tab[8];")
 end = proc.index("NTSTATUS WINAPI NtTerminateProcess( HANDLE handle, LONG exit_code )")
 table = proc[start:proc.rindex("#endif", start, end)]
-body = proc[end:end + 400]
-check("NtTerminateProcess records a NULL handle's code first",
-      "#ifdef WINE_IOS\n    if (!handle) ios_exiting_record( NtCurrentTeb()->Peb, exit_code );" in body)
-storm = sig[sig.index("static int ios_storm_end_child_only("):]
-storm = storm[:storm.index("\n}\n")]
-check("the storm breaker ends an exiting process with its own status, any other with c0000005",
-      "int exiting = ios_exiting_status( peb, &chosen );" in storm
-      and "ios_end_child_process_async( peb, exiting ? (int)chosen : (int)STATUS_ACCESS_VIOLATION )" in storm)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-exiting-status.py" in wf)
 
 code = "#include <stdio.h>\n#include <assert.h>\ntypedef int LONG;\n" + table + r'''
 int main( void )

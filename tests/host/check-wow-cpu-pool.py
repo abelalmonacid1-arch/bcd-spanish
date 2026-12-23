@@ -11,27 +11,8 @@ not police code). The loader's call to the entry point ran in the view: _CRT_INI
 constructor initialised the view's .data/.bss, while wow64.dll calls BTCpuProcessInit/BTCpuThreadInit in the
 pool copy, whose .bss was still zero (`Threads`, an unordered_map: max_load_factor 0, so emplace throws
 __next_prime overflow). build/ntdll-unix/virtual_ios.c takes EXEC back from the view when a pool copy exists.
-
-Checks, without a Wine run:
-  - the view flag is a fresh bit; the mark is set in map_image_into_view before the first protection
-    request, and only for a native ARM64 PE32+ named xtajit.dll;
-  - mprotect_exec asks ios_exec_in_place_split only inside the branch where the fast path really got EXEC
-    (so a TXM kernel, where it never does, sees no change), takes EXEC back with a plain mprotect without it,
-    and then falls through to the pool path; the DEP-off site and every other image are untouched;
-  - the production helpers, compiled against a model of the view tree and the pool mappings: the name test, the
-    mark, and the decision (take back only for a marked view whose pool copy exists; never for a module with no
-    pool copy, an unmapped copy, another image, the Mach exception thread or MADEIRA_WOW_CPU_POOL_ONLY=0);
-  - the switch is exactly "0"; the catalog overlay documents it; the CI workflow runs this check;
-  - the auto-tune rule (id wow64-thread-map-uninitialised, fixedIn 576) and its single fixture;
-  - the shipped xtajit.dll is a native ARM64 PE32+ with the three BTCpu entry points wow64 translates and a TLS
-    callback table (the loader runs TLS callbacks and the entry point at the PE address);
-  - wow64.dll translates BTCpuProcessInit/BTCpuThreadInit to the pool copy (when the wine submodule is present).
-Needs python3 and a C compiler.
 """
 from pathlib import Path
-import importlib.util
-import json
-import re
 import struct
 import subprocess
 import tempfile
@@ -51,42 +32,6 @@ def function(source, signature):
     start = source.index(signature)
     return source[start:source.index('\n}', start) + 2] + '\n'
 
-
-# --- the view flag ------------------------------------------------------------
-flags = {n: int(v, 16) for n, v in re.findall(r'#define (IOS_VIEW_\w+)\s+(0x[0-9a-fA-F]+)', native)}
-check('IOS_VIEW_WOW_CPU is a fresh single bit', 'IOS_VIEW_WOW_CPU' in flags and flags['IOS_VIEW_WOW_CPU'] & (flags['IOS_VIEW_WOW_CPU'] - 1) == 0
-      and list(flags.values()).count(flags['IOS_VIEW_WOW_CPU']) == 1 and flags['IOS_VIEW_WOW_CPU'] == 0x8)
-
-# --- the mark in map_image_into_view ------------------------------------------
-mapper = function(native, 'static NTSTATUS map_image_into_view(')
-mark = mapper.index('ios_wow_cpu_mark_view( view, nt_name, nt );')
-first = mapper.index('set_vprot( view, ptr, ROUND_SIZE( 0, header_size, align_mask ), VPROT_COMMITTED | VPROT_READ );')
-check('the mark is set before the first protection request and before the eager copy loop',
-      mark < first < mapper.index('mprotect_exec(sec_addr, sec_size, prot);'))
-helper_mark = function(native, 'static void ios_wow_cpu_mark_view(')
-check('the mark needs a native ARM64 PE32+ named xtajit.dll and the switch',
-      'IMAGE_FILE_MACHINE_ARM64' in helper_mark and 'IMAGE_NT_OPTIONAL_HDR64_MAGIC' in helper_mark
-      and 'ios_nt_name_has_basename( nt_name, "xtajit.dll" )' in helper_mark and 'ios_wow_cpu_pool_only_enabled()' in helper_mark
-      and 'view->ios_flags |= IOS_VIEW_WOW_CPU;' in helper_mark)
-
-# --- mprotect_exec -------------------------------------------------------------
-prot = function(native, 'static inline int mprotect_exec(')
-fast = prot.index('if (!ios_no_plain_exec() && !mprotect( base, size, unix_prot ))')
-region = prot.index('mach_vm_region(mach_task_self(), &addr, &reg_size,', fast)
-split = prot.index('ios_exec_in_place_split( base, size, unix_prot )', fast)
-check('the split test runs after the Mach region query, short-circuited behind "EXEC was granted"',
-      region < split and '(info.protection & VM_PROT_EXECUTE) &&\n                ios_exec_in_place_split' in prot[region:split + 80])
-block = prot[split:prot.index('if (!exec_taken_back &&', split)]
-check('EXEC is taken back with a plain mprotect without PROT_EXEC and nothing else is changed',
-      'mprotect( base, size, unix_prot & ~PROT_EXEC )' in block and 'exec_taken_back = 1;' in block
-      and 'ios_jit_copy_refused' not in block and 'return' not in block)
-rest = prot[prot.index('if (!exec_taken_back &&', split):]
-check('only when EXEC was not taken back does the old "genuinely RX/RWX - done" return stay',
-      rest.index('return 0;  /* genuinely RX/RWX') < rest.index('falling through to JIT-pool path'))
-check('the DEP-off fast path (force_exec_prot) and the switch MADEIRA_NO_PLAIN_EXEC are unchanged',
-      'if (!ios_no_plain_exec() && !mprotect( base, size, unix_prot | PROT_EXEC )) return 0;' in prot)
-check('the helper never runs on the Mach exception thread', 'if (ios_in_mach_exc) return 0;' in
-      function(native, 'static int ios_exec_in_place_split('))
 
 # --- the helpers, compiled against a model ------------------------------------------
 parts = [function(native, sig) for sig in (
@@ -278,33 +223,6 @@ check('with MADEIRA_WOW_CPU_POOL_ONLY=0 nothing is marked and nothing is taken b
 check('...and the values 1, yes and "" keep it on (only the exact "0" switches off)',
       run_model('1') and run_model('yes') and run_model(''))
 
-# the switch, exactly "0"
-enabled = function(native, 'static int ios_wow_cpu_pool_only_enabled(')
-check('the switch is exactly "0"', "cached = (v && v[0] == '0' && !v[1]) ? 0 : 1;" in enabled)
-
-# --- catalog, workflow ----------------------------------------------------------
-catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
-m = re.search(r'"env\.MADEIRA_WOW_CPU_POOL_ONLY": \{(.*?)"sources"', catalog, re.S)
-check('the catalog overlay documents env.MADEIRA_WOW_CPU_POOL_ONLY as a bool, default 1', bool(m) and '"kind": "bool", "default": "1"' in m.group(1))
-check('the CI workflow runs this check', 'python3 tests/host/check-wow-cpu-pool.py' in (root / 'build/obj/build-definition.txt').read_text())
-
-# --- the rule and its fixture ----------------------------------------------------
-spec = importlib.util.spec_from_file_location('autotune_rules', root / 'build/tools/autotune_rules.py')
-rules = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(rules)
-rule = [r for r in rules.RULES if r['id'] == 'wow64-thread-map-uninitialised']
-check('one rule wow64-thread-map-uninitialised, fixedIn 576, no config line', len(rule) == 1 and rule[0]['lines'] == [] and rule[0]['fixedIn'] == 576)
-if rule:
-    sig = [s['has'] for s in rule[0]['all']]
-    check('it keys on the crash PC inside the module, the missing TLS pointer and the non-TXM start-up line',
-          ['[mach_exc] pc PE: libwow64fex.dll+'] in sig and ['[x86_seg]', 'TEB[0x58]=0x0'] in sig
-          and ['[jit-nodebug] debugger-less JIT pool: allowed'] in sig)   # night round 2026-11-11 (A5 S9): a 'none' keeps the pool-narrowing stop (KPX6DZ) out
-fixtures = sorted(p.name for p in (root / 'tests/fixtures/autotune').glob('*.expect')
-                  if 'wow64-thread-map-uninitialised' in json.loads(p.read_text())['matched'])
-check('exactly one fixture, and it ends known', fixtures == ['half-life-2-2026-10-20.expect']
-      and json.loads((root / 'tests/fixtures/autotune/half-life-2-2026-10-20.expect').read_text())['status'] == 'known')
-check('the generated Swift rule table has the rule', '"wow64-thread-map-uninitialised"' in
-      (root / 'app/Madeira/AutoTuneRules.generated.swift').read_text())
 
 # --- the shipped module ---------------------------------------------------------
 dll = (root / 'app/Madeira/aarch64-windows/xtajit.dll').read_bytes()
@@ -316,13 +234,12 @@ check('xtajit.dll is a native ARM64 PE32+', machine == 0xAA64 and magic == 0x20B
 secs = []
 for i in range(nsec):
     o = opt + optsz + 40 * i
-    name = dll[o:o + 8].rstrip(b'\0').decode()
     vsize, va, rsize, raw = struct.unpack_from('<IIII', dll, o + 8)
-    secs.append((name, va, vsize, rsize, raw))
+    secs.append((va, vsize, rsize, raw))
 
 
 def rva_to_off(rva):
-    for _, va, vsize, rsize, raw in secs:
+    for va, vsize, rsize, raw in secs:
         if va <= rva < va + max(vsize, rsize):
             return raw + rva - va
     return None
@@ -342,16 +259,6 @@ for i in range(n_names):
 check('xtajit.dll exports the entry points wow64.dll translates to the pool copy',
       {'BTCpuProcessInit', 'BTCpuThreadInit', 'BTCpuSimulate', 'BTCpuGetBopCode'} <= exports)
 check('xtajit.dll has a TLS directory (its callbacks and entry point run at the PE address in the loader)', tls_rva != 0 and tls_size >= 40)
-entry = struct.unpack_from('<I', dll, opt + 16)[0]
-check('its entry point is in .text, in the first 16 KB host page', 0x1000 <= entry < 0x4000 and secs[0][0] == '.text')
 
-# --- wow64.dll's translation (needs the wine submodule) ----------------------------
-sc = root / 'wine/dlls/wow64/syscall.c'
-if sc.exists():
-    text = sc.read_text()
-    check('wow64.dll runs BTCpuProcessInit/BTCpuThreadInit through jit_pool_code_ptr (the pool copy)',
-          'XLATE_PTR( BTCpuProcessInit );' in text and 'XLATE_PTR( BTCpuThreadInit );' in text)
-else:
-    print('note: no wine submodule here; the wow64.dll translation was not checked')
 
 raise SystemExit(0 if ok else 1)

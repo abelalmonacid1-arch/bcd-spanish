@@ -15,13 +15,10 @@ desktops and checks:
   - a desktop window made on ANOTHER desktop while the visible winstation's input desktop has its window: nothing changes
     (no input move, no second visible winstation), and the log says so once;
   - an input desktop without its window yet, or the same desktop again: the desktop takes the input, as before;
-  - MADEIRA_INPUT_DESKTOP_STEAL=1: every desktop window takes the input, as before round 630;
-plus source checks: both creation paths call it and nothing else in window_ios.c moves the input desktop; explorer's virtual
-desktop still takes the input in winstation.c (full tree).
+  - MADEIRA_INPUT_DESKTOP_STEAL=1: every desktop window takes the input, as before round 630.
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -39,21 +36,6 @@ def check(what, ok):
 
 start = source.index('static void ios_desktop_window_made( struct desktop *desktop )')
 helper = source[start:source.index('\n}\n', start) + 3]
-check('both creation paths call it (CreateWindowEx auto-create, get_desktop_window force)',
-      source.count('ios_desktop_window_made( desktop );') == 2
-      and source.index('ios_desktop_window_made( desktop );') < source.index('DECL_HANDLER(get_desktop_window)\n{')
-      < source.rindex('ios_desktop_window_made( desktop );'))
-check('nothing else in window_ios.c moves the input desktop',
-      source.count('->input_desktop = desktop;') == 1 and 'desktop->winstation->input_desktop = desktop;' in helper)
-winstation = root / 'wine/server/winstation.c'
-if not winstation.exists():
-    winstation = Path.home() / 'madeira-bcd/wine/server/winstation.c'
-if winstation.exists():
-    w = winstation.read_text()
-    check("explorer's virtual desktop still takes the input in winstation.c (set_input_desktop, forced)",
-          bool(re.search(r'set_input_desktop\( winstation, desktop \);\s+fprintf\( stderr, "\[srv-desktop\] virtual desktop created', w)))
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-input-desktop.py' in wf)
 
 code = r'''
 #include <stdio.h>

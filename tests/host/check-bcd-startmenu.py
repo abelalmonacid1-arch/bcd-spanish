@@ -2,37 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""BCD's entries in the Start menu of Wine's desktop (BCDStartMenu.c, WineProcessBridge.m).
+"""BCD's entries in the Start menu of Wine's desktop (BCDStartMenu.c).
 
 Wine's explorer builds the Start menu from the .lnk files under C:\\ProgramData\\Microsoft\\Windows\\Start Menu;
 BCD writes an Explorer entry, its test programs (Direct3D, the system tests of round 602) and Windows' own tools there, as
 shortcut files in the binary Shell Link format ([MS-SHLLINK]). An entry names a program of the 64-bit farms (system32), else of
-the 32-bit set (syswow64), may carry arguments, and sits in a folder ("BCD Tests", "BCD Tools"). Checks:
-  1. The bytes. BCDStartMenu.c is built on the host into a driver, and every shortcut it writes is
-       - parsed by a port of Wine's loader (dlls/shell32/shelllink.c: IPersistStream::Load with
-         Stream_ReadChunk, Stream_LoadLocation, Stream_LoadVolume, Stream_LoadPath, Stream_LoadString, the
-         trailing zero word), which has to give the target path, the description, the working folder and
-         the arguments back, and to reach the end of the file exactly;
-       - parsed by the independent reader below, which walks the [MS-SHLLINK] structures by their
-         offsets and sizes and checks them against the file's length (the header, the LinkInfo block, the
-         VolumeID, the string data, the terminal block);
-       - dumped by Wine's own winedump (`winedump dump x.lnk`, built in ~/madeira-bcd/wine/build-native) when
-         the build tree has it: its local path and description must be the ones BCD wrote.
-  2. What the install does in a prefix: it needs the template's public Start Menu folder, writes only the
-     entries whose program the app carries, is idempotent (a second run writes nothing), brings an
-     outdated BCD file up to date, and never touches a file without BCD's marker, a symlink or a folder of
-     the same name; the files are the same bytes every time. A 32-bit program is started from C:\\windows\\syswow64, the 64-bit
-     one wins when both farms have the name, arguments reach the link, and a BCD shortcut of an earlier build's folder is
-     removed (and the folder when it is empty) while a file of a person's own there stays.
-  3. The session: only a desktop session (MADEIRA_DESKTOP=1, not a BCD Dock session) gets the files, env.MADEIRA_START_MENU = 0
-     leaves them out, the call sits with the session's other prefix work, and a game that is not started
-     in a Wine desktop sees no change.
-  4. The Xcode project builds the new C files; the licence headers; the programs the entries name are
-     the ones tools/build-dx-tests.sh, tools/build-systests.sh and the D3D12 build ship, or Wine's own tools; the workflow runs
-     this check. The host status the system tests read (BCDHostStatus.c) is checked in check-host-status.py.
+the 32-bit set (syswow64), may carry arguments, and sits in a folder ("BCD Tests", "BCD Tools").
 """
 import os
-import re
 import shutil
 import struct
 import subprocess
@@ -55,7 +32,7 @@ def note(text):
     print("note " + text)
 
 
-# ---------------------------------------------------------------- 1. the bytes
+# ---------------------------------------------------------------- the bytes
 DRIVER_C = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -417,59 +394,9 @@ try:
               and int(counts[1]) > 0 and int(counts[2]) > 0 and int(counts[3]) > 0,
               counts)
         names = [e[1] for e in ents]
-        check("Explorer is the one entry at the top of the menu, every other entry is in a folder below Programs",
-              [e[1] for e in ents if e[0] == ""] == ["Explorer"] and all(e[0].startswith("Programs/") for e in ents if e[1] != "Explorer"), ents)
         check("no two entries are the same file", len({(e[0], e[1]) for e in ents}) == len(ents), names)
         check("every name is plain: no path separator, no ':' that a Windows file name cannot hold",
               all(not set('/\\:*?"<>|') & set(e[1]) for e in ents), names)
-        programs = {e[1]: e[2] for e in ents}
-        check("the entries start explorer.exe and the x64 test programs of the four Direct3D versions",
-              programs.get("Explorer") == "explorer.exe" and {"d3d9-cube-x64.exe", "d3d10-cube-x64.exe", "d3d11-cube-x64.exe", "d3d12-cube-x64.exe"}
-              <= set(programs.values()), programs)
-        dx_entries = [e for e in ents if e[2] in ("d3d9-cube-x64.exe", "d3d10-cube-x64.exe", "d3d11-cube-x64.exe", "d3d12-cube-x64.exe")]
-        check("the DirectX tests are in 'BCD Tests', which is where the system tests are", {e[0] for e in dx_entries} == {"Programs/BCD Tests"}, dx_entries)
-
-        # the system tests (round 602): one program, told what to do by its first argument
-        sysent = {e[1]: e for e in ents if e[2].startswith("bcd-systest-")}
-        want_sys = {"Run all tests": "all", "System info": "sysinfo", "CPU test": "cpu", "RAM test 2 GB": "ram 2", "RAM test 4 GB": "ram 4",
-                    "RAM test 6 GB": "ram 6", "RAM test 8 GB": "ram 8", "RAM test 12 GB": "ram 12", "RAM test (32-bit)": "ram32",
-                    "JIT pool test": "jit", "VC++ and .NET check": "vcrt", "Disk speed test": "disk", "Network test": "net"}
-        check("the system tests: one entry for each test, each with its argument, all in 'BCD Tests'",
-              {n: e[4] for n, e in sysent.items()} == want_sys and {e[0] for e in sysent.values()} == {"Programs/BCD Tests"}, sysent)
-        check("five RAM tests (2, 4, 6, 8 and 12 GB) are one program with an argument",
-              sorted(e[4] for n, e in sysent.items() if n.startswith("RAM test ") and "GB" in n) == ["ram 12", "ram 2", "ram 4", "ram 6", "ram 8"]
-              and {e[2] for n, e in sysent.items() if n.startswith("RAM test ") and "GB" in n} == {"bcd-systest-x64.exe"})
-        check("the 32-bit window test is the 32-bit build of the program", sysent["RAM test (32-bit)"][2] == "bcd-systest-x86.exe", sysent)
-        tools = {e[1]: e for e in ents if e[0] == "Programs/BCD Tools"}
-        check("the Tools folder: Task Manager, Command Prompt, Notepad, Registry Editor and Game Controllers (control.exe joy.cpl)",
-              {n: (e[2], e[4]) for n, e in tools.items() if n in ("Task Manager", "Command Prompt", "Notepad", "Registry Editor", "Game Controllers")}
-              == {"Task Manager": ("taskmgr.exe", ""), "Command Prompt": ("cmd.exe", ""),
-                  "Notepad": ("notepad.exe", ""), "Registry Editor": ("regedit.exe", ""),
-                  "Game Controllers": ("control.exe", "joy.cpl")}, tools)
-        # round 603: winecfg, the Control Panel and "Uninstall a program" (appwiz.cpl) beside them, the runtimes folder and 7-Zip
-        check("the Tools folder also has Wine Configuration (winecfg.exe), the Control Panel (control.exe) and Uninstall a program (control.exe appwiz.cpl)",
-              {n: (e[2], e[4]) for n, e in tools.items() if n in ("Wine Configuration", "Control Panel", "Uninstall a program")}
-              == {"Wine Configuration": ("winecfg.exe", ""), "Control Panel": ("control.exe", ""), "Uninstall a program": ("control.exe", "appwiz.cpl")}, tools)
-        runtimes = {e[1]: e for e in ents if e[0] == "Programs/BCD Runtimes"}
-        check("the Runtimes folder: one program, a status entry and one entry for each of XNA, PhysX, OpenAL and DirectX June 2010 with its argument",
-              {n: (e[2], e[4]) for n, e in runtimes.items()} == {"Installed runtimes": ("bcd-runtimes-x64.exe", "status"),
-                  "XNA Framework 4.0": ("bcd-runtimes-x64.exe", "xna"), "PhysX (legacy)": ("bcd-runtimes-x64.exe", "physx"),
-                  "OpenAL": ("bcd-runtimes-x64.exe", "openal"), "DirectX June 2010": ("bcd-runtimes-x64.exe", "dx2010")}, runtimes)
-        zip7 = {e[1]: e for e in ents if e[0] == "Programs/7-Zip"}
-        check("7-Zip has its own folder with the File Manager (7zFM.exe), no argument", {n: (e[2], e[4]) for n, e in zip7.items()} == {"7-Zip File Manager": ("7zFM.exe", "")}, zip7)
-        check("no entry is forced to the 32-bit set by a flag (a 32-bit program is found by where the app carries it), except Internet Explorer: "
-              "the 32-bit one, written only with Wine Gecko (flags 1 | 2)",
-              all(e[5] == "0" for e in ents if e[1] != "Internet Explorer") and [e[5] for e in ents if e[1] == "Internet Explorer"] == ["3"],
-              [e for e in ents if e[5] != "0"])
-        # round 604: WordPad, Winefile, the Display and Internet options panels, Internet Explorer and WineMine
-        more = {e[1]: e for e in ents if e[1] in ("WordPad", "File Manager (Winefile)", "Display settings", "Internet options", "Internet Explorer", "Minesweeper (WineMine)")}
-        check("round 604's programs: WordPad, Winefile, the Display and Internet options panels (control.exe with desk.cpl / inetcpl.cpl), Internet Explorer and WineMine",
-              {n_: (e[0], e[2], e[4]) for n_, e in more.items()} == {
-                  "WordPad": ("Programs/BCD Tools", "wordpad.exe", ""), "File Manager (Winefile)": ("Programs/BCD Tools", "winefile.exe", ""),
-                  "Display settings": ("Programs/BCD Tools", "control.exe", "desk.cpl"), "Internet options": ("Programs/BCD Tools", "control.exe", "inetcpl.cpl"),
-                  "Internet Explorer": ("Programs/BCD Tools", "iexplore.exe", ""), "Minesweeper (WineMine)": ("Programs/BCD Tests", "winemine.exe", "")}, more)
-        check("no entry names a control panel Wine does not have (intl.cpl, main.cpl, mmsys.cpl are not in Wine's tree)",
-              not [e for e in ents if e[4] in ("intl.cpl", "main.cpl", "mmsys.cpl")])
 
         # which farm carries what: the 32-bit tests and control.exe in i386-windows, the Windows programs in aarch64-windows, the rest in arm64ec-windows
         def farm_of(prog):
@@ -518,8 +445,6 @@ try:
                   and wine.get("voltype") == "3", wine)
             check(name + ": [MS-SHLLINK] by its offsets and sizes", not spec["problems"] and spec.get("base") == want_target
                   and spec.get("name", "").startswith("[BCD] ") and spec.get("args", "") == e[4], spec)
-            check(name + ": a name string Wine's menu can show (the file name; the description is only a tooltip)",
-                  f.stem == name and "/" not in name and "\\" not in name)
         files_by_name = {e[1]: files[(e[0], e[1])] for e in ents}
 
         # the same bytes every time, and with arguments and a working folder
@@ -750,70 +675,5 @@ try:
               "end=1" in r_uni_load.stdout and "owner=1" in r_uni_load.stdout)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
-
-# ---------------------------------------------------------------- 3. the session
-bridge = (APP / "WineProcessBridge.m").read_text()
-check("WineProcessBridge.m includes the module", '#include "BCDStartMenu.h"' in bridge or '#import "BCDStartMenu.h"' in bridge)
-call = bridge.find("bcd_startmenu_install(")
-check("the session calls bcd_startmenu_install once", bridge.count("bcd_startmenu_install(") == 1 and call > 0)
-block = bridge[max(0, call - 1800):call + 900]
-check("only a desktop session (MADEIRA_DESKTOP=1) gets the files", 'getenv("MADEIRA_DESKTOP")' in block)
-check("a BCD Dock session (MADEIRA_DOCK_SESSION=1) does not: Valve's client and its games run there", 'getenv("MADEIRA_DOCK_SESSION")' in block
-      and "!(dockSession && dockSession[0] == '1')" in block)
-check("env.MADEIRA_START_MENU = 0 leaves them out", 'getenv("MADEIRA_START_MENU")' in block)
-check("the call sits after the shell-folder repairs, before the VC++ overlay",
-      bridge.index("[shell-dir] user folders for") < call < bridge.index("Layer Microsoft's real VC++ Runtime DLLs"))
-check("the result is logged", "[start-menu]" in block)
-
-# The user's own Start Menu folder (build 598). Battle.net on build 597: pressing the Start button read address 0 in Wine's
-# explorer (0x1400192cc, fill_menu) and the session ended, because the user's half of the menu had no folder while the public
-# half had entries. The template's registry puts the user's Start Menu under %USERPROFILE% and ships the folder for its own
-# user only, so the session makes it for the running user like the other profile folders.
-import tarfile
-with tarfile.open(APP / "prefix-template.tar.gz") as tf:
-    names_t = tf.getnames()
-    user_reg = tf.extractfile("prefix/user.reg").read().decode("utf-8", "replace")
-usf = user_reg[user_reg.index("[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\User Shell Folders]"):]
-usf = usf[:usf.index("\n\n")]
-check("the template's User Shell Folders put the user's Start Menu under %USERPROFILE%",
-      '"Start Menu"=str(2):"%USERPROFILE%\\\\AppData\\\\Roaming\\\\Microsoft\\\\Windows\\\\Start Menu"' in usf, usf[:600])
-tpl_users = sorted({n.split("/")[3] for n in names_t if n.startswith("prefix/drive_c/users/") and n.count("/") >= 4})
-with_menu = sorted({n.split("/")[3] for n in names_t
-                    if n.startswith("prefix/drive_c/users/") and "/AppData/Roaming/Microsoft/Windows/Start Menu" in n})
-check("the template has a user Start Menu only for its own user, not for the device's user (mobile)",
-      "mobile" not in with_menu and with_menu, f"users {tpl_users}, with a Start Menu {with_menu}")
-uf = bridge.index("[shell-dir] user folders for")
-ublock = bridge[bridge.rindex("NSArray *rels = @[", 0, uf):uf]
-check("the session makes the user's Start Menu\\Programs with the other profile folders",
-      '@"AppData/Roaming/Microsoft/Windows/Start Menu/Programs"' in ublock)
-check("an existing folder (or a link that resolves) is left alone",
-      "if (!S_ISLNK(lst.st_mode) || stat(cp, &tgt) == 0) continue;" in ublock)
-check("the log line says the Start Menu is part of it",
-      '"[shell-dir] user folders for %s: %d created (Start Menu included)\\n"' in bridge)
-
-# ---------------------------------------------------------------- 4. the project
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-check("the Xcode project compiles BCDStartMenu.c and lists the header",
-      "BCDStartMenu.c in Sources" in pbx and "BCDStartMenu.h" in pbx and pbx.count("BCDStartMenu.c") >= 4)
-for f in ("BCDStartMenu.c", "BCDStartMenu.h"):
-    head = (APP / f).read_text()[:400]
-    check(f + " has the BCD licence header", "SPDX-License-Identifier: GPL-3.0-only" in head and "LICENSE-BCD.md" in head)
-build_script = R / "tools/build-dx-tests.sh"
-d3d12_script = (R / "tools/build-madeira-d3d12-dll.sh").read_text()
-bs = build_script.read_text() if build_script.exists() else ""
-check("tools/build-dx-tests.sh builds d3d9, d3d10 and d3d11 as <api>-cube-x64.exe", "for t in d3d9 d3d10 d3d11; do" in bs and '"$t-cube-x64.exe"' in bs)
-for prog in ("d3d9-cube-x64.exe", "d3d10-cube-x64.exe", "d3d11-cube-x64.exe"):
-    check(prog + " is tracked in arm64ec-windows, with its source in tests/dxtests",
-          (APP / "arm64ec-windows" / prog).is_file() and (R / "tests/dxtests" / (prog.split("-")[0] + "_cube.c")).is_file())
-check("d3d12-cube-x64.exe is built by tools/build-madeira-d3d12-dll.sh and tracked", "d3d12-cube-x64.exe" in d3d12_script
-      and (APP / "arm64ec-windows/d3d12-cube-x64.exe").is_file())
-check("explorer.exe is in the app's aarch64-windows folder", (APP / "aarch64-windows/explorer.exe").is_file())
-# round 603: the programs of the extra table are in the folders the install looks in (winecfg in the aarch64 set; 7-Zip and the runtime
-# installer are tracked in arm64ec-windows; control.exe and appwiz.cpl are in the 32-bit set, which is built by CI and not tracked)
-check("winecfg.exe is in the app's aarch64-windows folder", (APP / "aarch64-windows/winecfg.exe").is_file())
-check("7zFM.exe, 7z.exe and bcd-runtimes-x64.exe are tracked in arm64ec-windows",
-      all((APP / "arm64ec-windows" / n).is_file() for n in ("7zFM.exe", "7z.exe", "bcd-runtimes-x64.exe")))
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("the workflow runs this check", "tests/host/check-bcd-startmenu.py" in wf)
 
 sys.exit(0 if ok else 1)

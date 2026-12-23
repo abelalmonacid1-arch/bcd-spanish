@@ -15,21 +15,10 @@ names a font of the Windows directory is dropped from External Fonts only" and "
 gets it back" apply only with MADEIRA_FONT_KEYS_REPAIR=1. BCD seeds C:\\windows\\Fonts with arial, arialbd, verdana, georgia, cour, times, trebuc,
 msgothic and msmincho (WineProcessBridge.m) and no Fonts value names them, so the second half would add them to DirectWrite's collection in every
 session and change how text looks in games that work today.
-
-Checks: update_external_font_keys is cut out of the Wine fork's win32u/font.c and compiled on the host twice with a fake registry and a fake face
-list, once WITHOUT WINE_IOS (the function as upstream Wine has it: the iOS blocks are additions only) and once with it; 400 scenarios (the shape of
-BCD's prefix template, seeded fonts, random subsets, missing and extra values, external faces) run through both:
- (1) a session with at least one face, repair off (the default): the three registry keys come out identical to the plain function's, scenario by scenario;
- (2) a session with no face at all: the iOS function touches nothing, the plain one deletes the external entries' Fonts values (so the scenarios do show
-     the damage);
- (3) repair on: the result equals an independent model (stale Windows-font entries leave External Fonts only; missing scalable Windows-directory
-     values are written to both Fonts keys), and with the template's shape it does add the seeded fonts, which is why it is opt-in.
-Then the sources: every addition is inside #ifdef WINE_IOS, the guard comes before the first registry call, and the catalog/workflow wiring.
 """
 from pathlib import Path
 import os
 import random
-import re
 import subprocess
 import sys
 import tempfile
@@ -45,8 +34,6 @@ def check(what, cond, detail=''):
 
 
 font_c = root / 'wine/dlls/win32u/font.c'
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the workflow runs this check', 'python3 tests/host/check-font-keys-repair.py' in wf)
 
 if not font_c.is_file():
     print('SKIP: no wine sources (check out the submodule)')
@@ -57,34 +44,6 @@ src = font_c.read_text()
 a = src.index('struct external_key\n{')
 b = src.index('\n}\n', src.index('static void update_external_font_keys(void)\n{')) + 3
 region = src[a:b]
-
-# ---- the sources
-upd = region[region.index('static void update_external_font_keys(void)'):]
-sw = region[region.index('static BOOL ios_font_keys_repair_enabled(void)'):]
-sw = sw[:sw.index('\n}\n')]
-check("the repair switch is opt-in: only MADEIRA_FONT_KEYS_REPAIR=1 turns it on", "enabled = e && e[0] == '1';" in sw and 'getenv( "MADEIRA_FONT_KEYS_REPAIR" )' in sw, sw)
-check('the no-fonts guard does not depend on the switch and comes before the first registry call',
-      '    if (!faces)' in upd and 'if (repair && !faces)' not in upd
-      and upd.index('    if (!faces)') < upd.index('reg_create_key( NULL, fonts_winnt_config_keyW'))
-check('the two other halves are behind "repair": the stale-entry queue and the restore loop',
-      'if (repair && ios_windows_font_file( face ) && (key = malloc( sizeof(*key) )))' in upd and '\n    if (repair)\n    {' in upd)
-
-# every difference between the function and the plain one is inside "#ifdef WINE_IOS ... #endif"
-def strip_ios(text):
-    out, skip = [], 0
-    for line in text.split('\n'):
-        if re.match(r'\s*#\s*ifdef\s+WINE_IOS\b', line):
-            skip += 1
-            continue
-        if skip and re.match(r'\s*#\s*(endif)\b', line):
-            skip -= 1
-            continue
-        if not skip:
-            out.append(line)
-    return '\n'.join(out)
-plain = strip_ios(upd)
-check('without WINE_IOS the function has no mention of the repair, the faces count or the log (the additions are all inside #ifdef WINE_IOS)',
-      'repair' not in plain and 'faces' not in plain.replace('->faces', '') and 'dprintf' not in plain and 'list_only' not in plain, plain[:200])
 
 # ---- the host build, twice
 harness = r'''

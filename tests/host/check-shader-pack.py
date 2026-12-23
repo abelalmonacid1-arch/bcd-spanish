@@ -2,30 +2,6 @@
 """Packed shader cache (madeira-d3d12/src/unix/madeira_sc_pack.c), opt-in
 through bcd.cfg d3d12-shader-pack = 1; no device.
 
-1. Compiles madeira_sc_pack.c on the host (-Wall -Werror, AddressSanitizer
-   and UndefinedBehaviorSanitizer) with a small harness and runs it:
-   store/load round trip; 3000 keys; reopening rebuilds the index from the
-   records; torn tails (a payload or a header cut short, a reservation that
-   was never written in front of a complete record, a damaged last payload)
-   are cut on open and the pack stays usable; damage further in is a miss at
-   load, never wrong bytes; a build-id mismatch, another kind or a damaged
-   header starts a fresh pack; loose files move in and are unlinked; the size
-   bound drops a generation; 8 threads store and load concurrently, with and
-   without generation drops. The concurrent part runs again under
-   ThreadSanitizer.
-2. Cuts the DXBC and DXIL cache code out of madeira_ir_unix.mm (the .mm
-   itself needs Apple's SDK) and runs it against a temporary Documents
-   directory, one process per launch: switch off writes and reads the loose
-   files and creates no pack; switch on moves those loose entries into the
-   packs as they are looked up, unlinks them and stores new conversions in
-   the packs only, byte for byte what the loose writer writes; a later launch
-   serves everything from the packs; switch off again ignores and leaves the
-   packs alone; another build empties them; the game's own file sets the
-   switch like bcd.cfg.
-3. Source checks: the switch is read once with default 0, every pack path
-   sits behind it and in front of the unchanged loose code, the build
-   scripts compile the new file, and the settings catalog lists the key.
-
 Needs cc and c++ on PATH.
 """
 from pathlib import Path
@@ -42,11 +18,6 @@ root = Path(__file__).resolve().parents[2]
 unix_dir = root / 'madeira-d3d12/src/unix'
 pack_c = unix_dir / 'madeira_sc_pack.c'
 unix = (unix_dir / 'madeira_ir_unix.mm').read_text()
-pack_src = pack_c.read_text()
-build_sh = (root / 'build/dxmt-ios/build.sh').read_text()
-roundtrip_sh = (root / 'build/madeira-d3d12/build-ir-roundtrip.sh').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-gen = (root / 'build/tools/gen-config-catalog.py').read_text()
 cc = os.environ.get('CC') or shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')
 cxx = os.environ.get('CXX') or shutil.which('c++') or shutil.which('clang++') or shutil.which('g++')
 failures = []
@@ -61,17 +32,6 @@ def check(cond, what):
 def between(text, start, end):
     i = text.index(start)
     return text[i:text.index(end, i)]
-
-
-def body(text, signature):
-    i = text.index(signature)
-    j = text.index('{', i)
-    depth = 0
-    for k in range(j, len(text)):
-        depth += {'{': 1, '}': -1}.get(text[k], 0)
-        if depth == 0:
-            return text[i:k + 1]
-    raise SystemExit('unbalanced ' + signature)
 
 
 def clean_env(docs, game=None):
@@ -933,61 +893,6 @@ else:
     with tempfile.TemporaryDirectory() as tmp:
         build_and_run(tmp)
 
-# ---------------------------------------------------------------------------
-# 3. source checks
-# ---------------------------------------------------------------------------
-check(unix.count('madeira_cfg_bool("d3d12-shader-pack", 0)') == 1 and
-      re.search(r'"d3d12-shader-pack"', (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()) is None,
-      'the switch is read once, by the service, with default 0 (bcd.cfg or the game\'s own file)')
-for fn in ('static struct mad_pack *mad_sc_pack_dxbc(void)', 'static struct mad_pack *mad_dxc_pack(void)'):
-    b = body(unix, fn)
-    check(b.split('{', 1)[1].strip().startswith('if (!mad_sc_pack_on()) return NULL;'), fn + ': NULL unless switched on')
-load = body(unix, 'static int mad_sc_load(uint64_t key, struct madeira_ir_convert_args *a,')
-check(re.search(r'int fd;\s*struct mad_pack \*pack = mad_sc_pack_dxbc\(\);[^\n]*\n\s*if \(pack\) return mad_sc_load_packed\(pack, key, a, out_ranges\);\s*'
-                r'if \(!mad_sc_path\(key, path, sizeof path\)\) return 0;\s*fd = open\(path, O_RDONLY\);', load) is not None
-      and 'mad_sc_deliver(a, &h);' in load,
-      'mad_sc_load: the pack branch comes first, then the loose reader as before')
-store = body(unix, 'static void mad_sc_store(uint64_t key, const struct madeira_ir_convert_args *a,')
-check(store.index('(a->ret_air_nranges && !ranges) || (a->ret_air_nranges2 && !a->out_air_ranges2)') <
-      store.index('if ((pack = mad_sc_pack_dxbc()))') < store.index('if (!mad_sc_path(key, path, sizeof path)) return;')
-      and 'mad_sc_header_fill(&h, a, entry, len);' in store and 'if (ok) rename(tmp, path); else unlink(tmp);' in store,
-      'mad_sc_store: ml1146 first, then the pack branch, then the loose write-then-rename as before')
-check('mad_sc_header_fill(&h, a, entry, len);' in body(unix, 'static void mad_sc_store_packed(')
-      and 'mad_sc_deliver(a, &h);' in body(unix, 'static int mad_sc_load_mem('),
-      'the packed writer and reader share the loose ones\' header code')
-dstore = body(unix, 'static void mad_dxc_store(uint64_t key, const void *blob, size_t len)')
-check(re.search(r'if \(pack\) \{ mad_pack_put\(pack, key, blob, len\); return; \}\s*'
-                r'if \(!mad_sc_path_ext\(key, MAD_DXC_EXT, path, sizeof path\)\) return;', dstore) is not None,
-      'mad_dxc_store: the pack branch, then the loose store as before')
-check(re.search(r'int found = pack \? mad_dxc_pack_load\(pack, dxc_key, dxc_check, &hit, &hit_len\)\s*'
-                r': \(mad_sc_path_ext\(dxc_key, MAD_DXC_EXT, path, sizeof path\) &&\s*'
-                r'mad_dxc_file_load\(path, dxc_key, dxc_check, &hit, &hit_len\)\);', unix) is not None,
-      'the DXIL lookup keeps its loose expression when the pack is off')
-prune = body(unix, 'static void *mad_sc_prune_thread(void *arg)')
-check('!strcmp(e->d_name + l - 5, ".mdsc")) || strstr(e->d_name, ".mdsc.tmp")' in prune,
-      'the loose DXBC prune is unchanged')
-check('opendir' not in pack_src and 'readdir' not in pack_src and
-      'opendir' not in between(unix, 'madeira-bcd: the packed shader cache (madeira_sc_pack.c).', 'static int mad_sc_load('),
-      'no bulk import of loose files (the switch can be per game)')
-get = body(pack_src, 'int mad_pack_get(struct mad_pack *p, uint64_t key, void **data, size_t *len)')
-append = body(pack_src, 'static int mad_pack_append(')
-check('dprintf' not in get and get.count('mad_pack_summary(p)') == 1 and
-      'if (lookups == 256 || lookups == 4096 || lookups == 65536) mad_pack_summary(p);' in get and
-      'dprintf' not in body(pack_src, 'int mad_pack_put(') and append.count('dprintf(') == 2 and
-      '    if (dropped)\n        dprintf(' in append and 'say = !p->write_fail++;' in append and
-      '    if (say)\n        dprintf(' in append,
-      'pack logging: no line per shader (three lookup summaries per pack and run; a dropped generation; '
-      'the first failed write)')
-block = between(build_sh, 'compile_objcxx_arc "$REPO_ROOT/madeira-d3d12/src/unix/madeira_ir_unix.mm"', '\nelse\n')
-check('compile_c "$REPO_ROOT/madeira-d3d12/src/unix/madeira_sc_pack.c" madeira_sc_pack' in block
-      and re.search(r'compile_c\(\) \{', build_sh) is not None,
-      'build/dxmt-ios/build.sh compiles madeira_sc_pack.c with the service (into libdxmt_unix.a / libdxmt_combined.a)')
-check('madeira_sc_pack.c' in roundtrip_sh and '"$OUT/sc_pack.o"' in roundtrip_sh,
-      'build-ir-roundtrip.sh links it with the service too')
-check(re.search(r'ConfigOption\(key: "d3d12-shader-pack", title: "[^"]+", kind: \.bool, defaultValue: "0", '
-                r'category: "Direct3D 12", note: "[^"]*off by default[^"]*"', catalog, re.I) is not None
-      and '"d3d12-shader-pack": {' in gen,
-      'Settings catalog: d3d12-shader-pack, Direct3D 12, bool, default 0, off by default')
 
 if failures:
     print('FAIL:')

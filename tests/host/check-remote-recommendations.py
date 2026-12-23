@@ -4,33 +4,20 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """BCD's recommended settings as data, online (owner's decision, 2026-10-18).
 
-The lists moved from Swift literals (GameRecommendations.swift) to recommended/recommendations.json,
-which every build bundles and BCD's public repository serves
+recommended/recommendations.json is bundled with every build and served by the public repository
 (GameRecommendationsList.swift reads it, GameRecommendationsSource.swift fetches and checks it).
-This check proves:
+The app's files are compiled and run:
 
-  - the built-in list equals the Swift literals it replaced, byte for byte, on a 12 GB phone, an
-    8 GB one and a 16 GB iPad: every rule's file text, switches, title and version, with the
-    owner's one change of 2026-10-18 (its first line says "# BCD's recommended settings for"
-    where it said "# Madeira's"). The literals are tests/host/fixtures/recommendations/
-    GameRecommendations-a9851601.swift.txt, compiled beside the new code; a rule whose version
-    was raised since may differ, a lower version or a missing rule fails;
-  - games are recognised as before: every path of a generated corpus the literals matched gets
-    the same rule (a path they did not match may match a newer rule);
   - the layout: unknown fields, wrong types, lines, minBuild / maxBuild;
   - the pipeline, with a stand-in network: offline and 404 keep the list in use (a 404 quietly),
-    bad JSON, an unknown field, a removed rule or a
-    lowered rule version are rejected and logged, an older or equal list is "up to date", a newer
+    bad JSON, an unknown field, a removed rule or a lowered rule version are rejected and logged, an older or equal list is "up to date", a newer
     one is used, kept, and used again at the next start, a kept file that no longer reads is
     dropped for the built-in list, a newer built-in list wins over an older download, the start's
-    check waits 6 hours after an answer, two refreshes share one fetch;
-  - the wiring: the Xcode project (the two Swift files, the JSON as a resource), LibraryModel's
-    start hook, the CI step, the URL, and no "Madeira" in what the model says.
+    check waits 6 hours after an answer, two refreshes share one fetch.
 
---require-swift turns a missing compiler into a failure (macOS CI).
+--require-swift turns a missing compiler into a failure.
 """
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -42,10 +29,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / 'app' / 'Madeira'
 JSON_PATH = ROOT / 'recommended' / 'recommendations.json'
-FIXTURE = ROOT / 'tests' / 'host' / 'fixtures' / 'recommendations' / 'GameRecommendations-a9851601.swift.txt'
-FIXTURE_SHA256 = '5dbaaa4d9382e0aad3ab0dd82a5cef088df7dd8fa34742dfe079a1b4c08e08f0'   # 2026-10-28: three /// comment lines put in English (privacy); no literal changed   # git show a9851601:app/Madeira/GameRecommendations.swift
-HEADER = ('// SPDX-License-Identifier: GPL-3.0-only\n// Copyright 2026 thebcd69 (BCD)\n'
-          '// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.\n')
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--require-swift', action='store_true')
@@ -60,11 +43,6 @@ def check(what, ok, detail=''):
         failures.append(what)
 
 
-def block(source, start, end):
-    i = source.index(start)
-    return source[i:source.index(end, i) + len(end)]
-
-
 def strict_json(data):
     """JSON with no key twice in an object (the app's reader would keep one of them silently)."""
     def pairs(items):
@@ -77,12 +55,6 @@ def strict_json(data):
 
 
 # ---- the files ----------------------------------------------------------------------------------
-source = (APP / 'GameRecommendationsSource.swift').read_text()
-listing = (APP / 'GameRecommendationsList.swift').read_text()
-lists = (APP / 'GameRecommendations.swift').read_text()
-for path in (APP / 'GameRecommendationsSource.swift', APP / 'GameRecommendationsList.swift'):
-    check(f'{path.name}: BCD\'s licence header', path.read_text().startswith(HEADER))
-check(f'{Path(__file__).name}: BCD\'s licence header', Path(__file__).read_text().split('\n', 1)[1].startswith(HEADER.replace('// ', '# ')))
 data = JSON_PATH.read_bytes()
 try:
     doc = strict_json(data)
@@ -92,53 +64,6 @@ except ValueError as e:
 check('recommendations.json: format 1, a version, a date, rules ending with "standard"',
       bool(doc) and doc.get('format') == 1 and isinstance(doc.get('version'), int) and doc['version'] >= 1
       and re.fullmatch(r'\d{4}-\d{2}-\d{2}', doc.get('generated', '')) is not None and doc['rules'][-1]['id'] == 'standard')
-check('the frozen Swift literals are a9851601\'s GameRecommendations.swift, byte for byte (three comment lines in English since 2026-10-28)',
-      hashlib.sha256(FIXTURE.read_bytes()).hexdigest() == FIXTURE_SHA256)
-check('GameRecommendations.swift holds no list any more (one source: the JSON)',
-      'static let rdr2Steam' not in lists and 'config: """' not in lists and 'env.MADEIRA_' not in lists)
-
-# ---- the wiring ---------------------------------------------------------------------------------
-project = (ROOT / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
-for name, build, ref in (('GameRecommendationsList.swift', 'A1000BA0', 'A2000BA0'),
-                         ('GameRecommendationsSource.swift', 'A1000BA1', 'A2000BA1')):
-    check(f'{name} is in the app\'s sources ({build}/{ref})',
-          project.count(f'{build} /* {name} in Sources */') == 2 and project.count(f'{ref} /* {name} */') == 3
-          and f'{ref} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {name}; sourceTree = "<group>"; }};' in project)
-resources = block(project, 'A3000003 /* Resources */ = {', '};')
-check('recommendations.json is a bundle resource of the app (A1000BA2/A2000BA2, ../recommended from app/)',
-      'A2000BA2 /* recommendations.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = recommendations.json; '
-      'path = ../recommended/recommendations.json; sourceTree = SOURCE_ROOT; };' in project
-      and 'A1000BA2 /* recommendations.json in Resources */ = {isa = PBXBuildFile; fileRef = A2000BA2 /* recommendations.json */; };' in project
-      and 'A1000BA2 /* recommendations.json in Resources */,' in resources and project.count('A1000BA2') == 2
-      and (ROOT / 'app' / '..' / 'recommended' / 'recommendations.json').resolve() == JSON_PATH.resolve())
-check('the app reads the bundled copy', 'Bundle.main.url(forResource: "recommendations", withExtension: "json")' in source)
-library = (APP / 'Library.swift').read_text()
-init = block(library, '    private init() {', '\n    }\n')
-check('LibraryModel.init starts the check after the library took its lists; a newer list goes into use only with no game '
-      'running, and re-applies them',
-      '        applyRecommendations()\n        RecommendationsSource.start(idle: { [weak self] in self?.current == nil && '
-      'wine_process_is_running() == 0 }, onChange: { [weak self] in self?.applyRecommendations() })   // BCD: ' in init)
-check('the hook is the library\'s one use of the model', len(re.findall(r'\bRecommendationsSource\b', library)) == 1)
-workflow = (ROOT / 'build/obj/build-definition.txt').read_text()
-check('mk/checks.txt runs this check next to the recommended-settings one',
-      'python3 tests/host/check-remote-recommendations.py --require-swift' in workflow
-      and workflow.index('check-game-recommendations.py') < workflow.index('check-remote-recommendations.py') < workflow.index('check-autotune.py'))
-check('the address: the public repository, raw, main',
-      'URL(string: "https://raw.githubusercontent.com/ssig33/bcd-games/main/recommended/recommendations.json")!' in source
-      and source.count('https://') == 2)   # the one above and the one in the header comment
-model = source[source.index('// MARK: - The model'):]
-said = re.findall(r'"((?:[^"\\]|\\.)*)"', model)
-check('nothing the model says or logs names Madeira', not any('Madeira' in s for s in said), [s for s in said if 'Madeira' in s])
-check('a refresh logs with the [recs] tag; a 404 is logged quietly (not as an error)',
-      'LogStore.shared.log("[recs] no online list yet (404); ' in source
-      and 'no online list yet (404); \\(current.origin.rawValue) list v\\(current.version) stays")\n' in source)
-
-try:
-    strict_json(b'{"a": 1, "a": 2}')
-    twice = False
-except ValueError:
-    twice = True
-check('JSON with a key twice in an object is refused', twice)
 
 # ---- the Swift fixture ------------------------------------------------------------------------
 STUBS = r'''
@@ -171,101 +96,14 @@ RecommendationsStore.directory = support
 RecommendationsStore.build = 602
 let builtInData = try! Data(contentsOf: repoJSON)
 
-// MARK: 1. The built-in list is the Swift literals it replaced
+// MARK: 1. The built-in list
 
 let builtInFile = try! RecommendationsFile.parse(builtInData)
 let active = GameRecommendations.active
 check(active.origin == .builtIn && active.version == builtInFile.version && active.rules.count == builtInFile.list(build: 602, origin: .builtIn).rules.count,   // round 632: three rules start with build 632
       "the app starts with the built-in list")
-var same = 0, newer = 0
-for ram: UInt64 in [11_695 << 20, 7_500 << 20, 16 << 30] {
-    GameRecommendations.deviceRAMBytes = ram
-    OldGameRecommendations.deviceRAMBytes = ram
-    for old in OldGameRecommendations.all {
-        guard let new = active.recommendations.first(where: { $0.id == old.id }) else {
-            check(false, "\(old.id): the rule is gone"); continue
-        }
-        check(new.version >= old.version, "\(old.id): version \(new.version) is lower than the literal's \(old.version)")
-        guard new.version == old.version else { newer += 1; continue }
-        same += 1
-        check(new.title == old.title && new.config == old.config && new.fileText == old.fileText, "\(old.id): its file text")
-        check(new.avx == old.avx && new.nvidia == old.nvidia && new.wineVCRT == old.wineVCRT && new.fastSync == old.fastSync
-              && new.semaphoreFastPath == old.semaphoreFastPath && new.fpsMode == old.fpsMode && new.resolution == old.resolution
-              && new.display == old.display && new.smallRAMConfig == old.smallRAMConfig, "\(old.id): its switches")
-        check(new.switchSummary == old.switchSummary && new.summary(home: true) == old.summary(home: true), "\(old.id): its summary")
-    }
-}
-GameRecommendations.deviceRAMBytes = 11_695 << 20
-OldGameRecommendations.deviceRAMBytes = 11_695 << 20
-let oldOrder = OldGameRecommendations.all.map(\.id)
-check(active.recommendations.map(\.id).filter(oldOrder.contains) == oldOrder, "the rules keep the literals' order (the first match wins)")
-print("PASS: \(same / 3) rules equal the Swift literals on 12 GB, 8 GB and 16 GB devices, file text, switches and summaries"
-      + (newer > 0 ? " (\(newer / 3) at a newer version)" : ""))
 
-// MARK: 2. Games are recognised as before
-
-let steamRoots = [#"C:\Program Files (x86)\Steam\steamapps\common"#, #"D:\SteamLibrary\steamapps\common"#,
-                  #"E:\Games\STEAMAPPS\COMMON"#, "F:/Lib/steamapps/common"]
-let otherRoots = [#"C:\Games"#, #"D:\Some Folder\Sub"#]
-let folders = ["Red Dead Redemption 2", "Grand Theft Auto V Enhanced", "Grand Theft Auto V", "Ghost of Tsushima DIRECTOR'S CUT",
-               "Ghost of Tsushima", "GodOfWar", "God of War", "Horizon Zero Dawn", "Horizon Forbidden West Complete Edition",
-               "Ratchet & Clank - Rift Apart", "Crysis Remastered", "Crysis 2 Remastered", "Crysis 3 Remastered", "MSFS2024",
-               "Counter-Strike Global Offensive", "Breakneck", "Portal 2", "Horizon Zero Dawn Remastered", "GTAV Enhanced Copy"]
-let programs = ["RDR2.exe", "PlayRDR2.exe", "PlayGTAV.exe", "GTA5_Enhanced.exe", "GTA5.exe", "GhostOfTsushima.exe", "GoW.exe",
-                "HorizonZeroDawn.exe", "HorizonForbiddenWest.exe", "RiftApart.exe", "CrysisRemastered.exe", "Crysis2Remastered.exe",
-                "Crysis3Remastered.exe", "FlightSimulator2024.exe", "cs2.exe", "Warcraft II BNE.exe", "Breakneck.exe", "foo.exe",
-                "vc_redist.x64.exe", "GoWR.exe", "Crysis.exe", "FlightSimulator.exe", "HorizonZeroDawnRemastered.exe", "start.bat",
-                "launch.cmd", "crs-handler.exe"]
-let appIDs: [Int?] = [nil, 1174180, 3240220, 271590, 2215430, 1593500, 1151640, 2420110, 1895880, 1715130, 2096600, 2096610,
-                      2537590, 730, 432940, 620, 1]
-let besides: [[String]] = [[], ["GTA5_Enhanced.exe"], ["GTA5.exe"], ["GTA5_Enhanced.exe", "GTA5.exe"]]
-var compared = 0, recognised = 0, newlyRecognised = 0
-func compare(_ path: String, _ app: Int?, _ files: Set<String>) {
-    let exists: (String) -> Bool = { files.contains($0.lowercased()) }
-    let before = OldGameRecommendations.match(windowsPath: path, steamAppID: app, fileExists: exists)?.id
-    let now = GameRecommendations.match(windowsPath: path, steamAppID: app, fileExists: exists)?.id
-    compared += 1
-    if let before {
-        recognised += 1
-        check(now == before, "\(path) (App ID \(app.map(String.init) ?? "none")): \(now ?? "none") instead of \(before)")
-    } else if now != nil {
-        newlyRecognised += 1
-    }
-}
-for root in steamRoots + otherRoots {
-    for folder in folders {
-        for name in [folder, folder.uppercased()] {
-            for app in appIDs {
-                compare(root + #"\"# + name, app, [])
-                compare(root + #"\"# + name + #"\"#, app, [])
-            }
-        }
-    }
-}
-for root in steamRoots + otherRoots {
-    for folder in ["Red Dead Redemption 2", "Grand Theft Auto V Enhanced", "Grand Theft Auto V", "Some Game"] {
-        for sub in ["", #"\Bin64"#] {
-            let dir = (root + #"\"# + folder + sub).replacingOccurrences(of: "/", with: #"\"#)
-            for program in programs {
-                for name in [program, program.uppercased(), program.lowercased()] {
-                    for files in besides {
-                        let set = Set(files.map { (dir + #"\"# + $0).lowercased() })
-                        for app in [nil, 1174180, 271590, 620] as [Int?] {
-                            compare(root + #"\"# + folder + sub + #"\"# + name, app, set)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-for path in ["", #"C:\"#, "C:", #"\\"#, "steamapps", #"steamapps\common"#, #"x\steamapps\common\"#] {
-    for app in appIDs { compare(path, app, []) }
-}
-print("PASS: \(compared) paths, the \(recognised) the literals recognised get the same rule"
-      + (newlyRecognised > 0 ? " (\(newlyRecognised) more match newer rules)" : ""))
-
-// MARK: 3. The layout
+// MARK: 2. The layout
 
 func object(_ data: Data) -> [String: Any] { try! JSONSerialization.jsonObject(with: data) as! [String: Any] }
 func data(_ object: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted]) }
@@ -323,7 +161,7 @@ check(kind(addLine("breakneck", ["line": "swap-mb = 1024", "minBuild": 601, "max
 check(kind(addLine("breakneck", "# a comment the file may carry")) == .ok, "comments")
 print("PASS: the layout (unknown fields, types, lines, builds)")
 
-// MARK: 4. minBuild / maxBuild
+// MARK: 3. minBuild / maxBuild
 
 let gated = try! RecommendationsFile.parse(editRule("breakneck") { r in
     r["config"] = (r["config"] as! [Any]) + [["line": "env.MADEIRA_FEX_AVX = 1", "minBuild": 601],
@@ -344,7 +182,7 @@ check(newRule.list(build: 649, origin: .builtIn).match(windowsPath: #"C:\G\NewGa
       "a rule's minBuild")
 print("PASS: minBuild and maxBuild, for a line and a rule")
 
-// MARK: 5. The pipeline, with a stand-in network
+// MARK: 4. The pipeline, with a stand-in network
 
 func online(_ json: Data) -> RecommendationsFetch { .ok(json: json) }
 func bumped(_ version: Int, rdr2: Int? = nil) -> Data {
@@ -491,9 +329,6 @@ RecommendationsSource.start(idle: { true }, onChange: { })
 RecommendationsSource.start(idle: { true }, onChange: { })
 try? await Task.sleep(nanoseconds: 300_000_000)
 check(fetches == 0, "an answer an hour ago: the start does not ask")
-check(![RecommendationsRefreshResult.upToDate(version: 1), .updated(version: 2, changed: ["X", "Y"]), .updated(version: 2, changed: []),
-        .offline(version: 1, origin: .builtIn, notPublished: true), .offline(version: 1, origin: .downloaded, notPublished: false),
-        .rejected(reason: "x", version: 1)].contains { $0.message.contains("Madeira") }, "no message names Madeira")
 print("PASS: offline and 404 keep the list (quietly), bad JSON, unknown fields, removed or "
       + "lowered rules are rejected, older lists are up to date, a newer one is used, kept and read again (while a game runs: "
       + "kept for the next start), a broken kept file falls back, a newer build wins, one fetch at a time, 6 hours between "
@@ -524,14 +359,6 @@ with tempfile.TemporaryDirectory(prefix='bcd-remote-recs-') as directory:
             raise SystemExit('Swift compiler required for the remote recommendations fixture')
         print('SKIP: Swift compiler unavailable; macOS CI runs this check with --require-swift')
     else:
-        old_src = FIXTURE.read_text()
-        # The owner's change of 2026-10-18: a list's first line says BCD; nothing else of the literals changes.
-        check('the literals carry eighteen "# Madeira\'s recommended settings for" lines, now "# BCD\'s"',
-              old_src.count("        # Madeira's recommended settings for ") == 18)
-        old_src = old_src.replace("        # Madeira's recommended settings for ", "        # BCD's recommended settings for ")
-        old_src = re.sub(r'\bGameRecommendations\b', 'OldGameRecommendations', old_src)
-        old_src = re.sub(r'\bGameRecommendation\b', 'OldGameRecommendation', old_src)
-        (tmp / 'Old.swift').write_text(old_src)
         (tmp / 'Stubs.swift').write_text(STUBS)
         (tmp / 'Extras.swift').write_text(EXTRAS)
         (tmp / 'main.swift').write_text(MAIN)
@@ -539,9 +366,9 @@ with tempfile.TemporaryDirectory(prefix='bcd-remote-recs-') as directory:
         binary = tmp / 'bcd-remote-recs-check'
         built = subprocess.run([compiler] + [str(APP / n) for n in ('GameRecommendations.swift', 'GameRecommendationsList.swift',
                                                                     'GameRecommendationsSource.swift')]
-                               + [str(tmp / n) for n in ('Old.swift', 'Stubs.swift', 'Extras.swift', 'main.swift')]
+                               + [str(tmp / n) for n in ('Stubs.swift', 'Extras.swift', 'main.swift')]
                                + ['-o', str(binary)], capture_output=True, text=True)
-        check('the fixture compiles (the app\'s files, the literals as OldGameRecommendations)', built.returncode == 0,
+        check('the fixture compiles', built.returncode == 0,
               built.stderr[-4000:])
         if built.returncode == 0:
             env = dict(os.environ, BCD_RECS_JSON=str(JSON_PATH), BCD_RECS_WORK=str(tmp / 'work'))

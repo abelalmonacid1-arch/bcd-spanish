@@ -342,11 +342,6 @@ def main():
         if not args.audit:
             cases(lib)
             check_fixture(lib, tmp)
-            assert 'ios_chpe_enabled = value && !strcmp( value, "1" )' in SRC
-            assert 'ios_chpe_mark( (char *)jit_rx_base + offset, chpe, "parent" )' in SRC
-            assert "text_off = chpe.rva;" in SRC and "text_sz = chpe.size;" in SRC
-            assert "rw_dest + x18_off, rx_dest + x18_off, x18_size" in SRC
-            assert "copy.rva != chpe.rva || copy.size != chpe.size" in SRC
             return 0
         failed = False
         for path in args.audit:

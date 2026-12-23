@@ -9,13 +9,9 @@ FEX's alias table (Source/Windows/ARM64EC/IosJitAlias.cpp) had no entry for it (
 block"). The game's emulator received 120 aliases at registration and 184 image copies after; the table holds 256 and refused the
 rest silently. The xtajit64 source (build/src/fex-xtajit64) gives the array 1024 entries but keeps the limit in force at 256 unless
 env.MADEIRA_FEX_ALIAS_MAX names more (ProcessInit), and puts the table's fill and refusals into the miss line.
-
-Checks (FEX tree: FEX_SRC, default build/src/fex-xtajit64): IosJitAlias.cpp, compiled on the host with stub headers, refuses the
-257th distinct image by default (counted, untranslatable) and takes it with the limit at 1024, clamps the limit to 256..1024, and
-translates below the limit; the ProcessInit and miss-line code; the catalog, list row and auto-tune rule.
 """
 from pathlib import Path
-import json, os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -29,7 +25,6 @@ def check(what, cond, detail=''):
 
 fex = Path(os.environ.get('FEX_SRC', root / 'build/src/fex-xtajit64'))
 alias_src = fex / 'Source/Windows/ARM64EC/IosJitAlias.cpp'
-module_src = fex / 'Source/Windows/ARM64EC/Module.cpp'
 
 DRIVER = r'''
 #include <cstdio>
@@ -88,21 +83,10 @@ void ios_fex_mono_report_armed(uint64_t, uint64_t) {}
 }
 '''
 
-if alias_src.exists() and module_src.exists() and shutil.which('c++'):
+if alias_src.exists() and shutil.which('c++'):
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         dst = alias_src.parent
-        a = alias_src.read_text()
-        m = module_src.read_text()
-        check('the array has 1024 places, the limit in force is 256, refusals are counted where the stats read them',
-              'constexpr int kMaxEntries = 1024;' in a and 'static int g_AliasCap = 256;' in a and 'if (count >= g_AliasCap) {' in a
-              and '__atomic_fetch_add(&g_AliasRefused, 1, __ATOMIC_RELAXED);' in a and 'static uint64_t refused = 0;' not in a)
-        pi = m[m.index('NTSTATUS ProcessInit() {'):]
-        check('ProcessInit reads env.MADEIRA_FEX_ALIAS_MAX after logging is up and says the limit only when the key is set',
-              'const char* CapOpt = getenv("MADEIRA_FEX_ALIAS_MAX");' in pi and pi.index('FEX::Windows::Logging::Init();') < pi.index('MADEIRA_FEX_ALIAS_MAX')
-              and 'if (Cap > 0) {' in pi and '"[iOS-alias] madeira-bcd alias table limit {} (MADEIRA_FEX_ALIAS_MAX={}) exe={}"' in pi)
-        check('the miss line says how full the table is and how many copies it refused',
-              '"[iOS-xquery] MISS tracker={} addr={:#x} rev={:#x} alias-table={}/{} refused={}"' in m)
         stub = t / 'stub'
         for name, text in STUBS.items():
             (stub / name).parent.mkdir(parents=True, exist_ok=True)
@@ -124,21 +108,5 @@ if alias_src.exists() and module_src.exists() and shutil.which('c++'):
 else:
     print('skip the FEX part: no FEX tree (set FEX_SRC) or no c++')
 
-cat = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-check('the catalog documents it (default 256)', re.search(r'key: "env\.MADEIRA_FEX_ALIAS_MAX"[^\n]*kind: \.int, defaultValue: "256"', cat) is not None)
-recs = json.loads((root / 'recommended/recommendations.json').read_text())
-bl = next((r for r in recs['rules'] if r['id'] == 'borderlands-goty-enhanced'), None)
-check('Borderlands GOTY Enhanced\'s list: the bigger table from build 624, the pure-x64 images without a pool copy',
-      bl is not None and {'line': 'env.MADEIRA_FEX_ALIAS_MAX = 1024', 'minBuild': 624} in bl['config']
-      and {'line': 'env.MADEIRA_X64_IMAGE_NOCOPY = 1', 'minBuild': 576} in bl['config'] and bl['match']['steamAppIDs'] == [729040])
-rules = (root / 'build/tools/autotune_rules.py').read_text()
-r = rules[rules.index('"id": "pool-copy-rip-fex-table-miss"'):]
-r = r[:r.index('\n    },\n')]
-check('auto-tune gives the line after the miss and stops once the bigger table is in force',
-      '"lines": ["env.MADEIRA_FEX_ALIAS_MAX = 1024"]' in r and 's("[iOS-alias] madeira-bcd alias table limit 1024")' in r and '"noFix"' not in r)
-exp = json.loads((root / 'tests/fixtures/autotune/borderlands-goty-cryptnet-pool-rip-2026-10-29.expect').read_text())
-check('V0FQAS\'s fixture: trying the line', exp['status'] == 'trying' and exp['next'] == ['env.MADEIRA_FEX_ALIAS_MAX = 1024'], exp)
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-fex-alias-capacity.py' in wf)
 print('PASS: FEX alias capacity' if ok else 'FAIL: FEX alias capacity')
 raise SystemExit(0 if ok else 1)

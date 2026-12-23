@@ -10,10 +10,6 @@ handed out each root and removed it from the shared list (Wine's own behaviour, 
 session (Steam's Dock host, a launcher) took every root, a later one found none, and its TLS failed. The WoW64 path has enumerated
 with a per-thread position since 2026-09-27; the 64-bit path now uses the same function (ios_enum_root_certs_cursor), so the list is
 never consumed, and each finished walk logs how many roots it got ("[root-store]").
-
-Checks: the function compiled on the host with the real pthread calls and driven from threads: one walk gets every root in order
-(a small buffer gets the size and the same root again), a second thread later gets them all too, the list stays whole, an idle
-walk restarts after 10 s, one line per finished walk; the source: both call tables use the cursor, nothing removes or frees a root.
 """
 from pathlib import Path
 import re, shutil, subprocess, tempfile
@@ -29,12 +25,6 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-enum64 = src[src.index('static NTSTATUS enum_root_certs( void *args )'):]
-enum64 = enum64[:enum64.index('\n}\n') + 3]
-check('the 64-bit call uses the per-thread cursor and removes nothing', 'return ios_enum_root_certs_cursor( args );' in enum64
-      and 'list_remove' not in enum64 and 'free(' not in enum64)
-check('the WoW64 call uses the same function', 'return ios_enum_root_certs_cursor( &params );' in src and 'ios_enum_root_certs_wow' not in src)
-check('no root is removed or freed anywhere after the load', 'list_remove( &cert->entry )' not in src)
 cur = src[src.index('#define IOS_ROOT_CURSORS 32'):]
 cur = cur[:cur.index('\nconst unixlib_entry_t __wine_unix_call_funcs[]')]
 
@@ -106,7 +96,5 @@ if cc:
                   sum('[root-store] madeira-bcd: thread' in l and 'enumerated 5 root certificate(s), 5 in the shared list' in l for l in out) == 2
                   and 'list 5' in out, out)
             check('a walk idle for more than 10 s starts again from the first root', 'idle-restart A' in out, out)
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-crypt32-root-enum.py' in wf)
 print('PASS: crypt32 root enumeration' if ok else 'FAIL: crypt32 root enumeration')
 raise SystemExit(0 if ok else 1)

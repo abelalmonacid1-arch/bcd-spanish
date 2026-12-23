@@ -8,26 +8,9 @@ when it lies inside it, and the valve's [0x7c00000000, host limit) does), and fr
 4 MB-aligned gap there: "[va-scan] FAILED window=0x7c00000000..0x8000000000 size=0x400000", then
 "[alloc-fail] ml798 FEXAlloc could not allocate bytes=0x1748", a trap in libarm64ecfex.dll and exit
 c000001d. With the key the valve's first attempt starts N MB above the arena's base.
-
-Checks:
-  - ios_steer_floor, cut out of virtual_ios.c and run on the host:
-    - unset, empty, 0, a non-number, a leading space or a minus sign: the bound is 0x7c00000000
-      (ios_steer_slot) and nothing is logged;
-    - 6144: the bound is 0x7c00000000 + 6 GB = 0x7d80000000, one log line however often it is asked;
-    - a value past the arena's size: the bound is the arena's end (the band is closed to the valve);
-    - an arena that is not the one at 0x7c00000000 (SC_PA_POOLS: 0x7d00000000): the bound stays
-      ios_steer_slot, one "not applied" line;
-    - no arena yet: the bound is ios_steer_slot and nothing is latched, so the next call applies it;
-  - the valve's two FEX-band attempts both start at that bound, every other range it uses is
-    unchanged, and the call site skips the attempt only when the key moved the bound;
-  - the switch is read once; the settings catalog source lists it; the rule, the recommended
-    list and the allowed names carry it; CI runs this check.
-The host run is skipped when no C compiler is found.
 """
 from pathlib import Path
-import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -46,35 +29,7 @@ def check(what, cond):
 
 start = src.index("static ULONG_PTR ios_steer_floor( void )")
 fn = src[start:src.index("\n}\n", start) + 3]
-check("the switch is read once", src.count('getenv( "MADEIRA_FEX_BAND_KEEP_MB" )') == 1)
-check("the slot is still 0x7C00000000", "static const ULONG_PTR ios_steer_slot = 0x7C00000000;" in src)
 
-# The valve: both attempts in the FEX band start at the bound; the second range and the pool slots are as before.
-valve = src[src.index("ULONG_PTR steer_lo = ios_steer_floor();"):src.index("if (!sst && ios_steer_n < IOS_STEER_MAX)")]
-check("the first attempt starts at the bound",
-      "ULONG_PTR steer_lo = ios_steer_floor();\n"
-      "                /* madeira-bcd: [arena-guard] (off unless env.MADEIRA_ARENA_GUARD = 1; ios_steer_top_slot_usable): the FEX arena\n"
-      "                 * lies in the valve's top slot, so the bound is the host ceiling and the valve goes straight to its second\n"
-      "                 * range, as a MADEIRA_FEX_BAND_KEEP_MB bound at the ceiling already does. */\n"
-      "                if (!ios_steer_top_slot_usable()) steer_lo = (ULONG_PTR)host_addr_space_limit;\n"
-      "                NTSTATUS sst = (steer_lo != ios_steer_slot && steer_lo >= (ULONG_PTR)host_addr_space_limit)\n"
-      "                               ? STATUS_NO_MEMORY\n"
-      "                               : allocate_virtual_memory( ret, size_ptr, type, protect,\n"
-      "                                                          steer_lo,\n"
-      "                                                          (ULONG_PTR)host_addr_space_limit,\n"
-      "                                                          0, 0 );\n" in valve)
-check("the retry after reclaiming starts at the bound",
-      "sst = (steer_lo != ios_steer_slot && steer_lo >= (ULONG_PTR)host_addr_space_limit)\n"
-      "                          ? STATUS_NO_MEMORY\n"
-      "                          : allocate_virtual_memory( ret, size_ptr, type, protect,\n"
-      "                                                     steer_lo,\n"
-      "                                                     (ULONG_PTR)host_addr_space_limit, 0, 0 );\n" in valve)
-check("the second range is still [0x7400000000, ios_spill_cap), twice",
-      valve.count("0x7400000000ULL, ios_spill_cap, 0, 0 )") == 2)
-check("the bound is asked for once per steer, and no other call in the valve names ios_steer_slot",
-      valve.count("ios_steer_floor()") == 1 and valve.count("ios_steer_slot,") == 0)
-check("the bound is used nowhere else", src.count("ios_steer_floor()") == 1)
-check("the pool-slot walk still skips ios_steer_slot", "if (slot == ios_steer_slot) continue;" in src)
 
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if not cc:
@@ -183,23 +138,6 @@ int main( int argc, char **argv )
             if not good:
                 print(out)
 
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-fex-band-keep.py" in wf)
-gen = (R / "build/tools/gen-config-catalog.py").read_text()
-check("the settings catalog source lists env.MADEIRA_FEX_BAND_KEEP_MB", '"env.MADEIRA_FEX_BAND_KEEP_MB": {' in gen)
-
-import importlib.util
-spec = importlib.util.spec_from_file_location("autotune_rules", R / "build/tools/autotune_rules.py")
-rules = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(rules)
-rule = [r for r in rules.RULES if r["id"] == "fex-band-steer-keep"]
-check("the auto-tune rule adds the line", len(rule) == 1 and rule[0]["lines"] == ["env.MADEIRA_FEX_BAND_KEEP_MB = 6144"])
-
-recs = json.loads((R / "recommended/recommendations.json").read_text())
-nr = [r for r in recs["rules"] if r["id"] == "no-rest-for-the-wicked"]
-check("the recommended list has the line for build 576 and up",
-      len(nr) == 1 and {"line": "env.MADEIRA_FEX_BAND_KEEP_MB = 6144", "minBuild": 576} in nr[0]["config"])
-check("the recommended list is the Steam game 1371980", len(nr) == 1 and nr[0]["match"]["steamAppIDs"] == [1371980])
 
 print("PASS: FEX band keep" if ok else "FAILED: FEX band keep")
 sys.exit(0 if ok else 1)

@@ -2,19 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""Round 624's log-only lines in the unix ntdll: where they are printed and what bounds them (no Wine runs; text checks).
+"""Round 624's log-only lines in the unix ntdll and wineserver: what they print and what bounds them (compiled and run on the host; no Wine runs).
 
 Each line answers a question a round-624 log could not:
-  [sub-floor-image] ml1300 (virtual_ios.c): which program file the game loaded at a fixed address below 4 GB before "Disable Mandatory
-      ASLR" (The First Berserker: Khazan SD2T3N/GWFN34, Demon Slayer 2): native images only, 16 lines a session at most, inside the ml938
-      sub-floor block (so only an image whose preferred base is below 4 GB);
-  [x86_obj] @RBX-0x30..-8 (signal_arm64_ios.c): the 48 bytes before RBX next to the existing @RBX+0..+0x30 row (the KINGDOM HEARTS launcher's
-      NULL allocator, 8X1X2V/7EHABT/S5EPGT), through the same fault-safe Mach read, only for an RBX at or above 0x10030;
   [va-owners] (virtual_ios.c): whose big reservations fill the map when a big reserve is refused (GTA V Legacy S59TH0: Social Club's Chromium
       helper; 7 more logs of the class): every [bigres-use] range carries the PEB that reserved it; per owner, ranges, reserved and committed
       MB and whether that process still runs; the five largest ranges with their owner; 3 blocks a session at most (compiled and run here);
-  [footprint] rev=r624 90% of the limit (virtual_ios.c): once a session, with the thread count, and the next full cycle walks [phys-map]
-      (Counter-Strike: Source CB02MM, killed at the 2.3 GB limit of a 4 GB phone): from the fast sampler and the slow cycle both;
   [reg-miss] (wineserver request_ios.c): with env.MADEIRA_REG_TRACE = 1 only, each failed registry request's request and reply trace, 400
       at most (Far Cry 3's updater: "Cannot find essential information in the registry"); the filter is compiled and run here.
 A line that changes behaviour does not belong here; these only print.
@@ -35,34 +28,10 @@ def check(what, cond, detail=''):
 
 
 virt = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-blk = virt[virt.index('    /* ml938: this image wanted a base iOS will never give us'):]
-blk = blk[:blk.index('ios_register_subfloor_image( (unsigned long long)image_info->base,')]
-check('[sub-floor-image] ml1300 is printed in the ml938 sub-floor block (preferred base below 4 GB), before the window is registered',
-      'image_info->base && image_info->base < 0x100000000ull' in blk and '"[sub-floor-image] ml1300 %s: preferred %#llx mapped at %p (delta %#llx), %s, DYNAMIC_BASE=%d\\n"' in blk)
-check('... for the program\'s own images only (not Wine\'s builtins), 16 lines a session at most',
-      'if (!image_info->wine_builtin)' in blk and 'if (InterlockedIncrement( &subfloor_told ) <= 16)' in blk)
-check('... reading DllCharacteristics from the header of the image\'s own kind (PE32 or PE32+)',
-      '((IMAGE_NT_HEADERS64 *)nt)->OptionalHeader.DllCharacteristics' in blk and '((IMAGE_NT_HEADERS32 *)nt)->OptionalHeader.DllCharacteristics' in blk)
-check('... and it prints only', virt.count('[sub-floor-image]') == 1 and 'subfloor_told' not in virt.replace(blk, ''))
 
-sig = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
-row = sig[sig.index('"[x86_obj] @RBX+0..+0x30:'):]
-row = row[:row.index('/* Also dump [RCX..RCX+0x30]')]
-check('[x86_obj] @RBX-0x30..-8 follows the @RBX+0..+0x30 row, only for RBX >= 0x10030, through mach_vm_read_overwrite',
-      'if (live_rbx >= 0x10030)' in row and 'mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)(live_rbx - 0x30), sizeof(before),' in row
-      and '"[x86_obj] @RBX-0x30..-8: %016llx %016llx %016llx %016llx %016llx %016llx\\n"' in row and sig.count('@RBX-0x30') == 1)
-
-# [va-owners]: the table carries the owner, the report runs at the three refusals, and its output on a fake table
+# [va-owners]: the table carries the owner; the report's output on a fake table
 note = virt[virt.index('static void ios_bigres_note( void *base, size_t size )\n{'):]
 note = note[:note.index('\n}\n') + 3]
-check('every big reservation records the PEB that made it, and a reused slot starts its counts at zero',
-      'static struct { uint64_t base, size, committed; unsigned commits; void *owner; uint64_t hw; } ios_bigres_tab[IOS_BIGRES_MAX];' in virt
-      and '.owner = ios_jit_current_peb();' in note and '.committed = 0;' in note and '.commits = 0;' in note
-      and '.hw = 0;' in note)   # round 2026-11-17 (K2): the highest commit end of a range, for [bigres-hw]
-check('the owner report runs at a complete "NO GAP FITS" walk and at the two refused jumbo reserves, nowhere else',
-      virt.count('ios_va_owners_report( "') == 3 and 'if (!truncated) ios_va_owners_report( "no gap fits" );' in virt
-      and 'ios_bigres_report( "jumbo reserve failed" ); ios_va_owners_report( "jumbo reserve failed" );' in virt
-      and 'ios_bigres_report( "hinted jumbo retry exhausted" ); ios_va_owners_report( "hinted jumbo retry exhausted" );' in virt)
 rep = virt[virt.index('static void ios_va_owners_report( const char *why )\n{'):]
 rep = rep[:rep.index('\n}\n') + 3]
 harness = r'''
@@ -114,30 +83,10 @@ with tempfile.TemporaryDirectory() as tmp:
               and ' +16384 MB' in rows[1] and ' +4096 MB' in rows[2] and ' +1024 MB' in rows[3] and ' +512 MB' in rows[4], '\n'.join(rows))
         check('at most 3 blocks a session', out.count('[va-owners] rev=r624') == 3 and 'why=fourth' not in out)
 
-# the 90 % one-shot
-at90 = virt[virt.index('static int ios_footprint_at90( unsigned long long mb )\n{'):]
-at90 = at90[:at90.index('\n}\n') + 3]
-check('[footprint] rev=r624 90% of the limit: once a session, limit = what is left before jetsam + what is used, the thread count',
-      'static int said;' in at90 and 'if (said) return 0;' in at90 and 'limit = mb + left;' in at90 and 'mb * 10 < limit * 9' in at90
-      and 'task_threads( mach_task_self(), &acts, &nacts )' in at90 and 'mach_port_deallocate( mach_task_self(), acts[ti] );' in at90
-      and 'vm_deallocate( mach_task_self(), (vm_address_t)acts, nacts * sizeof(*acts) );' in at90)
-check('... asked from the fast sampler and from the slow cycle (a 2.3 GB-limit phone never reaches the fast cadence)',
-      virt.count('if (ios_footprint_at90( mb ) && !physmap_at90) physmap_at90 = 1;') == 1
-      and virt.count('if (ios_footprint_at90( fp_mb ) && !physmap_at90) physmap_at90 = 1;') == 1)
-check('... and the walk runs once more for it, then never again for it',
-      'if (cycle == 2 || (cycle % ios_warmer_sweep_cycles()) == 0 || physmap_at90 == 1)' in virt and 'if (physmap_at90 == 1) physmap_at90 = 2;' in virt)
-
-# [reg-miss]: keyed, failed registry requests only, 400 at most, both request paths, never when Wine's own debug trace is on
+# [reg-miss]: keyed, failed registry requests only, 400 at most
 req = (root / 'build/wineserver/request_ios.c').read_text()
 want = req[req.index('static int ios_reg_trace_want( enum request req, unsigned int error )\n{'):]
 want = want[:want.index('\n}\n') + 3]
-check('[reg-miss] is read from env.MADEIRA_REG_TRACE once ("1" only) and stops at 400 requests',
-      'getenv( "MADEIRA_REG_TRACE" )' in want and "mode = e && e[0] == '1' && !e[1];" in want and '<= 400' in want
-      and req.count('MADEIRA_REG_TRACE') == 2)
-check("... both request paths ask it after the handler, only when Wine's own trace is off, and print the request and the reply",
-      req.count('else if (ios_reg_trace_want( req, current->error )) ios_reg_trace( req, &reply );') == 1
-      and req.count('else if (ios_reg_trace_want( req, current->error )) ios_reg_trace( req, reply );') == 1
-      and 'fputs( "[reg-miss] ", stderr );\n    trace_request();\n    fputs( "[reg-miss] ", stderr );\n    trace_reply( req, reply );' in req)
 REG_HEAD = r'''
 #include <stdio.h>
 #include <stdlib.h>

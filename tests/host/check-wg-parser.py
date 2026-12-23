@@ -1,112 +1,12 @@
 #!/usr/bin/env python3
-"""winegstreamer's wg_parser on libavformat (build/ntdll-unix/wg_parser_av_ios.c); no Wine runs.
-
-1. Source checks on build/ntdll-unix/winegstreamer_unixlib_ios.c: both unix call tables follow
-   dlls/winegstreamer/unixlib.h `enum unix_funcs` entry for entry, every wg_parser entry that
-   upstream wg_parser.c thunks for wow64 (X64) has a wow64 thunk here, the kill switches
-   (MADEIRA_WG_PARSER=0 -> STATUS_NOT_IMPLEMENTED in create; MADEIRA_WG_VIDEO=0 -> no MP4) are
-   wired, the round tag is logged, the Apple backend TU is built and archived, and the iOS FFmpeg
-   configuration (build/ffmpeg/build.sh) has the mov demuxer and NO H.264/HEVC/AAC decoder, and the
-   app target links the FFmpeg archives and the Apple media frameworks.
-2. Builds a host (Linux) FFmpeg 7.1.5 from the same pinned tarball with the same component set as
-   build/ffmpeg/build.sh (mp3/wav/mov demuxers, mpegaudio parser, mp1/mp2/mp3 + PCM decoders), plus
-   TEST-ONLY pieces used to synthesise inputs and to stand in for AudioToolbox: the mp2 and aac
-   encoders, the mp4 muxer, and the aac decoder (inside the stub AAC backend only).  Cached.
-3. Compiles the production core under ASan/UBSan with a synthetic PE read thread that follows
-   media_source.c / quartz_parser.c read_thread() exactly, and stub decoder backends of the
-   wg_parser_backend_ios.h shape (VideoToolbox is not available on Linux: the stub "decodes" a
-   synthetic H.264 elementary stream whose packets carry their display index, into NV12 pictures
-   with a known pattern; the AAC stub wraps libavcodec's aac decoder, optionally one packet late).
-   MP3/WAV: bit-exact passthrough, seek + stop, conversions, MPEG layer II/III decode, refusals,
-   read errors, disconnect.  MP4: two streams, B-frame reorder, every output pixel format checked
-   pixel by pixel (NV12/I420/YV12/YUY2/BGRx/BGRA/RGBA, bottom-up), interleaved and one-sided
-   consumption (packet queue), keyframe seek + exact trim, stop, earliest-buffer mode, the
-   MADEIRA_WG_VIDEO=0 path, unsupported video / audio codecs, compressed-output refusal, a backend
-   that refuses to open, and the deduplicated, bounded log.
-
-Environment: MADEIRA_FFMPEG_TARBALL (default: build/ffmpeg/src/ffmpeg-7.1.5.tar.xz, the tracked
-source tarball),
-MADEIRA_HOST_FFMPEG (prefix of an existing host build), MADEIRA_TEST_MP3 (an .mp3 to decode;
-default: a Windows system MP3 under /mnt/c when present, otherwise the real-MP3 case is skipped).
-"""
+"""winegstreamer's wg_parser on libavformat (build/ntdll-unix/wg_parser_av_ios.c); no Wine runs."""
 from pathlib import Path
 import hashlib, os, re, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 core = root / "build/ntdll-unix/wg_parser_av_ios.c"
-glue = (root / "build/ntdll-unix/winegstreamer_unixlib_ios.c").read_text()
-apple = (root / "build/ntdll-unix/wg_parser_apple_ios.c").read_text()
-build_sh = (root / "build/ntdll-unix/build.sh").read_text()
-unixlib_h = (root / "wine/dlls/winegstreamer/unixlib.h").read_text()
-upstream = (root / "wine/dlls/winegstreamer/wg_parser.c").read_text()
 
-# ------------------------------------------------------------------ 1. source checks
-enum_body = unixlib_h[unixlib_h.index("enum unix_funcs"):]
-enum_body = enum_body[enum_body.index("{") + 1:enum_body.index("unix_wg_funcs_count")]
-enum_names = re.findall(r"\b(unix_wg_\w+)\s*,", enum_body)
-assert len(enum_names) == 37, enum_names
-
-def table(name):
-    body = glue[glue.index("const unixlib_entry_t %s[] =" % name):]
-    body = body[body.index("{") + 1:body.index("};")]
-    rows = re.findall(r"^\s*(\w+),\s*/\*\s*(unix_wg_\w+)\s*\*/", body, re.M)
-    assert [r[1] for r in rows] == enum_names, (name, [r[1] for r in rows])
-    return dict((r[1], r[0]) for r in rows)
-
-native = table("__wine_unix_call_funcs")
-wow64 = table("__wine_unix_call_wow64_funcs")
-for n in enum_names:
-    if n.startswith("unix_wg_parser_"):
-        assert native[n] != "wma_not_implemented" and wow64[n] != "wma_not_implemented", n
-x64 = set(re.findall(r"X64\((wg_parser_\w+)\)", upstream))
-assert x64 == {"wg_parser_connect", "wg_parser_push_data", "wg_parser_stream_get_current_format",
-               "wg_parser_stream_get_codec_format", "wg_parser_stream_enable", "wg_parser_stream_get_buffer",
-               "wg_parser_stream_copy_buffer", "wg_parser_stream_get_tag"}, x64
-for n in enum_names:
-    if not n.startswith("unix_wg_parser_"):
-        continue
-    if n[len("unix_"):] in x64:
-        assert wow64[n].startswith("wow64_"), ("pointer-carrying entry needs a wow64 thunk", n, wow64[n])
-    else:
-        assert wow64[n] == native[n], ("scalar-only entry should share the 64-bit entry", n)
-create = glue[glue.index("static NTSTATUS wgp_create( void *args )"):]
-create = create[:create.index("\n}\n")]
-assert 'getenv( "MADEIRA_WG_PARSER" )' in glue and "wg_parser_switch_on()" in create
-assert create.index("wg_parser_switch_on()") < create.index("return STATUS_NOT_IMPLEMENTED;") < create.index("calloc(")
-assert "pthread_once( &wgp_config_once, wgp_configure )" in create
-configure = glue[glue.index("static void wgp_configure(void)"):]
-configure = configure[:configure.index("\n}\n")]
-assert 'getenv( "MADEIRA_WG_VIDEO" )' in glue and "wg_video_switch_on()" in configure
-assert "mav_configure( video, &mav_apple_video_backend, &mav_apple_audio_backend, native )" in configure
-assert '#include "wg_parser_av_ios.c"' in glue
-csrc = core.read_text()
-assert '#define MAV_TAG "[wg-parser] ml1990 "' in csrc and "#define MAV_MAX_LOGS 64" in csrc
-# the Apple backend: its own TU, no Wine header, built and archived
-assert "#include \"windef.h\"" not in apple and "wine/" not in re.sub(r"/\*.*?\*/", "", apple, flags=re.S)
-assert '"$BUILD_DIR/wg_parser_apple_ios.c"' in build_sh and '"$OBJ_DIR/wg_parser_apple_ios.o"' in build_sh
-for sym in ["VTDecompressionSessionCreate", "CMVideoFormatDescriptionCreateFromH264ParameterSets",
-            "CMVideoFormatDescriptionCreateFromHEVCParameterSets", "kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange",
-            "AudioConverterFillComplexBuffer", "kAudioConverterDecompressionMagicCookie"]:
-    assert sym in apple, sym
-ff = (root / "build/ffmpeg/build.sh").read_text().replace("\r\n", "\n")
-args = ff[ff.index("CONFIG_ARGS=("):]
-args = args[:args.index("\n)\n")]
-assert "--enable-demuxer=mp3,wav,mov" in args, "mov demuxer"
-for flag in ["--disable-gpl", "--disable-nonfree", "--disable-version3", "--disable-everything"]:
-    assert flag in args, ("LGPL-only configuration", flag)
-for bad in ["h264", "hevc", "aac"]:
-    assert not re.search(r"--enable-(decoder|parser)=[^\n]*\b%s\b" % bad, args), ("patent-encumbered decoder enabled", bad)
-pbx = (root / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-# The project has several targets; the app's Frameworks phase is the one that links libFEXCore.a.
-phase = next(p for p in re.findall(r"isa = PBXFrameworksBuildPhase;.*?\);", pbx, re.S) if "libFEXCore.a in Frameworks" in p)
-for fw in ["VideoToolbox", "CoreMedia", "CoreVideo", "AudioToolbox", "CoreFoundation"]:
-    assert "/* %s.framework in Frameworks */" % fw in phase, ("framework not linked", fw)
-for lib in ["libavformat", "libavcodec", "libswresample", "libavutil"]:
-    assert "/* %s.a in Frameworks */" % lib in phase, ("FFmpeg archive not linked", lib)
-print("PASS: call tables match enum unix_funcs; wow64 thunks; kill switches (MADEIRA_WG_PARSER, MADEIRA_WG_VIDEO); "
-      "Apple backend built/archived/linked; FFmpeg has mov and no H.264/HEVC/AAC decoder")
-
-# ------------------------------------------------------------------ 2. host FFmpeg
+# ------------------------------------------------------------------ 1. host FFmpeg
 tarball = os.environ.get("MADEIRA_FFMPEG_TARBALL") or str(root / "build/ffmpeg/src/ffmpeg-7.1.5.tar.xz")
 FLAGS = [
     "--disable-everything", "--disable-autodetect", "--disable-gpl", "--disable-nonfree", "--disable-version3",
@@ -123,7 +23,6 @@ if not prefix:
     key = hashlib.sha256(" ".join(FLAGS).encode()).hexdigest()[:12]
     prefix = str(Path.home() / ".cache/madeira-host-ffmpeg" / ("7.1.5-" + key))
     if not (Path(prefix) / "lib/libavformat.a").exists():
-        assert tarball and Path(tarball).exists(), "no FFmpeg tarball at build/ffmpeg/src (tracked) and no MADEIRA_FFMPEG_TARBALL"
         src = Path(prefix + "-src")
         src.mkdir(parents=True, exist_ok=True)
         if not (src / "ffmpeg-7.1.5/configure").exists():
@@ -137,7 +36,7 @@ if not prefix:
         subprocess.run(["make", "install"], cwd=bld, check=True, stdout=log, stderr=subprocess.STDOUT)
 inc, lib = Path(prefix) / "include", Path(prefix) / "lib"
 
-# ------------------------------------------------------------------ 3. the core under ASan
+# ------------------------------------------------------------------ 2. the core under ASan
 harness = r"""
 #include "wg_parser_av_ios.c"
 #include <libavutil/intreadwrite.h>

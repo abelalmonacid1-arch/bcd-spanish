@@ -13,23 +13,13 @@ image at map time and points the browser app's GetRenderProcessHandler slot at i
 This checks the patch structurally for every analysed helper build
 (ios_sch_builds), without a Wine run and without reproducing the helper's own
 code (the owner's SocialClubHelper.exe is never committed):
-  - the call site sits after relocation and before the section protections and
-    the eager JIT-pool copy, so the copy of .text carries the thunk;
   - each build's thunk is tests/host/sc-render-handler.S assembled against that
     build's RVAs, and a self-consistent position-independent x64 blob: its
     rip-relative rel32 displacements land exactly on the cache slot and the
     three helper routines it names (operator new, the renderer-app constructor
     and the handler getter), each the start of a guarded digest window; its
     short branches stay inside the blob; it ends in ret;
-  - ios_sch_mismatch guards every byte it relies on: it selects the build by its
-    TimeDateStamp and SizeOfImage, then requires that build's .text/.data
-    layout, code-byte digests, the four CefApp vtable slots in the view or
-    preferred base, and zero (or int3) destinations. The additional
-    renderer-loop adapter and WebKit callback are executed by
-    check-sc-render-loop.py;
-  - every hook overwrites only bytes inside a guarded digest window;
-  - the guard and the writes are gated by MADEIRA_SC_RENDER_HANDLER and
-    MADEIRA_SC_CEF and by the image being SocialClubHelper.exe.
+  - every hook overwrites only bytes inside a guarded digest window.
 Needs python3 and binutils (as, ld, objcopy).
 madeira-bcd: without GNU as (the macOS runner's `as` is Apple's) the thunk is not reassembled and a note says so;
 every other check runs. MADEIRA_SC_ASM=1 forces the reassembly (GNU-compatible tools first on PATH).
@@ -60,11 +50,6 @@ root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 
 
-def function(source, signature):
-    start = source.index(signature)
-    return source[start:source.index('\n}', start) + 2] + '\n'
-
-
 def define(name):
     m = re.search(r'#define %s\s+(0x[0-9a-fA-F]+u?|[0-9]+)' % name, native)
     t = m.group(1).rstrip('uU')
@@ -85,20 +70,6 @@ def table(name):
 def value(token):
     return define(token) if token.startswith('IOS') else int(token, 16)
 
-
-# --- call site ----------------------------------------------------------------
-mapper = function(native, 'static NTSTATUS map_image_into_view(')
-call = mapper.index('ios_sc_render_handler_patch( ptr, total_size, nt, sec, nt_name );')
-assert mapper.index('rel = process_relocation_block( ptr + rel->VirtualAddress, rel, delta );') < call, \
-    'the patch runs after relocation'
-assert call < mapper.index('mprotect_exec(sec_addr, sec_size, prot);'), 'before the eager JIT-pool copy'
-# the per-section protection pass that first marks exec pages comes after the call too
-assert call < mapper.index('set_vprot( view, ptr + sec[i].VirtualAddress, size, vprot )'), \
-    'before the section protections'
-
-SLOT_B = define('IOS_SCH_SLOT_BROWSER')
-SLOT_R = define('IOS_SCH_SLOT_RENDERER')
-assert (SLOT_B, SLOT_R) == (3, 4)
 
 # Each build's thunk callees beyond ios_sch_builds: operator new and the
 # renderer app's constructor (both guarded as digest windows).
@@ -195,36 +166,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-sc-rph-') as name:
                 (build['name'], hex(site), 'hook overwrites only guarded bytes')
         print('PASS: %s: the thunk is sc-render-handler.S at 0x%x; its rel32s hit the cache, new, ctor and getter; '
               '%d hooks stay inside guarded windows' % (build['name'], THUNK, len(hooks)))
-
-# --- the guard and the writes -------------------------------------------------
-guard = function(native, 'static const char *ios_sch_mismatch(')
-for need in ('TimeDateStamp == ios_sch_builds[k].stamp', 'SizeOfImage == ios_sch_builds[k].size',
-             'total_size < build->size', 'IMAGE_FILE_MACHINE_AMD64', 'VirtualAddress == IOS_SCH_TEXT',
-             'VirtualAddress == build->data', 'build->code[k].sha256', 'IOS_SCH_SLOT_BROWSER',
-             'IOS_SCH_SLOT_RENDERER', 'build->get_handler', 'build->get_null', 'build->webkit',
-             'build->blob[k].fill', 'build->zero[k].len'):
-    assert need in guard, need
-# the vtable base is read from a slot (the helper is mapped high but runs at its
-# preferred base through the sub-floor when its directory is not applied), and
-# accepted only as the view or the preferred base.
-assert '*vtbase = vb[IOS_SCH_SLOT_BROWSER] - build->get_handler;' in guard, 'derives the vtable base from a slot'
-assert "!= IOS_SCH_IMAGE_BASE" in guard and '*vtbase != b' in guard, 'base is the view or the preferred base'
-
-patch = function(native, 'static void ios_sc_render_handler_patch(')
-assert 'MADEIRA_SC_RENDER_HANDLER' in patch and 'ios_sc_cef_enabled()' in patch
-assert 'MADEIRA_SC_IPC_SPLIT' in patch
-assert 'ios_sc_path_is_helper(' in patch, 'only SocialClubHelper.exe'
-assert patch.index('if ((why = ios_sch_mismatch(') < patch.index('memcpy( base + build->blob[k].rva'), \
-    'the guard runs before any write'
-after = patch[patch.index('if ((why = ios_sch_mismatch('):]
-assert after.index('return;') < after.index('memcpy('), 'a mismatch returns before writing'
-assert '((ULONG64 *)(base + build->vt_browser))[IOS_SCH_SLOT_RENDERER] = vtbase + build->thunk;' \
-    in patch, 'points the browser app slot 4 at the thunk, in the vtables\' own base'
-# The CefApp change is still only browser slot 4. The separate render-process
-# handler vtable's WebKit callback now initializes and pumps the renderer loop.
-assert 'vt_renderer' not in patch and 'SLOT_BROWSER]' not in patch, \
-    'CefApp browser slot 3 and the renderer app vtable are unchanged'
-assert '((ULONG64 *)(base + build->vt_rph))[0] = vtbase + build->loop_init;' in patch
-print('PASS: guarded CefApp slot 4 change and render-process-handler WebKit callback are wired')
-
-print('PASS: [sc-rph] renderer-process-handler patch is wired, guarded and self-consistent')

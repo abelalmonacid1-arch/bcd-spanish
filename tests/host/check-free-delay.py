@@ -10,8 +10,6 @@ against stubs for the view tree, the clock and NtFreeVirtualMemory, and checks:
     while more than 128 MB are held, through the bypass (never re-held);
   - unset holds for 2000 ms (the fork keeps the default its games were tested
     with; upstream made it opt-in), 2000 holds, MADEIRA_FREE_DELAY_MS=0 holds nothing;
-  - the NtFreeVirtualMemory call site drains first and only takes size-0,
-    page-aligned MEM_RELEASE calls;
   - ios_fd_reuse (MADEIRA_FREE_DELAY_REUSE, default on): a reservation at an
     explicit address whose range meets the same program's held releases and no
     other view frees exactly those held ranges first (out of the ring, through
@@ -22,12 +20,7 @@ against stubs for the view tree, the clock and NtFreeVirtualMemory, and checks:
     program's held release, a changed view, a commit, a placeholder replacement,
     a touching block and a request without an address change nothing;
     MADEIRA_FREE_DELAY_REUSE=0 keeps the refusal, and with MADEIRA_FREE_DELAY_MS=0
-    nothing is held, so nothing changes;
-  - its call sites: NtAllocateVirtualMemory[Ex] call it only for a request with
-    an address, right before their one generic allocation, virtual_map_section
-    only for a view with a base (not a placeholder replacement) before map_view,
-    and allocate_virtual_memory never (Madeira's own fixed placements, such as
-    the jumbo slot walk, keep their behaviour).
+    nothing is held, so nothing changes.
 Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
 """
 from pathlib import Path
@@ -40,48 +33,6 @@ native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 
 start = native.index('#define IOS_FD_N 256')
 block = native[start:native.index('#endif', native.index('static int ios_fd_take('))]
-
-free_fn = native[native.index('NTSTATUS WINAPI NtFreeVirtualMemory( HANDLE process'):]
-site = free_fn[free_fn.index('base = ROUND_ADDR( addr, page_mask );'):][:700]
-assert 'if (!ios_fd_bypass)' in site and 'ios_fd_drain( 0 );' in site
-assert site.index('ios_fd_drain( 0 );') < site.index('ios_fd_take( base, &held )')
-assert 'if (type == MEM_RELEASE && !size && base == addr)' in site
-assert 'if (t == 1) { *addr_ptr = base; *size_ptr = held; return STATUS_SUCCESS; }' in site
-assert 'if (t == 2) return STATUS_MEMORY_NOT_ALLOCATED;' in site
-
-def body(signature):
-    b = native[native.index(signature):]
-    return b[:b.index('\n}\n')]
-
-assert native.index('static unsigned int ios_fd_reuse( const void *addr, SIZE_T size, ULONG type );') \
-    < native.index('static unsigned int virtual_map_section( HANDLE handle,'), 'declared before its first caller'
-section = body('static unsigned int virtual_map_section( HANDLE handle,')
-call = 'if (base && !(alloc_type & MEM_REPLACE_PLACEHOLDER)) ios_fd_reuse( base, size, MEM_RESERVE );'
-assert section.count('ios_fd_reuse(') == 1
-assert section.index('if (!(size = ROUND_SIZE( 0, size, page_mask ))) return STATUS_INVALID_PARAMETER;') \
-    < section.index(call) < section.index('server_enter_uninterrupted_section( &virtual_mutex, &sigset );') \
-    < section.index('res = map_view( &view, base, size, alloc_type, vprot, limit_low, limit_high, 0 );'), \
-    'the view\'s final range, before map_view and outside virtual_mutex'
-nt = native[native.index('static inline __attribute__((always_inline)) NTSTATUS ios_nt_impl_NtAllocateVirtualMemory( HANDLE process'):]
-nt = nt[:nt.index('static inline __attribute__((always_inline)) NTSTATUS ios_nt_impl_NtAllocateVirtualMemoryEx(')]
-assert nt.count('ios_fd_reuse(') == 1
-assert 'if (!ios_steered && *ret) ios_fd_reuse( *ret, *size_ptr, type );\n' \
-       '            if (!ios_steered)\n' \
-       '                st = allocate_virtual_memory( ret, size_ptr, type, protect, 0, limit, 0, 0 );' in nt, \
-    'only with an address, right before the generic allocation'
-ex = body('static inline __attribute__((always_inline)) NTSTATUS ios_nt_impl_NtAllocateVirtualMemoryEx(')
-assert ex.count('ios_fd_reuse(') == 1
-# round 631 (R4 S3): the generic allocation keeps the ask's address and size for the V8-table zone after it
-assert 'if (!caged && *ret) ios_fd_reuse( *ret, *size_ptr, type );\n' \
-       '            if (!caged)\n' \
-       '            {\n' \
-       '                void *ask_at = *ret;\n' \
-       '                SIZE_T ask_sz = *size_ptr;\n' \
-       '\n' \
-       '                st = allocate_virtual_memory( ret, size_ptr, type, protect,' in ex, \
-    'only with an address, right before the generic allocation'
-assert 'ios_fd_reuse' not in body('static NTSTATUS allocate_virtual_memory('), 'internal fixed placements unchanged'
-assert native.count('ios_fd_reuse(') == 5, 'the declaration, the definition and three callers'
 
 code = r'''
 #include <assert.h>

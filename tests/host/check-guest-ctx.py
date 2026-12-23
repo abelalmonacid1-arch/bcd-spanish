@@ -12,17 +12,7 @@ the guest stack. Compiles it (with ios_guest_ctx_read, ios_guest_ctx_image,
 ios_guest_ctx_hex and ios_guest_ctx_is_call, from the source) against a fake
 guest: an image at a 64 KB boundary, a stack holding a real return address
 (after an E8 call), one after an FF /2 [rip+d32] call, one after no call, and
-a pointer past SizeOfImage. Checks:
-  - the RIP line names the image and RVA, and dumps 0x200 bytes of code;
-  - only the two call sites are reported as return addresses, with their RVAs;
-  - an address outside every image is not reported;
-  - the saved RSP is used when the live one cannot be read;
-  - only the first 4 faults are described, and MADEIRA_GUEST_CTX=0 turns it off;
-and textually that the segv handler calls it after the ml885 exact-RIP line
-with the live SRA RSP (x23) and the saved one.
-Needs python3 and a C compiler (Linux or macOS).
-
-madeira-bcd: taken from upstream Madeira (101f43f, #526); MAP_FIXED instead of Linux's MAP_FIXED_NOREPLACE so it runs on a macOS host.
+a pointer past SizeOfImage.
 """
 from pathlib import Path
 import subprocess
@@ -152,9 +142,4 @@ with tempfile.TemporaryDirectory() as d:
         print(res.stdout, end='')
         assert res.returncode == 0, name + ' checks failed'
 
-# the call site: after the ml885 exact-RIP line, inside the resolved-RIP branch, live RSP first
-site = src[src.index('[guest-exact] ml885 block=%p rip=%p x86='):]
-site = site[:site.index('unresolved: %s')]
-assert '(bytes unreadable)' in site and site.index('(bytes unreadable)') < site.index('ios_guest_fault_context('), 'the call sits inside the if/else'
-assert 'ios_guest_fault_context( xrip, REGn_sig(23, context), cs[5] );' in site, 'not called with the live SRA RSP and the saved one'
 print('check-guest-ctx: ok')

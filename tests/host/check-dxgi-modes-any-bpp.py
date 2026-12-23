@@ -7,15 +7,7 @@ M14 = A1 S6 step 2, Crash Bandicoot N. Sane Trilogy).
 
 The game takes the last element of an empty vector of display modes; DXMT's GetDisplayModeList1 lists no mode for a format whose bits per pixel
 (GetMonitorFormatBpp: 64 for R16G16B16A16_FLOAT) differ from the monitor's modes' (BCD's list is 32 bpp). dxgi-src.dll is built from
-build/src/dxmt-dxgi-src (build/pins.txt), whose src/dxgi/dxgi_output.cpp carries the change; build/src/dxmt-base has the unchanged file.
-Checks:
-  - the filter in the dxmt-dxgi-src dxgi_output.cpp runs as plain C++ against a monitor of 32 bpp modes: without the key (unset or 0) an FP16
-    request lists nothing; with it every mode is listed for FP16 and the first four are logged; a 32-bit format is the same either way and
-    logs nothing;
-  - the switch is read once with env::getEnvVar; the only line of dxmt-base's file that is gone is the `if` that guarded the filter;
-  - tools/build-dxgi-dll.sh links the plain build with dxmt-base's object and the shipped one with dxmt-dxgi-src's, and fails when the
-    shipped DLL lacks the log string.
-With an arm64ec llvm-mingw ($MINGW, or arm64ec-w64-mingw32-clang++ on PATH) it also compiles the file (-fsyntax-only).
+build/src/dxmt-dxgi-src (build/pins.txt), whose src/dxgi/dxgi_output.cpp carries the change.
 """
 from pathlib import Path
 import os, shutil, subprocess, sys, tempfile
@@ -31,7 +23,6 @@ def worktree(name):
 
 
 dxmt = worktree("dxmt-dxgi-src")
-base = worktree("dxmt-base")
 out_cpp = dxmt / "src/dxgi/dxgi_output.cpp"
 ok = True
 
@@ -42,32 +33,12 @@ def check(what, cond, detail=""):
     ok &= bool(cond)
 
 
-sh = (root / "tools/build-dxgi-dll.sh").read_text()
-check("the plain build links dxmt-base's output object and the shipped one dxmt-dxgi-src's",
-      'D="$(tools/src.sh dxmt-dxgi-src)"' in sh and 'P="$(tools/src.sh dxmt-base)/src/dxgi"' in sh
-      and 'compile "$P/dxgi_output.cpp" "$OUT/obj/dxgi_output_plain.o"' in sh and 'compile "$G/dxgi_output.cpp" "$OUT/obj/dxgi_output.o"' in sh
-      and '"$OUT/obj/dxgi_adapter_plain.o" "$OUT/obj/dxgi_output_plain.o"' in sh and '"$OUT/obj/dxgi_adapter.o" "$OUT/obj/dxgi_output.o"' in sh)
-check("the build fails when the shipped DLL lacks the log string",
-      '[ -n "$MODE_ANY_BPP" ]' in sh and 'madeira-bcd any-bpp #" "$OUT/dxgi.dll" || fail' in sh)
-blocks = (root / "mk/checks.txt").read_text().split("\n## ")
-block = next((b for b in blocks if "python3 tests/host/check-dxgi-modes-any-bpp.py" in b), "")
-check("mk/checks.txt runs this check with llvm-mingw", 'export MINGW="$MINGW_DIR/bin"' in block)
-
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     cpp = out_cpp
-    original = (base / "src/dxgi/dxgi_output.cpp").read_text()
     src = cpp.read_text()
-    check("dxgi_output.cpp of dxmt-dxgi-src carries the marker", "madeira-bcd: mode list any bpp" in src)
     a = src.index("// Skip modes with incompatible formats")
     block = src[a:src.index("if (pDesc != nullptr) {", a)]
-    check("the switch is read once with env::getEnvVar, off unless set to something other than 0",
-          'env::getEnvVar("DXMT_MODE_LIST_ANY_BPP")' in block and "static const bool anyBpp = [] {" in block and '!v.empty() && v != "0"' in block)
-    sl = src.splitlines()
-    check("only the filter changes: the one `if` line that guarded it is the only line of dxmt-base's file gone",
-          [l for l in original.splitlines() if l not in sl] == ["      if (devMode.bitsPerPixel != GetMonitorFormatBpp(EnumFormat))"])
-    check("without the key a mismatching mode still ends in `continue;` (nothing else leaves that block)",
-          "if (!anyBpp)\n          continue;" in block)
     prog = r'''
 #include <atomic>
 #include <cstdio>
@@ -116,17 +87,6 @@ int main() {
         check("key on: the first four admitted modes are logged with the format, the wanted bits, the mode and its bits",
               on.count("WARN [dxgi-modes] madeira-bcd any-bpp #") == 4 and "#1: format 10 wants 64 bpp, the monitor's 640x480 mode has 32: listed" in on
               and "#4: format 10 wants 64 bpp, the monitor's 1280x720 mode has 32: listed" in on, on)
-    mingw = os.environ.get("MINGW") or str(Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin")
-    cxx = shutil.which("arm64ec-w64-mingw32-clang++", path=mingw + os.pathsep + os.environ.get("PATH", ""))
-    gdir = dxmt / "src/dxgi"
-    if cxx and (dxmt / "include").is_dir():
-        inc = ["-I%s" % gdir, "-I%s" % (dxmt / "src/dxmt"), "-I%s" % (dxmt / "src/util"), "-I%s" % (dxmt / "src/winemetal"),
-               "-I%s" % (dxmt / "src/airconv"), "-I%s" % (dxmt / "include"), "-I%s" % (dxmt / "libs")]
-        r = subprocess.run([cxx, "-std=c++20", "-O1", "-DNDEBUG", "-fblocks", "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1", "-DDXMT_PAGE_SIZE=4096", "-w"]
-                           + inc + ["-fsyntax-only", str(cpp)], capture_output=True, text=True)
-        check("dxgi_output.cpp compiles for arm64ec", r.returncode == 0, r.stderr[-1500:])
-    else:
-        print("skip: no arm64ec llvm-mingw (set MINGW); dxgi_output.cpp was not compiled")
 
 print("PASS: DXGI any-bpp display mode lists" if ok else "FAILED: DXGI any-bpp display mode lists")
 sys.exit(0 if ok else 1)

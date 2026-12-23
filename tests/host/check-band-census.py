@@ -18,10 +18,7 @@ over a scripted map and checks:
     four 16 GB slots, a task map ending below the band one line;
   - with MADEIRA_RDR2_VA_HOLD's geometry the pieces follow it and the RDR2
     hold has its own;
-  - at most 64 censuses;
-and textually that the census runs with the periodic slot probe and at a
-failed large reserve after the boot holdback was tried.
-Needs python3 and a C compiler (CC, default cc).
+  - at most 64 censuses.
 """
 from pathlib import Path
 import os
@@ -307,11 +304,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-band-census-') as directory:
         run = subprocess.run([str(exe), scenario], capture_output=True, text=True, env=env)
         print(run.stdout, end='')
         assert run.returncode == 0, (scenario, run.stdout + run.stderr)
-
-sweep = src[src.index('ios_bigres_report( "periodic" );'):]
-assert sweep.index('ios_band_census( "periodic" );') < sweep.index('}'), 'the census runs in the periodic sweep block'
-jumbo = src[src.index('[jumbo] kernel-pick reserve failed (0x%x) for size=0x%lx'):]
-jumbo = jumbo[:jumbo.index('ios_va_gap_probe( "jumbo reserve failed" );')]
-assert jumbo.index('ios_jumbo_holdback_take( *size_ptr );') < jumbo.index('ios_band_census( "jumbo reserve failed" );') \
-    < jumbo.index('if (probed++ < 2)'), 'the census runs at a failed large reserve, after the holdback was tried'
-print('PASS: the census runs with the periodic slot probe and at a failed large reserve after the holdback')

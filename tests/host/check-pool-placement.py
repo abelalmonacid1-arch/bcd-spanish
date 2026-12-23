@@ -39,18 +39,6 @@ helpers = ''.join(function(sig) for sig in (
     'static int ios_pool_keep_big(',
 ))
 allocator = function('static size_t ios_pool_alloc_range_ex(')
-reclaim = function('void ios_jit_reclaim_process( void *peb )')
-assert 'off < ios_pool_big_off + ios_pool_big_size && off + size > ios_pool_big_off' in reclaim
-assert 'ios_pool_big_taken = 0;' in reclaim and 'ios_pool_big_freed_at = time( NULL );' in reclaim
-assert reclaim.index('ios_pool_big_taken = 0;') < reclaim.index('ios_pool_free_put(')
-assert 'ios_pool_parse_head_reserve( getenv( "MADEIRA_POOL_HEAD_RESERVE_MB" ) )' in source
-assert 'const char *lower = getenv( "MADEIRA_POOL_BIG_SLOT_BELOW" );' in source
-assert 'int below = lower && !strcmp( lower, "1" );' in source
-assert 'if (!fits && below)' in source, 'an unavailable lower slot must try the existing upper placement'
-assert ('#define IOS_POOL_IN_HOLE(o) ((size_t)(o) - ios_jit_hole_off < ios_jit_hole_end - ios_jit_hole_off || \\\n'
-        '                             (size_t)(o) - ios_jit_hole2_off < ios_jit_hole2_end - ios_jit_hole2_off)') in source, \
-    'the warmer skips the native holes (pool-mid adds a second), never the slot'
-assert source.count('if (IOS_POOL_IN_HOLE(o)) continue;') == 4, 'the warmer skips only the native hole'
 
 harness = r'''
 #include <stdint.h>

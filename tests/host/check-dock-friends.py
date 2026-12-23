@@ -11,17 +11,10 @@
 
 Dock writes the friends feed to C:\\madeira-friends.bin and answers commands from
 C:\\madeira-friends-cmd.bin with friends-cmd-seq / friends-cmd-result report lines
-(madeira-dock README, "Friends"). Checked here, against a temporary drive_c:
-feed bounds, the command bytes, matching a command to its own result, the
-timeout, reset and session end, and that a missing, invalid or stale feed
-leaves no old list behind. No Steam, Wine or device session is used.
-
-madeira-bcd: Friends are off by default. Checked too: a start passes MADEIRA_DOCK_PERSONA_STATE only for a chosen status and removes
-the variable otherwise; without it the in-game menu reads nothing and has no Friends row; BCD's Friends page (rows of BCD's menu)
-offers Accept, Join and Invite by the feed's flags, sends one command at a time and never puts a SteamID into a row's id.
+(madeira-dock README, "Friends").
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 app = root / 'app/Madeira'
@@ -39,56 +32,7 @@ def require(condition, label):
 friends = (app / 'DockFriends.swift').read_text()
 dock = (app / 'MadeiraDock.swift').read_text()
 menu = (app / 'DockFriendsMenu.swift').read_text()
-session = (app / 'BCDSessionLive.swift').read_text()
 ui = (app / 'BCDSession.swift').read_text()
-accounts = (app / 'BCDAccounts.swift').read_text()
-live = (app / 'BCDAccountsLive.swift').read_text()
-
-# ------------------------------------------------------------------ static
-cleanup = dock[dock.index('    @MainActor static func cleanup() {'):]
-cleanup = cleanup[:cleanup.index('\n    }\n')]
-require('DockFriends.shared.endSession()' in cleanup, 'MadeiraDock.cleanup() (session end, app start, sign-out) removes the friends files')
-require('        if SteamOnlineStatus.everChosen { DockFriends.shared.endSession() }' in cleanup
-        and 'static var everChosen: Bool { UserDefaults.standard.object(forKey: key) != nil }' in dock,
-        '...only for a player who ever chose a status: for everyone else (the Dock writes no Friends file without one) nothing is touched')
-require('friendsRequested = false' in cleanup and cleanup.index('friendsRequested = false') < cleanup.index('DockFriends.shared.endSession()'),
-        'MadeiraDock.cleanup() also ends the session\'s Friends request')
-for hook in ['if let friends = DockFriendsMenu.section() { out.append(friends) }', 'if let friends = DockFriendsMenu.page(id) { return friends }',
-             'DockFriendsMenu.pageShown(id) {', 'DockFriendsMenu.menuClosed()',
-             'if DockFriendsMenu.handles(row) { return DockFriendsMenu.choose(row, value) }',
-             'if DockFriendsMenu.handles(row) { return DockFriendsMenu.answer(row, answer) }']:
-    require(session.count(hook) == 1, f'the in-game menu calls the Friends page once: {hook[:48]}')
-section = menu[menu.index('    static func section() -> BCDMenuSection? {'):]
-section = section[:section.index('\n    }\n')]
-require(section.index('guard MadeiraDock.friendsRequested else { return nil }') < section.index('read()') < section.index('guard friends.available else { return nil }'),
-        'the in-game menu shows Friends only in a session started with a status, and only for a current feed; otherwise nothing is read')
-for path, text in (('DockFriends.swift', friends), ('DockFriendsMenu.swift', menu)):
-    require(' L("' not in text and '(L("' not in text, f'{path}: plain English texts (BCD has no L())')
-require('SteamLog.' not in menu and 'LogStore' not in menu and 'print(' not in menu, 'DockFriendsMenu.swift logs nothing (names and SteamIDs stay in the page)')
-for line in friends.splitlines():
-    if 'SteamLog.' in line:
-        require(re.search(r'\\\((?:[^)]*\.)?(name|steamID|id|friend|data|url)\b', line) is None,
-                f'DockFriends.swift: no SteamID, name or path logged in "{line.strip()[:60]}"')
-configure = dock[dock.index('    static func configure(_ game: DockGame, launchOption: UInt32 = 0, arguments: String = "") {'):]
-configure = configure[:configure.index('\n    }\n')]
-require('        if let state = SteamOnlineStatus.current.personaState {\n'
-        '            setenv("MADEIRA_DOCK_PERSONA_STATE", String(state), 1)\n'
-        '        } else {\n'
-        '            unsetenv("MADEIRA_DOCK_PERSONA_STATE")\n'
-        '        }\n'
-        '        friendsRequested = SteamOnlineStatus.current != .offline\n' in configure,
-        'the launch passes a chosen status to Dock and removes the variable for Offline (the default): Friends stay off')
-require(len(re.findall(r'(?:setenv|unsetenv)\("MADEIRA_DOCK_PERSONA_STATE"', dock)) == 2 and 'MADEIRA_DOCK_PERSONA_STATE' not in friends + menu + live,
-        'nothing else sets the status variable')
-# Settings > Accounts > Steam: Off is the default, offered once signed in; the choice is SteamOnlineStatus (nothing else is stored).
-require('var friendsAvailable = false' in accounts and 'var friendsStatus = BCDSteamFriends.Status.off' in accounts
-        and 'case off = 0, online = 1, away = 3, invisible = 7' in accounts, 'Settings > Accounts: Steam Friends is off until a status is chosen')
-require('if steam.available && steam.friendsAvailable { friendsRows(steam) }' in accounts
-        and 'func setFriendsStatus(_ status: BCDSteamFriends.Status) {}' in accounts, 'the section shows the choice only where the backend offers it (the preview app does not)')
-require('friendsAvailable: model.accountName != nil' in live
-        and 'friendsStatus: BCDSteamFriends.Status(rawValue: SteamOnlineStatus.current.rawValue) ?? .off' in live
-        and 'SteamOnlineStatus.current = SteamOnlineStatus(rawValue: status.rawValue) ?? .offline' in live, 'the live backend reads and writes SteamOnlineStatus')
-require('SteamOnlineStatus' not in accounts and 'DockFriends' not in accounts, 'BCDAccounts.swift names no engine type')
 
 # ------------------------------------------------------------------ compiled
 model = friends[friends.index('@MainActor final class DockFriends'):]

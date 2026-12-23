@@ -9,19 +9,6 @@ X-Plane 12's Windows renderer requires a Vulkan device that shares memory and se
 VK_KHR_external_memory_win32 / _semaphore_win32 on the host driver's opaque fds, and the OpenGL side imports them with Zink's
 GL_EXT_memory_object_fd / _semaphore_fd. KosmicKrisp has no fds for Metal objects, so BCD's change in KosmicKrisp (the pinned Mesa
 worktree build/src/mesa-kosmickrisp, build/pins.txt, tools/src.sh) makes in-process ones: the fd of an unlinked temporary file that holds a key naming the MTLHeap or MTLSharedEvent.
-
-  1. the worktree's sources: the registry's MIT files, built; every new path behind kk_opaque_fd_enabled() (the extension, the semaphore types, the memory import,
-     the buffer and image properties), the old types used as they are without the key, a shared binary point instead of each
-     side's own, images on such memory not losslessly compressed;
-  2. the registry (kk_opaque_fd.c, from the worktree, compiled on the host with stand-ins for Metal's retain/release and the
-     binary point): an export's fd, a dup of it and the copy that comes back through a unix socket (as through wineserver) name
-     the same object, each lookup retains it once and counts the shared point once, another kind or a foreign fd names nothing,
-     forget drops exactly the owner's entries and releases them, the table refuses the 1025th live handle;
-  3. Wine (build/win32u-unix/vulkan_surface_ios.c, the function compiled on the host): without the key nothing is mapped; with
-     MADEIRA_KK_OPAQUE_FD=1 memory and semaphore fds and their win32 forms map both ways, fences not;
-  4. Zink (build/win32u-unix/opengl_ios.c): MADEIRA_ZINK_VULKAN=kosmickrisp takes the session's KosmicKrisp only when
-     MADEIRA_VULKAN_LIBRARY names it, else MoltenVK with a line that says why;
-  5. the catalog, the X-Plane 12 row, the auto-tune rule and mk/checks.txt.
 """
 import os
 import re
@@ -56,39 +43,8 @@ def new_file(name):
     return source("src/kosmickrisp/vulkan/" + name)
 
 
-
 # 1. the sources
 reg_h, reg_c = new_file("kk_opaque_fd.h"), new_file("kk_opaque_fd.c")
-check("kk_opaque_fd.h/.c (MIT, BCD) are in the worktree and the .c is built", reg_h.startswith("/*\n * Copyright 2026 BCD contributors\n * SPDX-License-Identifier: MIT")
-      and reg_c.startswith("/*\n * Copyright 2026 BCD contributors\n * SPDX-License-Identifier: MIT") and "  'kk_opaque_fd.c',\n" in source("src/kosmickrisp/vulkan/meson.build"))
-pd = source("src/kosmickrisp/vulkan/kk_physical_device.c")
-check("the extension and the semaphore types only with the key; without it the old types as they are",
-      ".KHR_external_memory_fd = kk_opaque_fd_enabled()," in pd
-      and "const struct vk_sync_type *timeline_type = &kk_sync_type;\n   if (kk_opaque_fd_enabled()) {" in pd
-      and "pdev->sync_binary_type = vk_sync_binary_get_type(timeline_type);\n   if (kk_opaque_fd_enabled()) {" in pd
-      and "pdev->sync_types[st_idx++] = timeline_type;" in pd)
-mem = source("src/kosmickrisp/vulkan/kk_device_memory.c")
-check("memory: an opaque fd import needs the key and a known handle, the heap comes retained, a successful import closes the fd",
-      "if (!kk_opaque_fd_enabled() ||\n          !kk_ofd_lookup(fd_info->fd, KK_OFD_HEAP, &ofd_heap, NULL, NULL))\n         return vk_error(dev, VK_ERROR_INVALID_EXTERNAL_HANDLE);" in mem
-      and "mem->bo->mtl_handle = ofd_heap ? ofd_heap : mtl_retain(metal_info->handle);" in mem
-      and "if (ofd_heap)\n      close(fd_info->fd);" in mem and "kk_ofd_forget(mem->bo);" in mem
-      and "kk_GetMemoryFdKHR" in mem)
-check("buffers and images offer the opaque fd type only with the key",
-      "case VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT:   /* madeira-bcd */\n      if (!kk_opaque_fd_enabled())\n         goto unsupported;" in source("src/kosmickrisp/vulkan/kk_buffer.c")
-      and "if (!kk_opaque_fd_enabled())\n            return vk_errorf(pdev, VK_ERROR_FORMAT_NOT_SUPPORTED," in source("src/kosmickrisp/vulkan/kk_image.c"))
-check("an image on opaque fd memory is not losslessly compressed (both devices place it alike)",
-      "if (image->external_handle_types &\n       VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT)\n      layout->optimized_layout = false;" in source("src/kosmickrisp/vulkan/kk_image_layout.c"))
-bin_c, sync_c = source("src/vulkan/runtime/vk_sync_binary.c"), source("src/vulkan/runtime/vk_sync.c")
-check("a shared binary payload counts one point: the wait reads it, the signal increments it atomically, a reset too",
-      "wait->wait_value = p_atomic_read(vk_sync_binary_point(binary));" in sync_c
-      and "signal->signal_value = p_atomic_inc_return(vk_sync_binary_point(binary));" in sync_c
-      and "p_atomic_inc(vk_sync_binary_point(binary));" in bin_c
-      and "binary->shared ? &binary->shared->point : &binary->next_point" in source("src/vulkan/runtime/vk_sync_binary.h")
-      and "if (p_atomic_dec_zero(&shared->refs))\n      free(shared);" in bin_c)
-ks = source("src/kosmickrisp/vulkan/kk_sync.c")
-check("semaphores: a timeline and a binary payload are not mixed up, an import closes the fd",
-      ks.count("close(fd);") == 2 and "a binary semaphore's payload cannot become a timeline" in ks
-      and "a timeline's payload has no binary point" in ks and "vk_sync_binary_share(binary, shared);" in ks)
 
 # 2. the registry, compiled on the host
 cc = shutil.which("cc") or shutil.which("clang")
@@ -241,29 +197,6 @@ int main(void)
             check("Wine maps nothing without the key; with it memory and semaphore fds and win32 both ways, fences not",
                   res == {None: "010101 101010", "0": "010101 101010", "1": "111101 111110"}, res)
 
-# 4. Zink
-gl = (R / "build/win32u-unix/opengl_ios.c").read_text()
-check("Zink takes the session's KosmicKrisp only with MADEIRA_ZINK_VULKAN=kosmickrisp and MADEIRA_VULKAN_LIBRARY naming it",
-      'if (zink_vk && !strcmp( zink_vk, "kosmickrisp" ) && session_vk && strstr( session_vk, "/libvulkan_kosmickrisp.dylib" ))' in gl
-      and 'snprintf( path, sizeof(path), "%s", session_vk );' in gl
-      and "needs vulkan = kosmickrisp on in this " in gl and 'setenv( "ZINK_VULKAN_LIBRARY", path, 1 );' in gl)
-
-# 5. catalog, row, rule, mk/checks.txt
-cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the catalog documents both", 'ConfigOption(key: "env.MADEIRA_KK_OPAQUE_FD", title: "KosmicKrisp: share images and semaphores (opaque fds)"' in cat
-      and 'ConfigOption(key: "env.MADEIRA_ZINK_VULKAN", title: "OpenGL (Zink) on KosmicKrisp"' in cat)
-import json
-rows = {r["id"]: r for r in json.loads((R / "recommended/recommendations.json").read_text())["rules"]}
-xp = [l if isinstance(l, dict) else {"line": l} for l in rows["x-plane-12"]["config"]]
-check("X-Plane 12's row: zink, kosmickrisp, the two lines from build 669",
-      {"line": "gl-backend = zink", "minBuild": 632} in xp and {"line": "vulkan = kosmickrisp", "minBuild": 668} in xp
-      and {"line": "env.MADEIRA_KK_OPAQUE_FD = 1", "minBuild": 669} in xp and {"line": "env.MADEIRA_ZINK_VULKAN = kosmickrisp", "minBuild": 669} in xp)
-rules = (R / "build/tools/autotune_rules.py").read_text()
-check("the auto-tune rule gives both lines after X-Plane's profile refusal on KosmicKrisp",
-      '"id": "xplane-vulkan-gl-bridge-sharing",\n        "lines": ["env.MADEIRA_KK_OPAQUE_FD = 1", "env.MADEIRA_ZINK_VULKAN = kosmickrisp"],' in rules
-      and 's("[guest-log]", "cannot run Vulkan X-Plane")' in rules)
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("mk/checks.txt runs this check", "python3 tests/host/check-kk-opaque-fd.py" in wf)
 
 print("PASS: KosmicKrisp opaque fds" if ok else "FAILED: KosmicKrisp opaque fds")
 sys.exit(0 if ok else 1)

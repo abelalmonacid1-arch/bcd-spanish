@@ -16,8 +16,7 @@ The helpers are cut out of virtual_ios.c and compiled on the host with minimal P
   - n = 32: HighestUserAddress becomes 0x7ffffffff (32 GiB - 1) for a game; n below 4 is held to 4, above 4096 to 4096;
   - 0 is off;
   - the switch never RAISES the figure (n = 1024 on a 512 GB map changes nothing);
-  - the Steam client, steamwebhelper.exe, SocialClubHelper.exe, Epic's web helper and the Dock host are not touched;
-  - a 32-bit process (the wow64 branch) never gets there (source shape).
+  - the Steam client, steamwebhelper.exe, SocialClubHelper.exe, Epic's web helper and the Dock host are not touched.
 Needs python3 and a C compiler.
 """
 from pathlib import Path
@@ -35,16 +34,6 @@ def check(what, cond, detail=''):
     print(('ok   ' if cond else 'FAIL ') + what + (('\n     ' + detail) if (detail and not cond) else ''))
     ok = ok and bool(cond)
 
-
-# ---------------------------------------------------------------- source shape
-check('the switch is read once, by name', src.count('getenv( "MADEIRA_USER_VA_GB" )') == 1)
-call = '    if (!wow64) ios_user_va_cap_report( info );'
-check('one call, only for a 64-bit process, right after HighestUserAddress is set from user_space_limit and before the Social Club widening',
-      src.count(call) == 1 and
-      src.index('else info->HighestUserAddress = (char *)user_space_limit - 1;') < src.index(call) < src.index('madeira-bcd: Social Club layout 2 -- see ios_sc2_reported_highest'))
-cl = src[src.index('static void ios_clamp_user_space_limit'):src.index('static void *get_host_addr_space_limit')]
-check('ios_clamp_user_space_limit (the real limit) is untouched', 'MADEIRA_USER_VA_GB' not in cl and 'user_space_limit = host_addr_space_limit;' in cl)
-check('user_space_limit is never assigned from the switch', 'user_space_limit = ' not in src[src.index('static ULONG_PTR ios_user_va_cap_bytes'):src.index('virtual_get_system_info( SYSTEM_BASIC_INFORMATION')])
 
 # ---------------------------------------------------------------- compiled runs
 h0 = src.index('static ULONG_PTR ios_user_va_cap_bytes(void)')

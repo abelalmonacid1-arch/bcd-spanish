@@ -21,10 +21,7 @@ Compiles the production helper and checks, with encodings from the AArch64 assem
   - LDRSW Xt, LDRSB Xt/Wt and LDRSH Xt/Wt give the sign-extended value (a W target is zero-extended
     to 64 bits, as the CPU does), for values with the sign bit set and clear;
   - the zero-extending loads (LDR W/X, LDRB, LDRH), the store, the unscaled and register-offset
-    forms are not taken (they have their own cases);
-and textually that the call sits after the existing unsigned-offset switch, only when nothing
-decoded the access, and before the "UNRECOGNIZED" log; and that Rt = 31 is not written.
-Needs python3 and a C compiler.
+    forms are not taken (they have their own cases)
 """
 from pathlib import Path
 import subprocess
@@ -113,21 +110,5 @@ with tempfile.TemporaryDirectory() as tmp:
         print(run.stdout.rstrip())
         check('the helper decodes the five sign-extending forms and nothing else', run.returncode == 0)
 
-# The use site.
-switch = src.index('case 0x79000000: /* STRH Wt */')
-use = src.index('if (ios_x18_signed_load( insn, ea, &sv ))', switch)
-unrec = src.index('[x18-emul3] UNRECOGNIZED insn=%08x', use)
-block = src[src.rindex('if (!emulated)', switch, use):use]
-check('the call sits after the unsigned-offset switch and before the UNRECOGNIZED log', switch < use < unrec)
-check('it runs only when nothing decoded the access', 'if (!emulated)' in block and src.count('ios_x18_signed_load(') == 2)
-site = src[use:src.index('emulated = 1;', use) + 14]
-check('Rt = 31 (XZR) is not written', 'if (rt != 31) state.__x[rt] = sv;' in site)
-sw = src[src.rindex('switch (insn & 0xffc00000)', 0, switch):switch + 40]
-check('the existing unsigned-offset cases are unchanged',
-      all(f'case {c}:' in sw for c in ('0xf9400000', '0xb9400000', '0x39400000', '0x79400000',
-                                      '0xf9000000', '0xb9000000', '0x39000000', '0x79000000')))
-
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-x18-signed-load.py' in wf)
 
 raise SystemExit(0 if ok else 1)

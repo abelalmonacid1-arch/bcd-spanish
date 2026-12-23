@@ -26,7 +26,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-workflow = (root / 'build/obj/build-definition.txt').read_text()
 ok = True
 
 
@@ -48,16 +47,6 @@ sigs = ['static BYTE get_page_vprot( const void *addr )', 'static inline __attri
         'static int ios_commit_guard_clear_on(void)', 'static void ios_commit_guard_clear( const void *base, size_t size, ULONG protect )']
 pieces = {s: function(s) for s in sigs}
 ring = native[native.index('#define IOS_GUARD_HIST_N 32'):native.index('static inline __attribute__((always_inline)) void ios_guard_note( const void *addr, size_t size, char tag )')]
-
-# wiring
-na = native[native.index('        char vp4[96];\n'):]
-na = na[:na.index('return;')]
-check('[commit-noaccess] prints vprot4= from ios_describe_host_vprot and is followed by the view history', 'ios_describe_host_vprot( base, vp4, sizeof(vp4) );' in na and 'recommit=%lu rev=ml981 vprot4=%s' in na and 'ios_vh_dump( base );' in na)
-commit = native[native.index('        else if (ios_commit_guard_clear( base, size, protect ), !(status = set_protection( view, base, size, protect )))'):]
-check('the experiment runs in the commit branch right before set_protection (the key is tested inside)', commit.index('ios_commit_guard_clear( base, size, protect )') < commit.index('set_protection( view, base, size, protect )'))
-check('both writers of the page tables note a guard bit', "if (vprot & VPROT_GUARD) ios_guard_note( addr, size, 'S' );" in pieces[sigs[2]] and
-      "if (set & VPROT_GUARD) ios_guard_note( addr, size, 'B' );" in pieces[sigs[3]])
-check('CI runs this check', 'python3 tests/host/check-guard-hist.py' in workflow)
 
 program = r'''
 #define _WIN64 1

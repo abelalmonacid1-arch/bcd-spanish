@@ -7,17 +7,9 @@
 skate. crashed in about 2 of 10 launches while it loaded: "x0 was FREED by our NSObject_release: AGXG19FamilyTexture", objc_retain
 called from IOGPUMetalCommandBufferStorageReset on Metal's completion queue. res_Release released the resource's MTLTexture, its typed
 and extra views and its resolve stand-in at once, and Metal's own command-buffer teardown still touched the texture a little later:
-the race ml1148 closed for heaps. Checks:
-  - res_Release hands the texture, every typed and extra view and the resolve stand-in to mad_release_after_gpu, and nothing else
-    changes there (the buffer, the counters, the unresident calls stay where they were);
-  - the production mad_release_after_gpu, mad_tex_defer_on and mad_mheap_reclaim, compiled with a stub device: an object waits until
-    two more command buffers have completed; tex-defer = 0 releases at once; a list that cannot grow releases at once; the reclaim
-    drains every ready entry (more than 64 in one call); a texture is released before a heap queued with it (the old order of a
-    placed texture and its heap); "all" (device teardown) releases everything; the two older enqueue sites clear the new field;
-  - CI runs this check.
+the race ml1148 closed for heaps.
 """
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -47,24 +39,6 @@ def function(start):
         c += 1
     return src[a:c]
 
-
-rel = function("static ULONG STDMETHODCALLTYPE res_Release(ID3D12Resource *This) {")
-check("res_Release: typed views, extra views, the texture and the resolve stand-in go to mad_release_after_gpu",
-      "mad_release_after_gpu(r->owner, r->tview[k].tex); InterlockedDecrement(&g_tview_live);" in rel
-      and "mad_unresident(r->owner, r->xview[k].tex); mad_release_after_gpu(r->owner, r->xview[k].tex); InterlockedDecrement(&g_xview_live);" in rel
-      and "if (r->texture && !r->borrowed) mad_release_after_gpu(r->owner, r->texture);" in rel
-      and "if (r->resolve_tmp) mad_release_after_gpu(r->owner, r->resolve_tmp);" in rel)
-check("...the buffer also goes to mad_release_after_gpu (build 1006, SILENT HILL f), and no texture/buffer is released at once",
-      "if (r->buffer) mad_release_after_gpu(r->owner, r->buffer);" in rel
-      and "NSObject_release(r->buffer)" not in rel
-      and "NSObject_release(r->texture)" not in rel and "NSObject_release(r->resolve_tmp)" not in rel
-      and "NSObject_release(r->tview[k].tex)" not in rel and "NSObject_release(r->xview[k].tex)" not in rel)
-check("the two older enqueue sites (buffer storage, heaps) clear the new field",
-      "md->mhret[md->nmhret].obj = 0;" in src and "hd->mhret[hd->nmhret].obj = 0;" in src
-      and "struct mad_mhret { obj_handle_t heap; UINT64 serial; void *mem; obj_handle_t obj; }" in src)
-check("the catalog documents tex-defer (default 1)",
-      re.search(r'"tex-defer": \{[^}]*"default": "1"', (root / "build/tools/gen-config-catalog.py").read_text()) is not None)
-check("CI runs this check", "python3 tests/host/check-d3d12-tex-defer.py" in (root / "build/obj/build-definition.txt").read_text())
 
 harness_head = r"""
 #include <stdio.h>

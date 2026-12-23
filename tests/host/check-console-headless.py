@@ -9,10 +9,7 @@ build/ntdll-unix/process_ios.c and checks:
   - `conhost.exe --server 0x34` gets ` --headless` appended;
   - a pseudo-console's conhost (already --headless) and --unix stay as they are;
   - conhost.exe without --server, look-alike images and look-alike switches stay;
-  - env.MADEIRA_CONSOLE_WINDOW=1 keeps the window; a too small buffer changes nothing;
-and textually that NtCreateUserProcess applies it after the ARM64EC refusal and
-before the child's startup info is built from the command line.
-Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
+  - env.MADEIRA_CONSOLE_WINDOW=1 keeps the window; a too small buffer changes nothing.
 """
 from pathlib import Path
 import os
@@ -27,17 +24,6 @@ def function(text, signature):
     start = text.index(signature)
     return text[start:text.index('\n}', start) + 2] + '\n'
 
-
-create = function(source, 'NTSTATUS WINAPI NtCreateUserProcess(')
-call = 'o = console_headless_cmdline( window, params->ImagePathName.Buffer,'
-assert call in create
-assert 'const char *window = getenv( "MADEIRA_CONSOLE_WINDOW" );' in create
-site = create[create.index(call):][:1200]
-assert 'if (o < 0) free( nbuf );' in site
-assert 'params->CommandLine.Buffer = nbuf;' in site and 'params->CommandLine.Length = o * sizeof(WCHAR);' in site
-assert '[console] the console of %s starts without a window' in site
-# after the ARM64EC refusal (a refused conhost needs no flag), before the startup info copies the command line
-assert create.index('if (ec_conhost_refuse(') < create.index(call) < create.index('create_startup_info( attr.ObjectName')
 
 code = r'''
 #include <stdio.h>

@@ -13,24 +13,6 @@ to the ceiling, a refused mach_vm_map and a mach_vm_region query per 64 KB, unde
 0x73ffff0000 size=0x200000 ... top-down tries=163839 skips=0 ... errno=12 ... no-region-above", KZWJYG, build 659, iPhone12,8: about
 0.45 s each; "tries=239616" on a 17 GB map, QZ39XV, build 653), and a bottom-up scan that found nothing crawled the rest of its window
 before it failed (253,952 tries for every try of a steer slot that lies wholly above a 454 GB map).
-
-Checks:
-  - try_map_free_area, ios_skip_occupied, ios_va_map_floor, ios_va_map_ceiling and ios_va_no_region_in, cut out of virtual_ios.c and run
-    on the host against fake address maps (a floor, a ceiling, regions between, on some maps the kernel's own region above the ceiling):
-    - the measured cases cost what the logs say with the switch off and a few dozen attempts with it on;
-    - bottom-up and top-down scans, windows below, across and above the ceiling, granules of 16 KB to 1 MB, sizes of 4 KB to 512 MB:
-      the address returned, the tries and region jumps counted, the first refusal, the [alloc-fail] record and errno are the same with the
-      switch on, with it off, and when the kernel does not report a ceiling;
-    - on, no mapping is attempted at or above the ceiling on a map with no region there, and every attempt saved is counted as
-      above-ceiling;
-    - a scan that meets a region above the ceiling takes the old path (the 63 GB map: one attempt, one jump, nothing counted);
-    - a ceiling the kernel raised is seen (the scan asks again before it skips), with the same placements as the switch off;
-    - a fixed-address attempt (step 0) above the ceiling is still made;
-    - a bottom-up scan that reaches the ceiling ends there (it never turns back into its window);
-    - the ceiling is asked for once when no scan reaches it, and never with the switch off;
-  - in the source: the switch is read once, the jump sits before the mapping attempt, and the [va-scan] line reports above-ceiling;
-  - the settings catalog lists the switch (when the catalog exists).
-The host run is skipped when no C compiler is found.
 """
 from pathlib import Path
 import os
@@ -63,21 +45,6 @@ interior = src[src.index("/* va-interior:begin */"):src.index("/* va-interior:en
 skip_fn = function("static int ios_skip_occupied( void *addr, size_t size, size_t align_mask,")
 scan_fn = function("static void* try_map_free_area( void *base, void *end, ptrdiff_t step,")
 
-check("the switch is read once", src.count('getenv( "MADEIRA_VA_SCAN_CEILING" )') == 1 and
-      'getenv( "MADEIRA_VA_SCAN_CEILING" )' in ceiling_fn)
-check("the ceiling is the kernel's TASK_VM_INFO.max_address", "hi = (uintptr_t)vmi.max_address;" in ceiling_fn)
-check("the jump comes before the mapping attempt, after the floor's, and leaves a fixed-address attempt alone",
-      "if (step && !ceiling_declined)\n        {\n            uintptr_t a = (uintptr_t)start, ceiling = ios_va_map_ceiling( 0 );" in scan_fn and
-      scan_fn.index("ios_va_map_floor()") < scan_fn.index("ios_va_map_ceiling( 0 )") <
-      scan_fn.index("anon_mmap_tryfixed( start, size, unix_prot, 0 )"))
-check("only an address wholly above the ceiling is skipped, after the kernel was asked again",
-      "if (ceiling && a >= ceiling && (ceiling = ios_va_map_ceiling( 1 )) && a >= ceiling)" in scan_fn)
-check("a skipped stretch is one Mach has no region in", "if (ios_va_no_region_in( step < 0 ? a - (n - 1) * g : a, step < 0 ? a : a + (n - 1) * g ))" in scan_fn)
-check("the skipped refusals leave the [alloc-fail] record of a refused mach_vm_map",
-      "ios_af_set( 6, KERN_INVALID_ADDRESS, start, size );" in scan_fn)
-check("the [va-scan] line reports above-ceiling",
-      '" above-ceiling=%u"' in src and "ios_va_scan_above_ceiling - above0," in src and
-      'tries=%u skips=%u below-floor=%u"' in src)
 
 harness = r'''
 #include <stdio.h>
@@ -395,10 +362,6 @@ else:
             check("a map the kernel enlarged is seen: the same placements as the switch off", grows)
             check("with the floor's switch on as well (the app's default): the same as with only the ceiling's switch off", both)
 
-catalog = R / "app/Madeira/ConfigCatalog.generated.swift"
-if catalog.exists():
-    check("the settings catalog lists env.MADEIRA_VA_SCAN_CEILING",
-          'ConfigOption(key: "env.MADEIRA_VA_SCAN_CEILING"' in catalog.read_text())
 
 print("PASS: va-scan ceiling" if ok else "FAILED: va-scan ceiling")
 sys.exit(0 if ok else 1)

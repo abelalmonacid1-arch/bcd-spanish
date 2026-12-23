@@ -45,7 +45,7 @@ Notes for people and agents working on this repository: what it is, how it is ma
 ### Compatibility work
 
 - The main work is finding why a game fails and fixing Wine / FEX / DXMT / the driver layers. Changes land mostly in `app/Madeira`, `build/` (`ntdll-unix`, `win32u-unix`, `wineserver`, `wine12`, …), the forks, and `tests/`.
-- Every fix comes with a check: `tests/host/` holds about 1000 files, run by `make check` (about 760 checks in `mk/checks.txt`). They verify, for example, that a change is in the source, that a DLL is in the app, or that imports resolve.
+- Every fix comes with a check: `tests/host/`, run by `make check` (about 640 checks in `mk/checks.txt`). A check compiles or runs production code, runs a tool, inspects a built binary, or validates shipped data. Do not write checks that only look for text in the source, project files, documents or lists, or that test a copy of the code written in the test.
 - Per-game settings are in two lists, fetched by the app from `raw.githubusercontent.com/ssig33/bcd-games/main/recommended/` (`app/Madeira/GameRecommendationsSource.swift`, `app/Madeira/BCDCompatibilityLive.swift`). Pushing a list to `main` publishes it:
   - Recommended settings, `recommended/recommendations.json`: environment variables and switches per game, sometimes limited to a build range (`minBuild`). With every change, raise the file's `version` and the changed rule's `version`.
   - Compatibility list, `recommended/compatibility.json` (`tools/prepare-compatibility.py`, `tools/audit-compatibility-inbox.py`): user reports, reviewed. With every change, raise `revision`.
@@ -111,7 +111,6 @@ make check
 ### Checks
 
 - `mk/checks.txt` holds the checks, one `## <name>` block of shell commands each. `mk/check.py` runs them in parallel after `mk/env.sh` (logs in `build/logs/check/NNN.log`).
-- Before running, `mk/check.py` writes `build/obj/build-definition.txt`: the Makefile, `mk/*.sh`, the steps, the scripts they run inline and `mk/checks.txt`. Tests that check how the build runs something read that file.
 - Some checks need the archived app (`make build` first). Tests that read sources read the submodules and the worktrees in `build/src`.
 
 ### Prebuilt seed

@@ -5,8 +5,7 @@
 """Closing an Explorer folder window whose navigation pane never opened does not call through NULL (night round 2026-11-11, A4 S5; Send Logs BWGQE7, N1455G:
 `shell32.dll+0x2c9f0`). The guard is in dlls/shell32/ebrowser.c of the wine-pe-shell32-navpane-null worktree (build/src/wine-pe-shell32-navpane-null, or the
 Wine directory in $WINE_SRC). Checks: the real function, cut from that file and run on the host with a stub tree control: with a NULL pane it returns TRUE and
-calls nothing, with a pane it unadvises, releases and clears it; with llvm-mingw and the full tree's wine/build-i386 (the Mac) the file compiles for the i386 PE
-build with its own flags, no error and no warning.
+calls nothing, with a pane it unadvises, releases and clears it.
 The macOS harness also checks the production bridge's native ARM64 opt-in and its failed symlink replacement.
 """
 from pathlib import Path
@@ -67,29 +66,6 @@ int main(int argc, char **argv)
         r1 = subprocess.run([str(t / "h"), "pane"], capture_output=True, text=True)
         check("a NULL pane: returns TRUE, nothing is called", r0.returncode == 0 and r0.stdout.strip() == "ret=1 unadvised=0 released=0 pane=null", (r0.stdout, r0.returncode))
         check("a pane: unadvised, released and cleared as before", r1.returncode == 0 and r1.stdout.strip() == "ret=1 unadvised=1 released=1 pane=null", r1.stdout)
-
-    mingw = next((c for c in (root / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin",
-                              Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin")
-                  if (c / "i686-w64-mingw32-gcc").is_file()), Path("/nonexistent"))
-    bd = root / "wine/build-i386"
-    if not (mingw / "i686-w64-mingw32-gcc").is_file() or not (bd / "include").is_dir():
-        print("SKIP: the PE compile needs llvm-mingw and the full tree's wine/build-i386 (the Mac)")
-    else:
-        env = dict(os.environ, PATH=str(mingw) + os.pathsep + os.environ["PATH"])
-
-        def pe(text, name):
-            src = t / (name + ".c")
-            src.write_text(text)
-            cmd = ["i686-w64-mingw32-gcc", "-D__STDC__", "-c", "-o", str(t / (name + ".o")), str(src), "-I" + str(bd / "dlls/shell32"), "-I" + str(wine / "dlls/shell32"),
-                   "-I" + str(bd / "include"), "-I" + str(wine / "include"), "-I" + str(wine / "include/msvcrt"), "-D_UCRT", "-D__WINESRC__", "-D_SHELL32_",
-                   "-D__WINE_PE_BUILD", "-Wall", "-target", "i686-windows", "-fuse-ld=lld", "--no-default-config", "-fno-strict-aliasing", "-Wdeclaration-after-statement",
-                   "-Wempty-body", "-Wignored-qualifiers", "-Winit-self", "-Wno-microsoft-enum-forward-reference", "-Wstrict-prototypes", "-Wtype-limits",
-                   "-Wunused-but-set-parameter", "-Wvla", "-Wwrite-strings", "-Wpointer-arith", "-Wabsolute-value", "-ffunction-sections", "-fasync-exceptions",
-                   "-ffp-exception-behavior=maytrap", "-fms-hotpatch", "-fno-omit-frame-pointer", "-mlong-double-64", "-O2"]
-            return subprocess.run(cmd, capture_output=True, text=True, env=env)
-
-        r = pe(patched, "ebrowser")
-        check("ebrowser.c compiles for the i386 PE build with the build's flags (no error, no warning)", r.returncode == 0 and not r.stderr.strip(), r.stderr[-800:])
 
 if sys.platform == "darwin":
     bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()

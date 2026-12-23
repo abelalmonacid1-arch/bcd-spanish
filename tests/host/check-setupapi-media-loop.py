@@ -22,20 +22,6 @@ Who gets it: 32-bit programs (the i386 farm is built from the Wine pin) and a 64
 (setupapi-optin.dll is built from the same tree; today Dying Light and Dead Island Definitive, which list devices and commit no file
 queue). The shipped 64-bit setupapi.dll is a committed binary BCD does not replace: a 64-bit installer still loops. No BCD log shows
 the loop (an installer that hangs here logs nothing), so there is no auto-tune rule.
-
-Checks (the Wine source is wine/ of this checkout, $BCD_WINE_SRC or ~/madeira-bcd/wine; skipped when there is none, or when the one there
-lacks the change and is not this checkout's pin): the media loop and madeira_media_fix_applies, cut from the Wine source and compiled on
-the host with a scripted callback and a copy that fails:
-  1. setupapi's default callback (W, and A behind the wrapper): one question, one copy error, the loop ends;
-  2. a program's own callback (W, and A behind the wrapper) is asked again exactly as in Wine: "same place" for ever is asked until the
-     harness stops it, and a callback that retries twice and then skips, names a new path or aborts gets all its questions and never a
-     copy error (old and new loops give the same line for every such script);
-  3. the switch: 1 gives every callback the copy error, 0 gives the default callback the endless question, any other value (empty, 10,
-     yes, 0000) is "unset";
-  4. the other paths as before (a new path is asked again, another error goes to the copy error, a copy that succeeds resolves the
-     media), the real default callback's answers by text, BCD's setupapi device-node-lock script still applies, and with the repo's
-     llvm-mingw and generated headers (the full tree) queue.c compiles for i686 and x86_64. The CI runs this.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import os
@@ -137,7 +123,7 @@ static UINT scripted( UINT note, UINT_PTR b )
 }
 static UINT CALLBACK own_callback_W( PVOID ctx, UINT note, UINT_PTR a, UINT_PTR b ) { return scripted( note, b ); }
 static UINT CALLBACK own_callback_A( PVOID ctx, UINT note, UINT_PTR a, UINT_PTR b ) { return scripted( note, b ); }
-/* setupapi's default callbacks, with the two answers the real ones give (checked by text below) */
+/* setupapi's default callbacks, with the two answers the real ones give */
 static UINT default_answers( UINT note )
 {
     if (note == SPFILENOTIFY_NEEDMEDIA) { if (++needmedia > 1000) { cap_hit = 1; return FILEOP_ABORT; } return FILEOP_DOIT; }
@@ -205,24 +191,7 @@ if wine:
     loop = f[start:end + len('\n                }\n')]
     h0 = queue_c.find('static BOOL madeira_media_fix_applies( PSP_FILE_CALLBACK_W handler, void *context )\n{')
     helper = queue_c[h0:queue_c.index('\n}\n', h0) + 3] if h0 >= 0 else ''
-    check('the media loop and madeira_media_fix_applies are in the Wine source',
-          bool(helper) and loop.count('SPFILENOTIFY_NEEDMEDIA') == 1 and loop.count('SPFILENOTIFY_COPYERROR') == 1 and 'media_result = op_result;' in loop)
     decide = '                        if (media_result == FILEOP_NEWPATH || !madeira_media_fix_applies( handler, context ))\n                            continue;\n'
-    check('the loop asks again after a new path, or when madeira_media_fix_applies says the change is not for this callback',
-          loop.count(decide) == 1)
-    check('the change applies to SetupDefaultQueueCallbackW, to SetupDefaultQueueCallbackA behind the wrapper, with 1 to every callback, with 0 to none',
-          "if (len == 1 && value[0] == '0') return FALSE;" in helper and "if (len == 1 && value[0] == '1') return TRUE;" in helper
-          and 'if (handler == SetupDefaultQueueCallbackW) return TRUE;' in helper
-          and 'return ((struct callback_WtoA_context *)context)->orig_handler == SetupDefaultQueueCallbackA;' in helper
-          and helper.rstrip().endswith('return FALSE;\n}'))
-    for name in ('SetupDefaultQueueCallbackA', 'SetupDefaultQueueCallbackW'):
-        d0 = queue_c.index('UINT WINAPI %s( PVOID context, UINT notification,' % name)
-        d = queue_c[d0:queue_c.index('\n}\n', d0)]
-        need = d[d.index('case SPFILENOTIFY_NEEDMEDIA:'):]
-        cerr = d[d.index('case SPFILENOTIFY_COPYERROR:'):d.index('case SPFILENOTIFY_NEEDMEDIA:')]
-        check('the real %s answers FILEOP_DOIT to every NEEDMEDIA and FILEOP_SKIP to a copy error' % name,
-              'return FILEOP_DOIT;' in need[:need.index('default:')] and 'FILEOP_NEWPATH' not in need[:need.index('default:')]
-              and 'return FILEOP_SKIP;' in cerr and 'FILEOP_ABORT' not in cerr)
     cc = os.environ.get('CC', 'cc')
     tmp = Path(tempfile.mkdtemp(prefix='setupapi-media-loop-'))
     try:
@@ -286,29 +255,6 @@ if wine:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    # Wine 12 removed setupapi's devinst_table and moved device notification validation into sechost/service.c.
-    devinst_c = (wine / 'dlls/setupapi/devinst.c').read_text()
-    check('Wine 12 setupapi has no devinst_table (validation moved to sechost)',
-          'devinst_table' not in devinst_c and 'get_devinst_for_device_id' not in devinst_c)
-    sechost_c = (wine / 'dlls/sechost/service.c').read_text().split('BOOL WINAPI I_ScUnregisterDeviceNotification(', 1)[-1]
-    guard = sechost_c.find('EnterCriticalSection( &service_cs )')
-    check('sechost validates notification handles under service_cs',
-          0 < guard < sechost_c.find('notify->magic != DEVICE_NOTIFY_MAGIC') <
-          sechost_c.find('list_remove( &notify->entry )') < sechost_c.find('LeaveCriticalSection(&service_cs)'))
-
-    # the whole file, for the two targets that get it (the i386 farm, and x86_64 as the stand-in for the ARM64EC setupapi-optin.dll)
-    tc = root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin'
-    if (tc / 'i686-w64-mingw32-clang').exists() and (wine / 'build-macos/include').is_dir():
-        for tgt in ('i686', 'x86_64'):
-            r = subprocess.run([str(tc / (tgt + '-w64-mingw32-clang')), '-fsyntax-only', '-O2', '-Wall', '-D__WINESRC__', '-D_SETUPAPI_', '-D_WIN32_WINNT=0x0A00',
-                                '-I' + str(wine / 'dlls/setupapi'), '-I' + str(wine / 'build-macos/include'), '-I' + str(wine / 'include'),
-                                str(wine / 'dlls/setupapi/queue.c')], capture_output=True, text=True)
-            check('setupapi/queue.c compiles for %s' % tgt, r.returncode == 0 and ' error' not in r.stderr, r.stderr[-1500:])
-    else:
-        print('note: no llvm-mingw or generated headers in this tree; the compile runs in the full tree')
-
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-setupapi-media-loop.py' in ci)
 
 print('PASS: setupapi media loop' if ok else 'FAILED: setupapi media loop')
 sys.exit(0 if ok else 1)

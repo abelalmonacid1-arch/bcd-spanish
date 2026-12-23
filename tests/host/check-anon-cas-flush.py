@@ -15,9 +15,8 @@ same stores (an anonymous alias, natural alignment, the whole word in one alias 
 
 The branch is cut out of signal_arm64_ios.c and compiled on the host with the production CAS emulation and fakes:
   - switch off: the CAS is emulated as in build 580 (memory takes the new value, the register gets the old one, emulated = 1);
-  - switch on: nothing is written, emulated stays 0, the hand-off flag is set, no [store-undecoded] line would print;
-  - unaligned or an alias run that ends inside the word: neither happens, with or without the switch (the old fall-through);
-  - the JIT pool's own CAS case is not in this branch.
+  - switch on: nothing is written, emulated stays 0, the hand-off flag is set;
+  - unaligned or an alias run that ends inside the word: neither happens, with or without the switch (the old fall-through).
 Needs python3 and a C compiler.
 """
 from pathlib import Path
@@ -36,8 +35,7 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-# ---------------------------------------------------------------- source shape
-check('the switch is read once, by name', src.count('getenv( "MADEIRA_ANON_CAS_FLUSH" )') == 1)
+# ---------------------------------------------------------------- the branch in the source
 marker = 'if (!emulated && !in_jit &&\n                        (insn & 0xbfa07c00u) == 0x88a07c00u)'
 b = src.index(marker)
 undecoded = src.index('[store-undecoded] #%d rev=ml350', b)
@@ -46,20 +44,6 @@ undecoded = src.index('[store-undecoded] #%d rev=ml350', b)
 _lse = src.find('/* madeira-bcd (2026-11-03, round 630): LD<OP> and CAS, the other read-modify-write', b)
 body = src[b:_lse if 0 <= _lse < undecoded else undecoded]
 cut = body[:body.index('/* ml350 DISCRIMINATOR')] if '/* ml350 DISCRIMINATOR' in body else body
-check('the hand-off is inside the anonymous-alias CAS branch (not the pool case), with the emulation\'s own conditions',
-      'if (ios_anon_cas_flush_on() && !((uintptr_t)fault_addr & (cas_width - 1)) &&\n'
-      '                            ios_jit_anon_alias_lookup( fault_addr + cas_width - 1 ) == rw_addr + cas_width - 1)' in cut)
-check('the emulation runs only when the hand-off did not', 'if (!anon_cas_handoff && !((uintptr_t)fault_addr & (cas_width - 1)) &&' in cut
-      and 'ios_mach_emulate_cas(insn, rw_addr, state.__x)' in cut)
-h0 = cut.index('anon_cas_handoff = 1;')
-h1 = cut.index('if (!anon_cas_handoff && !((uintptr_t)fault_addr')
-hand = cut[h0:h1]
-check('the hand-off writes nothing and emulates nothing', 'ios_mach_emulate_cas' not in hand and 'emulated = 1' not in hand and 'memcpy' not in hand
-      and '__atomic' not in hand)
-check('the hand-off logs a capped [anon-cas] build591 line', 'cas_flush_logs++ < 16' in hand and '[anon-cas] build591 MADEIRA_ANON_CAS_FLUSH' in hand)
-check('[store-undecoded] is not printed for a hand-off', 'if (!emulated && !anon_cas_handoff)\n                    {\n                        static int undecoded_n;' in src)
-pool = src.index('if (!emulated && in_jit &&\n                        (insn & 0xbfa07c00u) == 0x88a07c00u)')
-check('the pool CAS case does not look at the switch', 'ios_anon_cas_flush_on' not in src[pool:b])
 
 # ---------------------------------------------------------------- compiled branch
 cas = src[src.index('static int ios_mach_emulate_cas(uint32_t insn, uintptr_t rw_addr, uint64_t gpr[29])'):]

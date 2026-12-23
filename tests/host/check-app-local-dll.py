@@ -2,11 +2,10 @@
 """Exercise the production opt-in DLL resolver with real Wine types and files.
 
 The resolver is read from the committed wine/dlls/ntdll/unix/file.c: the
-helper block is extracted and compiled on the host, and the file-open paths
-are checked to call it. The name translator below models a prefix's C: drive,
-not the DLL policy. The production helper selects the path, preserves
-fallback/ownership, and its returned files are checked by content and inode.
-No Wine process runs.
+helper block is extracted and compiled on the host. The name translator below
+models a prefix's C: drive, not the DLL policy. The production helper
+selects the path, preserves fallback/ownership, and its returned files are
+checked by content and inode. No Wine process runs.
 """
 from pathlib import Path
 import os
@@ -18,15 +17,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 source = (ROOT / "wine/dlls/ntdll/unix/file.c").read_text()
-assert source.count("static NTSTATUS madeira_dll_read_names(") == 1
-assert source.count("else status = madeira_dll_read_names( &new_attr, &nt_name, &unix_name, disposition,\n"
-                    "                                          options & FILE_OPEN_REPARSE_POINT, access, options );") == 1
-assert source.count("madeira_dll_read_names( &new_attr, &nt_name, &unix_name, FILE_OPEN, TRUE") >= 2
-assert "get_nt_and_unix_names( &new_attr, &nt_name, &unix_name, disposition" not in source
 helper = re.search(r"^/\* Per-session, opt-in app-local DLL reads\..*?^#endif\n", source, re.S | re.M)
 assert helper, "app-local DLL helper block missing from file.c"
 helper = helper.group(0)
-assert source.index(helper) < source.index(" *           get_full_path\n")
 
 harness = r'''
 #include <assert.h>
@@ -307,4 +300,3 @@ with tempfile.TemporaryDirectory(prefix="madeira-app-dll-") as temp:
     leaks = "0" if sys.platform == "darwin" else "1"
     subprocess.run([str(temp / "check")], check=True, cwd=temp,
                    env={**os.environ, "ASAN_OPTIONS": "detect_leaks=" + leaks})
-print("PASS: file.c routes file opens through the app-local DLL resolver")

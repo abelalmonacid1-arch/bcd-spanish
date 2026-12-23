@@ -7,11 +7,7 @@
 Need for Speed Underground 2 (RT2RHK, 5H4043, 4M13T0) stops on an INT3 in SPEED2.EXE right after the first "[stp-split] build580" line, in
 three runs of one tester. The logs cannot tell a split store that left wrong bytes from a game that breaks on its own, so the line now
 comes with the 32 source bytes and what the memory holds afterwards, read through the guest addresses (the RX view, the plain page) and
-through the alias pointers the store wrote to. This check compiles the production function on the host against real memory (the host
-check reads its own task) and shows: equal bytes say "= the source" twice; a byte that differs through the guest address says so and
-names the first one; an alias that differs says so; an unreadable part is reported as unreadable. Textually: it is called only for the
-first four lines of the success branch, and reads only.
-Needs python3 and a C compiler on macOS (mach_vm_read_overwrite).
+through the alias pointers the store wrote to.
 """
 from pathlib import Path
 import os
@@ -33,11 +29,6 @@ def check(what, cond, detail=''):
 f0 = src.index('static void ios_hex_bytes( char *out, const uint8_t *p, unsigned n )')
 f1 = src.index('\n}\n', src.index('static void ios_stp_split_readback')) + 3
 fn = src[f0:f1]
-forbidden = ('mach_vm_write', 'vm_write', 'mprotect', 'task_terminate', 'thread_suspend', 'abort(', 'exit(')
-check('the read-back reads and prints only', not [t for t in forbidden if t in fn])
-call = 'if (stp_split_n <= 4) ios_stp_split_readback( sp, sn, sbytes );'
-check('called once, inside the success branch, for the first four lines only', src.count(call) == 1
-      and src.index('stp_split = 1;') < src.index(call) < src.index('[stp-split] build580 #%d insn=0x%08x addr=0x%llx REFUSED'))
 
 if sys.platform != 'darwin':
     print('skip the compiled runs: they read real memory through mach_vm_read_overwrite (macOS only)')

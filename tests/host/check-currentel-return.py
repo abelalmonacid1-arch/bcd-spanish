@@ -10,10 +10,6 @@ import tempfile
 src = (Path(__file__).resolve().parents[2] / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 start = src.index('if (!handled && thread_teb && req->exception == EXC_BAD_INSTRUCTION)')
 end = src.index('/* ml939:', start)
-publish = src.index('ios_commit_currentel:', end)
-assert src.index('ios_mach_deliver_guest_exception( thread, &state', end) < publish
-assert 'thread_set_state( thread, ARM_THREAD_STATE64,' in src[publish:publish + 160]
-assert '[rx-text-store]' in src
 fixture = r"""
 #include <stdint.h>
 #include <assert.h>

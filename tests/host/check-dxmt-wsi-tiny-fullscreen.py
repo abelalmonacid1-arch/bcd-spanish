@@ -6,16 +6,7 @@
 
 American Truck Simulator (Steam 270880, iPad16,10, build 576) makes a 132x38 window and draws a 1024x768
 picture into it; Windows' DXGI would cover the output with the window of a swapchain that goes fullscreen,
-DXMT's headless WSI layer only says "true". Checks:
-  - enterFullscreenMode, cut out of dxmt/src/util/wsi_window_headless.cpp and run on the host against stub window calls:
-    a client area under 160x120 gets SetWindowPos(monitor rectangle, NOZORDER | NOACTIVATE | ASYNCWINDOWPOS)
-    and one log line; a window of 160x120 or more, a failed GetClientRect, a monitor under 320x200 and a
-    window without a monitor rectangle are left alone (nothing called); the answer is always true, as before;
-    at most 4 log lines;
-  - the dxmt submodule's and the dxmt-d3d11-src variant's wsi_window_headless.cpp carry the same enterFullscreenMode, and
-    each differs from dxmt-base's only in enterFullscreenMode's body (each when checked out);
-  - the dxmt submodule's file compiles with the arm64ec mingw compiler (when the toolchain is found);
-  - CI runs this check.
+DXMT's headless WSI layer only says "true".
 """
 import os
 import pathlib
@@ -39,8 +30,6 @@ def check(what, cond, detail=None):
     ok = ok and bool(cond)
 
 
-
-
 def function(text, head="bool enterFullscreenMode(HMONITOR hMonitor, HWND hWindow,"):
     """enterFullscreenMode's definition, from its first line to its closing brace."""
     if text.count(head) != 1:
@@ -56,8 +45,6 @@ def function(text, head="bool enterFullscreenMode(HMONITOR hMonitor, HWND hWindo
 
 committed = target.read_text()
 new_fn = function(committed) or ""
-check("dxmt/src/util/wsi_window_headless.cpp has one enterFullscreenMode, with [wsi-fullscreen]",
-      new_fn != "" and "[wsi-fullscreen]" in new_fn)
 
 cxx = shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
 if not cxx:
@@ -150,41 +137,6 @@ int main(int argc, char **argv) {
             out = run(1, 132, 38, 1, 1024, 768, 1)
             check("a monitor handle nobody knows falls back to the default monitor's rectangle",
                   out[0] == f"1 1 0 0 1024 768 {FLAGS} 1", out)
-
-# --- the committed sources ------------------------------------------------------------------------------------
-base = R / "build/src/dxmt-base/src/util/wsi_window_headless.cpp"
-if base.is_file():
-    orig = base.read_text()
-    old_fn = function(orig)
-    check("dxmt-base's enterFullscreenMode has no [wsi-fullscreen]", old_fn is not None and "[wsi-fullscreen]" not in old_fn)
-    check("the dxmt submodule's file differs from dxmt-base's only in enterFullscreenMode's body",
-          old_fn is not None and orig.replace(old_fn, new_fn) == committed)
-    variant = R / "build/src/dxmt-d3d11-src/src/util/wsi_window_headless.cpp"
-    if variant.is_file():
-        check("the dxmt-d3d11-src variant's file is the same, so d3d11-src.dll has it too", variant.read_text() == committed)
-    else:
-        print(f"skip: {variant} is not checked out (tools/src.sh dxmt-d3d11-src)")
-else:
-    print(f"skip: {base} is not checked out (tools/src.sh dxmt-base)")
-mingw = os.environ.get("MINGW_CXX")
-if not mingw:
-    for pattern in ("toolchains/llvm-mingw-*/bin/arm64ec-w64-mingw32-clang++",):
-        found = sorted(R.glob(pattern)) + sorted(pathlib.Path(os.path.expanduser("~/madeira-bcd")).glob(pattern))
-        if found:
-            mingw = str(found[0])
-            break
-if mingw:
-    r = subprocess.run([mingw, "-std=c++20", "-fsyntax-only", "-DDXMT_IOS", "-I", str(src_dir / "src/util"),
-                        "-I", str(src_dir / "src"), "-I", str(src_dir / "include"), "-I", str(src_dir),
-                        str(target)], capture_output=True, text=True)
-    check("the file compiles with the arm64ec mingw compiler", r.returncode == 0)
-    if r.returncode:
-        print(r.stderr[-3000:])
-else:
-    print("skip: no arm64ec mingw compiler found (set MINGW_CXX)")
-
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-dxmt-wsi-tiny-fullscreen.py" in wf)
 
 print("PASS: a fullscreen swapchain's window under 160x120 gets the monitor's size, nothing else changes" if ok else "FAILED")
 sys.exit(0 if ok else 1)

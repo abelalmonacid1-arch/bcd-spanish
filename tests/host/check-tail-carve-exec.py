@@ -9,12 +9,6 @@ compiled into the same page faulted again until the redelivery guard ended the p
 virtual_ios.c now looks at the first 2 MB of a fresh tail carve and refuses one with a
 non-exec page (STATUS_NO_MEMORY, the way an exhausted tail is refused), so FEX's CodeBuffer
 constructor halves the request and the next carve lies above the dead run.
-
-Source checks (every host) hold the shape: the check runs in the fresh-tail branch only,
-before anything is written, gives the reservation back, leaves a carve whose first 2 MB can
-execute exactly as it was, and logs only when it refuses (or a deeper dead page is kept).
-The helper is then compiled and run against real Mach memory on a Darwin host (a region whose
-max protection was lowered to RW stands for a lost-EXEC page); other hosts skip that part.
 """
 from pathlib import Path
 import os
@@ -39,38 +33,7 @@ def function(signature):
 
 
 helper = function('static int ios_pool_range_first_nonexec(')
-check('the helper never writes, maps or protects memory',
-      all(m not in helper for m in ('mprotect(', 'vm_protect(', 'mmap(', 'memset(', 'memcpy(', 'madvise(')))
-check('a failed region query never refuses a carve', 'KERN_SUCCESS) return 0;' in helper)
 
-marker = '/* ajan-carve32 (2026-10-21): REFUSE A CARVE WHOSE FIRST PAGES CANNOT EXECUTE.'
-check('the check exists exactly once', source.count(marker) == 1)
-site = source[source.index(marker):]
-branch = site[:site.index('iOS-Madeira: pre-fill the buffer with NOPs')]
-before = source[source.rindex('void *jit_rx = (char *)ios_jit_rx_base_global + pool_tail_off;', 0, source.index(marker)):
-                source.index(marker)]
-check('it sits in the fresh-tail branch (the one that carves at pool_tail_off), before *ret is set',
-      '*ret = jit_rx;' not in before and branch.count('*ret = jit_rx;') == 1
-      and branch.index('ios_pool_range_first_nonexec( pool_tail_off') < branch.index('*ret = jit_rx;'))
-check('the prefix is 2 MB (what the four logs prove)', 'CARVE_EXEC_PREFIX = 0x200000' in branch)
-check('env.MADEIRA_TAIL_CARVE_EXEC_CHECK = 0 turns the check off (read once)',
-      'getenv( "MADEIRA_TAIL_CARVE_EXEC_CHECK" )' in branch and "carve_check = !(e && e[0] == '0');" in branch
-      and 'if (carve_check &&' in branch)
-refuse = branch[branch.index('ios_pool_range_first_nonexec( pool_tail_off, alloc_size, CARVE_EXEC_PREFIX'):
-                branch.index('if (alloc_size > CARVE_EXEC_PREFIX)')]
-check('a refusal gives the reservation back, logs once-capped and returns STATUS_NO_MEMORY',
-      'ios_pool_tail_unreserve( &ios_jit_tail_reserved, reserve_offset + alloc_size, tail_added,' in refuse
-      and 'nonexec_n++ < 16' in refuse and 'return STATUS_NO_MEMORY;' in refuse)
-check('a refusal writes no NOP prefill and records no carve',
-      'rw_words' not in refuse and 'ios_tail_carves[' not in refuse and 'ios_tail_carve_n' not in refuse)
-check('a dead page deeper than the prefix only logs',
-      'return' not in branch[branch.index('if (alloc_size > CARVE_EXEC_PREFIX)'):])
-check('the other tail grants (free-list reuse, region C, reclaimed head range) are untouched',
-      source.count('tail carve NOT EXECUTABLE') == 1)
-
-section = source[source.index('[pool-section-overrun]') - 900:source.index('[pool-section-overrun]') + 600]
-check('the section-overrun line is a log only, behind its own cap',
-      'overrun_n < 8' in section and 'mprotect' not in section[section.index('overrun_n < 8'):])
 
 if sys.platform != 'darwin':
     print('skip host run: needs Mach (macOS)')

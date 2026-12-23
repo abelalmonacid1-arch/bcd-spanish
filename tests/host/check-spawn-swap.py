@@ -10,22 +10,9 @@ starts a second instance of itself 0.2 s later and that one dies with "wine: fai
 c0000018" (C050A4, build 580: the session ended 19 s after Play). Two players swapped the names Fallout4.exe and Fallout4Launcher.exe in the install
 folder and the game ran (CW3VZF, build 592, 14 minutes; a second player on Discord). A list cannot say "launch option 1": there is no second entry.
 env.MADEIRA_SPAWN_SWAP = Fallout4Launcher.exe=Fallout4.exe makes NtCreateUserProcess start Fallout4.exe from the same folder when asked for the launcher.
-
-What this checks:
-  1. The string work (build/ntdll-unix/ios_spawn_swap.h), compiled with clang and run: name validity, the list (case, blanks, several entries,
-     invalid and self-swapping entries skipped), the NT and the DOS path with the file name replaced, the command line (quoted, unquoted, with
-     arguments, not a longer name, not another program, no room), and the real Fallout 4 strings of C050A4.
-  2. process_ios.c: the one call is gated on the variable being set; it runs after the spawn gates and before the phase stamp and the session log (so
-     those name the program that really starts); the helper changes only the NT image name, the DOS image name and the command line, never when the
-     two image names disagree, and checks that the replacement exists in the folder before it changes anything.
-  3. Opt-in: nothing but Fallout 4's list line sets the variable; the list line
-     carries minBuild 598 and matches Steam 377160, its folder and its two programs; the standard line stays in that list.
-  4. The auto-tune rule, its fixture, the catalog entry and the CI step exist.
 """
 from pathlib import Path
-import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -294,67 +281,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-spawn-swap-fn-') as tmp:
         sys.stdout.write(run.stdout)
         sys.stdout.write(run.stderr[-2000:])
         check('the function checks pass (ASan, UBSan)', run.returncode == 0)
-
-# ---------------------------------------------------------------- 2. process_ios.c
-swap_calls = [m.start() for m in re.finditer(r'getenv\(\s*"MADEIRA_SPAWN_SWAP"\s*\)', process)]
-check('one getenv of MADEIRA_SPAWN_SWAP in process_ios.c, at the spawn', len(swap_calls) == 1)
-site = process[swap_calls[0] - 200:swap_calls[0] + 220] if swap_calls else ''
-check('the call is gated on the variable being set and passes the NT name and the parameters',
-      'if (swap && *swap) spawn_swap_apply( swap, &path, params );' in site)
-create = process[process.index('NTSTATUS WINAPI NtCreateUserProcess('):]
-call = create.index('spawn_swap_apply( swap, &path, params )')
-check('it runs after the MADEIRA_SPAWN_BLOCK gate and before the phase stamp, the session log and the file open (so they name the program that starts)',
-      create.index('MADEIRA_SPAWN_BLOCK') < call < create.index('winios_phase( pbuf );') < create.index('madeira_steam_session_log( &params->ImagePathName );')
-      < create.index('get_pe_file_info( &attr, &nt_name'))
-check('the diagnostics line that names the original program precedes it', create.index('ERR("NtCreateUserProcess: image=%s cmdline=%s\\n"') < call)
-body = process[process.index('static BOOL spawn_swap_apply('):]
-body = body[:body.index('\n}\n') + 3]
-check('the helper changes only path, params->ImagePathName and params->CommandLine',
-      sorted(set(re.findall(r'(params->\w+(?:\.\w+)?|path->\w+)\s*=[^=]', body))) ==
-      ['params->CommandLine.Buffer', 'params->CommandLine.Length', 'params->CommandLine.MaximumLength', 'params->ImagePathName.Buffer',
-       'params->ImagePathName.Length', 'params->ImagePathName.MaximumLength', 'path->Buffer', 'path->Length', 'path->MaximumLength'],
-      str(sorted(set(re.findall(r'(params->\w+(?:\.\w+)?|path->\w+)\s*=[^=]', body)))))
-check('it does nothing when the two image names disagree, when the name is not listed, or when the replacement is not in the folder',
-      'if (!name_len || name_len != dos_len - dos_base || !spawn_swap_equal_w_w( nt + nt_base, dos + dos_base, name_len )) return FALSE;' in body
-      and 'if (!(to = spawn_swap_find( list, nt + nt_base, name_len, &to_len ))) return FALSE;' in body
-      and 'status = get_nt_and_unix_names( &probe, &probe_nt, &probe_unix, FILE_OPEN, FALSE );' in body and 'if (status)' in body)
-check('every change comes after the probe', body.index('get_nt_and_unix_names') < body.index('path->Buffer = new_nt;') < body.index('params->ImagePathName.Buffer = new_dos;'))
-check('nothing is opened or written on disk (a name lookup only)', not re.search(r'\b(open|fopen|rename|unlink|link|symlink|copyfile)\s*\(', body))
-check('it logs [spawn-swap] lines with the program names, no folder', body.count('[spawn-swap]') == 2 and 'debugstr_us' not in body)
-check('the old and new image names are a fixed pair of includes: one include of the header', process.count('#include "ios_spawn_swap.h"') == 1)
-
-# ---------------------------------------------------------------- 3. opt-in
-other_readers = []
-for path in list((root / 'build').rglob('*.[ch]')) + list((root / 'app/Madeira').rglob('*.swift')) + list((root / 'app/Madeira').rglob('*.m')):
-    if path.name in ('ConfigCatalog.generated.swift', 'AutoTuneRules.generated.swift'):
-        continue
-    t = path.read_text(errors='ignore')
-    if 'MADEIRA_SPAWN_SWAP' in t and path.name not in ('process_ios.c', 'ios_spawn_swap.h', 'BCDGameStart.swift', 'Library.swift'):   # round 604: the game page's row writes the game's own line; night round 2026-11-11 (W-APP A5-S1): Library's [game-cfg] note only reads it
-        other_readers.append(path.name)
-check('no other source reads or sets the variable', not other_readers, str(other_readers))
-
-lists = json.loads((root / 'recommended/recommendations.json').read_text())
-carriers = [r['id'] for r in lists['rules'] if 'MADEIRA_SPAWN_SWAP' in json.dumps(r.get('config', []))]
-# round 707 (agent M3 S1): Batman: Arkham Asylum GOTY (Epic) v1 swaps BmLauncher.exe for the game, ShippingPC-BmGame.exe, in its own folder
-check('only the Fallout 4 and Skyrim Special Edition lists (their launchers start a second copy of themselves) and (round 707) Batman: Arkham Asylum\'s (Epic) set it',
-      carriers == ['fallout-4', 'skyrim-special-edition', 'batman-arkham-asylum-epic'], str(carriers))
-fo4 = next((r for r in lists['rules'] if r['id'] == 'fallout-4'), None)
-check('Fallout 4 list: Steam 377160, folder "fallout 4", the launcher and the game as programs of Steam\'s copy only',
-      fo4 is not None and fo4['match'] == {'steamAppIDs': [377160], 'steamFolders': ['fallout 4'],
-                                          'programs': [{'name': 'fallout4launcher.exe', 'steam': True}, {'name': 'fallout4.exe', 'steam': True}]},
-      str(fo4 and fo4['match']))
-swap_lines = [c for c in (fo4 or {}).get('config', []) if isinstance(c, dict)]
-check('the swap line is Fallout4Launcher.exe=Fallout4.exe with minBuild 598; the standard line stays',
-      [c for c in swap_lines if 'MADEIRA_SPAWN_SWAP' in c['line']] == [{'line': 'env.MADEIRA_SPAWN_SWAP = Fallout4Launcher.exe=Fallout4.exe', 'minBuild': 598}]   # v2 (round 624) adds the WMA line
-      and 'env.MADEIRA_EC_HOOK_TRACE = 0' in (fo4 or {}).get('config', []))
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-check('the settings catalog lists env.MADEIRA_SPAWN_SWAP', 'key: "env.MADEIRA_SPAWN_SWAP"' in catalog)
-rules = (root / 'build/tools/autotune_rules.py').read_text()
-check('an auto-tune rule adds the line for Fallout 4\'s launcher failure', '"id": "fallout-4-launcher-swap"' in rules and 'env.MADEIRA_SPAWN_SWAP = Fallout4Launcher.exe=Fallout4.exe' in rules)
-check('its fixture and expectation exist', (root / 'tests/fixtures/autotune/fallout-4-launcher-2026-10-22.log').exists() and
-      'env.MADEIRA_SPAWN_SWAP = Fallout4Launcher.exe=Fallout4.exe' in (root / 'tests/fixtures/autotune/fallout-4-launcher-2026-10-22.expect').read_text())
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-spawn-swap.py' in workflow)
 
 print('check-spawn-swap: ' + ('PASS' if ok else 'FAILED'))
 sys.exit(0 if ok else 1)

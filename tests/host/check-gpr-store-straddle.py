@@ -25,18 +25,12 @@ alias RW views are NOT contiguous (separate buffers with guard bytes, which is t
   - a store inside a page, one that ends exactly on the boundary, and one whose alias run already holds all of it
     (`alias_whole`: contiguous RW views, the old path is right) are not touched;
   - the base writeback value of the pre- and post-index forms.
-And textually, in signal_arm64_ios.c: the header is included once; the new block sits before the first emulation branch, is
-for `!in_jit` only (the JIT pool is contiguous and unchanged), runs only when the alias run does not hold the whole store,
-sets `emulated` only when the split succeeded and logs a refusal; the first branch of the chain is skipped once the store is
-done (`if (emulated)`), and the old scalar branches remain as they were.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-src = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 header = root / 'build/ntdll-unix/ios_gpr_store_straddle.h'
 ok = True
 
@@ -243,40 +237,6 @@ with tempfile.TemporaryDirectory() as tmp:
             print('     ' + line)
         check('the compiled checks pass', run.returncode == 0)
 
-# ---------------------------------------------------------------- the integration, textually
-inc = '#include "ios_gpr_store_straddle.h"'
-check('the header is included once, after ios_store_split.h and before the Mach exception thread',
-      src.count(inc) == 1 and src.index('#include "ios_store_split.h"') < src.index(inc)
-      < src.index('static void *ios_mach_exception_thread( void *arg )'))
-blk_at = src.index('/* build 623 (Slay the Spire 2, 1WF6J7 / D1A9QX / KRFN07): a scalar store')
-chain_at = src.index('if (emulated)\n                    {\n                        /* build 623: stored page by page above */\n                    }\n'
-                     '                    else if (have_neon && (insn & 0xFE400000) == 0xAC000000)')
-blk = src[blk_at:chain_at]
-check('the block sits after the instruction is read and before the first emulation branch',
-      src.rindex('uint32_t insn; ios_fault_read_insn(', 0, blk_at) > 0 and blk_at < chain_at)
-check('only an anonymous alias: the JIT pool case is not touched', 'if (!in_jit)' in blk)
-check('only a store that crosses a 16 KB boundary', 'ios_gpr_store_crosses( (uintptr_t)fault_addr, gs.bytes )' in blk)
-check('only when the alias run does not hold the whole store',
-      'ios_jit_anon_alias_lookup( (uintptr_t)fault_addr + gs.bytes - 1 ) == rw_addr + gs.bytes - 1' in blk and 'if (!gwhole &&' in blk)
-check('the value is the register, XZR as 0', 'IOS_STORE_SRC(gs.rt)' in blk)
-check('the production resolver and the mach_vm_write direct writer are used',
-      'ios_store_split_resolve_anon' in blk and 'ios_store_split_direct_write' in blk)
-check('the base writeback follows the split, SP aware',
-      'ios_gpr_store_new_base( &gs, (uint64_t)fault_addr )' in blk and 'state.__sp = nb' in blk and 'state.__x[gs.rn] = nb' in blk)
-good = blk[blk.index('ios_gpr_store_straddle('):blk.index('else if (!gwhole && gpr_split_fail_n < 4)')]
-check('emulated is set only after a successful split', good.count('emulated = 1;') == 1)
-refuse = blk[blk.index('else if (!gwhole && gpr_split_fail_n < 4)'):]
-check('a refusal is logged (capped) and does not set emulated', 'emulated' not in refuse and 'gpr_split_fail_n < 4' in blk)
-check('the success line is capped', 'gpr_split_n < 8' in blk)
-for what, text in (
-    ('STR 64-bit, unsigned offset', '*(uint64_t *)rw_addr = IOS_STORE_SRC(rt);'),
-    ('STR 32-bit, unsigned offset', '*(uint32_t *)rw_addr = (uint32_t)IOS_STORE_SRC(rt);'),
-    ('STRB', '*(uint8_t *)rw_addr = (uint8_t)IOS_STORE_SRC(rt);'),
-    ('STRH', '*(uint16_t *)rw_addr = (uint16_t)IOS_STORE_SRC(rt);'),
-    ('STLUR', 'memcpy((void *)rw_addr, &v, 1u << (insn >> 30));'),
-):
-    check('the old branch is unchanged: ' + what, text in src[chain_at:])
-check('the Q-pair branch is unchanged', 'const int stp_whole = rw_end && rw_end == (uintptr_t)rw_addr + 31;' in src)
 
 print('PASS: gpr store straddle' if ok else 'FAIL: gpr store straddle')
 raise SystemExit(0 if ok else 1)

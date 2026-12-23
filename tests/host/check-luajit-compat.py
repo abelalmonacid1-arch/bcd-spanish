@@ -13,18 +13,8 @@ bundled GC64 build (compat/love/lua51.dll, build/luajit-x64/build.sh) and the se
 
 BCD runs it only in a session whose game has the gl-backend key on (the app exports MADEIRA_GL_BACKEND then): a LOVE game cannot draw without
 OpenGL, and without the key the function answers -1 at its first statement, so no image mapping of any other program reads anything more.
-
-Checks:
-  1. the hook in mapping_ios.c sits at the SEC_IMAGE branch, before get_image_params, and both build lists of the wineserver name the new object;
-  2. compiled on the host with synthetic PE images: without the key every image gets -1 and nothing is printed; with it only an x64 DLL that
-     exports luaJIT_setmode and contains the string NtAllocateVirtualMemory gets the bundled file (an fd), a GC64 build is left as it is,
-     a DLL without the export, a 32-bit DLL and a file that is not a PE are never touched, and a missing bundled file is said and answers -1;
-  3. build/luajit-x64/build.sh builds the worktrees of the luajit-stock and luajit-comments pins (build/pins.txt, tools/src.sh)
-     interpreter-only GC64 with internal unwinding, and refuses a DLL that still holds the low-memory allocator; the make step
-     mk/steps/3930-luajit.sh runs it with those pins as inputs and the two DLLs as outputs, and mk/checks.txt runs this check.
 """
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -43,30 +33,6 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-src = (R / "build/wineserver/luajit_compat.c").read_text()
-mapping = (R / "build/wineserver/mapping_ios.c").read_text()
-wsb = (R / "build/wineserver/build.sh").read_text()
-ljb = (R / "build/luajit-x64/build.sh").read_text()
-wf = (R / "build/obj/build-definition.txt").read_text()
-
-# 1. wiring
-img = mapping[mapping.index("if (data->flags & SEC_IMAGE)"):]
-img = img[:img.index("if (!mapping->size)")]
-check("mapping_ios.c asks luajit_compat.c in the SEC_IMAGE branch, before get_image_params",
-      "int compat_fd = madeira_luajit_compat_fd( unix_fd, st.st_size );" in img
-      and img.index("madeira_luajit_compat_fd(") < img.index("err = get_image_params( mapping, st.st_size, unix_fd );"))
-check("... and only swaps the section's file when an fd came back (-1 leaves everything as it was)", "if (compat_fd != -1)" in img)
-check("the wineserver build compiles luajit_compat.o and archives every built object into libwineserver.a",
-      '"luajit_compat:$BUILD_DIR/luajit_compat.c:luajit_compat.o"' in wsb
-      and ('"luajit_compat.o:luajit_compat.o"' in wsb or 'ar rcs "$OBJ_DIR/libwineserver.a" "$OBJ_DIR"/*.o' in wsb))
-body = src[src.index("int madeira_luajit_compat_fd( int unix_fd, off_t file_size )"):]
-first = [l.strip() for l in body.split("{", 1)[1].splitlines() if l.strip() and not l.strip().startswith(("/*", "*", "const", "char ", "int fd"))]
-check("the key gate is the function's first statement: nothing is read without it",
-      first[0] == "int c_comments = comments && !strcmp( comments, \"1\" );" and first[1] == "if (!c_comments && (!gl || !*gl)) return -1;" and 'getenv( "MADEIRA_GL_BACKEND" )' in body, first[:2])
-check("the file keeps Connor Gow's LGPL header (the credit stays)", src.startswith("/*\n * Madeira: substitute a GC64 LuaJIT") and "Copyright 2026 Connor Gow" in src
-      and "GNU Lesser General Public" in src)
-
-# 2. compiled
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     harness = t / "h.c"
@@ -181,29 +147,6 @@ int main( int argc, char **argv )
         out, err = run(paths["low-memory x64 LuaJIT (NtAllocateVirtualMemory inside)"], "zink", bundle_dir=None)
         check("no WINEDLLPATH: -1", out == ["-1"], (out, err))
 
-# 3. the build script and the make step
-pins = {l.split()[0]: l.split()[1:] for l in (R / "build/pins.txt").read_text().splitlines() if l.strip() and not l.startswith("#")}
-check("build/pins.txt pins both LuaJIT variants to commits of the bcd-luajit fork",
-      all(n in pins and pins[n][0] == "https://github.com/ssig33/bcd-luajit" and re.fullmatch(r"[0-9a-f]{40}", pins[n][1])
-          for n in ("luajit-stock", "luajit-comments")), {n: pins.get(n) for n in ("luajit-stock", "luajit-comments")})
-check("the build takes each variant's source from its pinned worktree (tools/src.sh)",
-      'STOCK="$("$R/tools/src.sh" luajit-stock)"' in ljb and 'build_dll "$STOCK" "$OUT"' in ljb
-      and 'build_dll "$("$R/tools/src.sh" luajit-comments)" "$R/app/Madeira/compat/lua-c-comments"' in ljb)
-check("interpreter only, GC64 (the default), internal unwinding; the DLL is stripped into app/Madeira/compat/love",
-      'XCFLAGS="-DLUAJIT_DISABLE_JIT -DLUAJIT_NO_UNWIND"' in ljb and "DISABLE_GC64" not in ljb and 'x86_64-w64-mingw32-strip -o "$destination/lua51.dll"' in ljb
-      and 'OUT="$R/app/Madeira/compat/love"' in ljb)
-check("a DLL that still holds the low-memory allocator is refused", "grep -aq NtAllocateVirtualMemory" in ljb and 'rm -f "$destination/lua51.dll"' in ljb)
-step = (R / "mk/steps/3930-luajit.sh").read_text()
-check("make: mk/steps/3930-luajit.sh runs the script, with both pins and the script as inputs and both DLLs as outputs",
-      "bash build/luajit-x64/build.sh" in step
-      and "# inputs: pin:luajit-stock pin:luajit-comments build/luajit-x64/build.sh" in step
-      and "# outputs: app/Madeira/compat/love/lua51.dll app/Madeira/compat/lua-c-comments/lua51.dll" in step)
-check("mk/checks.txt runs this check", "python3 tests/host/check-luajit-compat.py" in wf)
-gi = (R / ".gitignore").read_text()
-check("the DLL, its version and the licence copy are not committed",
-      "app/Madeira/compat/love/lua51.dll" in gi and "app/Madeira/compat/lua-c-comments/lua51.dll" in gi and "app/Madeira/licenses/LuaJIT-MIT.txt" in gi)
-proj = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-check("the Xcode project bundles the compat folder as a resource", "A1000704 /* compat in Resources */" in proj and "A2000704 /* compat */" in proj)
 
 print("PASS: LuaJIT compat" if ok else "FAIL: LuaJIT compat")
 sys.exit(0 if ok else 1)

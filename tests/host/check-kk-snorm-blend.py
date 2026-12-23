@@ -10,14 +10,6 @@ then __fastfail). KosmicKrisp holds VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BLEND_B
 issue 4293 is open, although it blends in the fragment shader (nir_lower_blend, which handles SNORM targets).
 BCD's change in KosmicKrisp's kk_image.c (the pinned Mesa worktree build/src/mesa-kosmickrisp, build/pins.txt, tools/src.sh) reports
 the bit for SNORM formats with MADEIRA_KK_SNORM_BLEND=1 only.
-
-  1. kk_image.c: the SNORM condition is `!vk_format_is_snorm(vk_format) || kk_snorm_blend_enabled()` (the plain SNORM condition is
-     gone); the key is read once and only "1" turns it on; the headers getenv and fprintf need are included;
-  2. the key (kk_snorm_blend_enabled cut out of kk_image.c and compiled on the host): unset, "0", "10", " 1" and "" are off,
-     "1" is on and logs [kk-snorm-blend] once; the answer of the first call is kept;
-  3. the feature bit (the patched condition compiled with stand-ins): without the key a SNORM format has no blend bit and every
-     other colour format keeps it; with it SNORM formats get it too;
-  4. the catalog, the X-Plane 12 row, the auto-tune rule with its fixture, and mk/checks.txt.
 """
 import os
 import re
@@ -44,23 +36,15 @@ def check(cond, what, detail=""):
 if not P.exists():
     subprocess.run(["bash", str(R / "tools/src.sh"), "mesa-kosmickrisp"], capture_output=True, text=True)
 text = P.read_text() if P.exists() else ""
-check(P.exists(), "kk_image.c is in the pinned worktree build/src/mesa-kosmickrisp")
-check("      if (!vk_format_is_snorm(vk_format))\n" not in text, "the plain SNORM condition is gone")
-check("      if (!vk_format_is_snorm(vk_format) || kk_snorm_blend_enabled())" in text,
-      "...and it reads `!vk_format_is_snorm(vk_format) || kk_snorm_blend_enabled()`")
 m = re.search(r"static bool\nkk_snorm_blend_enabled\(void\)\n\{.*?\n\}\n", text, re.S)
-check(m is not None, "kk_snorm_blend_enabled() is in kk_image.c")
 fn = m.group(0) if m else ""
-check('getenv("MADEIRA_KK_SNORM_BLEND")' in fn and "s && s[0] == '1' && !s[1]" in fn and "static int enabled = -1;" in fn,
-      "the key is read once (a static) and only the value 1 turns it on", fn)
-check("[kk-snorm-blend]" in fn and fn.count("fprintf") == 1, "it logs one [kk-snorm-blend] line when on", fn)
-check("#include <stdio.h>" in text and "#include <stdlib.h>" in text, "kk_image.c includes the headers getenv and fprintf need")
+check(bool(fn), "kk_image.c has kk_snorm_blend_enabled()", P)
 
-# ---- 2 and 3. compiled on the host ---------------------------------------------------------------------------------------
+# ---- 2. compiled on the host ---------------------------------------------------------------------------------------
 cc = os.environ.get("CC", "cc")
-if not fn or not shutil.which(cc):
-    print("skip: no C compiler or no function to compile")
-else:
+if not shutil.which(cc):
+    print("skip: no C compiler")
+elif fn:
     harness = r'''
 #include <stdbool.h>
 #include <stdio.h>
@@ -93,7 +77,7 @@ int main(int argc, char **argv)
         c.write_text(harness)
         exe = Path(d) / "t"
         r = subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", str(c), "-o", str(exe)], capture_output=True, text=True)
-        check(r.returncode == 0, "the function and the patched condition compile on the host (-Wall -Wextra -Werror)", r.stderr)
+        check(r.returncode == 0, "the function and the harness's copy of the blend condition compile on the host (-Wall -Wextra -Werror)", r.stderr)
         if r.returncode == 0:
             def run(value, *args):
                 env = dict(os.environ)
@@ -111,38 +95,6 @@ int main(int argc, char **argv)
             t1, t0 = run("1", "twice"), run(None, "twice")
             check(t1.stdout.strip() == "first=1 second=1" and t0.stdout.strip() == "first=0 second=0",
                   "the first answer is kept (the key is read once per process)", (t1.stdout, t0.stdout))
-
-# ---- 4. the rest of the wiring -------------------------------------------------------------------------------------------
-gen = (R / "build/tools/gen-config-catalog.py").read_text()
-m = re.search(r'"env\.MADEIRA_KK_SNORM_BLEND": \{(.*?)\},\n', gen, re.S)
-check(m is not None and '"kind": "bool"' in m.group(1) and '"default": "0"' in m.group(1) and "[kk-snorm-blend]" in m.group(1),
-      "the catalog has the key: a switch, off by default, its log line named")
-cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("env.MADEIRA_KK_SNORM_BLEND" in cat, "...and the generated catalog carries it")
-import json
-lst = json.loads((R / "recommended/recommendations.json").read_text())
-xp = [r for r in lst["rules"] if r["id"] == "x-plane-12"]
-lines = [c for c in xp[0]["config"] if isinstance(c, dict)] if xp else []
-check({"line": "env.MADEIRA_KK_SNORM_BLEND = 1", "minBuild": 673} in lines
-      and {"line": "env.MADEIRA_CEF_POOL_IMAGES = x-plane.exe,cefclient.exe", "minBuild": 671} in lines
-      and {"line": "env.MADEIRA_SC_PA_POOLS = 2", "minBuild": 671} in lines,
-      "X-Plane 12's row has the line from build 673, with the two Chromium lines the owner's test used", lines)
-other = [r["id"] for r in lst["rules"] if r["id"] != "x-plane-12" and any("MADEIRA_KK_SNORM_BLEND" in (c if isinstance(c, str) else c["line"]) for c in r["config"])]
-check(not other, "no other game's row sets it (it changes what the driver reports for every SNORM format)", other)
-rules = (R / "build/tools/autotune_rules.py").read_text()
-m = re.search(r'"id": "xplane-kk-snorm-blend",(.*?)\n    \},\n', rules, re.S)
-check(m is not None and '"lines": ["env.MADEIRA_KK_SNORM_BLEND = 1"]' in m.group(1)
-      and "used as a blended color attachment but doesn't support blending capability" in m.group(1)
-      and 's("[madeira-env] game MADEIRA_KK_SNORM_BLEND=")' in m.group(1),
-      "auto-tune rule xplane-kk-snorm-blend proposes the line on the assertion, with KosmicKrisp loaded, until the key is set")
-fx = R / "tests/fixtures/autotune/x-plane-12-kk-snorm-blend-2026-11-19"
-exp = json.loads(fx.with_suffix(".expect").read_text()) if fx.with_suffix(".expect").exists() else {}
-check(fx.with_suffix(".log").exists() and (exp.get("matched") or [None])[0] == "xplane-kk-snorm-blend"
-      and exp.get("next") == ["env.MADEIRA_KK_SNORM_BLEND = 1"] and exp.get("outcome") == "crashed",
-      "its fixture (the owner's log) matches it first and proposes the line (the diagnostic rule x64-null-fault-diag also "
-      "matches the __fastfail's null read; it proposes nothing)", exp)
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("python3 tests/host/check-kk-snorm-blend.py" in wf, "mk/checks.txt runs this check")
 
 print(("PASS" if not failures else "FAILED") + ": KosmicKrisp SNORM blending (env.MADEIRA_KK_SNORM_BLEND)")
 sys.exit(1 if failures else 0)

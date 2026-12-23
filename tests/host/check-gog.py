@@ -8,34 +8,6 @@ Never contacts GOG and holds no account data: GOG's replies are synthetic, writt
 GOG's hosts are stand-ins (a URLProtocol for auth.gog.com and users.gog.com, a local HTTP server
 for the content).
 
-Source checks (every host):
-  - BCD's licence header, exactly, on every GOG file; each built by the Xcode project with an ID
-    from the content range; all of them below app/Madeira's top level, where the preview build
-    (tools/ui-preview.py, a top-level BCD*.swift glob) never compiles them, and no screen names them;
-  - the tokens: one Keychain item ("bcd.gog.tokens", this device only, readable after the first
-    unlock), never printed (the token type's descriptions say <redacted>), never in a log line,
-    the environment, UserDefaults or a file; GOG's client secret only in BCDGOGAuth.swift;
-  - the sign-in sheet: WebKit's own user agent, a data store that lives only as long as the sheet,
-    provider windows, the Safari fallback;
-  - the settings catalog lists env.BCD_GOG (on) and env.BCD_GOG_SFC (off);
-  - Steam's files name nothing of GOG or the content engine.
-Behaviour (swiftc on macOS; --require-swift makes its absence a failure):
-  - sign-in: the login address, the redirect matcher against hostile addresses, the code
-    exchange, the user name, refresh five minutes early and once for many callers, a refused
-    refresh signing out, sign-out, an API call refused with 401 retried once after a refresh,
-    and not one token, code, secret or account name in the log;
-  - the library: Windows games only, IDs and picture hosts checked, gamesdb's covers, the art lists;
-  - content: the newest public generation-2 build, older-only and missing builds, the build and
-    depot manifests, the language choice, the depot choice (language, neutral, 64-bit, each once),
-    support files and links left out, unknown file sources refused, the small-files container
-    (sliced when on, or when a file has no chunks of its own), secure links (order, expiry,
-    renewal) and chunk addresses;
-  - install end to end: GOG's manifests (zlib) planned, the chunks downloaded from a local server
-    through GOG's chunk addresses, committed under C:\\GOG Games (a clash gets " (GOG)"), the play
-    task read from goggame-<id>.info and matched to the files' letter case, the library entry's
-    program, arguments, working folder and start mode, the record kept and read back;
-  - play tasks: primary, the first game task, URL tasks ignored, hostile paths refused.
-
   check-gog.py [--require-swift]
 """
 import argparse
@@ -71,107 +43,10 @@ def check(cond, what, detail=""):
         failures += 1
 
 
-def code(text):
-    return "\n".join(l for l in text.splitlines() if not l.strip().startswith("//"))
-
-
-HEADER = ("// SPDX-License-Identifier: GPL-3.0-only\n"
-          "// Copyright 2026 thebcd69 (BCD)\n"
-          "// BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.\n")
-FILES = ["BCDGOGAuth.swift", "BCDGOGCatalog.swift", "BCDGOGContent.swift", "BCDGOGInstall.swift", "BCDGOG.swift",
-         "BCDLiveStoreGOG.swift", "BCDGOGRegistry.swift", "BCDGOGUpdate.swift", "BCDGOGContentV1.swift"]
-# Upstream Madeira's files, as they came (their own licence headers; tests/host/check-gog-script.py checks them): not BCD Material.
-UPSTREAM_FILES = ["GOGInstallScript.swift", "GOGSetup.swift"]
 HOST_FILES = ["BCDGOGAuth.swift", "BCDGOGCatalog.swift", "BCDGOGContent.swift", "BCDGOGInstall.swift", "GOGInstallScript.swift", "GOGSetup.swift", "BCDGOGUpdate.swift",
               "BCDGOGContentV1.swift"]
 CONTENT_HOST_FILES = ["BCDContentPlan.swift", "BCDContentCodec.swift", "BCDContentJournal.swift", "BCDContentFetch.swift",
                       "BCDContentEngine.swift", "BCDContentQueue.swift", "BCDContentSecrets.swift"]
-SECRET = "9d85c43b1482497dbbce61f6e4aa173a433796eeae2ca8c5f6129f2dc4de46d9"
-
-# ---- source checks ------------------------------------------------------------------------
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-check(sorted(p.name for p in GOG.glob("*.swift")) == sorted(FILES + UPSTREAM_FILES), "app/Madeira/BCDGOG holds exactly GOG's files",
-      sorted(p.name for p in GOG.glob("*.swift")))
-sources = {}
-for name in FILES:
-    text = (GOG / name).read_text()
-    sources[name] = text
-    check(text.startswith(HEADER), f"{name}: BCD's licence header, exactly")
-    build = re.findall(r"(A1000C[0-3][0-9A-F]) /\* BCDGOG/" + re.escape(name) + r" in Sources \*/ = \{isa = PBXBuildFile; fileRef = (A2000C[0-3][0-9A-F])", pbx)
-    ref = re.findall(r"(A2000C[0-3][0-9A-F]) /\* " + re.escape(name) + r' \*/ = \{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BCDGOG/' + re.escape(name) + '"', pbx)
-    ok = len(build) == 1 and len(ref) == 1 and build[0][1] == ref[0] \
-        and pbx.count(f"{build[0][0]} /* BCDGOG/{name} in Sources */,") == 1 and pbx.count(f"{ref[0]} /* {name} */,") == 1
-    check(ok, f"{name}: built by the Xcode project (content ID range, group and Sources phase)")
-    for call in re.findall(r"BCDContentLog\.write\((.*)\)", code(text)):
-        bad = [e for e in re.findall(r"\\\(([^)]*)\)", call)
-               if re.search(r"(?i)url|path|token|code\b|secret|folder|host|title|name|link|account|user", e)]
-        check(not bad, f"{name}: a log line carries no address, path, token or name", call)
-    if name != "BCDGOGAuth.swift":
-        check(SECRET not in text, f"{name}: GOG's client secret only in BCDGOGAuth.swift")
-    check("UserDefaults" not in code(text) and "setenv" not in code(text), f"{name}: nothing GOG keeps goes to UserDefaults or the environment")
-
-preview = (R / "tools/ui-preview.py").read_text()
-# Recursive resource hashing does not change the compiler's source selection.
-# Keep this engine-file exclusion check on the actual compilation function.
-preview_build = preview.split("def _build(out):", 1)[-1].split("\ndef ", 1)[0]
-check('APP.glob("BCD*.swift")' in preview_build and "rglob" not in preview_build,
-      "the preview build compiles app/Madeira's top-level BCD*.swift only, so the engine-bound GOG files stay out")
-screens = [p for p in APP.glob("BCD*.swift") if p.name not in ("BCDLiveStore.swift", "BCDLiveFrontEnd.swift", "BCDSetupView.swift")
-           and not p.name.endswith("Live.swift")]
-named = sorted(p.name for p in screens if re.search(r"\bBCDGOG\w*|\bBCDContent(Queue|Engine)\b", code(p.read_text())))
-check(not named, "no screen names GOG's code or the content engine", named)
-auth = sources["BCDGOGAuth.swift"]
-check('static let itemName = "bcd.gog.tokens"' in auth and auth.count("JSONEncoder().encode(fresh)") == 1
-      and sum(t.count("JSONEncoder().encode(") for n, t in sources.items() if "BCDGOGTokens" in t and n != "BCDGOGAuth.swift") == 0,
-      "the tokens are written in one place, the store's secret item")
-check('var description: String { "BCDGOGTokens(<redacted>)" }' in auth and "var debugDescription: String { description }" in auth,
-      "printing the tokens shows nothing of them")
-secrets = (CONTENT / "BCDContentSecrets.swift").read_text()
-check("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly" in secrets and "kSecAttrSynchronizable as String: false" in secrets,
-      "the Keychain item is this device's only, never synced, readable after the first unlock")
-sheet = code((CONTENT / "BCDWebSignIn.swift").read_text())
-# 2026-10-22: the sheet is shared with Epic Games, whose page may name a user agent (Page.userAgent). GOG's page never does:
-# its Cloudflare check fails a custom one.
-check("configuration.websiteDataStore = .nonPersistent()" in sheet and sheet.count("customUserAgent") == 1
-      and "if let agent = page.userAgent, !agent.isEmpty { web.customUserAgent = agent }" in sheet
-      and "userAgent" not in code(sources["BCDGOG.swift"])
-      and "createWebViewWith" in sheet and "UIApplication.shared.open(page.start)" in sheet,
-      "the sign-in sheet: WebKit's own user agent unless the store's page names one (GOG's never does), a store that dies with it, provider windows, Safari and paste")
-catalog = (APP / "ConfigCatalog.generated.swift").read_text()
-check('ConfigOption(key: "env.BCD_GOG", title: "", kind: .bool, defaultValue: "1"' in catalog
-      and 'ConfigOption(key: "env.BCD_GOG_SFC", title: "", kind: .bool, defaultValue: "0"' in catalog,
-      "Settings › All settings lists env.BCD_GOG (on) and env.BCD_GOG_SFC (off)")
-facade = code(sources["BCDGOG.swift"])
-check('MadeiraConfig.flag("BCD_GOG", fallback: true)' in facade and 'MadeiraConfig.flag("BCD_GOG_SFC", fallback: false)' in facade,
-      "the switches read as the catalog lists them")
-live = code(sources["BCDLiveStoreGOG.swift"])
-check(all(f"func {h}" in live for h in ["gogMerge(_ games: inout [BCDGame])", "gogDownloads() -> [BCDDownload]", "gogAccount() -> BCDAccount",
-                                         "gogPlayEntry(_ game: BCDGame) -> LibraryEntry?", "gog(_ action: BCDGOGAction, _ id: String) -> Bool",
-                                         "gogAccountAction(signIn: Bool, _ front: BCDStoreFront) -> Bool", "gogRefresh()"])
-      and all("BCDGOG.enabled" in live[live.index(f"func {h}"):live.index(f"func {h}") + 400]
-              for h in ["gogMerge", "gogDownloads", "gogPlayEntry", "gog(_ action", "gogAccountAction", "gogRefresh"])
-      and "BCDGOG.enabled ? BCDGOG.shared.changes : Empty" in live,
-      "the live store's GOG hooks exist, each doing nothing with env.BCD_GOG = 0")
-store = code((APP / "BCDLiveStore.swift").read_text())
-wired = {
-    "changes": "gogChanges," in store,
-    "games": "gogMerge(&games)" in store,
-    "downloads": "downloadList(names: names) + gogDownloads()" in store,
-    "account": "gogAccount()," in store,
-    "play": "if let entry = gogPlayEntry(game) { begin(entry, launch); return }" in store,   # begin: the graphics tip first (build 622)
-    "actions": all(f"if gog(.{a}, {arg}) {{ return }}" in store
-                   for a, arg in [("install", "game.id"), ("update", "game.id"), ("verify", "game.id"), ("uninstall", "game.id"),
-                                  ("pause", "id"), ("resume", "id"), ("cancel", "id")]),
-    "sign-in": "if gogAccountAction(signIn: true, front) { return }" in store
-               and "if gogAccountAction(signIn: false, front) { return }" in store,
-    "refresh": "gogRefresh()" in store,
-}
-check(all(wired.values()), "BCDLiveStore calls every GOG hook (a merge must not drop one)",
-      [k for k, v in wired.items() if not v])
-steam_files = [APP / "SteamOwnedLibrary.swift", APP / "SteamDownloadBackground.swift", APP / "SteamGames.swift",
-               APP / "SteamInstall.swift"] + sorted((APP / "SwiftSteam").rglob("*.swift"))
-touched = [p.name for p in steam_files if re.search(r"BCDGOG|BCDContent", p.read_text())]
-check(not touched, "Steam's files name nothing of GOG or the content engine", touched)
 
 # ---- the Swift harness ----------------------------------------------------------------------
 HARNESS = r'''

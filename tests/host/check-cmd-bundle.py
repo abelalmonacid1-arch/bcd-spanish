@@ -8,13 +8,12 @@ A library entry that is a .bat/.cmd starts "C:\\windows\\system32\\cmd.exe /c <f
 WineProcessBridge.m picks the session core from the name: a backslash path means arm64ec-windows. cmd.exe is shipped only
 as a native aarch64 program, so the session ran a native ARM64 cmd.exe against the ARM64EC kernel32 and stopped after
 0.5 s with "could not load kernel32.dll, status c000007b" (VSWVB0, JFFRDP, H579EM, ZSRKW7: every log of such an entry).
-The fix flips the core to aarch64-windows for the target cmd.exe, and for nothing else.
+The core is flipped to aarch64-windows for the target cmd.exe and for a native ARM64 program outside C:\\windows, and for
+nothing else.
 
-Part A reads the launch function: the name heuristic and the i386 override are as they were, and the one new statement is
-an override to aarch64-windows that only the cmd.exe predicate can reach. Part B compiles the production predicate and the
-production statements against the OLD decision over a grid of targets, MADEIRA_USE_ARM64EC values and i386 flags: the new
-answer differs from the old one for cmd.exe, from arm64ec to aarch64, and for no other input. Part C holds the library's
-spelling of the cmd.exe path to the predicate's, and the workflow, auto-tune rule and fixture to this fix.
+Part A cuts the name heuristic and the two override blocks out of the launch function. Part B compiles the production
+predicates and these statements against the OLD decision over a grid of targets, MADEIRA_USE_ARM64EC values, i386 flags and
+PE machines: the new answer differs from the old one only for those two kinds of target, from arm64ec to aarch64.
 """
 from pathlib import Path
 import re, subprocess, tempfile
@@ -40,31 +39,9 @@ def function(source, start):
 # ---- Part A: the launch function
 thread = function(src, "static void *wine_process_thread(void *arg) {")
 heuristic = re.search(r"BOOL use_arm64ec = \(force_ec[^;]*;", thread).group(0)
-check("the name heuristic is upstream's, verbatim",
-      heuristic == """BOOL use_arm64ec = (force_ec && *force_ec == '1') ||
-                           (strstr(madeira_exe, "x64") != NULL) ||
-                           (strchr(madeira_exe, '\\\\') != NULL);""")
-i386 = "if (is_i386_target) use_arm64ec = NO;"
 cmd_block = function(thread, "if (madeira_target_is_cmd(madeira_exe))")
 # build 666 (issue #44): a native ARM64 program of the player's own (PE machine 0xaa64, outside C:\windows) takes aarch64 too
 arm64_block = function(thread, "if (madeira_target_is_native_arm64(madeira_exe, target_machine))")
-assigns = re.findall(r"use_arm64ec\s*=[^=][^;]*;", thread)
-check("the core is assigned four times only: the heuristic, the i386 override, the native ARM64 override and the cmd.exe override (NO)",
-      [a.replace("\n", "").replace("  ", "") for a in assigns[1:]] == ["use_arm64ec = NO;", "use_arm64ec = NO;", "use_arm64ec = NO;"] and
-      assigns[0].startswith("use_arm64ec = (force_ec"))
-check("the overrides follow the i386 override (ARM64, then cmd.exe) and precede the bundle choice",
-      thread.index(i386) < thread.index("if (madeira_target_is_native_arm64(") < thread.index("if (madeira_target_is_cmd(madeira_exe))")
-      < thread.index("const char *bundle_subdir"))
-check("the native ARM64 override sets aarch64 (NO) only and logs only when it changed the answer",
-      "use_arm64ec = NO;" in arm64_block and "use_arm64ec = YES" not in arm64_block and
-      re.search(r"if \(use_arm64ec\)\s*dprintf\(STDERR_FILENO, \"\[WineProc\] native ARM64 program", arm64_block))
-check("the native ARM64 predicate is called once, with the probed machine", thread.count("madeira_target_is_native_arm64(") == 1 and
-      src.count("madeira_target_is_native_arm64(") == 2)
-check("the override sets aarch64 (NO) only; it says so in the log only when it changed the answer",
-      "use_arm64ec = NO;" in cmd_block and "use_arm64ec = YES" not in cmd_block and
-      re.search(r"if \(use_arm64ec\)\s*dprintf\(STDERR_FILENO, \"\[WineProc\] cmd\.exe exists only in aarch64-windows", cmd_block))
-check("nothing but the predicate decides it: one call, in that one place", thread.count("madeira_target_is_cmd(") == 1 and
-      src.count("madeira_target_is_cmd(") == 2)   # the definition and the call
 
 # ---- Part B: the production predicate and statements, against the old decision
 pred = function(src, "static BOOL madeira_target_is_cmd(")
@@ -161,31 +138,8 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["cc", "-std=gnu11", "-O1", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
                     "-Werror=implicit-function-declaration", str(c), "-o", str(exe)], check=True)
     out = subprocess.run([str(exe)], capture_output=True, text=True)
-    check("production predicate and statements: only cmd.exe changes, only arm64ec -> aarch64 (%s)" % out.stdout.strip().replace("\n", " | "),
+    check("production predicate and statements: only cmd.exe and native ARM64 programs change, only arm64ec -> aarch64 (%s)" % out.stdout.strip().replace("\n", " | "),
           out.returncode == 0 and "grid ok" in out.stdout)
 
-# ---- Part C: the library's spelling, the workflow, the auto-tune rule
-lib = (root / "app/Madeira/Library.swift").read_text()
-# Round 630 (agent G1 S6): the target goes through cmdTarget (CALL before a path with ( ) & ... , quoted as before otherwise)
-spelling = 'return ("C:\\\\windows\\\\system32\\\\cmd.exe", withExtra("/c \\(cmdTarget(path))"))'
-check("the library starts a .bat/.cmd as C:\\windows\\system32\\cmd.exe (the spelling the predicate matches)",
-      spelling in lib and '"C:\\\\windows\\\\system32\\\\cmd.exe"' in pred)
-check("a batch file inside the Wine desktop goes through explorer.exe, which already has the aarch64 core",
-      'return ("explorer.exe", "/desktop=shell,' in lib and "cmd /c" in lib)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the workflow runs this check", "python3 tests/host/check-cmd-bundle.py" in wf)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-rid = rules.find('"id": "cmd-exe-arm64ec-core"')
-block = rules[rid:rid + 3600]
-block = block[:block.find("\n    },\n")]
-check("auto-tune knows the failure: no line, fixed in 579, both of the engine's own signal lines",
-      rid >= 0 and '"lines": []' in block and '"fixedIn": 579' in block and
-      "Target exe: C:\\\\windows\\\\system32\\\\cmd.exe (bundle=arm64ec-windows)" in block and
-      "wine: could not load kernel32.dll, status c000007b" in block)
-fx = root / "tests/fixtures/autotune/bat-cmd-arm64ec-core-2026-10-21"
-expect = fx.with_suffix(".expect").read_text()
-log = fx.with_suffix(".log").read_text()
-check("its fixture (VSWVB0) is matched by the rule and stays 'known'",
-      '"cmd-exe-arm64ec-core"' in expect and '"known"' in expect and "(bundle=arm64ec-windows)" in log)
 import sys
 sys.exit(0 if ok else 1)

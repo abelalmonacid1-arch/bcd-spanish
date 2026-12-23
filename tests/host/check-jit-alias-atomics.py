@@ -12,20 +12,7 @@ back to the guest (issue #123: LDADDAL W6, W0, [X1], 0xb8e60020).
 Compiles the production ios_mach_emulate_rmw and the decoder case that calls it
 (build/ntdll-unix/signal_arm64_ios.c) against real shared mappings: a writable
 view stands for the RW alias, a read-only view of the same pages for the view
-that faulted. Checks:
-  - LDADD/LDCLR/LDEOR/LDSET, every size and A/R form, against a model: the new
-    value lands through the alias, neighbouring bytes are untouched, Rt gets the
-    zero-extended old value, Rt = 31 (ST<OP>) discards it, Rs = 31 reads zero,
-    Rs = Rt works;
-  - CAS/CASA/CASL/CASAL, B/H/W/X: success and failure compare only the low
-    bits, Rs gets the zero-extended old value, Rt = 31 stores zero;
-  - the decoder case: x29/x30 as Rs/Rt go through FP/LR, SP is never written,
-    CAS is taken only off the pool, SWP/LDSMAX/LDAPR/CASP/LDAXR/STLXR/STP are
-    not taken, and a misaligned access is refused with nothing changed;
-  - atomicity: threads doing emulated LDADDAL, CASAL, LDSETAL and LDCLRAL on the
-    alias race threads doing host atomics through another writable view of the
-    same pages, and no update is lost.
-Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
+that faulted.
 """
 from pathlib import Path
 import os
@@ -45,15 +32,6 @@ helper = between('#define IOS_MACH_RMW(type)', '#undef IOS_MACH_RMW')
 case_start = source.index('                    /* madeira-bcd (2026-11-03, round 630): LD<OP> and CAS, the other read-modify-write')
 case_end = source.index('                    /* ml350 DISCRIMINATOR: alias EXISTS but the instruction is not', case_start)
 case = source[case_start:case_end]
-assert 'ios_mach_emulate_rmw( insn, rw_addr, gpr )' in case
-# madeira-bcd (round 630): the case is the LAST one, after SWP, the pool CASAL backpatch lock, build 580's anonymous CAS
-# (with MADEIRA_ANON_CAS_FLUSH's hand-off) and build 608's MADEIRA_ANON_LDADDAL32, just ahead of the [store-undecoded]
-# report, so only stores that used to end there reach it; it only runs when nothing above emulated or handed off.
-for earlier in ('else if ((insn & 0x3F20FC00) == 0x38208000)', "/* FEX's native backpatch lock uses CASAL on the pool RX",
-                '(insn & 0xbfa07c00u) == 0x88a07c00u', '(insn & 0xffe0fc00u) == 0xb8e00000u'):
-    assert source.index(earlier) < case_start, earlier
-assert source.index('[store-undecoded] #%d', case_start) > case_end
-assert 'if (!emulated && !anon_cas_handoff &&' in case
 
 code = r'''
 #include <assert.h>

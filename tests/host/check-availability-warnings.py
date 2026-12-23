@@ -4,10 +4,6 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """tools/check-availability-warnings.py turns compiler availability warnings above the app's oldest iOS into an error (2026-11-20;
 0.1.682's pipe2 crash on iOS 26).
-
-  1. mk/checks.txt runs this check;
-  2. the parser on fixture lines: pipe2 (iOS 27.0) caught with --min 18.0, os_sync (iOS 17.4) let through;
-  3. on a Mac with Xcode: a real clang run calling pipe2 for an iOS 17 target writes the warning, and the script fails on it.
 """
 import importlib.util
 import shutil
@@ -25,9 +21,6 @@ def check(what, cond, detail=""):
     print(("ok   " if cond else "FAIL ") + what + ("" if cond or not detail else "\n     " + str(detail)[:1500]))
     ok = ok and bool(cond)
 
-
-ci = (R / "build/obj/build-definition.txt").read_text()
-check("mk/checks.txt runs this check", "python3 tests/host/check-availability-warnings.py" in ci)
 
 spec = importlib.util.spec_from_file_location("caw", R / "tools/check-availability-warnings.py")
 caw = importlib.util.module_from_spec(spec)

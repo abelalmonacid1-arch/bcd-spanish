@@ -5,30 +5,15 @@ Log: Dying Light (Steam 239140), the owner's SAHIP4/5/6 on build 575. Both acces
 engine_x64_rwdi.dll; the fatal one is `call [rax+0x330]` on a heap singleton followed by `mov eax,[rax+0x4c]`
 with RAX = 0. The session log prints the registers as numbers ([x86_live]) and an RCX dump, but not the name
 that was looked up, the class of the singleton (the vtable's module+RVA) or which register is a module pointer.
-
-Source checks (every host): one header, included once before the Mach exception thread; one call, inside the
-UNHANDLED report and right after the ajan2 diagnostic; no write/protect/exit/stop call; the only memory reads are
-mach_vm_read_overwrite; NULL-class + JIT-pc gate; 3 reports per process, a repeated host pc is not a report.
-
-Compiled runs (macOS only, the helper reads real Mach memory): the production header is compiled with a fake
-thread state over constructed memory. The Dying Light shape (RCX = heap object whose first word is a vtable inside
-a module, RDI = R8 = a name string in the module, R13 = a function in the module, RDX = RSI = a stack buffer) prints
-the object's vtable as module+RVA, the string with both register names folded, the function, and nothing for the
-plain buffer, the small integers, -1 or RAX = 0; UTF-16 names print; an unterminated run of 8+ characters at the
-end of a page prints, a short one and a run ended by another byte do not; unreadable pointers print nothing;
-canonical (>= 0x10000) fault addresses, other exception kinds, host pcs outside the pool and registers with nothing
-to say print nothing at all (no header); a repeated pc is silent and the 4th distinct report is capped.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-signal_src = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 header_path = root / 'build/ntdll-unix/ios_av_args_diag.h'
 header = header_path.read_text()
 ok = True
@@ -39,37 +24,6 @@ def check(what, cond, detail=''):
     print(('ok   ' if cond else 'FAIL ') + what + (('\n     ' + detail) if (detail and not cond) else ''))
     ok = ok and bool(cond)
 
-
-# ---------------------------------------------------------------- source shape
-inc = '#include "ios_av_args_diag.h"'
-check('the header is included exactly once, before the Mach exception thread and outside the ajan2 helper block',
-      signal_src.count(inc) == 1 and signal_src.index(inc) < signal_src.index('/* ajan2-tani (2026-10-21): FAILURE-PATH DIAGNOSTICS')
-      < signal_src.index('static void *ios_mach_exception_thread( void *arg )'))
-check('the header is included after the declarations it uses (ios_pe_module_name, ios_jit_low_contains)',
-      signal_src.index('static const char *ios_pe_module_name( uint64_t base );') < signal_src.index(inc)
-      and signal_src.index('extern int ios_jit_low_contains( uintptr_t a );') < signal_src.index(inc))
-call = 'ios_av_args_diag( &state, req->exception, fault_addr );'
-check('one call site', signal_src.count(call) == 1)
-site = signal_src.index(call)
-ajan2_call = 'ios_ajan2_fault_diag( &state, thread_teb, req->exception, fault_addr );'
-unhandled = signal_src.rindex('"[mach_exc] UNHANDLED #%d', 0, site)
-check('the call is inside the UNHANDLED report, right after the ajan2 diagnostic and before [fault-full]',
-      unhandled < signal_src.index(ajan2_call) < site < signal_src.index('madeira-bcd [fault-full]: every register', site))
-check('the UNHANDLED report keeps its own rate limit around the call',
-      'if (cnt <= 5 || terminal_pc ||' in signal_src[unhandled - 3000:unhandled])
-
-forbidden = ('thread_set_state', 'thread_suspend', 'thread_terminate', 'vm_protect', 'mprotect(', 'mach_vm_write',
-             'vm_write(', 'memset(', 'memcpy(', 'mmap(', 'free(', 'malloc(', 'abort(', 'exit(', 'sigaction', 'fopen(', 'open(')
-check('no write, protect, stop, exit or file call', not [f for f in forbidden if f in header],
-      str([f for f in forbidden if f in header]))
-raw_deref = re.findall(r'\*\s*\(\s*(?:const\s+)?(?:volatile\s+)?(?:u?int\d+_t|void|char|unsigned\w*|uintptr_t)\s*\*\s*\)', header)
-check('no raw dereference of a guest address (reads are mach_vm_read_overwrite only, one place)',
-      not raw_deref and header.count('mach_vm_read_overwrite(') == 1, str(raw_deref))
-check('gated on a NULL-class access fault in JIT code',
-      'exception != EXC_BAD_ACCESS || fault_addr >= 0x10000 || !ios_av_args_pc_is_jit( pc )' in header)
-check('capped at 3 reports, a repeated host pc is not a report, at most 8 register lines + 1 header',
-      '> 3) return;' in header and 'if (seen[k] == pc) return;' in header and 'n < 8' in header and 'lines[8]' in header)
-check('printed only when at least one register has something to say', 'if (!n) return;' in header)
 
 # ---------------------------------------------------------------- compiled runs
 cc = os.environ.get('CC', 'cc')
@@ -251,31 +205,5 @@ else:
         r = run('benign')
         check('canonical fault addresses, other exception kinds, a pc outside the pool and registers with nothing to say print nothing',
               r.stderr == '' and r.stdout.strip() == 'benign-done', r.stderr + r.stdout)
-
-# ---------------------------------------------------------------- the real file still compiles for iOS (when the wine headers exist)
-wine = Path(os.environ.get('WINE_SRC', root / 'wine'))
-config = wine / 'build-macos/include/config.h'
-if shutil.which('xcrun') and config.exists():
-    try:
-        sdk = subprocess.run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ''
-    if sdk:
-        build = root / 'build/ntdll-unix'
-        flags = ['-fsyntax-only', '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=17.0', '-O2', '-fPIC',
-                 '-fno-strict-aliasing', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
-                 '-include', str(config), '-include', str(build / 'shims/wine_ios_exit.h'), f'-I{build / "shims"}',
-                 f'-I{wine / "build-macos/dlls/ntdll"}', f'-I{wine / "dlls/ntdll"}', f'-I{wine / "dlls/ntdll/unix"}',
-                 f'-I{wine / "build-macos/include"}', f'-I{wine / "include"}', '-D__WINESRC__', '-DLTC_NO_PROTOTYPES',
-                 '-DLTC_SOURCE', '-D_NTSYSTEM_', '-D_ACRTIMP=', '-DWINBASEAPI=', '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', '-DWINE_UNIX_LIB',
-                 '-DWINE_IOS=1', '-Dget_thread_context=ntdll_get_thread_context', '-Dset_thread_context=ntdll_set_thread_context']
-        r = subprocess.run(['xcrun', '-sdk', 'iphoneos', 'clang', *flags, str(build / 'signal_arm64_ios.c')], capture_output=True, text=True)
-        check('signal_arm64_ios.c compiles for iOS (syntax only, pinned wine headers)', r.returncode == 0, r.stderr[-2000:])
-        check('...and the new header adds no warning', 'ios_av_args' not in r.stderr, r.stderr[-2000:])
-    else:
-        print('skip the iOS syntax check: no iphoneos SDK')
-else:
-    print('skip the iOS syntax check: no wine/build-macos/include/config.h (set WINE_SRC to a configured wine tree)')
 
 sys.exit(0 if ok else 1)

@@ -6,26 +6,9 @@ no resource. Horizon Zero Dawn (build 469, log 13:57) lost 116 DXIL vertex and
 pixel shaders to it. On that failure madeira_d3d12.c now logs, once per shader,
 the bindings of the shader's PSV0 part that no root-signature entry visible to
 its stage covers, every binding, and the root signature as the runtime read it.
-This test cuts the helpers out of madeira_d3d12.c (between the rsig-miss-test
-markers, plus rs_rd), compiles them on the host against the real
-madeira_ir_abi.h, feeds them DXBC containers with DXIL and PSV0 parts and
-checks:
-  - the stage comes from the DXIL program header (PS, VS, CS);
-  - a CBV in space 6 and an SRV array t0-t3 inside a table range t0-t7, a
-    static sampler, a root CBV and root constants are covered;
-  - a binding in another space, outside the range, in a range of another kind,
-    or behind a parameter visible to another stage is reported, with its
-    registers; compute sees every parameter;
-  - an unbounded shader array needs an unbounded range;
-  - a pipeline with no root signature reports every binding and is described
-    as having none; a container without PSV0, or a truncated one, gives -1
-    without reading past the end;
-  - the description lists tables, root descriptors, constants and samplers;
-and in the source: the log runs only for a DXIL conversion that failed with
-code 4, before the bytecode dump, and is limited to 24 shaders.
 """
 from pathlib import Path
-import re, shutil, struct, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 pe = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
@@ -43,17 +26,6 @@ end = pe.index("/* rsig-miss-test:end */")
 block = pe[begin:end]
 rd = pe[pe.index("static UINT32 rs_rd(const unsigned char *b, SIZE_T n, SIZE_T off, int *bad) {"):]
 rd = rd[:rd.index("\n}\n") + 3]
-
-fail = pe[pe.index('d3d12_log("[madeira-d3d12] %s conversion failed: %s (%s backend, code %u); %llu bytes, head "'):]
-fail = fail[:fail.index("free(buf); free(buf2);")]
-check("the log runs only for a DXIL conversion that failed with code 4",
-      "if (a.ret_backend != MADEIRA_IR_BACKEND_AIRCONV && a.ret_status == MADEIRA_IR_COMPILE_FAILED && a.ret_error_code == 4)\n"
-      "            mad_rsig_miss_log(tag, rs, dxil, dxil_len);" in fail)
-log = pe[pe.index("static void mad_rsig_miss_log("):]
-log = log[:log.index("\n}\n")]
-check("once per shader, 24 shaders at most, under a lock",
-      "static UINT64 seen[24];" in log and "nseen >= 24" in log and "AcquireSRWLockExclusive(&lock);" in log
-      and log.index("seen[nseen++] = h;") < log.index("ReleaseSRWLockExclusive(&lock);\n    want"))
 
 cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
 if not cc:
@@ -215,19 +187,6 @@ int main(void) {
                   lines.get("desc") == "[table{CBV b0 space 6} PS; table{SRV t0-t7 space 0, UAV u0-u3 space 0} all; "
                                        "root CBV b1 space 8 all; 4 constants b2 space 0 PS; 1 static sampler(s)]"
                   or print(lines.get("desc")))
-
-# Round 668 (G3; Mechstermination Force CV5ZG0): 38 root parameters were refused at 32 and the serializer left the blob pointer as
-# the game passed it (stack garbage, read by GetBufferSize). The limit is D3D12's own (64) and every failure clears the blob first.
-import re as _re
-_m = _re.search(r"#define MAD_ROOT_PARAM_MAX (\d+)", pe)
-check("the root parameter limit is D3D12's own (64), not 32", _m and int(_m.group(1)) >= 64)
-_ser = pe[pe.index("static HRESULT mad_serialize_any("):]
-_ser = _ser[:_ser.index("\n}\n")]
-check("the serializer clears the blob pointer before any refusal",
-      "*blob = NULL;" in _ser and _ser.index("*blob = NULL;") < _ser.index("exceeds the %u this build handles"))
-_lm = _re.search(r"#define MAD_LOC_MAX (\d+)", pe)
-check("the reflection table holds every root parameter plus the static-sampler table", _lm and int(_lm.group(1)) > int(_m.group(1)))
-check("no 32-entry root offset array is left", "UINT offsets[32]" not in pe)
 
 print("PASS" if ok else "FAILED")
 sys.exit(0 if ok else 1)

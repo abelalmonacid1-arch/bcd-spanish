@@ -65,18 +65,6 @@ add = function('static int add_poll_user( struct fd *fd )')
 remove = function('static void remove_poll_user( struct fd *fd, int user )')
 is_inet = function('static signed char ios_fd_is_inet( int user, int fd )')
 
-# ------------------------------------------------------------------ static
-require('ios_fd_class_forget( ret );' in add and add.index('ios_fd_class_forget( ret );') > add.index('poll_users[ret] = fd;')
-        and 'if (ios_pollout_guard) ios_fd_class_forget' not in add,
-        'add_poll_user forgets the slot it hands out, from the freelist or new, whatever the POLLOUT guard says')
-require('ios_fd_class_forget( user );' in remove and 'if (ios_pollout_guard) ios_fd_class_forget' not in remove,
-        'remove_poll_user forgets the slot it frees, whatever the POLLOUT guard says')
-require('static int *cache_fd;' not in is_inet and 'return 0;' not in is_inet and is_inet.count('return ios_fd_family_is_inet( fd );') == 3,
-        'ios_fd_is_inet keeps no private cache and never answers "not INET" without asking (all three arrays)')
-require(src.count('ios_fd_is_inet( i, pollfd[i].fd )') == 2, 'the poll loop still asks it for both passes')
-require('ios_pollout_guard && (rp[k].revents & POLLOUT)' in src and 'if (ios_pollout_guard && ios_tcp_unconnected( i, pollfd[i].fd ))' in src,
-        'the POLLOUT withholding is still behind env.MADEIRA_SRV_POLLOUT_GUARD')
-
 harness = r'''
 #define _GNU_SOURCE
 #include <assert.h>

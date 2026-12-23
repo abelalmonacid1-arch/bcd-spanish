@@ -5,19 +5,15 @@
 """Vulkan for 32-bit programs (build 660): the same `vulkan = moltenvk` key, for an i386 game.
 
 Part A needs only this repository:
-  - the wiring: the unix binder gives a 32-bit winevulkan.dll its wow64 table only in a session with the key; the bridge links the
-    two i386 DLLs into syswow64 only then; the i386 farm still ships neither file; the build script, the package check, the build
-    step's check of libntdll_unix.a and the mk/checks.txt block; the page and the catalog say what the code does;
   - the session code itself, compiled from WineProcessBridge.m and run against temporary folders: with the key off nothing is
     linked anywhere and MADEIRA_VULKAN_LIBRARY is not set, a link an earlier session made is removed, the user's own file is not
     touched; with the key on syswow64 gets exactly the two links, or a log line when the build has no i386 set.
 
 Part B needs the wine submodule (WINE_SRC, default <repository>/wine) and, for the harness, the generated Wine headers of a
 configured tree (WINE_GEN_INCLUDE, default <wine>/build-macos/include, which the build has by then):
-  - Wine's files carry the 32-bit Vulkan change (make_vulkan, vulkan_thunks.c, vulkan_private.h, winevulkan's and win32u's
-    vulkan.c); what is left of UlongToPtr / PtrToUlong in the thunks is only window, module and kernel handles and callback
-    addresses; the `#ifdef _WIN64` blocks (the code of 64-bit callers) use none of the conversions; win32u's vulkan.c also has
-    the suboptimal-swapchain change;
+  - vulkan_thunks.c converts guest addresses through the ios_wow helpers; what is left of UlongToPtr / PtrToUlong in the thunks
+    is only window, module and kernel handles and callback addresses; the `#ifdef _WIN64` blocks (the code of 64-bit callers) use
+    none of the conversions;
   - the generator: where a Vulkan registry is at hand (BCD_VK_XML / BCD_VK_VIDEO_XML, or toolchains/MoltenVK's Vulkan-Headers),
     make_vulkan writes thunks that follow the same rules;
   - when an unstripped i386 winevulkan.dll is at hand (BCD_VK32_I386_DLL, or wine/build-i386) with llvm-dwarfdump: the argument
@@ -64,76 +60,11 @@ def function(source, start):
     return source[a:c]
 
 
-# ============================================================================================================== Part A: wiring
-virt = (root / "build/ntdll-unix/virtual_ios.c").read_text()
-chain = function(virt, "static NTSTATUS load_builtin_unixlib(")
-branch = [b for b in re.split(r"\n        \} else ", chain) if 'strstr(match, "winevulkan")' in b.split("\n")[0]]
-check("the unix binder has one winevulkan branch: any 64-bit caller, a 32-bit caller only in a session with the key",
-      len(branch) == 1 and branch[0].split("\n")[0] == 'if (match && strstr(match, "winevulkan") && (!wow || ios_vk_session_on())) {'
-      and "funcs64 = (const void *)winevulkan_unix_call_funcs;" in branch[0]
-      and "funcs_wow64 = (const void *)winevulkan_unix_call_wow64_funcs;" in branch[0], branch[:1])
-check("...the wow64 table is declared, and the key is asked through MADEIRA_VULKAN_LIBRARY and nothing else",
-      "extern const void *winevulkan_unix_call_wow64_funcs[];" in virt
-      and re.sub(r"\s+", " ", function(virt, "static int ios_vk_session_on( void )")).endswith(
-          '{ const char *e = getenv( "MADEIRA_VULKAN_LIBRARY" ); return e && *e; }'))
-check("...a 32-bit caller without the key still ends in the generic branch, which refuses it (no stub table for 32-bit code)",
-      chain.index('strstr(match, "winevulkan")') < chain.index("funcs_wow64 = NULL;\n            if (wow)")
-      and "refusing with STATUS_NOT_SUPPORTED" in chain)
+# ============================================================================================================== Part A: this repository
 
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 links = function(bridge, "static void bcd_vulkan32_session_links(")
 setup = function(bridge, "static void bcd_vulkan_session_setup(")
-check("the bridge links the i386 pair into syswow64 from the bundle's vulkan/i386-windows, and only removes links that point there",
-      '@"drive_c/windows/syswow64"' in links and '@"vulkan/i386-windows"' in links
-      and '@[@"winevulkan.dll", @"vulkan-1.dll"]' in links
-      and '[dest rangeOfString:@"/vulkan/i386-windows/"].location != NSNotFound' in links
-      and links.index("if (!want) return;") < links.index("createSymbolicLinkAtPath"), links[:800])
-export = '\n    setenv("MADEIRA_VULKAN_LIBRARY", lib.UTF8String, 1);'   # not the unsetenv calls of the ways out
-check("...an earlier session's 32-bit links go before the key is even read (so every way Vulkan stays off leaves none), and they are made only "
-      "after the library is exported",
-      setup.count("bcd_vulkan32_session_links(fm, prefix, bundlePath, NULL);") == 1
-      and setup.count("bcd_vulkan32_session_links(fm, prefix, bundlePath, want);") == 1
-      and setup.index("bcd_vulkan32_session_links(fm, prefix, bundlePath, NULL);") < setup.index('madeira_cfg_get("vulkan"')
-      and setup.index(export) < setup.index("bcd_vulkan32_session_links(fm, prefix, bundlePath, want);")
-      and setup.count("return;") == 2 and setup.rindex("return;") < setup.index(export))
-
-farm = (root / "build/wine-i386/build.sh").read_text()
-dlls = (root / "tools/build-vulkan-dlls.sh").read_text()
-check("the i386 farm still ships neither DLL (a 32-bit program without the key finds no vulkan-1.dll, as always)",
-      '"winevulkan.dll|vulkan-1.dll=' in farm)
-conf = re.search(r"\(cd \"\$B\" && (\.\./configure.*?)\)\n", farm, re.S)
-conf2 = re.search(r"\(cd \"\$B\" && (\.\./configure.*?)\)\n", dlls, re.S)
-norm = lambda m: " ".join(m.group(1).replace("\\\n", " ").split()) if m else None
-check("tools/build-vulkan-dlls.sh configures wine/build-i386 exactly as the farm's script does",
-      norm(conf) is not None and norm(conf) == norm(conf2), (norm(conf), norm(conf2)))
-check("...builds the two i386 modules into the bundle's vulkan/i386-windows (not the farm), keeps the arm64ec set as it was",
-      'T32="dlls/winevulkan/i386-windows/winevulkan.dll dlls/vulkan-1/i386-windows/vulkan-1.dll"' in dlls
-      and 'DEST32="$R/app/Madeira/vulkan/i386-windows"' in dlls
-      and 'DEST="$R/app/Madeira/vulkan/arm64ec-windows" bash "$R/build/wine-pe/build-modules.sh" winevulkan vulkan-1' in dlls)
-ignore = (root / ".gitignore").read_text()
-check("the i386 DLL folder is ignored like the arm64ec one", "app/Madeira/vulkan/i386-windows/" in ignore)
-shipped = (root / "tools/check-vulkan-shipped.py").read_text()
-check("the package check wants the i386 pair (machine 0x14c) whenever the package has the i386 farm, and the wow64 table",
-      '"vulkan" / "i386-windows"' in shipped and "0x14c" in shipped and '"_winevulkan_unix_call_wow64_funcs"' in shipped
-      and '"i386-windows" / "ntdll.dll"' in shipped)
-
-ci = (root / "build/obj/build-definition.txt").read_text()
-check("...mk/checks.txt runs this test with the wine tree required",
-      "\npython3 tests/host/check-vulkan-wow64.py --require-wine\n" in ci)
-check("...and checks the wow64 table is in libntdll_unix.a",
-      "opengl32_unix_call_funcs opengl32_unix_call_wow64_funcs winevulkan_unix_call_funcs winevulkan_unix_call_wow64_funcs; do" in ci)
-
-page = (root / "app/Madeira/BCDGamePageLive.swift").read_text()
-sample = (root / "app/BCDPreview/BCDGamePageSample.swift").read_text()
-note = "For a game that needs Vulkan, 64-bit (Detroit: Become Human) or 32-bit: Wine's Vulkan on Metal (MoltenVK)"
-check("the game page's Vulkan switch says it serves 32-bit games too (and the preview's sample page says the same)",
-      note in page and note in sample and "For a 64-bit game that needs Vulkan" not in page + sample)
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-catalog = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the settings catalog's vulkan entry no longer says x64 only, and says what a 32-bit program pays for it",
-      '"vulkan": {"category": "Graphics", "title": "Vulkan for this game", "kind": "choice", "default": "",' in gen
-      and "32-bit programs get no Vulkan" not in gen and "placed inside its own" in gen
-      and 'ConfigOption(key: "vulkan", title: "Vulkan for this game", kind: .choice, defaultValue: "",' in catalog)
 
 # ---- the session code, run
 if shutil.which("clang") and sys.platform == "darwin":
@@ -320,12 +251,6 @@ with tempfile.TemporaryDirectory() as tmp_name:
     tmp = Path(tmp_name)
 
     # ---- Wine's files
-    check("Wine's files carry the 32-bit Vulkan change: make_vulkan, vulkan_thunks.c, vulkan_private.h, winevulkan's and win32u's vulkan.c",
-          "wow64_pointee_is_number" in src["dlls/winevulkan/make_vulkan"]
-          and "wine_vk_client_ptr(handle)" in src["dlls/winevulkan/vulkan_thunks.c"]
-          and "wine_vk_client_value" in src["dlls/winevulkan/vulkan_private.h"]
-          and "set_process_callbacks" in src["dlls/winevulkan/vulkan.c"]
-          and "host_alloc" in src["dlls/win32u/vulkan.c"])
     thunks = src["dlls/winevulkan/vulkan_thunks.c"]
     win64 = lambda text: re.findall(r"#ifdef _WIN64\n.*?\n#endif[^\n]*\n", text, re.S)
 
@@ -344,8 +269,6 @@ with tempfile.TemporaryDirectory() as tmp_name:
 
     thunk_checks(thunks, "vulkan_thunks.c", 3000)
     w32src = src["dlls/win32u/vulkan.c"]
-    check("win32u's vulkan.c has both the 32-bit memory change and the suboptimal-swapchain change",
-          "ignore_host_suboptimal" in w32src and "host_alloc" in w32src)
 
     # ---- the generator
     reg = None

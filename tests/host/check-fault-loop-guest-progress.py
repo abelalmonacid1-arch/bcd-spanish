@@ -29,7 +29,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
-ci = (root / 'build/obj/build-definition.txt').read_text()
 ok = True
 
 
@@ -46,27 +45,6 @@ block_start = src.index('{\n                        static volatile uint64_t stu
 block_end = src.index('\n\n                    if (cnt <= 50', block_start)
 block = src[block_start:block_end]
 
-check('the switch is read once, by name, and is on only for the value 1',
-      src.count('getenv( "MADEIRA_FAULT_LOOP_GUEST_PROGRESS" )') == 1 and "cached = (s && s[0] == '1' && !s[1]) ? 1 : 0;" in helper
-      and 'static int cached = -1;' in helper)
-call = ('if (ios_fault_loop_guest_progress_on())\n'
-        '                        {\n'
-        '                            uint64_t previous_rip = 0;\n'
-        '                            if (ios_fault_loop_guest_progress( &ios_fault_progress_last, thread_teb, req->exception,\n'
-        '                                                               (uintptr_t)fex_state_q, state.__x[28], state_rip_q, &previous_rip ))')
-check('the helper is evaluated only behind the switch, with the thread\'s TEB, the exception type, the registered FEX frame, x28 and the saved guest RIP',
-      block.count(call) == 1 and src.count('ios_fault_loop_guest_progress(') == 2)
-check('the restart is stuck_page = 0, after the NULL-page rule and before the two tests, so the old "new run" branch runs and nothing else changes',
-      block.index('if (!fpage) fpage = 1;') < block.index(call) < block.index('stuck_page = 0;')
-      < block.index('if (fpage == stuck_page && fault_pc_check == stuck_pc &&')
-      # round 630 (agent O2 S2): the second restart is the __TRY rule's (a fault the system call answers), between the hook and the tests
-      and block.count('stuck_page = 0;') == 2 and block.index(call) < block.index('if (ios_mach_syscall_try_active(')
-      < block.index('if (fpage == stuck_page && fault_pc_check == stuck_pc &&'))
-check('the old text of the breaker is all still there (the 50 mark, the abort_thread diversion, the 20000 page ceiling, the region map)',
-      'if (n >= 50)' in block and 'abort_thread' in block and 'if (pn >= 20000) stuck_n = 49;' in block and '[fault-stuck] BREAKING LOOP: page' in block
-      and '[fault-stuck] ml876 page' in block and 'region map around it' in block)
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-check('a later game of the same app run does not inherit the switch', 'unsetenv("MADEIRA_FAULT_LOOP_GUEST_PROGRESS")' in bridge)
 
 harness = r'''
 #include <assert.h>
@@ -92,7 +70,7 @@ typedef void *vm_region_info_t;
 typedef struct { int protection, max_protection; } vm_region_basic_info_data_64_t;
 typedef struct { uint64_t pc, sp, __x[29]; } arm_thread_state64_t;
 static unsigned killed, progress_lines;
-/* round 630 (agent O2 S2): a fault inside a system call's __TRY is no livelock; off here (check-syscall-fault-loop.py runs it) */
+/* round 630 (agent O2 S2): a fault inside a system call's __TRY is no livelock; off here */
 static int ios_mach_syscall_try_active(uintptr_t teb, uint64_t sp) { (void)teb; (void)sp; return 0; }
 static int mach_task_self(void) { return 0; }
 static int mach_vm_region(int task, mach_vm_address_t *q, mach_vm_size_t *rs,
@@ -194,12 +172,6 @@ with tempfile.TemporaryDirectory() as tmp:
                     out = (r.stdout + r.stderr).strip()[-600:]
                 check('switch %s: %s -> %s' % (state, what, out.split(': ', 1)[-1] if good else 'FAILED'), good, out)
 
-lst = (root / 'recommended/recommendations.json').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-check('only the D2R list carries the line, from build 598', lst.count('"env.MADEIRA_FAULT_LOOP_GUEST_PROGRESS = 1"') == 1
-      and '{"line": "env.MADEIRA_FAULT_LOOP_GUEST_PROGRESS = 1", "minBuild": 598}' in lst)
-check('the settings catalog has it', 'env.MADEIRA_FAULT_LOOP_GUEST_PROGRESS' in catalog)
-check('mk/checks.txt runs this check', 'python3 tests/host/check-fault-loop-guest-progress.py' in ci)
 
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

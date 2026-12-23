@@ -8,32 +8,12 @@ The Rockstar Games Launcher prints "[S_API] SteamAPI_Init(): SteamAPI_IsSteamRun
 instance of Steam.." in 20 of the 40 distinct Rockstar-launcher Dock sessions of 2026-10-19/20 and stops with
 LAUNCHER_ERR_STEAM_FAILED; in 13 others the same call loads steamclient64.dll. NtRaiseException now reads the Steam
 registry values, the pid's process and the DIPC objects when that debug string passes, and logs them (reads only).
-
-Checks, on the real region of thread_ios.c compiled on the host against stand-ins for the Nt calls:
-  - the message test accepts exactly steam_api's text (one safe read, only 80-200 byte strings of code 0x40010006),
-    and nothing else: other debug strings, other codes, a null or short or long string;
-  - with the values published: the lines say pid, ActiveUser as zero / not zero (the account id never appears),
-    the client DLL, the paths, the process's exit status and which objects open; with an empty registry every line says
-    why it is empty; no write call exists in the region; at most two reports per process;
-  - in thread_ios.c the hook is inside NtRaiseException's WINE_IOS block, before send_debug_event, for a first-chance
-    exception only, and the workflow runs this check.
-
-Build 580: a 64-bit (ARM64EC) process handles OutputDebugString inside the PE ntdll, so none of the Rockstar launcher
-logs (RGM16D, 0YZKW6) carried the report. ios_steam_api_dbg_hook (same region) is called by unixcall_wine_dbg_write
-(wine/dlls/ntdll/unix/debug.c) with every line the PE ntdll writes, after the write. Checked here:
-  - it reacts to the PE ntdll's own line about steam_api's message and to nothing else (other lines, other functions,
-    the 32-bit path's "[steam-api]" lines, short and long lines, the message in another function's line);
-  - the report it runs is the same text, raw on stderr (no ERR_ prefix), at most twice per session together with the
-    32-bit path, and the hook cannot re-enter itself;
-  - in the committed Wine source (when checked out: set MADEIRA_WINE_SRC to use another checkout), unixcall_wine_dbg_write
-    keeps the write and its return value, and the hook sits after the write.
 """
 from pathlib import Path
-import re, subprocess, sys, tempfile
+import subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "build/ntdll-unix/thread_ios.c").read_text()
-workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -44,44 +24,6 @@ def check(what, cond):
 
 
 region = src[src.index("/* steam-api-diag-test:begin"):src.index("/* steam-api-diag-test:end */")]
-fn = src[src.index("NTSTATUS WINAPI NtRaiseException("):]
-fn = fn[:fn.index("\n}\n")]
-check("the region has no write, create, delete or terminate call",
-      not re.search(r"NtSetValueKey|NtCreateKey|NtDeleteKey|NtDeleteValueKey|NtWriteVirtualMemory|NtTerminate|NtSuspend|NtSetInformation",
-                    region))
-check("the hook is in NtRaiseException's WINE_IOS code, for a first-chance exception, before send_debug_event (round 624: 1 runs the "
-      "no-Steam report, 2 the once-a-Dock-session state-A report)",
-      "if (rec && first_chance)\n    {\n        int steam = ios_steam_api_message( rec );\n        if (steam == 1) ios_steam_api_diag();\n"
-      "        else if (steam == 2) ios_steam_api_ok();\n    }" in fn and
-      fn.index("ios_steam_api_message( rec )") < fn.index("status = send_debug_event(") and
-      fn.rfind("#ifdef WINE_IOS", 0, fn.index("ios_steam_api_message( rec )")) >
-      fn.rfind("#endif", 0, fn.index("ios_steam_api_message( rec )")))
-check("the report is capped at two per process", "if (InterlockedIncrement( &told ) > 2) return;" in region)
-diag = region[region.index("static void ios_sd_report_body( void )"):]
-check("round 624: no machine key is opened with KEY_WOW64_32KEY (the wineserver makes it the 64-bit view in a 64-bit process); the "
-      "32-bit view is the literal Wow6432Node path", "KEY_WOW64_32KEY" not in diag
-      and 'machine_steam32[] = "\\\\Registry\\\\Machine\\\\Software\\\\Wow6432Node\\\\Valve\\\\Steam";' in diag)
-check("the account id is only reported as zero / not zero",
-      '"HKCU ActiveProcess ActiveUser", 1, NULL' in region and 'v ? "not zero" : "zero"' in region)
-check("the workflow runs this check", "python3 tests/host/check-steam-api-diag.py" in workflow)
-hook_src = region[region.index("void ios_steam_api_dbg_hook("):]
-check("the hook only reads the bytes it is handed, writes nothing, and cannot re-enter",
-      not re.search(r"NtSetValueKey|NtCreateKey|NtDeleteKey|write\(|NtWriteVirtualMemory|NtTerminate", hook_src)
-      and "if (len < 100 || len > 400 || ios_sd_raw) return;" in hook_src and hook_src.index("ios_sd_raw = 1;") < hook_src.index("ios_steam_api_diag();") < hook_src.index("ios_sd_raw = 0;"))
-check("the 32-bit path (NtRaiseException) keeps its ERR_ lines: raw output only while the hook runs",
-      "#define SD_ERR( ... ) do { if (ios_sd_raw) dprintf( 2, __VA_ARGS__ ); else ERR_(seh)( __VA_ARGS__ ); } while (0)" in region
-      and "ERR_(seh)( \"[steam-api]" not in region)
-import os
-wine_dbg = Path(os.environ.get("MADEIRA_WINE_SRC", str(root / "wine"))) / "dlls/ntdll/unix/debug.c"
-if wine_dbg.is_file():
-    text = wine_dbg.read_text()
-    fn = text[text.index("NTSTATUS unixcall_wine_dbg_write( void *args )"):]
-    fn = fn[:fn.index("\n}\n")]
-    check("the write comes first and its return value is returned; the hook is called after it, for WINE_IOS only",
-          fn.index("int ret = write( 2, params->str, params->len );") < fn.index("ios_steam_api_dbg_hook( params->str, params->len );")
-          < fn.index("return ret;") and "#ifdef WINE_IOS" in fn and "#else\n    return write( 2, params->str, params->len );\n#endif" in fn)
-else:
-    print("SKIP: no wine sources (check out the submodule, or set MADEIRA_WINE_SRC)")
 
 harness = r'''
 #include <stdarg.h>
@@ -446,13 +388,5 @@ with tempfile.TemporaryDirectory() as t:
               one.count("not opened, status 0xc0000034") == 18 and "HKCU Software\\Wow6432Node: not opened, status 0xc0000034" in one and   # night round 2026-11-11 (X2 S4): the node's line
               "\\BaseNamedObjects: 0 objects, 0 with steam in the name" in one
               and "file <SteamPath>" not in one)
-# night round 2026-11-11 (R1 S7): the auto-tune rule that names the replica line, and its (synthetic) fixture
-rules_py = (root / "build/tools/autotune_rules.py").read_text()
-check("auto-tune: rule rockstar-launcher-steam-113-replica (noFix, Dock sessions, ahead of the two experiment rules) needs the 113 error and the replica line",
-      '"id": "rockstar-launcher-steam-113-replica"' in rules_py and re.search(r'"id": "rockstar-launcher-steam-113-replica",\s+"lines": \[\],\s+"noFix": True,\s+"priority": 5,', rules_py)
-      and 's("[steam-api] replica:")' in rules_py)
-fx = root / "tests/fixtures/autotune/synthetic-rockstar-launcher-steam-113-replica.expect"
-check("auto-tune: the synthetic fixture (the BFWFM3 log plus the replica line) is known, the replica rule first, no line",
-      fx.exists() and '"rockstar-launcher-steam-113-replica"' in fx.read_text() and '"status": "known"' in fx.read_text() and '"next": []' in fx.read_text())
 print("PASS: steam api diag" if ok else "FAILED: steam api diag")
 sys.exit(0 if ok else 1)

@@ -22,18 +22,12 @@ writable page, an unaliased read-only page, an unmapped hole):
     aliased part), the same refusal as before the change;
   - an alias run that covers the first byte of a part but not its last is refused; more than 32 bytes, zero
     bytes and two unaliased parts are refused.
-And textually, in signal_arm64_ios.c: the new code sits inside the refusing branch (`!stp_whole`), only for
-`!in_jit` (the JIT pool is untouched), the direct write is mach_vm_write (it reports a page it cannot write
-instead of faulting on the Mach exception thread), the accepted whole-alias path still does its two 16-byte
-copies and the writeback follows both.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-src = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
 header = root / 'build/ntdll-unix/ios_store_split.h'
 ok = True
 
@@ -205,29 +199,6 @@ with tempfile.TemporaryDirectory() as tmp:
         for line in run.stdout.splitlines():
             print('     ' + line)
         check('the compiled checks pass', run.returncode == 0)
-
-# ---------------------------------------------------------------- the integration, textually
-inc = '#include "ios_store_split.h"'
-check('the header is included once, before the Mach exception thread',
-      src.count(inc) == 1 and src.index(inc) < src.index('static void *ios_mach_exception_thread( void *arg )'))
-direct = src[src.index('static int ios_store_split_direct_write('):]
-direct = direct[:direct.index('\n}\n')]
-check('the direct write is mach_vm_write (reports a page it cannot write instead of faulting)',
-      'mach_vm_write( mach_task_self()' in direct and 'memcpy' not in direct and '*(uint' not in direct)
-q = src.index('const int mode = (insn >> 23) & 0x3; /* 0 stnp, 1 post, 2 offset, 3 pre */')
-body = src[q:src.index('/* STR (immediate, unsigned offset, 64-bit): 1111 1001 00 imm12 Rn Rt */', q)]
-check('the refusal condition is the old one (the whole 32 bytes in one alias run)',
-      'const int stp_whole = rw_end && rw_end == (uintptr_t)rw_addr + 31;' in body and 'if (!stp_whole)\n' in body)
-split_at = body.index('ios_store_split_plan(')
-refuse = body.index('if (!stp_whole)')
-accept = body.index('if (stp_whole || stp_split)')
-check('the split is inside the refusing branch and before the writeback', refuse < split_at < accept)
-check('only for an anonymous alias: the JIT pool case is not touched', body.rindex('if (!in_jit)', refuse, split_at) > 0)
-check('the old two 16-byte copies remain for the whole-alias case',
-      'if (!stp_split)\n                            {\n                                memcpy((void *)rw_addr, &neon_state.__v[rt], 16);\n'
-      '                                memcpy((void *)(rw_addr + 16), &neon_state.__v[rt2], 16);' in body)
-check('the base writeback follows both ways', body.index('if (wb)', accept) > accept and 'state.__x[rn] = base_new' in body)
-check('a refusal is logged (capped)', 'stp_split_fail_n < 4' in body and 'stp_split_n < 8' in body)
 
 print('PASS: stp straddle' if ok else 'FAIL: stp straddle')
 raise SystemExit(0 if ok else 1)

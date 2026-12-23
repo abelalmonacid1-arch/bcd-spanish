@@ -11,21 +11,6 @@ the frame (Spider-Man Remastered's new districts: ~450 new pipelines per area; t
 pso-lazy, which is on) the first draw hands the pipeline to two worker threads and the draw is skipped
 until the pipeline exists; compute pipelines, tessellation pipelines and a full queue (2048) still build
 where they are used. Off (the default) nothing changes: the same calls in the same places.
-
-1. Source: the key is read once, default 0, only with pso-lazy; the three places that build a pipeline
-   (mad_pso_realize, mad_prebuild_lists, exec_draw) are unchanged when the key is off (the old line is
-   the else branch / the code after a failed queue call); mad_pso_realize publishes rps after a memory
-   barrier; the queue holds a reference that the worker drops after the build.
-2. The queue (cut out of madeira_d3d12.c, compiled on the host with small fakes for the Win32 calls
-   and a fake builder), one process per case: key off or pso-lazy off: off; key on: one pipeline is queued
-   once, built once, its reference given back; twenty pipelines from four producer threads are each built
-   exactly once; 2060 pipelines against a blocked builder: the queue refuses at its limit without leaking
-   a reference or leaving the pipeline marked as queued; a failed build gives its reference back and the
-   pipeline is not queued again; no thread available: the caller builds (queue returns 0).
-3. The draw gate cut out of exec_draw behaves: key off builds inline and draws; key on skips the draw
-   while the pipeline is queued and draws once it is built; a tessellation pipeline is built inline.
-4. The workflow runs this check.
-SKIP (exit 0) without a C++ compiler.
 """
 from pathlib import Path
 import os
@@ -37,7 +22,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
 failures = []
 
 
@@ -53,24 +37,7 @@ def between(text, a, b):
 
 
 # ---- 1. source
-realize = between(src, "static obj_handle_t mad_pso_realize(struct mad_pso *p) {", "\n}\n")
-prebuild = between(src, "static void mad_prebuild_lists(UINT count", "\n}\n")
 gate = between(src, "    if (e->pso && !e->pso->rps && e->pso->lazy) {\n        if (!e->pso->tess && mad_pso_async_on()", "    if (!e->pso || (!e->pso->rps && !e->pso->tess)) {")
-check("the key is read once, default 0, and only with pso-lazy",
-      'mad_pso_lazy_on() && mad_cfg_int_pe("pso-async", 0) > 0' in src and src.count('"pso-async"') == 1 and "static int g_pso_async = -1;" in src)
-check("mad_pso_realize builds into a local and publishes rps after a memory barrier",
-      "if (built) { MemoryBarrier(); p->rps = built; }" in realize and "p->rps = p->has_vd" not in realize)
-check("mad_prebuild_lists hands only render pipelines to the queue, before they join the inline batch",
-      "if (!p->is_compute && mad_pso_async_on() && mad_pso_async_queue(p)) continue;" in prebuild
-      and prebuild.index("mad_pso_async_queue(p)") < prebuild.index("v[n++] = p"))
-check("exec_draw: tessellation pipelines and a refused queue build inline as before (else branch), a queued one is skipped until built",
-      "} else mad_pso_realize(e->pso);" in gate and "!e->pso->tess && mad_pso_async_on()" in gate
-      and "if (!e->pso->rps) { InterlockedIncrement(&g_pa_skips); MAD_SKIP(e); return; }" in gate)
-check("the queue holds a reference that the worker drops after the build",
-      "InterlockedIncrement(&p->refs);   /* the worker releases it once the pipeline is built */" in src
-      and "pso_Release((ID3D12PipelineState *)p);   /* the queue's reference */" in src)
-check("the pipeline carries the queued flag", "volatile LONG async_q;" in src)
-check("this check runs in the workflow", "tests/host/check-pso-async.py" in wf)
 
 # ---- 2 + 3. the harness
 cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")

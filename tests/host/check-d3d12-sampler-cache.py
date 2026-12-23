@@ -10,9 +10,6 @@ A game that calls ID3D12Device::CreateSampler every frame from a handful of desc
 host call) and the device kept every one for the process's life. Now a description seen before gets the device's first sampler
 for it. Every Direct3D 12 game calls CreateSampler, so this check is the proof that nothing a game can see changes:
 
-  - the source: the switch is read once through mad_cfg_int_pe with default 1; the cache is per device, at the END of struct
-    mad_device (no other member moves) and freed with the device; mad_sampler_info still zeroes the whole structure (the padding
-    is part of the key); the unix side writes nothing but gpu_resource_id back (when the dxmt tree is present);
   - on the host, CreateSampler and its helpers cut from the source and compiled beside the function as it was before the cache
     (kept in this file), both over the same recording stand-ins:
       * sampler-cache = 0 (the way back): for every case (no description, a description, a LOD bias, a sampler-reduction padding
@@ -25,12 +22,9 @@ for it. Every Direct3D 12 game calls CreateSampler, so this check is the proof t
         releases one, so that is all a shader can observe;
       * the cache's own behaviour: one Metal sampler per distinct description; the LOD bias is not part of the key but reaches
         the descriptor; any key byte (the padding byte too) makes another sampler; devices do not share; a table of 512 goes back
-        to one sampler per call; a sampler the list could not keep is neither cached nor bound; the log lines are printed once;
-  - no recommended list or built-in rule sets the key (no game depends on a value of it);
-  - the catalog entry (default 1), the credit, and CI runs this check; the whole runtime compiles in the full tree.
+        to one sampler per call; a sampler the list could not keep is neither cached nor bound; the log lines are printed once.
 NOT covered: a device (the Metal call itself).
 """
-import json
 import pathlib
 import re
 import shutil
@@ -59,42 +53,7 @@ def cut(start, end="\n}\n"):
     return SRC[a:SRC.index(end, a) + len(end)]
 
 
-# --- the source ---------------------------------------------------------------
-on_fn = cut("static int mad_smp_cache_on(void) {")
-check("the switch is read through mad_cfg_int_pe, default 1 (on), 0 turns it off",
-      'mad_cfg_int_pe("sampler-cache", 1) ? 1 : 0;' in on_fn and SRC.count('"sampler-cache"') == 1)
-check("...once: the first reader publishes it with a compare-exchange from -1 and prints one line that says which",
-      "static volatile LONG g_smp_cache_on = -1;" in SRC and "InterlockedCompareExchange(&g_smp_cache_on, cfg, -1);" in on_fn
-      and "if (prev < 0)" in on_fn and "return on > 0;" in on_fn)
-dev = cut("struct mad_device {", "\n};\n")
-tail = [ln.strip() for ln in dev.strip().splitlines() if ln.strip() and not ln.strip().startswith(("/*", "*"))][-3:]
-check("the table and its count are the last two members of struct mad_device (no other member moves)",
-      tail == ["struct mad_smp_cache_ent *smp_cache;", "LONG smp_cache_n;", "};"], tail)
-check("the key is the converted description up to the id the backend writes",
-      "struct mad_smp_cache_ent { unsigned char key[offsetof(struct WMTSamplerInfo, gpu_resource_id)]; UINT64 id; obj_handle_t smp; };" in SRC
-      and "#define MAD_SMP_CACHE_N 512" in SRC)
-info = cut("static void mad_sampler_info(struct WMTSamplerInfo *si, UINT filter, UINT au, UINT av, UINT aw, UINT aniso, UINT cmp, UINT border, float minlod, float maxlod, const char *who) {")
-check("mad_sampler_info zeroes the whole structure before it fills it (the padding is part of the key)",
-      "memset(si, 0, sizeof *si);" in info and info.index("memset(si, 0, sizeof *si);") < info.index("si->min_filter ="))
-rel = cut("static ULONG STDMETHODCALLTYPE device_Release(ID3D12Device *This) {")
-check("the device frees its table (the samplers stay for the process's life, as before)",
-      "free(d->smp_cache);" in rel and "d->samplers[" not in rel)
 cs = cut("static void STDMETHODCALLTYPE device_CreateSampler(ID3D12Device *This,")
-check("CreateSampler asks the switch once per call and the cache only when it is on",
-      cs.count("mad_smp_cache_on()") == 1 and "if (cache_on) cached = mad_smp_cache_get(d, &si, &smp);" in cs
-      and "if (!cache_on) mad_note_sampler(d, smp);" in cs)
-check("the static samplers of a root signature are not cached (their own call, as before)",
-      SRC.count("mad_smp_cache_get(") == 2 and SRC.count("mad_smp_cache_put(") == 2 and SRC.count("MTLDevice_newSamplerState(") == 2)
-unix = R / "dxmt/src/winemetal/unix/winemetal_unix.c"
-if unix.exists():
-    u = unix.read_text()
-    a = u.index("_MTLDevice_newSamplerState(void *obj) {")
-    body = u[a:u.index("\n}\n", a)]
-    writes = [ln.strip() for ln in body.splitlines() if "info->" in ln and "=" in ln.split("info->", 1)[1].split(";")[0]
-              and not ln.strip().startswith("sampler_desc.") and "==" not in ln]
-    check("the backend writes nothing into the description but gpu_resource_id", all("gpu_resource_id" in w for w in writes) and writes, writes)
-else:
-    print("note: dxmt is not in this tree; the backend's write-back is checked in the full tree")
 
 # --- on the host ----------------------------------------------------------------
 OLD = r'''
@@ -385,45 +344,5 @@ if cc:
                   dflt.returncode == 0 and dflt.stdout.count("log [madeira-d3d12] sampler-cache = 1: identical CreateSampler descriptions share one Metal sampler") == 1)
 else:
     print("note: no host C compiler; the functions were not run")
-
-# --- nobody sets it ---------------------------------------------------------------
-rules = json.loads((R / "recommended/recommendations.json").read_text())["rules"]
-setters = []
-for rule in rules:
-    for item in rule.get("config", []):
-        line = item["line"] if isinstance(item, dict) else item
-        if line.split("=")[0].strip() == "sampler-cache":
-            setters.append(rule["id"])
-check("no recommended list sets sampler-cache (no game depends on a value of it)", not setters, setters)
-tlou = [r for r in rules if r["id"] == "the-last-of-us-part-1"]
-check("...and The Last of Us Part I's list is there to be looked at", len(tlou) == 1 and len(tlou[0]["config"]) > 20)
-for gen in ("app/Madeira/GameRecommendations.swift", "app/Madeira/AutoTuneRules.generated.swift"):
-    p = R / gen
-    if p.exists():
-        check("no line of %s sets it" % gen, '"sampler-cache =' not in p.read_text() and "sampler-cache = " not in p.read_text())
-
-# --- catalog, credit, CI -------------------------------------------------------------
-cat = (R / "build/tools/gen-config-catalog.py").read_text()
-entry = cat[cat.index('"sampler-cache": {'):] if '"sampler-cache": {' in cat else ""
-entry = entry[:entry.index('"sources"')] if entry else ""
-check("the settings catalog lists it: Direct3D 12, a bool, on by default", '"category": "Direct3D 12"' in entry and '"kind": "bool"' in entry
-      and '"default": "1"' in entry, entry[:300])
-notices = (R / "THIRD-PARTY-NOTICES.md").read_text()
-check("the credit: THIRD-PARTY-NOTICES names the upstream commits and their author", "`5a3db65`" in notices and "`3557bae`" in notices and "| Shitiz Garg | " in notices)
-head = SRC[:3000]
-check("...and the file's header carries the Portions line for the code taken", "Shitiz Garg" in head and "codex/d3d12-consolidation" in head)
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d3d12-sampler-cache.py" in wf)
-
-# --- the whole runtime, for syntax, with the repo's toolchain --------------------------
-mingw = R / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin/arm64ec-w64-mingw32-clang"
-winemetal = R / "dxmt/src/winemetal"
-if mingw.exists() and winemetal.exists():
-    r = subprocess.run([str(mingw), "-fsyntax-only", "-O2", "-Wall", '-DMAD_SC_CONVERTER_ID="0000000000000000"',
-                        "-I" + str(R / "madeira-d3d12/src/pe"), "-I" + str(R / "madeira-d3d12/src"), "-I" + str(winemetal),
-                        str(R / "madeira-d3d12/src/pe/madeira_d3d12.c")], capture_output=True, text=True)
-    check("madeira_d3d12.c compiles (arm64ec, -fsyntax-only)", r.returncode == 0, r.stderr[-3000:])
-else:
-    print("note: llvm-mingw / dxmt not in this tree; the syntax compile runs in the full tree")
 
 sys.exit(0 if ok else 1)

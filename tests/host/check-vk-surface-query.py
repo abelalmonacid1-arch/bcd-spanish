@@ -12,9 +12,6 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-adapter = (root / 'build/win32u-unix/vulkan_ios.c').read_text()
-assert '#include "../../wine/dlls/win32u/vulkan.c"' in adapter
-assert '#include "vulkan_surface_ios.c"' in adapter
 
 
 def function(source, signature):

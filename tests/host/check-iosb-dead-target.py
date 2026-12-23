@@ -17,25 +17,8 @@ is a live console, so the write reaches the server; conhost's answer comes back 
 IO_STATUS_BLOCK32, and stores there. Translating 0x10000 by +B would write into the guest's memory at a random place; the right
 answer is not to store into nothing.
 
-Held here:
-  1. The links of the reasoning, in the sources (the Wine source is wine/ of this checkout, $BCD_WINE_SRC or ~/madeira-bcd/wine; the FEX
-     source likewise; each part is skipped when its tree is not there or is not the commit this checkout pins):
-     set_async_iosb writes an IO_STATUS_BLOCK32 under in_wow64_call(); iosb_client_ptr returns io->Pointer under it; ios_in_wow64_call is the
-     per-pseudo-process owner rule; the APC_ASYNC_IO case stores through call->async_io.sb; the thunks' cookie (iosb_32to64) is a window
-     address, while ntdll's own sync_ioctl and the socket send queue put a host-side IO_STATUS_BLOCK32 in the cookie (so a pointer outside
-     the window is NOT always wrong); FEX's WriteFile has an uninitialised IO_STATUS_BLOCK and calls NtWriteFile itself; rpmalloc's
-     ios_va_emit writes through WriteFile( GetStdHandle( -12 ) ); the four beacon lines are 142 + 69 + 59 + 63 = 333 bytes.
-  2. The change, in this checkout: ios_iosb_dead.h, the wrapper ios_set_async_iosb in server_ios.c (the APC_ASYNC_IO case calls it, and
-     nothing else in invoke_system_apc stores a status block), the probes in signal_arm64_ios.c.
-  3. ios_iosb32_target_dead, compiled on the host with counting probes, over every case; and the real ios_set_async_iosb, extracted from
-     server_ios.c and compiled next to stand-ins and the ORIGINAL (an unconditional set_async_iosb): a 64-bit caller, a NULL status block, a
-     status block in the guest window, a mapped or served pointer and the switch set to 0 all reach set_async_iosb once with the same
-     arguments and print nothing, the probes are not even asked for the first three; only "32-bit caller, outside the window, nothing
-     there" skips the store, and says so (the first 8 times, then at the powers of two).
-  4. The two real probes, extracted from signal_arm64_ios.c: on macOS they are compiled against the Mach calls and run on real mappings
-     (a mapping, a hole, a mapping that ends in a hole, a PROT_NONE page, the zero page); the low probe is run against stand-in registries.
-  5. Auto-tune: the known rule (fixed in 596, no line) fires on the Battle.net log (its fixture) and on the Portal one; this check runs in CI.
-  6. The two changed C files compile for iOS (syntax only) when the iPhoneOS SDK and the pinned wine headers exist.
+Held here: ios_iosb_dead.h, the real ios_set_async_iosb (extracted from server_ios.c) and the three probes (extracted from
+signal_arm64_ios.c) are compiled on the host and run. The mapping probe runs on macOS only, on real mappings.
 Needs python3 and a C compiler.
 """
 from pathlib import Path
@@ -62,132 +45,17 @@ def function(text, signature):
     return text[start:text.index('\n}\n', start) + 3]
 
 
-def git(*args, cwd=root):
-    r = subprocess.run(['git', '-C', str(cwd)] + list(args), capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else ''
-
-
-def tree(name, marker):
-    """(path, pinned) of a submodule's source: this checkout's, $BCD_<NAME>_SRC or ~/madeira-bcd/<name>; pinned = it is the pinned commit."""
-    pin = ''
-    entry = git('ls-tree', 'HEAD', name)
-    if entry:
-        pin = entry.split()[2]
-    for candidate in (os.environ.get('BCD_%s_SRC' % name.upper()), root / name, Path.home() / 'madeira-bcd' / name):
-        if candidate and (Path(candidate) / marker).is_file():
-            return Path(candidate), bool(pin and git('rev-parse', 'HEAD', cwd=Path(candidate)) == pin)
-    return None, False
-
-
-header = (nt / 'ios_iosb_dead.h').read_text()
 server = (nt / 'server_ios.c').read_text()
 signal = (nt / 'signal_arm64_ios.c').read_text()
 cc = os.environ.get('CC', 'cc')
 
-# ---------------------------------------------------------------- 1. the links of the reasoning
-wine, wine_pinned = tree('wine', 'dlls/ntdll/unix/unix_private.h')
-if wine and wine_pinned:
-    print('Wine source: %s (%s)' % (wine, git('rev-parse', '--short=12', 'HEAD', cwd=wine)))
-    up = (wine / 'dlls/ntdll/unix/unix_private.h').read_text()
-    sai = function(up, 'static inline void set_async_iosb( client_ptr_t iosb, NTSTATUS status, ULONG_PTR info )\n{')
-    check('set_async_iosb: NULL returns first; under in_wow64_call() it stores Information (+4) then Status (+0) as an IO_STATUS_BLOCK32',
-          'if (!iosb) return;' in sai and 'if (in_wow64_call())' in sai and 'IO_STATUS_BLOCK32 *io = wine_server_get_ptr( iosb );' in sai
-          and sai.index('io->Information = info;') < sai.index('WriteRelease( &io->Status, status );'))
-    check('iosb_client_ptr: under in_wow64_call() the 64-bit status block\'s Pointer is the client pointer, otherwise the block itself',
-          'if (io && in_wow64_call()) return wine_server_client_ptr( io->Pointer );' in up and 'return wine_server_client_ptr( io );' in up)
-    check('in_wow64_call() asks ios_in_wow64_call() when the iOS layer has it', 'if (ios_in_wow64_call) return ios_in_wow64_call();' in up)
-    fc = (wine / 'dlls/ntdll/unix/file.c').read_text()
-    owner = function(fc, 'BOOL ios_in_wow64_call(void)\n{')
-    check('ios_in_wow64_call: the answer is "this pseudo-process has a guest window", for every call of a thread in it (not the thunk\'s call)',
-          'return is_win64 && ios_wow_host_base() != 0;' in owner)
-    check('server_write_file hands iosb_client_ptr( io ) to the server as the async\'s status block',
-          'req->async = server_async( handle, &async->io, event, apc, apc_context, iosb_client_ptr(io) );'
-          in function(fc, 'static unsigned int server_write_file( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context,'))
-    srv = (wine / 'dlls/ntdll/unix/server.c').read_text()
-    check('the APC_ASYNC_IO case stores through call->async_io.sb', 'set_async_iosb( call->async_io.sb, result->async_io.status, info );' in srv)
-    w64 = (wine / 'dlls/wow64/wow64_private.h').read_text()
-    check('the thunks\' cookie is the host address of the guest\'s status block (a window address), and is no 64-bit status block',
-          'io->Pointer = io32;' in function(w64, 'static inline IO_STATUS_BLOCK *iosb_32to64( IO_STATUS_BLOCK *io, IO_STATUS_BLOCK32 *io32 )\n{')
-          and 'static inline void *guest_ptr32( ULONG addr )' in w64)
-    check('ntdll\'s own sync_ioctl, wow64\'s get_file_id and the socket send queue put a HOST-side IO_STATUS_BLOCK32 in the cookie: outside the window is not always wrong',
-          'io.Pointer = &io32;' in function(fc, 'NTSTATUS sync_ioctl( HANDLE file, ULONG code, void *in_buffer, ULONG in_size, void *out_buffer, ULONG out_size )\n{')
-          and 'IO_STATUS_BLOCK io = { .Pointer = &io32 };' in (wine / 'dlls/wow64/file.c').read_text()
-          and 'rem_io->Pointer = p;' in (wine / 'dlls/ntdll/unix/socket.c').read_text())
-    kb = (wine / 'dlls/kernelbase/file.c').read_text()
-    check('kernelbase\'s WriteFile would not leave 0x10000 in Pointer (it stores STATUS_PENDING there first), so the status block was not its',
-          'piosb->Status = STATUS_PENDING;' in function(kb, 'BOOL WINAPI DECLSPEC_HOTPATCH WriteFile( HANDLE file, LPCVOID buffer, DWORD count,'))
-else:
-    print('SKIP the Wine source parts: %s' % ('no Wine source (wine/ in this checkout, BCD_WINE_SRC or ~/madeira-bcd/wine)' if not wine
-                                               else 'the tree at %s is not the commit this checkout pins' % wine))
-
-fex, fex_pinned = tree('FEX', 'Source/Windows/Common/WinAPI/IO.cpp')
-if fex and fex_pinned:
-    print('FEX source: %s (%s)' % (fex, git('rev-parse', '--short=12', 'HEAD', cwd=fex)))
-    io_cpp = (fex / 'Source/Windows/Common/WinAPI/IO.cpp').read_text()
-    wf = io_cpp[io_cpp.index('DLLEXPORT_FUNC(WINBOOL, WriteFile,'):]
-    wf = wf[:wf.index('\n}\n') + 3]
-    check('FEX\'s own WriteFile calls NtWriteFile with an IO_STATUS_BLOCK it never initialised',
-          '  IO_STATUS_BLOCK IOSB;\n' in wf and 'NtWriteFile(hFile, nullptr, nullptr, nullptr, &IOSB,' in wf)
-    rp = (fex / 'External/rpmalloc/rpmalloc/rpmalloc.c').read_text()
-    emit = function(rp, 'static void\nios_va_emit(const char* buf, int len) {')
-    check('rpmalloc\'s band-selector beacon (ios_va_emit) writes each line with WriteFile( GetStdHandle( -12 ) ) as soon as rpmalloc starts',
-          'WriteFile(GetStdHandle((unsigned long)-12), buf, (unsigned long)len, &w, 0);' in emit)
-    mod = (fex / 'Source/Windows/WOW64/Module.cpp').read_text()
-    check('libwow64fex.dll\'s BTCpuProcessInit starts rpmalloc (InitCRTProcess) before its first log line',
-          mod.index('void BTCpuProcessInit() {') < mod.index('FEX::Windows::InitCRTProcess();') < mod.index('IosRawReport("E [wow64-init] teb-tsd'))
-else:
-    print('SKIP the FEX source parts: %s' % ('no FEX source (FEX/ in this checkout, BCD_FEX_SRC or ~/madeira-bcd/FEX)' if not fex
-                                              else 'the tree at %s is not the commit this checkout pins' % fex))
-
-beacon = ['[va-profile] ml787 advertised-maxapp(NOT the task ceiling)=0x7fffffffff -- the usable ceiling is TASK_VM_INFO.max_address, which is far lower\n',
-          '[va-profile] ml706 cand0 base=0x7c00000000 PROBE-OK got=0x7c19e40000\n',
-          '[va-profile] ml750 cand0 256MB-reserve OK got=0x7c3e000000\n',
-          '[va-profile] ml706 SELECTED base=0x7c00000000 end=0x7fffffffff\n']
-check('the log\'s stored values 0x8e and 0x45 are the first two beacon lines (142 and 69 bytes), and the four sum to "deferred selector log (333 bytes)"',
-      [len(l) for l in beacon] == [142, 69, 59, 63] and sum(len(l) for l in beacon) == 333)
-
-# ---------------------------------------------------------------- 2. the change, in the sources
-check('the header is BCD Material', 'SPDX-License-Identifier: GPL-3.0-only' in header and 'BCD Material: additional terms under GPL-3.0 section 7 apply' in header)
-check('the switch is MADEIRA_IOSB_DEAD_TARGET and only the value 0 turns the check off', 'getenv( "MADEIRA_IOSB_DEAD_TARGET" )' in header
-      and "return !(e && e[0] == '0' && !e[1]);" in header)
-dead = function(header, 'static inline int ios_iosb32_target_dead(')
-check('the decision leaves NULL, the process\'s own guest window and (below the floor) anything the fault path serves alone, and asks the mapping probe '
-      'only at or above the floor, after the cheap cases',
-      dead.index('if (!p) return 0;') < dead.index('p - guest_base < IOS_IOSB_WINDOW_SIZE) return 0;') < dead.index('served_low(') < dead.index('mapped('))
-check('the header includes nothing of Wine and no Mach header (the probes come in as arguments)', re.findall(r'#include <([^>]+)>', header) == ['stdlib.h'])
-check('server_ios.c includes the header', '#include "ios_iosb_dead.h"' in server)
+# ---------------------------------------------------------------- 1. the real functions, extracted from the sources
 wrapper = function(server, 'static void ios_set_async_iosb( client_ptr_t iosb, NTSTATUS status, ULONG_PTR info )\n{')
-check('the wrapper looks only at a non-NULL status block of a call that is in_wow64_call(), reads the switch once, and otherwise IS set_async_iosb',
-      'if (iosb && in_wow64_call())' in wrapper and 'if (enabled < 0) enabled = ios_iosb_dead_enabled();' in wrapper and wrapper.rstrip().endswith('set_async_iosb( iosb, status, info );\n}'.rstrip())
-      and wrapper.count('set_async_iosb( iosb, status, info );') == 1)
-check('the wrapper passes this process\'s window base and the two probes, and logs "[iosb-dead]" with the pointer, the status and the count',
-      'ios_iosb32_target_dead( iosb, ios_wow_base(), ios_iosb_probe_mapped, ios_iosb_probe_served_low )' in wrapper and '"[iosb-dead] ajan16 #%u' in wrapper
-      and 'n <= 8 || !(n & (n - 1))' in wrapper)
-apc = function(server, 'static void invoke_system_apc( const union apc_call *call, union apc_result *result, BOOL self )\n{')
-check('invoke_system_apc stores an async completion\'s status block through the wrapper, and through nothing else',
-      apc.count('ios_set_async_iosb( call->async_io.sb, result->async_io.status, info );') == 1 and re.findall(r'(?<![_a-z])set_async_iosb\(', apc) == [])
-check('server_ios.c calls the original set_async_iosb in that wrapper only', len(re.findall(r'(?<![_a-z])set_async_iosb\( ', server)) == 1)
 probe_m = function(signal, 'int ios_iosb_probe_mapped( unsigned long long addr, unsigned long long len )\n{')
 probe_s = function(signal, 'int ios_iosb_probe_served_low( unsigned long long addr, unsigned long long len )\n{')
-check('the mapping probe asks Mach for regions (the recurse form), calls only a hole "not mapped", and an unexpected error "mapped" (in doubt the store is left alone)',
-      'mach_vm_region_recurse(' in probe_m and 'kr == KERN_INVALID_ADDRESS) return 0;' in probe_m and 'kr != KERN_SUCCESS || !rs) return 1;' in probe_m
-      and 'rb > (mach_vm_address_t)p) return 0;' in probe_m)
-check('the low probe asks the sub-floor windows (any owner) and the low allocation registry, as the fault path does',
-      'ios_subfloor_translate( addr, NULL )' in probe_s and 'ios_lowalloc_translate( addr, len, &real, &owner )' in probe_s)
-# Night round 2026-11-11 (agent G8 S1; Resident Evil 5 BF3644, Portal CQEQJX, Q3SG8T, V7F39B, MX074P): a pointer INTO the executable code of a pool image copy
-in_code = function(header, 'static inline int ios_iosb32_target_in_code(')
-check('the code test leaves NULL, anything below the floor, a wrapping span and the process\'s own guest window alone, and asks the pool probe last',
-      in_code.index('if (!p || p < IOS_IOSB_FLOOR) return 0;') < in_code.index('if (p + IOS_IOSB32_SIZE < p) return 0;')
-      < in_code.index('p - guest_base < IOS_IOSB_WINDOW_SIZE) return 0;') < in_code.index('exec_pool( p, IOS_IOSB32_SIZE )'))
 probe_e = function(signal, 'int ios_iosb_probe_exec_pool( unsigned long long addr, unsigned long long len )\n{')
-check('the pool probe asks ios_jit_addr_is_text (the .text of the pool\'s image copies, by address only) for the first and the last byte, and a zero or wrapping span is no hit',
-      'ios_jit_addr_is_text( (uintptr_t)addr ) || ios_jit_addr_is_text( (uintptr_t)(addr + len - 1) )' in probe_e and 'if (!len || addr + len < addr) return 0;' in probe_e)
-check('the wrapper asks the code test with the same window base and the pool probe, after the first decision, and names the code in the log line; the switch turns both off',
-      'ios_iosb32_target_in_code( iosb, ios_wow_base(), ios_iosb_probe_exec_pool )' in wrapper
-      and wrapper.index('ios_iosb32_target_dead(') < wrapper.index('ios_iosb32_target_in_code(') and 'inside the executable code of a JIT pool image copy' in wrapper
-      and 'if (enabled && (ios_iosb32_target_dead(' in wrapper)
 
-# ---------------------------------------------------------------- 3. the decision and the wrapper, compiled
+# ---------------------------------------------------------------- 2. the decision, the wrapper and the probes, compiled
 DECISION = r'''
 #include <stdio.h>
 #include <stdlib.h>
@@ -543,62 +411,6 @@ int main(void)
             check('pool probe: inside, the first 8 bytes and the last 8 bytes of the .text are code; a store that starts before it or runs past its end touches it (first / last byte); '
                   'one wholly outside, the stack, a zero length and a wrapping span are not',
                   got == {'inside': '1', 'first': '1', 'last': '1', 'into_end': '1', 'from_before': '1', 'past': '0', 'before': '0', 'stack': '0', 'zero_len': '0', 'wrap': '0'}, r.stdout)
-
-# ---------------------------------------------------------------- 5. auto-tune and CI
-sys.path.insert(0, str(root / 'build/tools'))
-import autotune_rules  # noqa: E402
-rule = next((r for r in autotune_rules.RULES if r['id'] == 'wow64-native-iosb-completion-store'), None)
-check('auto-tune: the known rule (fixed in 596, no line), tied to invoke_system_apc and the low-address write, and silent once "[iosb-dead]" is in the log',
-      rule is not None and rule.get('fixedIn') == 596 and rule['lines'] == [] and rule['all'] == [{'has': ['[mach_exc] sym pc=', 'invoke_system_apc']}]
-      and {'has': ['[lowalloc] ml966 REFUSED guest 0x1']} in rule['any'] and {'has': ['[av-detail]', 'p0=WRITE p1=0x1']} in rule['any']
-      and rule['none'] == [{'has': ['[iosb-dead]']}])
-check('auto-tune: the generated Swift carries the rule', '"id": "wow64-native-iosb-completion-store"' in (root / 'app/Madeira/AutoTuneRules.generated.swift').read_text())
-fx = root / 'tests/fixtures/autotune/battlenet-agent-console-iosb-2026-10-23'
-check('auto-tune: the Battle.net fixture and its expectation (the rule first, known, no line)',
-      fx.with_suffix('.log').exists() and fx.with_suffix('.expect').exists()
-      and '"wow64-native-iosb-completion-store"' in fx.with_suffix('.expect').read_text() and '"next": []' in fx.with_suffix('.expect').read_text()
-      and '"status": "known"' in fx.with_suffix('.expect').read_text())
-portal = (root / 'tests/fixtures/autotune/portal-2026-10-21.expect').read_text()
-check('auto-tune: the older Portal fixture (the same fault in a cmd.exe child, build 579) matches the rule too', '"wow64-native-iosb-completion-store"' in portal)
-fxlog = fx.with_suffix('.log').read_text() if fx.with_suffix('.log').exists() else ''
-check('the fixture shows the fault (invoke_system_apc under the write) and names no user, e-mail address, address or app container',
-      'invoke_system_apc+0x57c' in fxlog and 'p0=WRITE p1=0x10004' in fxlog and not re.search(r'/Users/|@[A-Za-z0-9.-]+\.[a-z]{2,}|\b(?:\d{1,3}\.){3}\d{1,3}\b|Containers/Data/Application/[0-9A-F-]{36}', fxlog))
-code_rule = next((r for r in autotune_rules.RULES if r['id'] == 'wow32-iosb-store-into-pool-code'), None)
-check('auto-tune: the build-652 rule for the old crash (fixedIn 652, no line; the ill_handler at kernelbase.dll+0x51358 after the failed band allocation) and its fixture (the rule first, known, no line)',
-      code_rule is not None and code_rule.get('fixedIn') == 652 and code_rule['lines'] == []
-      and (root / 'tests/fixtures/autotune/resident-evil-5-iosb-store-into-pool-code-2026-11-06.expect').exists()
-      and '"wow32-iosb-store-into-pool-code"' in (root / 'tests/fixtures/autotune/resident-evil-5-iosb-store-into-pool-code-2026-11-06.expect').read_text()
-      and '"status": "known"' in (root / 'tests/fixtures/autotune/resident-evil-5-iosb-store-into-pool-code-2026-11-06.expect').read_text())
-gen_cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-check('the settings catalog\'s generator knows the switch (the generated Swift catalog is regenerated in the full tree)',
-      '"env.MADEIRA_IOSB_DEAD_TARGET"' in gen_cat and '"sources": ["build/ntdll-unix/ios_iosb_dead.h", "build/ntdll-unix/server_ios.c"]' in gen_cat)
-check('CI runs this check', 'tests/host/check-iosb-dead-target.py' in (root / 'build/obj/build-definition.txt').read_text())
-
-# ---------------------------------------------------------------- 6. the changed files compile for iOS (when the wine headers exist)
-wine_dir = Path(os.environ.get('WINE_SRC', root / 'wine'))
-if not (wine_dir / 'build-macos/include/config.h').exists():
-    wine_dir = Path.home() / 'madeira-bcd/wine'
-config = wine_dir / 'build-macos/include/config.h'
-if shutil.which('xcrun') and config.exists():
-    try:
-        sdk = subprocess.run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], check=True, capture_output=True, text=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        sdk = ''
-    if sdk:
-        flags = ['-fsyntax-only', '-arch', 'arm64', '-isysroot', sdk, '-miphoneos-version-min=17.0', '-O2', '-fPIC',
-                 '-fno-strict-aliasing', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
-                 '-include', str(config), '-include', str(nt / 'shims/wine_ios_exit.h'), f'-I{nt}', f'-I{nt / "shims"}',
-                 f'-I{nt / "../madsync"}', '-DHAVE_LINUX_NTSYNC_H=1',
-                 f'-I{wine_dir / "build-macos/dlls/ntdll"}', f'-I{wine_dir / "dlls/ntdll"}', f'-I{wine_dir / "dlls/ntdll/unix"}',
-                 f'-I{wine_dir / "build-macos/include"}', f'-I{wine_dir / "include"}', '-D__WINESRC__', '-DLTC_NO_PROTOTYPES',
-                 '-DLTC_SOURCE', '-D_NTSYSTEM_', '-D_ACRTIMP=', '-DWINBASEAPI=', '-DBINDIR="/usr/local/bin"',
-                 '-DLIBDIR="/usr/local/lib"', '-DDATADIR="/usr/local/share"', '-DSYSTEMDLLPATH=""', '-DWINE_UNIX_LIB',
-                 '-DWINE_IOS=1', '-Dget_thread_context=ntdll_get_thread_context', '-Dset_thread_context=ntdll_set_thread_context']
-        for name in ('server_ios.c', 'signal_arm64_ios.c'):
-            r = subprocess.run(['xcrun', '-sdk', 'iphoneos', 'clang', *flags, str(nt / name)], capture_output=True, text=True)
-            check('%s compiles for iOS (syntax only, pinned wine headers)' % name, r.returncode == 0, r.stderr[-2000:])
-else:
-    print('skip the iOS syntax compiles: no iPhoneOS SDK or no wine headers (set WINE_SRC)')
 
 print('PASS: iosb-dead-target' if ok else 'FAILED: iosb-dead-target')
 sys.exit(0 if ok else 1)

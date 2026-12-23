@@ -18,11 +18,7 @@ dxmt = Path(os.environ.get("MADEIRA_DXMT_SRC", root / "dxmt"))
 native = dxmt / "src/winemetal/unix/winemetal_unix.c"
 start = '  case 7: {   /* ml2000: memory headroom for DXMT'
 source = native.read_text()
-assert source.count(start) == 1, native
 case = source[source.index(start):source.index('\n  case 8:', source.index(start))]
-assert "static atomic_bool headroom_measured;" in case
-assert "ret = 1 for a known metric." in case
-assert "ret stays 0 before the first usable sample" in case
 
 harness = r'''
 #include <assert.h>

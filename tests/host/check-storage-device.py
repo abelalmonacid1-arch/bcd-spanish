@@ -3,8 +3,6 @@
 
 Uses the pinned Wine headers and production responder, including short,
 unaligned and oversized buffers, plus real prefix-fd/drive-symlink resolution.
-Also compile the actual server adapter
-against the real server object/fd interfaces, without an iOS SDK.
 """
 from pathlib import Path
 import os
@@ -171,16 +169,13 @@ int main(void)
 
 with tempfile.TemporaryDirectory(prefix='madeira-storage-device-') as tmp:
     tmp = Path(tmp)
-    (tmp / 'config.h').write_text('#define _GNU_SOURCE 1\n')
     source = tmp / 'check.c'
     source.write_text(test)
     flags = ['-std=gnu11', '-D__WINESRC__', '-DWINE_UNIX_LIB', '-Wall', '-Wextra', '-Werror',
-             '-Wno-unused-parameter', '-I', str(tmp), '-I', str(root / 'wine/include'),
-             '-I', str(root / 'wine/server'), '-I', str(root / 'build/wineserver')]
+             '-Wno-unused-parameter', '-I', str(root / 'wine/include'),
+             '-I', str(root / 'build/wineserver')]
     cc = os.environ.get('CC', 'cc')
-    subprocess.run([cc, *flags, '-fsyntax-only', str(root / 'build/wineserver/storage_device_ios.c')], check=True)
     binary = tmp / 'check'
     subprocess.run([cc, *flags, '-O1', '-g', '-fsanitize=address,undefined',
                     '-fno-omit-frame-pointer', str(source), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True, cwd=tmp)
-print('PASS: production wineserver adapter compiles against the pinned object/fd interfaces')

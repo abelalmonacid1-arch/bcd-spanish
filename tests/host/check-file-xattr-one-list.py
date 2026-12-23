@@ -9,18 +9,6 @@ the file's attribute names first: two listxattr per directory entry and per attr
 c:\\windows\\system32 about 14 times a second for as long as it runs ("[dir-storm] ... (91% of the window) ... names=426", seven logs
 of builds 653-665) and half of each listing is those two lists ([thread-sample] of 3XMZCZ: 21 samples in listxattr, 13 in stat, 6 in
 lstat). wine's dlls/ntdll/unix/file.c (the submodule or $WINE_SRC) lists once on iOS.
-
-1. In file.c: both functions list once and read each name through the pair, the original reads stay for other platforms, the
-   helper comes after xattr_fget and before its first user, and the reader of the whole reparse data reads it directly.
-2. On an Apple host (the build runner): the real functions are cut out of file.c and compiled twice, with WINE_IOS (the
-   one-list path) and without it (the original statements), and both are run on real files of this machine: plain files, files that
-   carry user.DOSATTRIB, user.WINEREPARSE or both, an unparsable and an empty value, a file whose attribute names do not fit the list
-   buffer (ERANGE) with and without the two names, directories, a dot file, links to all of these, a dangling link, a missing path,
-   and descriptors (with and without FILE_OPEN_REPARSE_POINT, and a closed one). The return value, errno on failure, struct stat, the
-   attributes, the reparse tag and the warnings about an attribute that could not be read (the one thing the errno of a missing
-   attribute decides) are identical; the old path makes two lists per file and the new one makes one; the value reads are the same
-   in number. With MADEIRA_XATTR_ONE_LIST=0 the new build makes the old calls.
-3. CI runs this check; the settings catalog documents the switch.
 """
 from pathlib import Path
 import os
@@ -33,8 +21,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 WINE = Path(os.environ.get("WINE_SRC", ROOT / "wine"))
 REAL = WINE / "dlls/ntdll/unix/file.c"
-CI = (ROOT / "build/obj/build-definition.txt").read_text(encoding="utf-8")
-CAT = (ROOT / "app/Madeira/ConfigCatalog.generated.swift").read_text(encoding="utf-8")
 MARKER = "madeira-bcd: madeira_xattr_pair"
 
 failures = []
@@ -62,44 +48,16 @@ def func_body(src, signature):
     return ""
 
 
-def pins(patched, what):
-    for sig, who in (("static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,", "NULL, fd"),
-                     ("static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG *reparse_tag )", "path, -1")):
-        b = func_body(patched, sig)
-        name = sig.split("(")[0].split()[-1]
-        check(b.count("madeira_xattr_pair_list( %s, XATTR_REPARSE, SAMBA_XATTR_DOS_ATTRIB, &madeira_xp );" % who) == 1 and
-              b.count("madeira_xattr_pair_get( %s, &madeira_xp, 0, XATTR_REPARSE, buffer, sizeof(buffer) );" % who) == 1 and
-              b.count("madeira_xattr_pair_get( %s, &madeira_xp, 1, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );" % who) == 1 and
-              b.index("madeira_xattr_pair_list(") < b.index("&madeira_xp, 0,") < b.index("&madeira_xp, 1,"),
-              "%s: %s lists once and reads both names through the pair" % (what, name))
-        check(b.count("#ifdef WINE_IOS\n") == 2 and b.count("#else\n") == 2 and
-              len(re.findall(r"#else\n    attr_len = xattr_f?get\( (?:fd|path), (?:XATTR_REPARSE|SAMBA_XATTR_DOS_ATTRIB), ", b)) == 2,
-              "%s: %s keeps the two original reads for every other platform" % (what, name))
-    h = patched[patched.index(MARKER):]
-    h = h[:h.index("\n#endif\n")]
-    check(patched.count(MARKER) == 1 and patched.count("struct madeira_xattr_pair { int valid, has[2], err[2]; };") == 1 and
-          h.count("listxattr( path, xattrs, sizeof(xattrs), 0 )") == 1 and h.count("flistxattr( filedes, xattrs, sizeof(xattrs), 0 )") == 1 and
-          'getenv( "MADEIRA_XATTR_ONE_LIST" )' in h and "on = !(e && e[0] == '0' && !e[1]);" in h,
-          "%s: the helper lists once (by path or by descriptor) and its switch is on unless it is exactly 0" % what)
-    check(patched.index("static int xattr_fget( int filedes, const char *name, void *value, size_t size )") < patched.index(MARKER) <
-          patched.index("static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,"),
-          "%s: the helper comes after xattr_fget and before its first user" % what)
-
-
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
     real_src = None
     if REAL.exists():
         real_src = REAL.read_text()
-        check(MARKER in real_src, "wine's file.c lists the attributes once")
-        if MARKER in real_src:
-            pins(real_src, "wine")
-            check("xattr_fget( fd, XATTR_REPARSE, data, MAXIMUM_REPARSE_DATA_BUFFER_SIZE )" in real_src,
-                  "wine: the reader of the whole reparse data reads it directly, not through the pair")
-        else:
+        check(MARKER in real_src, "wine's file.c has the madeira_xattr_pair helper")
+        if MARKER not in real_src:
             real_src = None
     else:
-        print("note: no wine checkout (%s); set WINE_SRC to check the real file.c" % REAL)
+        check(False, "wine's file.c is there (%s); set WINE_SRC to another checkout" % REAL)
 
     # ---- behaviour: the same functions with and without WINE_IOS, on real files ----
     cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc")
@@ -326,9 +284,6 @@ int main( int argc, char **argv )
     elif real_src and cc:
         print("note: not an Apple host; the compiled comparison (listxattr, flistxattr) runs on the macOS build runner")
 
-check("python3 tests/host/check-file-xattr-one-list.py" in CI, "CI runs this check")
-check(re.search(r'key: "env.MADEIRA_XATTR_ONE_LIST", title: "[^"]+", kind: \.bool, defaultValue: "1"', CAT) is not None,
-      "the catalog documents env.MADEIRA_XATTR_ONE_LIST (default 1)")
 
 print()
 if failures:

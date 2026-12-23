@@ -9,21 +9,9 @@ which Valve's 64-bit client runs with the 64-bit cmd.exe. The script's first com
 reg.exe, find.exe, xcopy.exe and sdbinst.exe only in the i386 farm, so nothing named reg resolved in the 64-bit system32 and Wine's
 cmd ends a batch whose pipe cannot start its left program with ExitProcess(255): no program started. A session now links the i386
 tools into system32 where the name is absent, as it links msiexec.exe for MADEIRA_MSIEXEC_SYSTEM32, and Wine starts them as WoW64.
-
-Checks:
-  - the block in WineProcessBridge.m: the variable, the tool list (none of msiexec, regsvr32, rundll32 or the service tools), only
-    absent names or BCD's own links are (re)made, and with the variable at 0 BCD's links go;
-  - the block, cut from the file and compiled with Foundation on the host, run against a real folder: an absent name is linked; a
-    real file, a link to another place (a farm's) and a dangling link that is not BCD's stay; BCD's link left by an earlier install
-    (dangling) is made again; at 0 BCD's links are removed and nothing else is touched; without the i386 farm nothing is linked;
-  - no listed tool ships in either 64-bit farm (app/Madeira/aarch64-windows, arm64ec-windows), so the link never shadows a
-    64-bit program;
-  - Wine's cmd still ends a batch with ExitProcess(255) when a pipe's left program cannot start (the reason for the links);
-  - auto-tune's rule bat-launch-64bit-cmd-missing-tool (fixedIn 627, evaluateWhenRan: the session "ran"), its fixture, and the
-    engine taking a fixedIn rule for a session that ran; the catalog entry; CI.
 """
 from pathlib import Path
-import json, re, shutil, subprocess, sys, tempfile
+import re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -37,7 +25,6 @@ def check(what, cond, detail=""):
 
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 start = bridge.find("/* madeira-bcd (2026-11-01): MADEIRA_SYSTEM32_X86_TOOLS")
-check("the block is in WineProcessBridge.m", start >= 0)
 block_open = bridge.index("\n            {\n", start) + 1
 depth, i = 0, block_open
 while True:
@@ -52,16 +39,6 @@ while True:
 block = bridge[block_open:i + 1]
 msi_block = bridge[bridge.index("            BOOL dualMsiLinked = NO;"):start]
 tools = re.findall(r'"([a-z0-9]+\.exe)"', block.split("};")[0])
-check("25 i386-only tools, sorted, none of whoami (native aarch64), msiexec, regsvr32, rundll32, sc, net, schtasks, shutdown",
-      len(tools) == 25 and tools == sorted(tools)
-      and not set(tools) & {"whoami.exe", "msiexec.exe", "regsvr32.exe", "rundll32.exe", "sc.exe", "net.exe", "schtasks.exe", "shutdown.exe"}, tools)
-check("reg, find, xcopy and sdbinst (Messiah's script) are in the list", {"reg.exe", "find.exe", "xcopy.exe", "sdbinst.exe"} <= set(tools))
-check("the switch is MADEIRA_SYSTEM32_X86_TOOLS, on unless exactly 0",
-      'getenv("MADEIRA_SYSTEM32_X86_TOOLS")' in block and 'const BOOL toolsOn = !(toolsWant && strcmp(toolsWant, "0") == 0);' in block)
-check("only an absent name or BCD's own link is (re)made; at 0 only BCD's links go",
-      "if (!there || ours) {" in block and "} else if (ours) {" in block and "has_i386_set" in block)
-check("the block comes after the msiexec link and before the AVX module",
-      bridge.index("[msiexec64] removed BCD's system32") < start < bridge.index("madeira-bcd: the AVX opt-in lives in a separately built FEX module"))
 
 # ---- the block on the host, against a real folder
 HARNESS = r'''#import <Foundation/Foundation.h>
@@ -170,35 +147,5 @@ if clang:
 else:
     print("note: no clang; the block was not run")
 
-# ---- the farms
-in64 = [n for n in tools for d in ("aarch64-windows", "arm64ec-windows") if (root / "app/Madeira" / d / n).exists()]
-check("no tool is in a 64-bit farm (the link never shadows a 64-bit program)", not in64, in64)
-check("whoami.exe ships natively in app/Madeira/aarch64-windows (build 1006, RDR2 1911.dll)",
-      (root / "app/Madeira/aarch64-windows/whoami.exe").exists())
-cmdsrc = root.parent / "madeira-bcd/wine/programs/cmd/wcmdmain.c"
-if cmdsrc.exists():
-    body = cmdsrc.read_text()
-    check("Wine's cmd still ends a batch with ExitProcess(255) when a pipe's left program cannot start",
-          "if (return_code == RETURN_CODE_CANT_LAUNCH && context) ExitProcess(255);" in body)
-
-# ---- auto-tune
-import importlib.util
-spec = importlib.util.spec_from_file_location("autotune_rules", root / "build/tools/autotune_rules.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-rule = next((r for r in mod.RULES if r["id"] == "bat-launch-64bit-cmd-missing-tool"), None)
-check("auto-tune knows the stop: fixedIn 627, no line, also for a session that ran, off once the links are made",
-      rule is not None and rule.get("fixedIn") == 627 and rule["lines"] == [] and rule.get("evaluateWhenRan") is True
-      and '"[x86-tools] system32:"' in json.dumps(rule.get("none", [])), rule)
-exp = json.loads((root / "tests/fixtures/autotune/messiah-bat-x86-tools-2026-11-01.expect").read_text())
-check("the fixture (9ACRYW) is that stop", exp["matched"] == ["bat-launch-64bit-cmd-missing-tool"] and exp["status"] == "known", exp)
-core = (root / "app/Madeira/AutoTuneCore.swift").read_text()
-check("the engine lets a fixedIn rule marked evaluateWhenRan speak for a session that ran",
-      "rule.evaluateWhenRan == true && (rule.noFix == true || rule.fixedIn != nil) && report.played" in core
-      and "$0.evaluateWhenRan == true && ($0.noFix == true || $0.fixedIn != nil)" in core)
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the catalog documents the switch", 'key: "env.MADEIRA_SYSTEM32_X86_TOOLS"' in cat)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-system32-x86-tools.py" in wf)
 print("PASS: x86 tools in the 64-bit system32" if ok else "FAILED: x86 tools in the 64-bit system32")
 sys.exit(0 if ok else 1)

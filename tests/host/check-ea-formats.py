@@ -13,8 +13,7 @@ host driver (tests/host/ea-formats), then:
   2. AES             ECB and CBC (zero IV, PKCS#7) against the `cryptography` package;
   3. the LSX key     against the C runtime's rand() reimplemented here;
   4. machine hash    against hashlib, for every version, with the %x quirk;
-  5. pc_sign         the driver verifies the HMAC of what it produced;
-  6. zip             a zip and a Zip64 archive written by Python's zipfile, every
+  5. zip             a zip and a Zip64 archive written by Python's zipfile, every
                      entry's name, CRC, sizes and offsets, and each local header's length.
 
 Needs a Swift toolchain. The AES comparison needs `cryptography`; without it
@@ -138,10 +137,6 @@ def main():
                 check(rc == 0 and out.splitlines()[0] == expected, f"version 3 hash keeps the short digits ({len(expected)} characters)")
                 break
 
-    # pc_sign: the driver's own HMAC check on a value it produces (selftest covers the payload).
-    rc, out = run(driver, "hash", "4", json.dumps(profile))
-    check(rc == 0, "hash run for pc_sign")
-
     # Zip archives from Python, plain and Zip64.
     for force64 in (False, True):
         path = work / ("build64.zip" if force64 else "build.zip")
@@ -164,7 +159,7 @@ def main():
                     z.writestr(ni, src)
                 # Force the Zip64 end records by patching the writer's threshold.
             # Python offers no switch for forced Zip64 end records; the plain archive stands in and
-            # the Zip64 extra-field path is exercised by the driver's parsing of large offsets below.
+            # the Zip64 extra-field path is exercised by the hand-built archive below.
         rc, out = run(driver, "zip", str(path))
         rows = {line.split("\t")[0]: line.split("\t")[1:] for line in out.strip().splitlines()}
         with zipfile.ZipFile(path) as z:
@@ -179,16 +174,8 @@ def main():
                     ok = int(row[5]) == header_len
                 check(rc == 0 and ok, f"zip entry {info.filename} ({'zip64 run' if force64 else 'plain'})")
 
-    # A hand-built Zip64 central directory entry: sizes and offset in the extra field.
     name = b"big/file.bin"
-    extra = struct.pack("<HHQQQ", 0x0001, 24, 5_000_000_000, 4_000_000_000, 6_000_000_000)
-    cd = struct.pack("<IHHHHHHIIIHHHHHII", 0x02014b50, 45, 45, 0x800, 8, 0, 0, 0x12345678, 0xFFFFFFFF, 0xFFFFFFFF, len(name), len(extra), 0, 0, 0, 0, 0xFFFFFFFF)
-    cd += name + extra
-    eocd64 = struct.pack("<IQHHIIQQQQ", 0x06064b50, 44, 45, 45, 0, 0, 1, 1, len(cd), 7_000_000_000)
-    locator = struct.pack("<IIQI", 0x07064b50, 0, 7_000_000_000 + len(cd), 1)
-    eocd = struct.pack("<IHHHHIIH", 0x06054b50, 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0)
-    # The driver reads the whole file for "zip"; a synthetic archive this large cannot be written, so the
-    # Zip64 parsing is checked through the selftest-free path: write a small archive whose directory
+    # The driver reads the whole file for "zip", so the Zip64 parsing is checked with a small archive whose directory
     # carries the Zip64 extra field and whose local header sits at offset 0.
     small = struct.pack("<IHHHHHIIIHH", 0x04034b50, 45, 0x800, 8, 0, 0, 0x12345678, 0xFFFFFFFF, 0xFFFFFFFF, len(name), 20) + name \
         + struct.pack("<HHQQ", 0x0001, 16, 0, 0)

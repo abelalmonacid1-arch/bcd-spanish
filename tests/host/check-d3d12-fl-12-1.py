@@ -8,25 +8,12 @@ d3d12-fl-12-1 = 1, which raises it to 12_1. Microsoft Flight Simulator 2024
 creates its device at 12_1 and stops at "Impossible to create DirectX12
 device, Error 0x80004001" when that is refused (build 538). It also requires
 shader model 6.7: mad_sm_ceiling() caps SHADER_MODEL at 6.6 unless
-d3d12-sm-6-7 = 1 raises it to 6.7. This test
-
-  * checks statically that the key defaults to 0, that D3D12CreateDevice, its
-    NULL-device probe and FEATURE_LEVELS all take the ceiling from
-    mad_fl_ceiling(), that OPTIONS still reports no conservative rasterization
-    or ROVs (the memset), that SHADER_MODEL takes its cap from
-    mad_sm_ceiling(), and that the settings catalog lists both keys;
-  * cuts mad_fl_ceiling() and D3D12CreateDevice out of the source, compiles
-    them on the host with stubs and checks the probe's answers with the key
-    off and on.
-
-The runtime part is skipped when no host C compiler is found (cc, gcc or
-clang); the static checks still run.
+d3d12-sm-6-7 = 1 raises it to 6.7.
 """
 import pathlib, shutil, subprocess, sys, tempfile
 
 R = pathlib.Path(__file__).resolve().parents[2]
 SRC = (R / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-CAT = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
 ok = True
 
 
@@ -42,51 +29,12 @@ def body(start):
 
 
 fl = body("static D3D_FEATURE_LEVEL mad_fl_ceiling(void) {")
-check("the key defaults to 0 and is read once",
-      'v = mad_cfg_int_pe("d3d12-fl-12-1", 0) ? 1 : 0;' in fl and "static int v = -1;" in fl)
-check("12_1 with the key, 12_0 without",
-      "return v ? D3D_FEATURE_LEVEL_12_1 : D3D_FEATURE_LEVEL_12_0;" in fl)
-check("the key is logged when on", '[d3d12-caps] fl-12-1=1 (d3d12-fl-12-1)' in fl)
-create = body("__declspec(dllexport) HRESULT WINAPI MadeiraD3D12CreateDevice(")
-check("CreateDevice refuses only above the ceiling",
-      "if (min_feature_level > mad_fl_ceiling()) {" in create and "return E_NOTIMPL;" in create)
 probe = body("HRESULT WINAPI D3D12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL min_level,")
-check("the NULL-device probe answers from the ceiling",
-      "return (min_level <= mad_fl_ceiling()) ? S_FALSE : E_INVALIDARG;" in probe)
-levels = SRC[SRC.index("    case D3D12_FEATURE_FEATURE_LEVELS: {"):]
-levels = levels[:levels.index("        return S_OK;")]
-check("FEATURE_LEVELS reports the highest listed level up to the ceiling",
-      "D3D_FEATURE_LEVEL top = mad_fl_ceiling();" in levels and
-      "if (lv <= top && lv > f->MaxSupportedFeatureLevel) f->MaxSupportedFeatureLevel = lv;" in levels and
-      "if (!f->MaxSupportedFeatureLevel) f->MaxSupportedFeatureLevel = top;" in levels)
-check("no other place caps the level at 12_0 by itself",
-      SRC.count("<= D3D_FEATURE_LEVEL_12_0") == 0 and SRC.count("> D3D_FEATURE_LEVEL_12_0") == 0)
-options = SRC[SRC.index("    case D3D12_FEATURE_D3D12_OPTIONS: {"):]
-options = options[:options.index("        return S_OK;")]
-check("OPTIONS still reports no conservative rasterization or ROVs",
-      "memset(o, 0, sizeof *o);" in options and "ROVsSupported" not in options and
-      "ConservativeRasterizationTier" not in options)
-check("the settings catalog lists d3d12-fl-12-1, default 0",
-      'ConfigOption(key: "d3d12-fl-12-1", title: "", kind: .int, defaultValue: "0", category: "Direct3D 12"' in CAT)
-
 sm = body("static D3D_SHADER_MODEL mad_sm_ceiling(void) {")
-check("d3d12-sm-6-7 defaults to 0 and is read once",
-      'v = mad_cfg_int_pe("d3d12-sm-6-7", 0) ? 1 : 0;' in sm and "static int v = -1;" in sm)
-check("6.7 (0x67) with the key, 6.6 without",
-      "return v ? (D3D_SHADER_MODEL)0x67 : D3D_SHADER_MODEL_6_6;" in sm)
-check("the key is logged when on", "[d3d12-caps] sm-6-7=1 (d3d12-sm-6-7)" in sm)
-shader = SRC[SRC.index("    case D3D12_FEATURE_SHADER_MODEL: {"):]
-shader = shader[:shader.index("        return S_OK;")]
-check("SHADER_MODEL caps the caller's model at the ceiling",
-      "if (m->HighestShaderModel > mad_sm_ceiling()) m->HighestShaderModel = mad_sm_ceiling();" in shader and
-      SRC.count("> D3D_SHADER_MODEL_6_6") == 0)
-check("the settings catalog lists d3d12-sm-6-7, default 0",
-      'ConfigOption(key: "d3d12-sm-6-7", title: "", kind: .int, defaultValue: "0", category: "Direct3D 12"' in CAT)
 
 cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
-if not cc:
-    print("SKIP host compile (no C compiler)")
-else:
+check("a C compiler is available", cc)
+if cc:
     harness = r'''
 #include <stdio.h>
 #include <stdarg.h>

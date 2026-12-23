@@ -4,11 +4,6 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """The [guest-log] mirror in the wine submodule's dlls/ntdll/unix/file.c remembers its last 16 lines, keeps a JVM fatal-error report
 and reads console.txt (round 660, M032; log only).
-
-Checks: (a) the build runs this check; (b) file.c carries the 16-line memory; (c) the whole mirror (the guest-log-test region of file.c)
-is compiled on the host (-Wall, AddressSanitizer) and driven with real files: an exception and its stack line written three times
-alternately come out once each; the lines after a JVM fatal-error header are kept in the keyword mode though they hold none of the
-words; console.txt is mirrored and settings.txt is not.
 """
 from pathlib import Path
 import os
@@ -27,9 +22,6 @@ def check(what, cond, detail=''):
     ok = ok and bool(cond)
 
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the build runs this check', 'python3 tests/host/check-guest-log-ring.py' in wf)
-
 real = root / 'wine/dlls/ntdll/unix/file.c'
 if not real.is_file():
     print('SKIP: no wine sources (check out the submodule)')
@@ -37,8 +29,6 @@ if not real.is_file():
     raise SystemExit(0 if ok else 1)
 
 src = real.read_text()
-check('file.c: the mirror remembers its last 16 lines',
-      'static unsigned long long recent_hash[16], file_hashes[8];   /* madeira-bcd: [guest-log] ring of 16' in src)
 
 with tempfile.TemporaryDirectory(prefix='bcd-guest-log-ring-') as td:
     t = Path(td)

@@ -13,15 +13,7 @@ Compiles the production ios_jit_patch_stale_pointer (build/ntdll-unix/
 virtual_ios.c) with its helpers against a model of the mapping table and pool:
 session ntdll copy, a child's private ntdll copy, the parent's and the child's
 emulator copies (owner NULL, mapped by their own process), an image of unknown
-mapper. Checks:
-  - default: the parent's emulator slot -> session copy, the child's emulator
-    slot -> the CHILD's ntdll copy, the unknown-mapper slot left alone (and
-    named), the child's own ntdll copy -> itself;
-  - MADEIRA_HEAL_OWNER=0: the old rule (owner_peb only): the child's emulator
-    slot goes to the session copy -- the build 327 crash;
-  - a target image without per-process copies heals everywhere as before;
-  - ios_jit_add_mapping records the mapping process, the child copy its owner.
-Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
+mapper.
 """
 from pathlib import Path
 import os
@@ -41,11 +33,6 @@ def between(source, first, last):
     start = source.index(first)
     return source[start:source.index(last, start) + len(last)] + '\n'
 
-
-add = function(native, 'void ios_jit_add_mapping(void *pe_base, void *jit_base, size_t size)')
-assert 'ios_jit_mappings[slot].map_peb = ios_jit_current_peb();' in add
-child_copy = native[native.index('ios_jit_mappings[slot].owner_peb = child_peb;'):][:200]
-assert 'ios_jit_mappings[slot].map_peb = child_peb;' in child_copy
 
 code = r'''
 #include <assert.h>

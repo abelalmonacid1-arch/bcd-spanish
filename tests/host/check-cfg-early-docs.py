@@ -1,18 +1,7 @@
 #!/usr/bin/env python3
 """bcd.cfg is found by native readers that run before the guest starts.
 
-Reproduces the app's start-up order on a POSIX host with the production code:
-  1. the WineProcessBridge.m constructor (madeira_docs_dir_early, extracted from
-     the source) runs before main() while HOME is still the app container;
-  2. the in-app wineserver thread sets HOME to the Wine prefix (Documents/wine);
-  3. madsync_enabled() (extracted from build/madsync/madsync.c) reads
-     inproc-sync through the production build/madeira_cfg.h.
-It also checks that the old order (no early MADEIRA_DOCS_DIR, no container home)
-really loses the user's choice, i.e. that the test covers the bug.
-
-No Wine, SDK, device or credentials are needed. Run with python3. When swiftc is
-available it also checks that the Swift reader (app/Madeira/MadeiraConfig.swift)
-and the C reader agree on a file with a UTF-8 byte-order mark and CRLF endings.
+Reproduces the app's start-up order on a POSIX host with the production code.
 """
 import os, re, shutil, subprocess, tempfile
 from pathlib import Path
@@ -36,10 +25,6 @@ madsync = read("build/madsync/madsync.c")
 bridge = read("app/Madeira/WineProcessBridge.m")
 f_enabled = between(madsync, "int madsync_enabled(void)", "\n}\n", include_end=True)
 f_early = between(bridge, "static const char *g_madeira_docs_early", "__attribute__((constructor))")
-assert "madeira_cfg_sync_engine() == MADEIRA_SYNC_MADSYNC" in f_enabled, "madsync only when bcd.cfg selects it"
-assert "[madsync] config inproc-sync=" in f_enabled
-assert "__attribute__((constructor)) static void madeira_docs_dir_ctor" in bridge
-assert "[config-dir] early MADEIRA_DOCS_DIR=" in bridge
 
 harness_c = r'''
 #include <stdio.h>

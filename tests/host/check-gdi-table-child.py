@@ -9,14 +9,9 @@ Farming Simulator 22 (Epic, started through BCD Host; Discord, build 622): bcdho
 did; the game's copy therefore carried Peb->GdiSharedHandleTable == NULL and gdi32 faulted on its first handle (Handles[0x3a] read at
 0x57e). win32u's NtUserInitializeClientPfnArrays (every user32 attach, before any game code) now publishes the session's table when the
 field is NULL in a 64-bit process.
-
-Checks: the hook runs after init_user, only in a 64-bit process (WowTebOffset 0) and only when the field is NULL; it calls the existing
-publisher (whose 64-bit branch stores the session's table and returns at once before gdi_init); its line is capped; the decision is compiled
-and run with fake TEBs/PEBs (NULL -> published once, set -> untouched, WoW64 -> untouched, no table yet -> left NULL).
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import tempfile
 
@@ -34,13 +29,6 @@ src = (root / 'build/win32u-unix/class_ios.c').read_text()
 fn = src[src.index('NTSTATUS WINAPI NtUserInitializeClientPfnArrays('):]
 fn = fn[:fn.index('\n}\n')]
 hook = fn[fn.index('#ifdef WINE_IOS\n    /* madeira-bcd (round 624, Farming Simulator 22'):fn.index('#endif', fn.index('round 624, Farming Simulator 22'))]
-check('the hook runs right after init_user, before the function returns',
-      fn.index('pthread_once( &init_once, init_user );') < fn.index('round 624, Farming Simulator 22') < fn.index('return STATUS_SUCCESS;'))
-check('only in a 64-bit process whose PEB has no table pointer',
-      'if (!NtCurrentTeb()->WowTebOffset && !NtCurrentTeb()->Peb->GdiSharedHandleTable)' in hook)
-check('it calls the existing publisher and logs at most 8 lines, only when the table was published',
-      'win32u_gdi_publish_shared();' in hook and 'if (NtCurrentTeb()->Peb->GdiSharedHandleTable && InterlockedIncrement( &told ) <= 8)' in hook
-      and not re.search(r'GdiSharedHandleTable\s*=[^=]', hook))
 
 harness = r'''
 #include <stdio.h>
@@ -92,7 +80,5 @@ with tempfile.TemporaryDirectory() as tmp:
               'set=untouched' in out and 'wow=untouched' in out and 'before-init=left' in out, out)
         check('the line names the process and the table', out.count('[gdi-shared] peb=') == 1 and 'published 0x' in out, out)
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-gdi-table-child.py' in wf)
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

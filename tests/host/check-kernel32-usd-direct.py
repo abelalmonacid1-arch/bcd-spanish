@@ -5,21 +5,10 @@
 """The 64-bit kernel32's tick count without a fault per call (build 663).
 
 The change is in dlls/kernel32/sync.c of the wine-pe-kernel32-usd-direct worktree (build/src/wine-pe-kernel32-usd-direct, or
-the Wine directory in $WINE_SRC), built as kernel32-usd.dll. Checks:
- (a) that sync.c: the ARM64 / ARM64EC branch carries the marker, the i386 build keeps the constant address (#else), and the
-     file reads nothing of the page but the tick count;
- (b) its ARM64 branch, compiled on the host against a stand-in NtQueryInformationProcess and driven: BCD's address is read from
-     there and asked for once; a failed question gives 0x7ffe0000 for good; an answer of 0 gives 0x7ffe0000 and is asked again;
-     GetTickCount and GetTickCount64 read the page they are given (the high/low/high loop);
- (c) build/ntdll-unix/process_ios.c answers class 1011 with the real page's address, for the calling process only, before the
-     switch;
- (d) tools/verify-kernel32-usd.py refuses the shipped kernel32.dll as the changed one, and passes a built kernel32-usd.dll;
- (e) app/Madeira/WineProcessBridge.m links it as kernel32.dll (sysx64; system32 too in an ARM64EC session) unless
-     env.MADEIRA_USD_DIRECT = 0, and the session end removes the variable; the catalog lists the key; .gitignore and the workflow.
+the Wine directory in $WINE_SRC), built as kernel32-usd.dll.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -36,7 +25,6 @@ def check(what, cond, detail=''):
 
 
 MARKER = 'madeira-bcd kernel32 usd-direct'
-OLD = 'static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;\n'
 ARM = '#if defined(__aarch64__) || defined(__arm64ec__)\n'
 
 # (a) the worktree's sync.c
@@ -49,11 +37,6 @@ text = sync.read_text()
 m = text.find(MARKER)
 start = text.rfind(ARM, 0, m) if m >= 0 else -1
 block = text[start:text.index('#endif\n', m) + len('#endif\n')] if start >= 0 else ''
-check('the ARM64 / ARM64EC branch carries the marker', MARKER in block, block[:300])
-check('the i386 build keeps the constant (the #else branch is the constant line)', block.endswith('#else\n' + OLD + '#endif\n'))
-uses = re.findall(r'user_shared_data->(\w+)', text)
-check('sync.c reads nothing of the page but the tick count (the macro covers every use)',
-      uses and set(uses) == {'TickCount'}, uses)
 
 # (b) the ARM64 branch on the host
 branch = block.split(ARM, 1)[1].split('#else\n', 1)[0] if block else ''
@@ -131,17 +114,7 @@ if shutil.which(cc):
 else:
     print('skip: no C compiler for (b)')
 
-# (c) the unix answer
-proc = (root / 'build/ntdll-unix/process_ios.c').read_text()
-q = proc[proc.index('NTSTATUS WINAPI NtQueryInformationProcess( HANDLE handle, PROCESSINFOCLASS class, void *info,'):]
-q = q[:q.index('    switch (class)')]
-check('process_ios.c answers class 1011 before the switch: the real page, the calling process only, the exact size',
-      'if (class == (PROCESSINFOCLASS)1011)' in q and 'if (handle != GetCurrentProcess()) return STATUS_INVALID_PARAMETER;' in q
-      and 'if (size != sizeof(ULONG_PTR)) return STATUS_INFO_LENGTH_MISMATCH;' in q and '*(ULONG_PTR *)info = (ULONG_PTR)ios_get_real_usd();' in q)
-sig = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
-check('ios_get_real_usd is the sub-floor service\'s own page (ios_exc_usd)', 'unsigned long long ios_get_real_usd(void)\n{\n    return (unsigned long long)ios_exc_usd;' in sig)
-
-# (d) the verifier
+# (c) the verifier
 tools = os.environ.get('MINGW') or str(root / 'toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin')
 shipped = root / 'app/Madeira/arm64ec-windows/kernel32.dll'
 if shipped.is_file() and (shutil.which('llvm-objdump') or Path(tools, 'llvm-objdump').exists()):
@@ -155,21 +128,6 @@ if shipped.is_file() and (shutil.which('llvm-objdump') or Path(tools, 'llvm-objd
         check('the built kernel32-usd.dll passes the verifier', r.returncode == 0, r.stdout + r.stderr)
 else:
     print('skip: no llvm-objdump or shipped kernel32.dll for the verifier')
-
-# (e) the bridge, the catalog, .gitignore, the workflow
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-b = bridge[bridge.index('const char *usdDirect = getenv("MADEIRA_USD_DIRECT");'):]
-b = b[:b.index('this build has no kernel32-usd.dll')]
-check('the bridge links kernel32-usd.dll as kernel32.dll (sysx64; system32 in an ARM64EC session) unless MADEIRA_USD_DIRECT=0',
-      'if (usdDirect && !strcmp(usdDirect, "0"))' in b and '(use_arm64ec ? @[ sysx64Dir, sys32Dir ] : @[ sysx64Dir ])' in b
-      and '[fm createSymbolicLinkAtPath:dst withDestinationPath:usdSrc error:nil];' in b and '@"kernel32-usd.dll"' in b
-      and bridge.index('MADEIRA_OPTIN_DLLS lists %s, which this build does not ship') < bridge.index('const char *usdDirect'))
-check('the session end removes MADEIRA_USD_DIRECT', 'unsetenv("MADEIRA_USD_DIRECT");' in bridge)
-cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-check('the catalog lists env.MADEIRA_USD_DIRECT, on by default', re.search(r'"env\.MADEIRA_USD_DIRECT": \{[^}]*"default": "1"', cat, re.S) is not None)
-check('.gitignore keeps the built kernel32-usd.dll out of git', 'app/Madeira/arm64ec-windows/kernel32-usd.dll' in (root / '.gitignore').read_text())
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('the workflow runs this check', 'python3 tests/host/check-kernel32-usd-direct.py' in wf)
 
 print('PASS' if ok else 'FAILED: kernel32 usd-direct')
 sys.exit(0 if ok else 1)

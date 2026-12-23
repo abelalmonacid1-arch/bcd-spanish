@@ -10,8 +10,7 @@ now also prints the 512 bytes before and the 64 after the guest RIP in cpu_area 
 
 Compiles ios_guest_code_line and ios_guest_code_at_fault, cut from build/ntdll-unix/signal_arm64_ios.c, with the host's
 mach_vm_read_overwrite and checks: 36 lines for a 16-byte-aligned RIP, offsets -512..+48, the bytes as they are in memory, "??" for a
-page that cannot be read (no fault), nothing for a RIP below 0x10000 or above 512 GB, two dumps per process at most; and that the
-handler calls it right after the cpu_area lines. CI runs this check.
+page that cannot be read (no fault), nothing for a RIP below 0x10000 or above 512 GB, two dumps per process at most.
 """
 from pathlib import Path
 import os, shutil, subprocess, sys, tempfile
@@ -30,15 +29,6 @@ def check(what, cond, detail=""):
 start = src.index("static void ios_guest_code_line( char *buf, size_t len, unsigned long long a, long rel, const unsigned char *b, int ok )")
 end = src.index("\n}\n", src.index("static void ios_guest_code_at_fault( unsigned long long rip )")) + 3
 helpers = src[start:end]
-block = src[src.index('ERR("  cpu_area@%p: [0x00]=%llx'):]
-block = block[:block.index("\n                }\n")]
-check("segv_handler prints the code right after the cpu_area lines, from cpu_area [0x00]",
-      block.rstrip().endswith("ios_guest_code_at_fault( (unsigned long long)ca[0] );   /* round 630 (G1 S3): the guest code around it */"))
-check("the helpers are iOS-only and sit before segv_handler",
-      src.rindex("#ifdef WINE_IOS", 0, start) > src.rindex("#endif", 0, start)
-      and src.index("static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )") > end)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-guest-code-at-fault.py" in wf)
 
 harness = r'''
 #include <stdio.h>

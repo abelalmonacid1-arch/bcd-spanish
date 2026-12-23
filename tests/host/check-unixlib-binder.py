@@ -3,16 +3,13 @@
 # under GPL-3.0-or-later and modified for BCD in November 2026. See THIRD-PARTY-NOTICES.md.
 """Unix-library binder by caller bitness (virtual_ios.c load_builtin_unixlib); no Wine runs.
 
-Part A reads the by-module match chain and checks that every branch names the same 64-bit table
-the upstream chain returned for it (the list below is upstream's, in order), that no branch hands
-a 32-bit caller a 64-bit table, and that the mapped-file-name fallback is only asked for a 32-bit
-caller.  Part B compiles the production ios_module_export_name and ios_bind_unixlib_table against
+Compiles the production ios_module_export_name and ios_bind_unixlib_table against
 synthetic PE32 and PE32+ headers: both layouts are named from their own export directory, a
 64-bit caller always gets the 64-bit table, and a 32-bit caller without a wow64 table is refused
 with STATUS_NOT_SUPPORTED.
 """
 from pathlib import Path
-import re, subprocess, tempfile
+import subprocess, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "build/ntdll-unix/virtual_ios.c").read_text()
@@ -23,100 +20,7 @@ def function(source, start):
         depth += (source[c] == "{") - (source[c] == "}"); c += 1
     return source[a:c]
 
-# ---- Part A: the match chain
-chain = function(src, "static NTSTATUS load_builtin_unixlib(")
-upstream = [  # (match test, 64-bit table) in upstream order
-    ('strstr(match, "winemetal")', "dxmt_winemetal_unix_call_funcs"),
-    ('strstr(match, "wineios.drv")', "audio_null_ios_unix_call_funcs"),
-    ('strstr(match, "ws2_32")', "ws2_32_unix_call_funcs"),
-    ('strstr(match, "bcrypt")', "bcrypt_unix_call_funcs"),
-    ('strstr(match, "secur32")', "secur32_unix_call_funcs"),
-    ('strstr(match, "crypt32")', "crypt32_unix_call_funcs"),
-    ('strstr(match, "dwrite")', "dwrite_unix_call_funcs"),
-    ('strstr(match, "nsi.dll")', "nsi_unix_call_funcs"),
-    ('strstr(match, "win32u")', "ios_stub_unix_call_table"),
-    ('strstr(match, "opengl32")', "ios_gl_stub_unix_call_table"),
-]
-# the 32-bit table each branch offers (upstream had none)
-wow64 = {
-    "dxmt_winemetal_unix_call_funcs": "dxmt_winemetal_unix_call_wow64_funcs",
-    "audio_null_ios_unix_call_funcs": "audio_null_ios_unix_call_wow64_funcs",
-    "ws2_32_unix_call_funcs": "ws2_32_unix_call_wow64_funcs",
-    "bcrypt_unix_call_funcs": "bcrypt_unix_call_wow64_funcs",
-    "secur32_unix_call_funcs": "secur32_unix_call_wow64_funcs",
-    "crypt32_unix_call_funcs": "crypt32_unix_call_wow64_funcs",
-    "dwrite_unix_call_funcs": "dwrite_unix_call_wow64_funcs",
-    "nsi_unix_call_funcs": "nsi_unix_call_wow64_funcs",
-    "ios_stub_unix_call_table": "ios_stub_unix_call_table",
-    "ios_gl_stub_unix_call_table": "ios_gl_stub_unix_call_table",
-}
-assert "extern const void *dxmt_winemetal_unix_call_wow64_funcs[];" in src
-branches = re.split(r"\n        \} else ", chain[chain.index('if (match && strstr(match, "winemetal"))'):])
-# The i386 D3D9 shim's branch is not upstream's: it is entered by 32-bit callers only
-# (so a 64-bit module keeps the upstream chain), offers only its wow64 table and no 64-bit one.
-d3d9 = [b for b in branches if '"d3d9shim"' in b.split("{")[0]]
-if d3d9:
-    assert len(d3d9) == 1
-    head = d3d9[0].split("{")[0]
-    assert head.startswith("if (wow && ("), head
-    assert "funcs_wow64 = (const void *)dxmt_d3d9_unix_call_wow64_funcs;" in d3d9[0]
-    assert "funcs64" not in d3d9[0], "the d3d9shim branch must not offer a 64-bit table"
-    branches.remove(d3d9[0])
-# winegstreamer's branch is new (upstream has no winegstreamer unix side on iOS): it must hand
-# a 32-bit caller its own wow64 table, never a 64-bit one.  It is checked here and then left
-# out of the comparison with upstream's chain.
-wg = [b for b in branches if 'strstr(match, "winegstreamer")' in b.split("\n")[0]]
-assert len(wg) == 1, len(wg)
-assert "funcs_wow64 = (const void *)winegstreamer_unix_call_wow64_funcs;" in wg[0], wg[0]
-branches = [b for b in branches if b is not wg[0]]
-# dnsapi's branch is new too (#70: upstream dnsapi has no unix side on iOS); same rule.
-dns = [b for b in branches if 'strstr(match, "dnsapi")' in b.split("\n")[0]]
-assert len(dns) == 1, len(dns)
-assert "funcs64 = (const void *)dnsapi_unix_call_funcs;" in dns[0], dns[0]
-assert "funcs_wow64 = (const void *)dnsapi_unix_call_wow64_funcs;" in dns[0], dns[0]
-branches = [b for b in branches if b is not dns[0]]
-# winedmo's branch (Wine 12 single-engine): binds both 64-bit and WoW64 unix call tables.
-dmo = [b for b in branches if 'strstr(match, "winedmo")' in b.split("\n")[0]]
-assert len(dmo) == 1, len(dmo)
-assert "funcs64 = (const void *)winedmo_unix_call_funcs;" in dmo[0] and "funcs_wow64 = (const void *)winedmo_unix_call_wow64_funcs;" in dmo[0], dmo[0]
-branches = [b for b in branches if b is not dmo[0]]
-# winevulkan's branch is new too (Windows Vulkan, madeira-bcd; upstream Madeira #400/#462). A 64-bit caller always enters it and gets the
-# 64-bit table. A 32-bit caller enters it only in a session with the vulkan key (ios_vk_session_on: MADEIRA_VULKAN_LIBRARY is set) and gets
-# winevulkan's own wow64 table, whose thunks convert guest pointers (build 660; tests/host/
-# check-vulkan-wow64.py); without the key it falls through to the generic branch, which refuses it loudly, as before. Only a game whose file
-# has vulkan = moltenvk has a winevulkan.dll in its prefix at all (WineProcessBridge.m, bcd_vulkan_session_setup).
-vulkan = [b for b in branches if 'strstr(match, "winevulkan")' in b.split("\n")[0]]
-assert len(vulkan) == 1, len(vulkan)
-assert vulkan[0].split("\n")[0] == 'if (match && strstr(match, "winevulkan") && (!wow || ios_vk_session_on())) {', vulkan[0].split("\n")[0]
-assert "funcs64 = (const void *)winevulkan_unix_call_funcs;" in vulkan[0], vulkan[0]
-assert "funcs_wow64 = (const void *)winevulkan_unix_call_wow64_funcs;" in vulkan[0] and "funcs_wow64 = NULL" not in vulkan[0], vulkan[0]
-branches = [b for b in branches if b is not vulkan[0]]
-print("PASS: WineVulkan binds its 64-bit Unix table for 64-bit callers and its own WoW64 table for 32-bit callers of a session with the key")
-# the real opengl32 branch is new too (OpenGL, madeira-bcd): it is entered only when ios_gl_real_unixlib() says so (the session has
-# gl-backend on, and for a 64-bit module it is not the shipped base-0x7a800000 file), it offers a 32-bit caller opengl32's own
-# wow64 table (never the 64-bit one), and it stands BEFORE upstream's GL-absent stub branch, which stays the compared one below.
-glr = [b for b in branches if 'strstr(match, "opengl32") && ios_gl_real_unixlib( module, wow )' in b.split("\n")[0]]
-assert len(glr) == 1, len(glr)
-assert "funcs64 = (const void *)opengl32_unix_call_funcs;" in glr[0] and "funcs_wow64 = (const void *)opengl32_unix_call_wow64_funcs;" in glr[0], glr[0]
-stub_gl = [i for i, b in enumerate(branches) if 'strstr(match, "opengl32")' in b.split("\n")[0] and b is not glr[0]]
-assert len(stub_gl) == 1 and branches.index(glr[0]) == stub_gl[0] - 1, ("the real opengl32 branch stands right before the stub one", stub_gl)
-branches = [b for b in branches if b is not glr[0]]
-assert len(branches) == len(upstream) + 1, len(branches)
-for (test, table), body in zip(upstream, branches):
-    assert test in body.split("\n")[0], (test, body.split("\n")[0])
-    m = re.search(r"funcs64 = (?:funcs_wow64 = )?\(const void \*\)(\w+);", body)
-    assert m and m.group(1) == table, (test, m and m.group(1))
-    w = re.search(r"funcs_wow64 = ([^;]+);", body) or re.search(r"funcs64 = funcs_wow64 = \(const void \*\)(\w+);", body)
-    assert w, test
-    assert "_unix_call_funcs" not in w.group(1), ("64-bit table offered to a 32-bit caller", test)
-    assert w.group(1).replace("(const void *)", "") == wow64[table], (test, w.group(1))
-last = branches[-1]
-assert "funcs64 = (const void *)ios_stub_unix_call_table;" in last and "funcs_wow64 = NULL;" in last
-assert "status = ios_bind_unixlib_table( module, libname, wow, funcs64, funcs_wow64, funcs );" in chain
-assert "if (!match && wow && ios_module_mapped_file_name( module, secname, sizeof(secname) ))" in chain
-print("PASS: every branch keeps upstream's 64-bit table and offers its own 32-bit table (winemetal included); no 64-bit table reaches a 32-bit caller; the mapped-file fallback is 32-bit only")
-
-# ---- Part B: behaviour of the helpers
+# ---- behaviour of the helpers
 names = function(src, "static const char *ios_module_export_name( const void *module )")
 bind = function(src, "static NTSTATUS ios_bind_unixlib_table(")
 harness = r"""

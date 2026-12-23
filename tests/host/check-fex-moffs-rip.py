@@ -6,24 +6,9 @@
 
 Unreal Gold (Y1G0A7, D1D3P2, 43QKTT, EQ6DMS, X3HYP5): FEX's inline self-modifying-code handler resumed in front of each MOV [moffs],EAX store
 of the fire texture code and ran the register-only instructions before it a second time.
-
-Checks:
-  - the WOW64 build's FEX (build/src/fex-xtajit-wow64) has the helper once, at file scope right before GenerateIR, and the guest-opcode
-    condition widened by the helper's call; the ARM64EC build's FEX (build/src/fex-xtajit64) does not have it; CI runs this check;
-  - the premise still holds in the WOW64 build's FEX: FLAGS_MEM_OFFSET is on exactly the eight A0-A3 rows, none of them has
-    FLAGS_DEBUG_MEM_ACCESS, and CanHaveSideEffects still counts only GPR-direct/indirect, RIP-relative and SIB operands (a literal
-    address is not among them);
-  - the helper, cut from that Core.cpp and built on the host with stand-ins: unset, "0", "10" or "" mark nothing; "1" marks the MOV
-    moffs rows only (not another row, not a missing one) and says so once;
-  - a model of the handler (a block entry and every marked instruction have a RIP entry; a store into the running page resumes at the last
-    entry and steps one instruction; the next block starts after it) run on the routine of Fire.dll+0x15DCE as the log shows it (offsets
-    and kinds only, no code bytes) gives exactly the sixteen events of Y1G0A7 without the change, and with it one event per store at the
-    store itself and the values a single pass gives;
-  - the key: allowed in lists (0 or 1), in the settings catalog off by default, carried by the unreal-gold row only (from build 630); the
-    auto-tune rule proposes it and stops once "[fex-moffs]" is in the log.
 """
 from pathlib import Path
-import json, os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -38,43 +23,11 @@ def check(what, cond, detail=""):
 fex = root / "build/src/fex-xtajit-wow64"
 core = fex / "FEXCore/Source/Interface/Core/Core.cpp"
 once = core.read_text()
-check("the ARM64EC build's FEX does not have it",
-      "MadeiraMoffsRip" not in (root / "build/src/fex-xtajit64/FEXCore/Source/Interface/Core/Core.cpp").read_text())
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-fex-moffs-rip.py" in wf)
 
 head = "ContextImpl::GenerateIRResult\nContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP"
-hs = once.index("// moffs-rip-v1 madeira-bcd")
-check("the helper is at file scope right before GenerateIR, once",
-      once.count("static bool MadeiraMoffsRip(") == 1 and once.index(head) > hs
-      and once[hs:once.index(head)].rstrip().endswith("}"))
-old = "        if (ExtendedDebugInfo || Thread->OpDispatcher->CanHaveSideEffects(TableInfo, DecodedInfo)) {\n"
-new = ("        if (ExtendedDebugInfo || Thread->OpDispatcher->CanHaveSideEffects(TableInfo, DecodedInfo) ||\n"
-       "            MadeiraMoffsRip(TableInfo)) { // madeira-bcd: MADEIRA_FEX_MOFFS_RIP=1 (")
-check("the guest-opcode condition is widened by the helper's call",
-      old not in once and once.count(new) == 1 and once.count("MadeiraMoffsRip(") == 2)
 helper = once[once.index("static bool MadeiraMoffsRip("):once.index(head)]
 
-tables = (fex / "FEXCore/Source/Interface/Core/X86Tables/BaseTables.cpp").read_text()
-rows = [l for l in tables.splitlines() if "FLAGS_MEM_OFFSET" in l]
-others = []
-for f in (fex / "FEXCore/Source/Interface/Core/X86Tables").glob("*.cpp"):
-    if f.name != "BaseTables.cpp" and "FLAGS_MEM_OFFSET" in f.read_text():
-        others.append(f.name)
-check("FLAGS_MEM_OFFSET is on exactly the eight MOV moffs rows (A0-A3, 32- and 64-bit slots), in no other table",
-      len(rows) == 8 and all('"MOV"' in l and "MOVOffsetOp" in l for l in rows) and not others, rows + others)
-check("none of those rows has FLAGS_DEBUG_MEM_ACCESS (the gap)", not any("FLAGS_DEBUG_MEM_ACCESS" in l for l in rows))
-disp = (fex / "FEXCore/Source/Interface/Core/OpcodeDispatcher.h").read_text()
-fn = disp[disp.index("static bool CanHaveSideEffects("):]
-fn = fn[:fn.index("\n  }\n")]
-check("CanHaveSideEffects still counts only GPR-direct/indirect, RIP-relative and SIB operands (a literal address is not one)",
-      "return Operand.IsGPRDirect() || Operand.IsGPRIndirect() || Operand.IsRIPRelative() || Operand.IsSIB();" in fn
-      and "Literal" not in fn and "FLAGS_MEM_OFFSET" not in fn, fn[-600:])
-front = (fex / "FEXCore/Source/Interface/Core/Frontend.cpp").read_text()
-check("the moffs address is decoded as a literal operand",
-      "DecodeInst->Src[CurrentSrc].Data.Literal.Size = Bytes;" in front
-      and "Thread->OpDispatcher->_GuestOpcode(InstAddress - GuestRIP);" in once)
-
+check("MadeiraMoffsRip() is found in front of GenerateIR", helper)
 if helper:
     harness = r'''
 #include <cstdint>
@@ -116,92 +69,6 @@ int main() {
                 check('"1": the MOV moffs rows only, and one "[fex-moffs]" line',
                       outs["1"] == "LOG [fex-moffs] MADEIRA_FEX_MOFFS_RIP=1: MOV moffs instructions record their guest RIP\n"
                                    "moffs=1 other=0 null=0 again=1\n", outs["1"])
-
-# ---- the handler model on the routine as Y1G0A7 shows it -------------------------------------------------------
-# (offset from Fire.dll+0x15DCE, kind, operation); kinds: "reg" no RIP entry, "mem" a marked memory instruction, "moffs" MOV [address],EAX
-# (marked only with the change), "ret" ends the routine. Operations: ("mov", dst, src), ("add", reg, n), ("addk", reg, sign: K = [0x5CA8]),
-# ("st", target, reg). Offsets and kinds come from the log's events and the instruction lengths; no code bytes of the game are here.
-ROUTINE = [
-    (0x00, "reg", ("mov", "ecx", "eax")), (0x02, "moffs", ("st", "E6A", "eax")), (0x07, "reg", ("add", "eax", 1)),
-    (0x08, "moffs", ("st", "E72", "eax")), (0x0D, "moffs", ("st", "EA5", "eax")), (0x12, "reg", ("mov", "ebx", "eax")),
-    (0x14, "reg", ("add", "ebx", 2)), (0x17, "mem", ("st", "EDB", "ebx")), (0x1D, "reg", ("add", "eax", 1)),
-    (0x1E, "moffs", ("st", "ECB", "eax")), (0x23, "reg", ("add", "eax", -2)), (0x26, "moffs", ("st", "E92", "eax")),
-    (0x2B, "reg", ("mov", "eax", "ecx")), (0x2D, "mem", ("addk", "eax", 1)), (0x33, "reg", ("add", "eax", -1)),
-    (0x34, "moffs", ("st", "E64", "eax")), (0x39, "reg", ("mov", "eax", "ecx")), (0x3B, "mem", ("addk", "eax", -1)),
-    (0x41, "reg", ("add", "eax", 0)), (0x44, "moffs", ("st", "F0B", "eax")), (0x49, "ret", ("ret",)),
-]
-Y1G0A7_EVENTS = [0x5DCE, 0x5DD0, 0x5DD5, 0x5DD6, 0x5DDB, 0x5DE5, 0x5DEB, 0x5DEC, 0x5DF1, 0x5DF4, 0x5DFB, 0x5E01, 0x5E02, 0x5E09, 0x5E0F,
-                 0x5E12]   # "Handled inline self-modifying code ... rip: 78D5xxx", in log order, for this routine's stores
-
-
-def run_model(marked_moffs, eax, k):
-    regs, mem, events = {"eax": eax, "ebx": 0, "ecx": 0}, {}, []
-
-    def step(i):
-        op = ROUTINE[i][2]
-        if op[0] == "mov":
-            regs[op[1]] = regs[op[2]]
-        elif op[0] == "add":
-            regs[op[1]] = (regs[op[1]] + op[2]) & 0xFFFFFFFF
-        elif op[0] == "addk":
-            regs[op[1]] = (regs[op[1]] + op[2] * k) & 0xFFFFFFFF
-        elif op[0] == "st":
-            mem[op[1]] = regs[op[2]]
-
-    def has_entry(j, block):
-        return j == block or ROUTINE[j][1] == "mem" or (marked_moffs and ROUTINE[j][1] == "moffs")
-
-    i = block = 0
-    while ROUTINE[i][1] != "ret":
-        if ROUTINE[i][2][0] == "st":
-            # the store hits the running page: the state is rebuilt at the last RIP entry of this block, one instruction is
-            # stepped from there, and the next block starts after it
-            r = max(j for j in range(block, i + 1) if has_entry(j, block))
-            events.append(0x5DCE + ROUTINE[r][0])
-            step(r)
-            i = block = r + 1
-            continue
-        step(i)
-        i += 1
-    return events, mem
-
-
-ev_old, mem_old = run_model(False, 0x100, 0x100)
-ev_new, mem_new = run_model(True, 0x100, 0x100)
-check("the model without the change gives exactly the sixteen events of Y1G0A7", ev_old == Y1G0A7_EVENTS, [hex(e) for e in ev_old])
-stores = [0x5DCE + off for off, kind, op in ROUTINE if op[0] == "st"]
-check("with the change every store is one event at the store itself", ev_new == stores, [hex(e) for e in ev_new])
-single = {"E6A": 0x100, "E72": 0x101, "EA5": 0x101, "EDB": 0x103, "ECB": 0x102, "E92": 0x100, "E64": 0x1FF, "F0B": 0x0}
-check("with the change the stored values are those of a single pass (eax = 0x100, [0x5CA8] = 0x100)", mem_new == single,
-      {k: hex(v) for k, v in mem_new.items()})
-check("without it the INC/SUB/ADD in front of a store ran twice", mem_old["E72"] == 0x102 and mem_old["E64"] == 0x2FD and mem_old != single,
-      {k: hex(v) for k, v in mem_old.items()})
-
-# ---- the key in lists, the catalog and auto-tune ---------------------------------------------------------------
-cat_py = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the settings catalog knows it, off by default",
-      re.search(r'"env\.MADEIRA_FEX_MOFFS_RIP": \{[^}]*"kind": "bool", "default": "0"', cat_py, re.S) is not None)
-cat = root / "app/Madeira/ConfigCatalog.generated.swift"
-if cat.is_file() and 'key: "env.MADEIRA_FEX_MOFFS_RIP"' in cat.read_text():
-    check("the generated catalog has it off by default",
-          re.search(r'key: "env\.MADEIRA_FEX_MOFFS_RIP"[^\n]*kind: \.bool, defaultValue: "0"', cat.read_text()) is not None)
-else:
-    print("note: app/Madeira/ConfigCatalog.generated.swift is regenerated in the full tree (build/tools/gen-config-catalog.py)")
-recs = json.loads((root / "recommended/recommendations.json").read_text())
-carriers = sorted(r["id"] for r in recs["rules"]
-                  if any("MADEIRA_FEX_MOFFS_RIP" in (c["line"] if isinstance(c, dict) else c) for c in r["config"]))
-ug = next((r for r in recs["rules"] if r["id"] == "unreal-gold"), None)
-ut = next((r for r in recs["rules"] if r["id"] == "unreal-tournament-goty"), None)
-check("only unreal-gold and unreal-tournament-goty carry it, from build 630",
-      carriers == ["unreal-gold", "unreal-tournament-goty"]
-      and {"line": "env.MADEIRA_FEX_MOFFS_RIP = 1", "minBuild": 630} in ug["config"]
-      and {"line": "env.MADEIRA_FEX_MOFFS_RIP = 1", "minBuild": 630} in ut["config"], carriers)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-rb = rules[rules.index('"id": "unreal-fire-smc-moffs"'):]
-rb = rb[:rb.index("\n    },\n")]
-check("the auto-tune rule proposes the line and stops once [fex-moffs] is in the log",
-      '"lines": ["env.MADEIRA_FEX_MOFFS_RIP = 1"]' in rb and 's("[fex-moffs] MADEIRA_FEX_MOFFS_RIP=1")' in rb
-      and (root / "tests/fixtures/autotune/unreal-gold-fire-smc-moffs-2026-11-01.expect").is_file())
 
 print("PASS: MOV moffs records its guest RIP with MADEIRA_FEX_MOFFS_RIP=1" if ok else "FAILED: FEX moffs RIP")
 sys.exit(0 if ok else 1)

@@ -14,8 +14,8 @@ after a draw through the geometry / tessellation emulation.
 The runtime part cuts the encode wrappers, the batch and the mad_dd_* helpers
 out of madeira_d3d12.c, compiles them on the host against the real winemetal.h
 with a Metal stand-in that applies every command to a model render encoder,
-and drives a draw builder that calls the helpers the way exec_draw does (the
-source checks below pin exec_draw to that shape). Thousands of random draws
+and drives a draw builder that calls the helpers the way exec_draw does.
+Thousands of random draws
 (state drawn from small pools, so values repeat), new encoders, chains from
 elsewhere (a fence update, an ExecuteIndirect record), early returns and
 emulated draws run once with the switch off and once on, with encode-batch on
@@ -23,16 +23,10 @@ and off: the encoder state every draw executes with must be the same, and
 draw-dedup must send far fewer commands. Offset-only binds go only to an index
 that holds a buffer.
 
-In the source: the switch is read once (default 1); exec_draw asks for the
-state at tess_go, leaves emulated draws out, turns a held pipeline into a Nop,
-guards the viewport, scissor, depth-stencil, blend and rasterizer sets and
-every buffer bind with the helpers, and marks the state known only after the
-chain was encoded; mad_es_rce forgets the state when a chain from elsewhere
-reaches the encoder and mad_es_end when it ends; the catalog lists draw-dedup,
-on by default. The runtime part needs clang (or gcc with C23 enums).
+The runtime part needs clang (or gcc with C23 enums).
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
@@ -50,52 +44,6 @@ end_marker = "#define MTLCommandEncoder_setLabel(e_, s_) mad_es_label((e_), (s_)
 cut = src[start:src.index(end_marker) + len(end_marker)]
 hstart = src.index("static void mad_dd_reset(struct mad_dd *d) {")
 helpers = src[hstart:src.index("static void exec_draw(struct mad_exec *e, const struct mad_cmd *c) {")]
-check("draw-dedup helpers found", all(s in helpers for s in (
-    "static struct mad_dd *mad_dd_begin(obj_handle_t renc)", "static int mad_dd_pso(", "static int mad_dd_vp(",
-    "static int mad_dd_sc(", "static int mad_dd_dss(", "static int mad_dd_blend(", "static int mad_dd_ras(",
-    "static struct wmtcmd_base *mad_dd_buf(")))
-check("switch read once with mad_cfg_int_pe, on by default",
-      "if (g_eb_on < 0 || g_dd_on < 0) {" in cut and 'g_dd_on = mad_cfg_int_pe("draw-dedup", 1) ? 1 : 0;' in cut)
-check("mad_es_rce forgets the state when a chain from elsewhere reaches the encoder",
-      "if (b->dd.enc == e) b->dd.enc = 0;   /* draw-dedup: a chain from elsewhere" in cut
-      and cut.index("if (b->dd.enc == e) b->dd.enc = 0;") < cut.index("mad_eb_push(b, e, MAD_EB_RENDER, c)"))
-endfn = cut[cut.index("static void mad_es_end(obj_handle_t e) {"):]
-endfn = endfn[:endfn.index("\n}\n")]
-check("mad_es_end forgets it when the encoder ends", "if (b->dd.enc == e) b->dd.enc = 0;" in endfn)
-check("a replay starts and ends with nothing known (encoder handles are reused across replays)",
-      "if (!b->active++) b->dd.enc = 0;" in cut and "if (--b->active > 0) return;\n    b->dd.enc = 0;" in cut)
-
-draw = src[src.index("static void exec_draw(struct mad_exec *e, const struct mad_cmd *c) {"):]
-draw = draw[:draw.index("\n}\n")]
-need = [
-    "tess_go:\n    dd = mad_dd_begin(e->renc);",
-    "    if (dd && (tv || gsemu)) dd = NULL;",
-    "    if (dd && !mad_dd_pso(dd, c_pso.pso)) c_pso.type = WMTRenderCommandNop;",
-    "        if (!dd || mad_dd_vp(dd, &c_vp.viewport)) MAD_APPEND(&c_vp);",
-    "            if (!dd || mad_dd_sc(dd, &c_sc.scissor_rect)) MAD_APPEND(&c_sc);",
-    "sbn_ = dd ? mad_dd_buf(dd, &sb[nsb], &so[nsb]) : (struct wmtcmd_base *)&sb[nsb]; if (sbn_) MAD_APPEND(sbn_); nsb++;",
-    "        if (!dd || mad_dd_dss(dd, c_dss.dsso, c_dss.stencil_ref)) MAD_APPEND(&c_dss);",
-    "        if (!dd || mad_dd_blend(dd, e->blend, c_bl.stencil_ref)) MAD_APPEND(&c_bl);",
-    "    if (!dd || mad_dd_ras(dd, &c_ras)) MAD_APPEND(&c_ras);",
-    "    if (dd) mad_dd_end(dd, e->renc);",
-]
-for n in need:
-    check("exec_draw: %s" % n.strip().split("\n")[-1][:90], draw.count(n) == 1)
-order = [draw.index(n) for n in need[2:]]
-check("exec_draw builds in the harness's order: pipeline, viewport, scissor, buffers, depth-stencil, blend, rasterizer, then the encode",
-      order == sorted(order) and draw.index("tail = (struct wmtcmd_base *)&c_pso;") > draw.index(need[2])
-      and draw.index("MTLRenderCommandEncoder_encodeCommands(e->renc, (const struct wmtcmd_base *)&c_pso);") < draw.index(need[-1]))
-check("exec_draw appends no state set outside the helpers",
-      not re.search(r"(?<!\) )MAD_APPEND\(&c_(vp|sc|dss|bl|ras)\)", draw)
-      and "MAD_APPEND(&sb[nsb])" not in draw)
-check("the state is asked for after the encoder is chosen and before any set",
-      draw.index("if (!exec_begin_render(e)) { MAD_SKIP(e); return; }") < draw.index("dd = mad_dd_begin(e->renc);")
-      < draw.index("memset(&c_pso, 0, sizeof c_pso);"))
-check("a draw's sb[] has an offset-only twin of the same size",
-      "struct wmtcmd_render_setbuffer sb[6 + 16 + 2];" in draw and "struct wmtcmd_render_setbufferoffset so[6 + 16 + 2];" in draw)
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("catalog lists draw-dedup, on by default",
-      re.search(r'key: "draw-dedup".*kind: \.bool, defaultValue: "1"', cat) is not None)
 
 harness = r'''
 #include <stdio.h>
@@ -230,7 +178,7 @@ static void make(struct want *w) {
 #undef B
     prev = *w; prev.nb = 1;
 }
-/* The draw, built the way exec_draw builds it (see the source checks). */
+/* The draw, built the way exec_draw builds it. */
 static void do_draw(const struct want *w) {
     struct wmtcmd_render_setpso c_pso; struct wmtcmd_render_setviewport c_vp; struct wmtcmd_render_setscissorrect c_sc;
     struct wmtcmd_render_setbuffer sb[24]; struct wmtcmd_render_setbufferoffset so[24]; struct wmtcmd_render_setdsso c_dss;
@@ -365,9 +313,9 @@ std = "-std=gnu11"
 if not cc:
     cc, std = shutil.which("gcc") or shutil.which("cc"), "-std=gnu2x"
 if not (wm_dir / "winemetal.h").exists():
-    print("note: no dxmt sources; runtime checks skipped")
+    check("dxmt/src/winemetal/winemetal.h is there", False)
 elif not cc:
-    print("note: no host compiler; runtime checks skipped")
+    check("a host compiler is there", False)
 else:
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)

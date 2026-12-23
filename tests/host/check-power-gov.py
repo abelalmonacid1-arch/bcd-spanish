@@ -11,9 +11,7 @@ process draws 4.2 W with ECO off and 1.1 W with it on, sampled every 250 ms:
   - 2200 mW: the 10 s averages stay within 0.15 W of 2.2 W, ECO on about two
     thirds of the time, no switch closer than 500 ms;
   - when the game stops presenting, ECO goes back to what it was (off, or on
-    when the user had it on) and nothing switches while nothing presents;
-and textually that the [xp] sampler feeds it every sample with ri_energy_nj.
-Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
+    when the user had it on) and nothing switches while nothing presents.
 """
 from pathlib import Path
 import os
@@ -31,9 +29,6 @@ def function(text, signature):
 
 
 gov = function(source, 'static void ios_power_gov_step( uint64_t now, double dt_ms, double mj )')
-xprobe = function(source, 'static void ios_xprobe_main( void )')
-assert 'ios_power_gov_step( ios_bg_now_ns(), dt_ms, (double)(ru.ri_energy_nj - pru.ri_energy_nj) / 1e6 );' in xprobe
-assert xprobe.index('ios_power_gov_step(') < xprobe.index('wine_log_write( "%s", line );')
 
 harness = r'''
 #define _GNU_SOURCE

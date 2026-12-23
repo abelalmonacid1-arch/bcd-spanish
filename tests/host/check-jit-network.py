@@ -1,19 +1,6 @@
 #!/usr/bin/env python3
 """LocalDevVPN loopback check and the Madeira JIT shortcut (app/Madeira/JITNetwork.swift);
 no device runs.
-
-1. Swift: compiles the production LoopbackProbe on the host, pointed at local test
-   listeners, and checks the route step (it names the interface traffic leaves by, and
-   a listener reached other than through a VPN does not count and is never connected
-   to, which is how a network that accepts any connection is ruled out) and the
-   connection step (a listening port connects in milliseconds, a closed port fails at
-   once).
-2. Source checks: Enable JIT checks the loopback before any JIT method and runs the
-   shortcut only when it does not answer and the shortcut is turned on; "start" asks for
-   the cellular step only when Madeira sees cellular data without Wi-Fi, and "done" undoes
-   only what "start" changed; the restore runs after the debugger detached and before
-   Wine starts; the app hands madeira://jit-network/... to the shortcut; Settings has the
-   switch.
 """
 from pathlib import Path
 import json, os, shutil, socket, subprocess, sys, tempfile, threading
@@ -32,77 +19,13 @@ def require(condition, label):
 
 
 net = (app / 'JITNetwork.swift').read_text()
-setup = (app / 'JITSetup.swift').read_text()
-content = (app / 'ContentView.swift').read_text()
-main_app = (app / 'MadeiraApp.swift').read_text()
-project = (root / 'app/Madeira.xcodeproj/project.pbxproj').read_text()
 
 # ------------------------------------------------------------------ static
-require('/* JITNetwork.swift in Sources */,' in project, 'JITNetwork.swift is built by the Xcode project')
-require('static let address = "10.7.0.1"' in net and 'static let port: UInt16 = 62078' in net,
-        "the check targets lockdownd through LocalDevVPN's loopback (10.7.0.1:62078, StikDebug's address)")
-enable = setup[setup.index('    func enable(completion:'):setup.index('    private func enableResolved(')]
-require(enable.index('ensureLoopback') < enable.index('self?.enableResolved'),
-        'Enable JIT checks the loopback before any JIT method')
-ensure = enable[enable.index('private func ensureLoopback('):]
-require('guard !probe.reachable, JITNetworkShortcut.shared.canStart else { proceed(false, probe.reachable); return }' in ensure
-        and 'enabled && JITShortcutFile.supported && getenv("LC_HOME_PATH") == nil && LocalDevVPN.isInstalled' in net,
-        'a missing LocalDevVPN or ineligible shortcut leaves the manual connection and helper path available')
-require('guard JITNetworkShortcut.shared.canStart else {' in ensure
-        and ensure.index('guard JITNetworkShortcut.shared.canStart else {') < ensure.index('busy = true'),
-        'requesting the shortcut directly checks its prerequisites before starting it')
-require('JITNetworkShortcut.shared.restoreIfNeeded' in enable,
-        'a JIT attempt that fails after the shortcut ran puts back what it changed')
-start = net[net.index('    func start(completion:'):net.index('    /// From the launch thread')]
-require('let cellular = cellularOnly' in start
-        and start.index('pending = base') < start.index('run(cellular ? "start cellular" : "start")')
-        and 'guard let input = pending else { completion(); return }' in start and 'run(input)' in start,
-        '"start" asks for the cellular step only without Wi-Fi, and records the "done" it owes before it runs')
-require('self?.pending = base + (vpnWasOn ? " vpn-restore" : " vpn-off")' in start
-        and 'if case .done(let output) = outcome, !localDevVPNWasUp' in start,
-        '"done" disconnects LocalDevVPN when no VPN was on, restores the one the shortcut kept, '
-        'and leaves VPNs alone when LocalDevVPN was already on or "start" did not report')
-require('Save File' not in net and 'Get File' not in net,
-        'the shortcut needs no file (no iCloud Drive or folder to set up)')
-require('returned output=\\(result.isEmpty ? "none" : "a VPN name")' in net and 'vpn-restore\\n' not in net,
-        "Madeira neither logs nor keeps the VPN's name (the shortcut keeps the VPN itself)")
 
-# The bundled shortcut: a signed export (iOS imports only signed files), in the app's
-# resources, named after the shortcut Madeira runs, offered on iOS 27 or later.
-# The setup screens are BCD's own since 2026-10-18 (BCDSetupView.swift); Onboarding.swift keeps
-# the rules and the model.
-onboarding = (app / 'BCDSetupView.swift').read_text()
-# Wave 3 (2026-10-19): the classic Settings › JIT section (JITSettingsSection) is deleted; Settings › JIT is BCD's
-# (BCDJIT.swift over BCDJITLive.swift).
-bcd_jit_live = (app / 'BCDJITLive.swift').read_text()
-bcd_jit_ui = (app / 'BCDJIT.swift').read_text()
 bundled = app / 'Madeira JIT.shortcut'
 blob = bundled.read_bytes() if bundled.exists() else b''
 require(blob[:4] == b'AEA1' and b'SigningCertificateChain' in blob[:64],
         'Madeira JIT.shortcut is a signed export (AEA1 with a signing certificate chain)')
-require('/* Madeira JIT.shortcut in Resources */,' in project,
-        'Madeira JIT.shortcut is copied into the app')
-require('Bundle.main.url(forResource: "Madeira JIT", withExtension: "shortcut")' in net
-        and 'static let name = "Madeira JIT"' in net,
-        "the file's name is the shortcut's name Madeira runs (Shortcuts names an import after its file)")
-require('OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)' in net
-        and 'if JITShortcutFile.supported, localDevVPNInstalled, getenv("LC_HOME_PATH") == nil, JITShortcutFile.url != nil {' in onboarding
-        and 'next.shortcutCopy = next.shortcutAvailable ? JITShortcutFile.url : nil' in bcd_jit_live
-        and 'localDevVPNInstalled == true && BCDJITRules.shortcutAvailable(platform)' in bcd_jit_ui,
-        'the legacy shortcut is offered with LocalDevVPN and the supported callback environment only')
-shortcut_page = onboarding[onboarding.index('private var shortcutPage'):onboarding.index('private var signInPage')]
-require('case .shortcut: shortcutPage' in onboarding and 'JITShortcutOffer' not in onboarding
-        and onboarding.count('finishJIT()') == 3 and 'jitPath = .shortcut' in onboarding,
-        "setup offers it on its own page after any of the three JIT guides, so the guides fit on one screen")
-require('UIApplication.shared.open(JITShortcutFile.iCloudLink)' in shortcut_page and 'ShareLink(item: url)' in shortcut_page
-        and 'UIApplication.shared.open(JITShortcutFile.iCloudLink)' in bcd_jit_live and 'shortcutCopy' in bcd_jit_ui,
-        "setup's page and Settings › JIT add it from its iCloud link (straight to Add Shortcut), "
-        "and Madeira's copy through the share sheet with no connection")
-require('static let iCloudLink = URL(string: "https://www.icloud.com/shortcuts/' in net
-        and 'THE TWO MUST BE THE SAME SHORTCUT' in net,
-        'the iCloud link and the bundled file are kept as one shortcut')
-require("Keychain" in onboarding and "stays in Madeira's Documents folder" not in onboarding,
-        "setup no longer says the pairing file is in Documents")
 
 # ------------------------------------------------------------------ Swift
 probe = net[net.index('enum LoopbackProbe {'):net.index('/// The user\'s "Madeira JIT" shortcut')]
@@ -159,21 +82,6 @@ with tempfile.TemporaryDirectory() as tmp:
         require(up['ldv'] == [True, False, False],
                 "The expected tunnel route requires a VPN interface and the expected source range")
         srv.close()
-
-# Round 668 (A1 S7; PE0FAY): BCD Dock does not count the network as down while the shortcut's "start cellular" holds cellular data off.
-_jit = (Path(__file__).resolve().parents[2] / 'app/Madeira/JITNetwork.swift').read_text()
-_dock = (Path(__file__).resolve().parents[2] / 'app/Madeira/MadeiraDock.swift').read_text()
-import re as _re
-_k1 = _re.search(r'static let pendingKey = "([^"]+)"', _jit)
-_k2 = _re.search(r'static let jitShortcutPendingKey = "([^"]+)"', _dock)
-_ok = bool(_k1 and _k2 and _k1.group(1) == _k2.group(1))
-print(('PASS' if _ok else 'FAIL') + ': BCD Dock reads the same owed-"done" key the shortcut writes')
-failures += 0 if _ok else 1
-_cfg = _dock[_dock.index('    static func configure(appID: Int) {'):][:1500]
-_ok = ('let held = rawDown && jitCellularHeldOff' in _cfg and 'let offline = enabled && down' in _cfg
-       and 'cellular held off by the JIT shortcut: not counted' in _cfg and 'base = cellular ? "done cellular" : "done"' in _jit)
-print(('PASS' if _ok else 'FAIL') + ': a "down" read while "done cellular" is owed is not counted, and the log line says so')
-failures += 0 if _ok else 1
 
 print('\n%s' % ('ALL PASS' if failures == 0 else '%d FAILURE(S)' % failures))
 sys.exit(0 if failures == 0 else 1)

@@ -5,21 +5,6 @@ GTA IV MCYQ0H / FM66KY (build 630) and 6M831K (build 574): libcef.dll asks for 1
 boundary; with no free aligned slot in the furniture band the hinted-jumbo retry hands out an
 unaligned 1 GB, Chromium frees it three times, over-reserves 5119 MB, finds no 5 GB hole
 (helper memory's windows, GTA IV's 32-bit window placeholder) and aborts: "CEF browser crashed".
-
-Checks, without Wine:
-1. The constants: the slot is 4 GB aligned, sits right above libcef.dll's shortened metadata
-   slot and ends at chrome_elf.dll's pools, so layout 2's hold total stays the same.
-2. The wiring, textually: the key shortens libcef.dll's metadata slot only outside the RDR2
-   geometry; the hold is taken after the slots; the call sits in the hinted-jumbo retry right
-   before its final unhinted fall-back (after every walk that can give an aligned address),
-   gated by layout 2's helper, the key, a 1 GB size and a 4 GB-aligned hint; ios_sc_rehold
-   holds the 1 GB again.
-3. The production key parser and ios_sc2_align1g / ios_sc_rehold / the grant table, compiled
-   against a model Mach map and allocator: "1" alone turns it on, never beside the EA app's
-   Chromium; the helper gets exactly [0x7700000000, +1 GB), once; a second ask of the same helper
-   is refused with the hold untouched; a blocked slot puts the hold back and fails; a released
-   grant (the guest's free or a dead helper's reap) is held again and serves the next helper.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import os
@@ -36,49 +21,7 @@ def function(signature):
     return native[start:native.index('\n}\n', start) + 3]
 
 
-def define(name):
-    return int(re.search(r'#define ' + name + r'\s+(0x[\da-fA-F]+)ULL', native)[1], 16)
-
-
-# 1. Constants.
-base, hold, size, j2l = (define(n) for n in ('IOS_SC2_A1G_BASE', 'IOS_SC2_A1G_HOLD', 'IOS_SC2_A1G_SIZE', 'IOS_SC2_A1G_J2L_REAL'))
-assert base % (4 << 30) == 0 and size == 1 << 30 and size <= hold
-assert define('IOS_SC2_J2L_BASE') + j2l == base, 'the slot must start where the shortened metadata slot ends'
-assert base + hold == define('IOS_SC2_E_BASE'), 'the slot must end at chrome_elf.dll\'s pools'
-assert j2l + hold == define('IOS_SC2_MD_REAL'), 'the hold total of the old metadata slot must not change'
-assert define('IOS_SC2_A1G_BASE') not in (define('IOS_SC2_RW_ALIAS'), define('IOS_SC2_CAGE_BASE'))
-
-# 2. Wiring.
-boot = function('static void ios_sc2_boot_holds(void)')
-assert ('    if (ios_sc2_rdr2_hold_enabled()) ios_sc2_rdr2_geometry();\n'
-        '    else if (ios_sc2_align1g_key()) ios_sc2_slots[IOS_SC2_J2L].size = IOS_SC2_A1G_J2L_REAL;') in boot
-assert boot.index('ios_sc2_align1g_key()') < boot.index('for (k = IOS_SC2_E; k <= IOS_SC2_OILPAN; k++)')
-hold_block = boot.index('if (!ios_sc2_rdr2 && ios_sc2_slots[IOS_SC2_J2L].size == IOS_SC2_A1G_J2L_REAL)')
-assert boot.index('ios_sc_layout_mode = 0;') < hold_block, 'the hold comes after every slot is held'
-assert 'if (kr == KERN_SUCCESS) ios_sc2_a1g_on = ios_sc2_a1g_held = 1;' in boot[hold_block:]
-retry = native[native.index('/* task#29 CEF plan C: a HINTED jumbo reserve that fails placement'):]
-retry = retry[:retry.index('            sc_decided:')]
-call = retry.index('st2 = ios_sc2_align1g( type, protect, &pick, &sz );')
-gate = retry.rindex('if (', 0, call)
-assert retry[gate:call].split() == ('if (st2 && sc2 && ios_sc2_a1g_on && *size_ptr == IOS_SC2_A1G_SIZE && '
-                                    '!((ULONG_PTR)hint & 0xffffffffULL))').split(), retry[gate:call]
-tail = retry[call:]
-# the jumbo aligned walk (upstream ml2020, tests/host/check-jumbo-aligned.py) sits between the held slot and the unhinted fall-back: it
-# is another way to an aligned address and comes after the held slot, so the held slot is still preferred
-walk0 = tail.index("/* Upstream Madeira v0.2.0 (ml2020), BCD's form: a hint at a 4 GB boundary")
-walk1 = tail.index('                if (st2)\n                {\n                    pick = NULL;', walk0)
-tail = tail[:walk0].rstrip() + '\n                ' + tail[walk1:].lstrip()
-assert re.fullmatch(r'st2 = ios_sc2_align1g\( type, protect, &pick, &sz \);\s*if \(st2\)\s*\{\s*pick = NULL;\s*'
-                    r'sz = \*size_ptr;\s*st2 = allocate_virtual_memory\( &pick, &sz, type, protect, 0, 0, 0, 0 \);\s*\}\s*',
-                    tail), 'the call must be the last step before the final unhinted fall-back'
-for earlier in ('if (sc2 && ios_sc2_route(', 'if (st2 && off)', 'ios_jumbo_holdback_take( *size_ptr )',
-                'st2 = ios_cage_grant(', 'cage4_slots'):
-    assert retry.index(earlier) < gate, earlier
-rehold = function('static void ios_sc_rehold( int kind )')
-assert 'else if (kind == IOS_SC_K_A1G)' in rehold
-assert 'enum { IOS_SC_K_V1 = 8, IOS_SC_K_CAGE, IOS_SC_K_OTHER, IOS_SC_K_A1G };' in native
-
-# 3. The production code against a model.
+# The production code against a model.
 pieces = '\n'.join(function(s) for s in (
     'static int ios_sc2_align1g_key(void)',
     'static void ios_sc_grant_add( uint64_t view, uint64_t report, uint64_t real, uint64_t asked, int kind, void *peb )',
@@ -268,8 +211,3 @@ with tempfile.TemporaryDirectory(prefix='sc-align1g-') as tmp:
             env['MADEIRA_EA_CEF'] = ea
         got = subprocess.run([str(exe), 'key'], env=env, capture_output=True, text=True).stdout.strip()
         assert got == expect, (value, ea, got)
-
-print('MADEIRA_SC_ALIGN1G: slot 4 GB aligned between the shortened libcef.dll metadata and chrome_elf.dll\'s pools '
-      '(hold total unchanged); wired after the slots and as the last step before the unhinted fall-back, gated by '
-      'helper/key/1 GB/4 GB hint; the model: one grant per helper at 0x7700000000, a blocked slot fails cleanly and the '
-      'hold is retried, released or reaped grants are held again; key "1" only, never beside the EA app')

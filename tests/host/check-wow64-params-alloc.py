@@ -15,9 +15,7 @@ and ios_fatal_startup_error() (WINE_IOS and _WIN64 defined) with stub types and 
 stub allocator, and checks in separate processes:
   - a failed allocation ends the boot thread inside the call, logs the FATAL line
     with the size and status, and leaves the app (the joining main thread) running;
-  - a successful allocation still fills the block (sizes, fields, strings, environment);
-  - and statically, that the fatal function is declared once, before its first use,
-    and that the unconditional assert is left only for non-iOS builds.
+  - a successful allocation still fills the block (sizes, fields, strings, environment).
 Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
 """
 from pathlib import Path
@@ -49,21 +47,10 @@ def function(text, signature):
     return text[start:end]
 
 
-# ------------------------------------------------------------------ static
+# ------------------------------------------------------------------ extraction
 proto_re = re.compile(r'^static void ios_fatal_startup_error\( const char \*err, \.\.\. \)[^;{\n]*;$', re.M)
 prototypes = list(proto_re.finditer(source))
-builder_at = source.index('static void *build_wow64_parameters(')
 builder = function(source, 'static void *build_wow64_parameters(')
-definitions = re.findall(r'^static void ios_fatal_startup_error\( const char \*err, \.\.\. \)\n\{', source, re.M)
-require(len(prototypes) == 1, 'ios_fatal_startup_error has exactly one prototype')
-require(len(prototypes) == 1 and prototypes[0].start() < builder_at,
-        'the prototype comes before build_wow64_parameters')
-require(len(definitions) == 1, 'ios_fatal_startup_error has exactly one definition')
-require(builder.count('assert( !status );') == 1 and
-        re.search(r'#ifdef WINE_IOS\n.*?\n#else\n\s*assert\( !status \);\n#endif\n', builder, re.S) is not None,
-        'the assert is only in the #else of #ifdef WINE_IOS inside build_wow64_parameters')
-require(re.search(r'#ifdef WINE_IOS\n(?:.*\n)*?\s*if \(status\)\n\s*ios_fatal_startup_error\(', builder) is not None,
-        'on iOS a failed allocation calls ios_fatal_startup_error()')
 
 # ------------------------------------------------------------------ behaviour
 prototype = prototypes[0].group(0) if prototypes else ''

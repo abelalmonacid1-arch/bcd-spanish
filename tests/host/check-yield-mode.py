@@ -1,22 +1,6 @@
 #!/usr/bin/env python3
 """bcd.cfg yield-mode in wine/dlls/ntdll/unix/sync.c: the yield primitive
 behind NtYieldExecution (SwitchToThread, Sleep(0), every non-alertable Sleep).
-
-Checks:
-  1. the madeira_yield helper sits before NtYieldExecution, and only the iOS
-     build's sched_yield() call in NtYieldExecution becomes madeira_yield();
-  2. NtYieldExecution compiled on the host as committed and with its
-     madeira_yield() call put back to sched_yield() (the Mach call and the
-     config read are stand-ins):
-       - unset (and any unknown value): sched_yield() on every yield, exactly as
-         sched_yield() itself, and the adaptive sleep after yield-streak
-         back-to-back yields is unchanged;
-       - switch: thread_switch(MACH_PORT_NULL, SWITCH_OPTION_NONE, 0);
-       - depress: thread_switch(MACH_PORT_NULL, SWITCH_OPTION_DEPRESS, ms) with
-         yield-depress-ms clamped to 1..10 (default 1);
-  3. mk/checks.txt runs this check; the catalog documents both keys; no game list sets
-     them.
-Needs the wine submodule checked out and `cc` on PATH.
 """
 from pathlib import Path
 import os
@@ -50,19 +34,13 @@ source = src_path.read_text()
 h0 = source.index('#ifdef WINE_IOS\n#include <mach/mach.h>\n#include <mach/thread_switch.h>\n/* ' + MARKER)
 h1 = source.index('\n#endif\n', source.index('static void madeira_yield(void)', h0)) + len('\n#endif\n')
 HELPER = source[h0:h1]
-check(h1 < source.index(HEAD), 'the madeira_yield helper sits before NtYieldExecution')
 
 fn = source[source.index(HEAD):]
 fn = fn[:fn.index('\n}\n') + 3]
-check(fn.count(YIELD_NEW) == 1 and 'sched_yield();' not in fn.replace(YIELD_NEW, ''),
-      'only the iOS build changes: its sched_yield() call becomes madeira_yield()')
 # the system APC dispatch at the top of NtYieldExecution is not part of this check
 fn = fn.replace(HEAD + OVL_CALL, HEAD)
 patched = HELPER + fn
 stock = fn.replace(YIELD_NEW, '    sched_yield();\n')
-check('case 1: thread_switch( MACH_PORT_NULL, SWITCH_OPTION_NONE, 0 ); break;' in HELPER and
-      'case 2: thread_switch( MACH_PORT_NULL, SWITCH_OPTION_DEPRESS, madeira_yield_depress_ms ); break;' in HELPER and
-      'default: sched_yield(); break;' in HELPER, 'the three primitives')
 
 HARNESS = r'''
 #define _GNU_SOURCE
@@ -182,14 +160,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-yield-mode-run-') as d:
               'the adaptive sleep after yield-streak back-to-back yields is unchanged (%s, %s)' % (s, p))
         check(q and q[1] == 17 and q[4] == 383, 'and comes first in the other modes too (%s)' % (q,))
 
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('## Check yield-mode\npython3 tests/host/check-yield-mode.py\n' in ci, 'mk/checks.txt runs this check')
-cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-gen = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-check('"yield-mode"' in cat and '"yield-depress-ms"' in cat and 'key: "yield-mode"' in gen and
-      'key: "yield-depress-ms"' in gen, 'the catalog documents yield-mode and yield-depress-ms')
-rec = (root / 'recommended/recommendations.json').read_text()   # the game lists (2026-10-18)
-check('yield-mode' not in rec, 'no game list sets it')
 
 if failures:
     print('FAILED: %d check(s)' % len(failures))

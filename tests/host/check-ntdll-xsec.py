@@ -9,26 +9,6 @@
 Based on thebcd69/bcd-games#4 and thebcd69/bcd-wine#1 by mckenna654. The change is in dlls/ntdll/signal_arm64ec.c of the Wine fork's
 worktree build/src/wine-pe-ntdll-xsec (build/pins.txt); build/wine12/profiles.py builds it as ntdll-xsec.dll NEXT TO the untouched
 ntdll.dll; build/ntdll-unix/loader_ios.c maps it only with env.MADEIRA_NTDLL_XSEC = 1.
-
-Checks:
-  1. the source: the worktree's signal_arm64ec.c carries the change (the wine submodule's does not), and it compiles for ARM64EC (when the
-     llvm-mingw clang is there; it needs only Wine's source headers) with the probe labels on `ldr x16,[x11]` and on the `.Lexit` triple;
-  2. behaviour, compiled on this host (AddressSanitizer + UBSan) from that file with fakes for the Win32 and emulator calls:
-       - notify_map_view_of_section: a non-image section's EXECUTABLE committed regions are told to the emulator (before and after, protections as they
-         are, reserved holes and data regions left out, clipped to the view), with no image callback and no loader name; an image section takes the
-         old path (loader-name gate, image callback, failure unmaps) exactly as before; a failing query keeps the old path;
-       - recover_arm64x_code_probe: a read access violation at any aligned pc of the labelled probe, outside the emulator, finishes .Lexit's job
-         (x9 = x11, x11 = x10, pc = lr) and nothing else; every other pc, code, access type, link register or state is declined;
-       - recover_emulator_code_probe: the same for the emulator's three target loads, only with MADEIRA_D2R_PROBE_RECOVERY = 1 exactly, only when
-         the first twelve instructions at the ExitToX64 export are the ones it was written for; the words are compared with the shipped
-         xtajit64.dll;
-       - the exception entry: recovery calls the native NtContinue with the recovered context, a failed continuation leaves the original context
-         intact, other exceptions take neither path;
-  3. tools/verify-wine-ntdll-xsec.py on a real PE: the shipped ntdll.dll plus the marker and log strings passes (ARM64EC image, probe sequences
-     once and 0xa0 bytes apart, RtlPcToFileHeader's trampoline room, the stock export set); the shipped ntdll.dll alone, a damaged probe sequence
-     and a missing marker fail;
-  4. the wiring: loader precedence, farm links, CI, catalog, list, auto-tune rule, session-end unset.
-Needs the worktree build/src/wine-pe-ntdll-xsec (tools/src.sh wine-pe-ntdll-xsec; WINE_SRC overrides its place) and `cc` on PATH.
 """
 from pathlib import Path
 import importlib.util
@@ -64,13 +44,6 @@ sync_spec.loader.exec_module(sync)
 
 # ---- 1. the source -----------------------------------------------------------------
 patched = sig.read_text()
-check('the worktree carries the change (marker, the two recoveries, executable section notification)',
-      'madeira-bcd ntdll-xsec' in patched and 'static const char madeira_ntdll_xsec_marker[] __attribute__((used)) = "madeira-ntdll-xsec v1";' in patched
-      and all(s in patched for s in ('static BOOL recover_arm64x_code_probe(', 'static BOOL recover_emulator_code_probe(',
-                                     'static void notify_mapped_section_protection(')))
-stock_sig = root / 'wine/dlls/ntdll/signal_arm64ec.c'
-if stock_sig.is_file():
-    check('the wine submodule\'s signal_arm64ec.c (the stock ntdll.dll) does not', 'recover_arm64x_code_probe' not in stock_sig.read_text())
 
 # optional: the real compiler
 mingw = os.environ.get('MINGW')
@@ -118,11 +91,7 @@ entry_start = patched.index('static void * __attribute__((used)) prepare_excepti
 entry_head_end = patched.index('{\n', entry_start) + 2
 entry_end = patched.index('    if (rec->ExceptionCode == STATUS_EMULATION_SYSCALL) dispatch_syscall( arm_ctx );', entry_head_end)
 av_prelude = patched[entry_head_end:entry_end]
-check('the exception entry tries the two recoveries first, each on a copy of the native context, only for access violations',
-      av_prelude.count('syscall_NtContinue( &probe_ctx, FALSE )') == 2 and av_prelude.startswith('    if (rec->ExceptionCode == STATUS_ACCESS_VIOLATION)')
-      and av_prelude.count('ARM64_NT_CONTEXT probe_ctx = *arm_ctx;') == 1 and av_prelude.count('probe_ctx = *arm_ctx;') == 2)
 prefix_words = [int(x, 16) for x in re.findall(r'0x[0-9a-f]{8}', emu_fn[emu_fn.index('static const ULONG prefix[]'):emu_fn.index('};')])]
-check('the emulator prefix table has twelve instructions', len(prefix_words) == 12, str(prefix_words))
 
 # the shipped emulator module: its ExitToX64 starts with exactly that prefix
 xt = root / 'app/Madeira/arm64ec-windows/xtajit64.dll'
@@ -509,33 +478,6 @@ if stock.is_file():
         check('the verifier refuses an image that is not ARM64EC', r.returncode != 0 and 'not an ARM64EC' in r.stderr + r.stdout)
 else:
     print('skip the verifier on a real PE: app/Madeira/arm64ec-windows/ntdll.dll is not in this tree')
-
-# ---- 4. the wiring -----------------------------------------------------------------
-loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-ci = (root / 'build/obj/build-definition.txt').read_text()
-lst = (root / 'recommended/recommendations.json').read_text()
-catalog = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-gen = (root / 'build/tools/gen-config-catalog.py').read_text()
-rules = (root / 'build/tools/autotune_rules.py').read_text()
-name_fn = loader[loader.index('static char *ios_ec_ntdll_name('):]
-name_fn = name_fn[:name_fn.index('\n}\n') + 3]
-check('the loader maps ntdll-xsec.dll only for exactly env.MADEIRA_NTDLL_XSEC = 1, only in the ARM64EC directory, before ntdll-sync.dll, and falls back to what it did',
-      "e && e[0] == '1' && !e[1]" in loader[loader.index('static int ios_ntdll_xsec_on'):] and name_fn.index('ios_ntdll_xsec_on()') < name_fn.index('if (mode &&')
-      and '/ntdll-xsec.dll' in name_fn and name_fn.count('"/arm64ec-windows"') == 3 and 'free( name );\n        name = NULL;' in name_fn)
-check('the farm links system32 and sysx64 ntdll.dll to the same file, after the ntdll-sync links (so it wins as in the loader), only for the value 1',
-      'ntdll-xsec.dll' in bridge and bridge.index('ntdll-sync.dll"];') < bridge.index('ntdll-xsec.dll"];') and 'xsec[0] == \'1\' && !xsec[1]' in bridge
-      and 'unsetenv("MADEIRA_NTDLL_XSEC")' in bridge and 'unsetenv("MADEIRA_D2R_PROBE_RECOVERY")' in bridge)
-check('the build definition runs this check', 'python3 tests/host/check-ntdll-xsec.py' in ci)
-check('only the D2R list carries the two lines, from build 598',
-      lst.count('"env.MADEIRA_NTDLL_XSEC = 1"') == 1 and lst.count('"env.MADEIRA_D2R_PROBE_RECOVERY = 1"') == 1
-      and '{"line": "env.MADEIRA_NTDLL_XSEC = 1", "minBuild": 598}' in lst and '{"line": "env.MADEIRA_D2R_PROBE_RECOVERY = 1", "minBuild": 598}' in lst)
-check('the settings catalog has both (generator and generated file)',
-      all(('env.' + n) in catalog and ('env.' + n) in gen for n in ('MADEIRA_NTDLL_XSEC', 'MADEIRA_D2R_PROBE_RECOVERY')))
-check('the auto-tune rule for D2R\'s empty code view is a fix rule with the five lines (no longer "known")',
-      '"id": "d2r-loader-empty-code-view",\n        "lines": ["env.MADEIRA_NTDLL_XSEC = 1", "env.MADEIRA_SHARED_SECTION_EXEC = 1"' in rules
-      and 'd2r-loader-empty-code-view' in rules[rules.index('d2r-loader-empty-code-view'):][:200]
-      and '"noFix": True' not in rules[rules.index('"id": "d2r-loader-empty-code-view"'):rules.index('"id": "metal-texture-double-release"')])
 
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

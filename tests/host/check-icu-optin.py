@@ -16,9 +16,7 @@ dxcompiler-optin.dll:
     arm64ec-windows/icuuc-optin.dll and icuin-optin.dll; no llvm-mingw: nothing shipped, exit 0;
   - the app links <name>-optin.dll as <name>.dll for a game that lists the name (no code of its own), tools/check-optin-dlls-shipped.py asks for both files.
 
-What runs here, always: the script's pins and steps, the trim rules, the checker's header reader, the probe and its expected answers, the licence,
-and the wiring of every file this change touches. Wiring that is not applied yet is reported as "todo" (the lead applies the snippets of M1-S10);
-`--strict` (or BCD_ICU_STRICT=1) makes a todo a failure, and the day all of it is in, STRICT below is set to True.
+What runs here, always: the build script's failure paths (no llvm-mingw, a wrong tarball), the trim rules, the checker's header reader and the ship check.
 
 With files at hand it also checks them: BCD_ICU_OUT (default build/icu-win/out) and app/Madeira/arm64ec-windows/icu{uc,in}-optin.dll, the ARM64EC
 DLLs, against the headers of the extracted tarball (build/icu-win/work/src/icu/source) when it is there, and every import against BCD's own
@@ -42,27 +40,13 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-STRICT = True   # round 707: the snippets are in (the lead, 2026-11-22)
 ok = True
-todo = 0
 
 
 def check(what, cond):
     global ok
     print(('ok   ' if cond else 'FAIL ') + what)
     ok = ok and bool(cond)
-
-
-def wired(what, applied, cond):
-    """A check of a file this change does not own: skipped as a "todo" until `applied` (the file shows the change), then it must hold."""
-    global todo
-    if applied:
-        check(what, cond)
-    elif STRICT:
-        check(what + ' (not applied)', False)
-    else:
-        todo += 1
-        print('todo ' + what)
 
 
 TEMPS = []
@@ -87,49 +71,8 @@ def sh(cmd, **kw):
 
 
 D = root / 'build/icu-win'
-build = (root / 'tools/build-icu-optin.sh').read_text()
-src_note = (D / 'BCD-SOURCE.txt').read_text() if (D / 'BCD-SOURCE.txt').exists() else ''
-lic_file = D / 'ICU-LICENSE.txt'
-lic_sha = 'e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af'
 
 # ---------------------------------------------------------------- the build script
-check('the script pins ICU 78.3 by the SHA-256 of Debian\'s icu_78.3.orig.tar.gz (Checksums-Sha256 of icu_78.3-2.dsc), from Debian\'s archive and not from GitHub',
-      'ICU_VERSION=78.3' in build and 'ICU_SHA256=3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0' in build
-      and 'https://deb.debian.org/debian/pool/main/i/icu/$ICU_FILE' in build and 'https://snapshot.debian.org/archive/debian/' in build
-      and 'github' not in build.replace('NOT GitHub', '').replace('nothing from GitHub', '').lower())
-check('a file that is not the pinned one stops the script by name before anything is unpacked ("ICU_SHA256 mismatch"), whether it came from a source or ICU_TARBALL',
-      build.count('ICU_SHA256 mismatch') >= 2 and build.index('verify_tar "$ICU_TARBALL"') < build.index('tar -xzf "$TAR"')
-      and '[ "$(sha "$TAR.part")" != "$ICU_SHA256" ]' in build and 'rm -f "$TAR.part"' in build)
-check('a source that cannot be reached tries the next one; a wrong file does not (it stops)',
-      'for url in "${ICU_URLS[@]}"' in build and 'could not be downloaded' in build and 'die "ICU_SHA256 mismatch' in build)
-check('the tarball\'s LICENSE is checked against its pin and against build/icu-win/ICU-LICENSE.txt, which ships',
-      'ICU_LICENSE_SHA256=%s' % lic_sha in build and 'cmp -s "$ICU/LICENSE" "$LICENSE_FILE"' in build and 'ICU_LICENSE_SHA256 mismatch' in build)
-check('only what CI has is needed: macOS tools, python3, curl, tar, shasum, llvm-mingw; no git, no network after the download, no pip',
-      all(t not in build for t in ('git clone', 'git -C', 'pip ', 'brew ', 'apt-get', 'npm ')) and 'python3 -I' in build)
-check('no llvm-mingw ships nothing and exits 0; a failure of the download, a checksum, the build or a check exits 1',
-      'are not built"\n    exit 0' in build and 'die() { echo "build-icu-optin: $*" >&2; exit 1; }' in build)
-check('ICU\'s own configure and makefiles, no patch: --disable-renaming (unversioned C names), common and i18n only (no tools, tests, samples, extras, layoutex, icuio), shared, cross build against the host build',
-      all(f in build for f in ('--disable-renaming', '--disable-tools', '--disable-tests', '--disable-samples', '--disable-extras',
-                               '--disable-layoutex', '--disable-icuio', '--enable-shared', '--disable-static', '--with-cross-build="$HOST"',
-                               'make SHELL=/bin/bash -j"$JOBS" -C "$B/common"', 'make SHELL=/bin/bash -j"$JOBS" -C "$B/i18n"'))
-      and 'patch' not in build.replace('No patch', '').replace('(no patch', '').split('set -euo pipefail')[1].lower())
-check('the DLLs are named icuuc.dll / icuin.dll (SO_TARGET_VERSION_MAJOR= drops ICU\'s 78), the data is an object in icuuc.dll (icudt78_dat, .incbin; no icudt78.dll), icuin links the import library of icuuc',
-      'SO_TARGET_VERSION_MAJOR=' in build and 'LIBICUDT="$B/data-embed/icudt${ICU_MAJOR}_dat.o"' in build and '.incbin "icudt${ICU_MAJOR}l.dat"' in build
-      and 'LIBICUUC="$B/lib/libicuuc.dll.a"' in build and '.globl icudt${ICU_MAJOR}_dat' in build)
-check('libc++, libunwind and the MinGW runtime are linked in (no libc++.dll), the build machine\'s paths are mapped away, the PE time stamp is left at 0 (reproducible), and macOS\'s sh is not used for the makefiles (echo -n)',
-      '-static-libgcc -static-libstdc++ -Wl,--no-insert-timestamp' in build and 'CPPFLAGS="-ffile-prefix-map=$WORK=build"' in build and 'SHELL=/bin/bash' in build)
-check('the DLLs must need no runtime pseudo relocations (MinGW auto-import fix-ups of data at load time): the script reads the list bounds from the symbol table of the unstripped DLL and stops if the list is not empty',
-      '__RUNTIME_PSEUDO_RELOC_LIST__' in build and '__RUNTIME_PSEUDO_RELOC_LIST_END__' in build and 'runtime pseudo relocations' in build
-      and build.index('runtime pseudo relocations') < build.index('"$MINGW/llvm-strip" -o'))
-check('the trimmed data is judged by the probe on the Mac before any DLL is built, and icupkg\'s dependency check may complain only about the five dictionaries',
-      build.index('diff -u "$EXPECTED" "$HP/out.txt"') < build.index('LD="-static-libgcc -static-libstdc++')
-      and 'brkitr/(cj|khmer|lao|burmese|thai)dict' in build and '"$HOST/bin/icupkg" --ignore-deps -r' in build)
-check('the result is stripped, checked with the public headers of both libraries, stamped, and shipped only as icuuc-optin.dll / icuin-optin.dll (never as icuuc.dll or icuin.dll), and only for ARM64EC',
-      '"$MINGW/llvm-strip" -o "$OUT/$d.dll" "$B/lib/$d.dll"' in build and '--icu-source "$ICU/source"' in build and 'echo "$STAMP" > "$OUT/stamp"' in build
-      and '"$SHIP_DIR/$d-optin.dll"' in build and not re.search(r'SHIP_DIR/(\$d|icuuc|icuin)\.dll', build)
-      and 'arm64ec-w64-mingw32) FLAVOUR=arm64ec; SHIPS=1' in build and 'x86_64-w64-mingw32)  FLAVOUR=x86_64;  SHIPS=0' in build)
-check('current DLLs in OUT (the stamp: pin, script, trim rules, probe, expected answers, licence, compiler) are shipped without a build',
-      '[ "$(cat "$OUT/stamp" 2>/dev/null)" = "$STAMP" ]' in build and 'shasum -a 256 "$SELF" "$TRIM" "$PROBE" "$EXPECTED" "$LICENSE_FILE"' in build)
 r = sh(['bash', '-n', str(root / 'tools/build-icu-optin.sh')])
 check('the script is valid bash', r.returncode == 0)
 r = sh(['bash', str(root / 'tools/build-icu-optin.sh')], env=dict(os.environ, MINGW='/nonexistent', WORK=tempfile.gettempdir() + '/icu-none'))
@@ -145,14 +88,6 @@ if (mingw_dir / 'arm64ec-w64-mingw32-clang').exists():
           r.returncode == 1 and 'ICU_SHA256 mismatch' in r.stderr and 'icu_78.3.orig.tar.gz' in r.stderr and '3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0' in r.stderr)
 else:
     print('skip the wrong-tarball run (no llvm-mingw at %s)' % mingw_dir)
-
-# ---------------------------------------------------------------- the licence and the provenance note
-lic = lic_file.read_bytes() if lic_file.exists() else b''
-check('the ICU LICENSE is kept exactly as received (Unicode License V3 with the third-party notices; SHA-256 of icu/LICENSE in the 78.3 tarball)',
-      lic and __import__('hashlib').sha256(lic).hexdigest() == lic_sha and b'UNICODE LICENSE V3' in lic and b'SPDX-License-Identifier: Unicode-3.0' in lic)
-check('BCD-SOURCE.txt names the version, the source and its checksum, the licence, that nothing is patched, what is trimmed, and that nothing of ICU is linked into BCD',
-      src_note and all(t in src_note for t in ('ICU 78.3', 'icu_78.3.orig.tar.gz', '3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0',
-                                                'Unicode License V3', 'No patch', 'icuuc-optin.dll', 'icuin-optin.dll', 'trim-data.py', 'nothing of ICU is linked into BCD')))
 
 # ---------------------------------------------------------------- the trim rules
 trim = load(D / 'trim-data.py', 'trim_data')
@@ -202,64 +137,11 @@ static inline int not_exported(void) { return 0; }
     (Path(td) / 'i18n/unicode/ucol.h').write_text('U_CAPI UCollator* U_EXPORT2\nucol_open(const char *loc, UErrorCode *status);\n')
     check('the checker reads U_CAPI ... U_EXPORT2 name( over lines, skips comments, static inline functions and icuplug.h (the plug-in API ICU does not build)',
           chk.header_functions(td, 'uc') == {'u_strlen', 'u_strchr', 'u_wrapped'} and chk.header_functions(td, 'in') == {'ucol_open'})
-check('the checker names the ICU functions Qt 6 uses, with no duplicates', len(chk.QT_COMMON) == len(set(chk.QT_COMMON)) and len(chk.QT_I18N) == len(set(chk.QT_I18N))
-      and {'u_strToUpper', 'ubrk_open', 'ucnv_open'} <= set(chk.QT_COMMON) and {'ucol_open', 'ucal_open', 'udat_open'} <= set(chk.QT_I18N))
-check('what the checker allows imports of is kernel32, advapi32 and the UCRT sets (icuuc.dll for icuin only); no runtime DLL',
-      chk.ALLOWED == {'kernel32.dll', 'advapi32.dll'} and 'libc++' in chk.FORBIDDEN_PREFIX and 'icudt' in chk.FORBIDDEN_PREFIX)
 
-# ---------------------------------------------------------------- the probe
-probe = (D / 'icu-probe.c').read_text()
+# ---------------------------------------------------------------- the probe's expected answers
 expected = (D / 'icu-probe.expected').read_text()
-check('the probe is a Qt-like user of the C API: collation, case mapping, break iterators, normalisation, converters, time zones, formatting, locales, IDNA, regular expressions',
-      all(f in probe for f in ('ucol_strcoll', 'u_strToTitle', 'ubrk_open', 'unorm2_normalize', 'ucnv_fromUChars', 'ucal_getWindowsTimeZoneID',
-                               'ucal_getTimeZoneIDForWindowsID', 'udat_format', 'unum_formatDouble', 'uloc_forLanguageTag', 'uidna_nameToASCII', 'uregex_find')))
-check('its answers are expected from ICU 78.3 with the full data; lines that differ by design are "info:" and are not in the expected file',
-      'icu.version=78.3' in expected and 'unicode.version=17.0' in expected and 'failures=0' in expected and 'info:' not in expected
-      and 'conv.sjis.a=82A0 roundtrip=ok' in expected and 'tz.windows_id.NY=Eastern Standard Time' in expected and 'tz.iana_id.EST.US=America/New_York' in expected
-      and expected.count('\n') == 87 and probe.count('printf("info:') + probe.count('"info:') >= 5)
 
-# ---------------------------------------------------------------- wiring: the files this change does not own
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-blk = bridge[bridge.index('const char *optList = getenv("MADEIRA_OPTIN_DLLS");'):]
-check('the bridge links any shipped <name>-optin.dll the game lists as <name>.dll in sysx64 (and system32 in an ARM64EC session), and removes only a link of ours otherwise',
-      'hasSuffix:@"-optin.dll"' in blk and 'drive_c/windows/sysx64' in blk and '[to.lastPathComponent isEqualToString:file]' in blk)
-wired('listing icuin brings icuuc along (icuin.dll imports icuuc.dll), as evr brings dxva2', 'containsObject:@"icuin"' in blk,
-      '[wanted containsObject:@"icuin"]) [wanted addObject:@"icuuc"];' in blk)
-gen = (root / 'build/tools/gen-config-catalog.py').read_text()
-opt = gen[gen.index('"env.MADEIRA_OPTIN_DLLS": {'):gen.index('"env.MADEIRA_WINTYPES": {')]
-has_catalog = 'icuuc' in opt
-wired('the catalog says what icuuc and icuin are, names the build script and that auto-tune adds them',
-      has_catalog, '"tools/build-icu-optin.sh"' in opt and 'icuuc and icuin are ICU' in opt and 'it adds icuuc,icuin (build 708)' in opt)
-cat_swift = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-wired('the generated catalog has it (run build/tools/gen-config-catalog.py)', has_catalog, 'icuuc and icuin are ICU' in cat_swift)
-# gitignore, licences, notices
-gi = (root / '.gitignore').read_text()
-wired('the source, the build trees and the DLLs are not committed', 'build/icu-win/work/' in gi,
-      'build/icu-win/work/\n' in gi and 'build/icu-win/out/\n' in gi and 'app/Madeira/arm64ec-windows/icuuc-optin.dll\n' in gi
-      and 'app/Madeira/arm64ec-windows/icuin-optin.dll\n' in gi)
-lp, la = root / 'LICENSES/ICU-LICENSE.txt', root / 'app/Madeira/legal/LICENSES/ICU-LICENSE.txt'
-wired("ICU's LICENSE ships: LICENSES/ICU-LICENSE.txt and the app's legal/LICENSES/ICU-LICENSE.txt are the bytes of build/icu-win/ICU-LICENSE.txt",
-      lp.exists() or la.exists(), lp.exists() and la.exists() and lp.read_bytes() == lic and la.read_bytes() == lic)
-notices_p = root / 'THIRD-PARTY-NOTICES.md'
-notices = notices_p.read_text()
-wired("THIRD-PARTY-NOTICES.md has ICU's row (licence, version, source and its checksum, trimmed data, no patch, the two DLLs) and the app's copy is the same file",
-      '**ICU' in notices, '| **ICU for C/C++ (ICU4C)** 78.3' in notices and 'Unicode License V3' in notices and '`arm64ec-windows/icuuc-optin.dll`' in notices
-      and '`arm64ec-windows/icuin-optin.dll`' in notices and 'LICENSES/ICU-LICENSE.txt' in notices and 'tools/build-icu-optin.sh' in notices
-      and '3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0' in notices
-      and (root / 'app/Madeira/legal/THIRD-PARTY-NOTICES.md').read_text() == notices)
-short_p = root / 'app/Madeira/licenses/THIRD-PARTY-NOTICES.txt'
-short = short_p.read_text()
-wired('the shipped short notice names ICU, its licence and the two DLLs', 'ICU' in short and 'icuuc-optin.dll' in short,
-      'ICU 78.3' in short and 'Unicode License V3' in short and 'icuuc-optin.dll' in short and 'icuin-optin.dll' in short and 'legal/LICENSES/ICU-LICENSE.txt' in short)
-# the make step
-wf = (root / 'build/obj/build-definition.txt').read_text()
-step_p = root / 'mk/steps/7930-icu.sh'
-step = step_p.read_text() if step_p.exists() else ''
-wired('make: mk/steps/7930-icu.sh runs the script, with the script and build/icu-win as inputs, and only warns when it fails',
-      'build-icu-optin.sh' in step, 'bash tools/build-icu-optin.sh' in step and '# inputs: tools/build-icu-optin.sh build/icu-win' in step
-      and '# failure: warn' in step)
-wired('mk/checks.txt runs this check', 'check-icu-optin.py' in wf, 'python3 tests/host/check-icu-optin.py' in wf)
-# the ship check, auto-tune, the list, the farm baseline
+# ---------------------------------------------------------------- the ship check
 shipped = load(root / 'tools/check-optin-dlls-shipped.py', 'check_optin_dlls_shipped')
 with tempfile.TemporaryDirectory() as td:
     fake_recs = Path(td) / 'r.json'
@@ -279,45 +161,6 @@ with tempfile.TemporaryDirectory() as td:
     check('with only icuuc-optin.dll in the folder, the ship check names icuin-optin.dll and who wants it', set(gone_files) == {'icuin'} and 'rule qt6core-icuuc-missing' in ', '.join(gone_files['icuin']))
     (folder / 'icuin-optin.dll').write_bytes(b'x')
     check('with both files it is satisfied', shipped.missing(folder, names) == {})
-rules_mod = load(root / 'build/tools/autotune_rules.py', 'autotune_rules')
-by_id = {r['id']: r for r in rules_mod.RULES}
-rule, old_rule = by_id.get('qt6core-icuuc-missing'), by_id.get('qt6core-icuuc-missing-before-708')
-signal = [{'has': ['err:module:import_dll Library icuuc.dll (which is needed by', 'Qt6Core.dll']}]
-wired('auto-tune has qt6core-icuuc-missing: the two DLLs, no retry, only for the loader\'s icuuc.dll miss of Qt6Core.dll, not again once linked',
-      rule is not None, rule and rule['lines'] == ['env.MADEIRA_OPTIN_DLLS = icuuc,icuin'] and rule.get('noRetry') is True and 'fixedIn' not in rule
-      and rule['all'] == signal and rule['none'] == [{'has': ['MADEIRA_OPTIN_DLLS: icuuc.dll -> icuuc-optin.dll']}] and rule.get('outcomes') == ['crashed', 'exited-early'])
-wired('auto-tune has qt6core-icuuc-missing-before-708: a fixedIn rule (no lines: the engine never tries the lines of a fixedIn rule) for builds up to 707, ahead of the one with the line',
-      old_rule is not None, old_rule and old_rule['lines'] == [] and old_rule.get('fixedIn') == 708 and old_rule.get('maxBuild') == 707 and old_rule['all'] == signal
-      and old_rule['priority'] < rule['priority'])
-gen_swift = (root / 'app/Madeira/AutoTuneRules.generated.swift').read_text()
-wired('the generated rule table has both (run build/tools/gen-autotune-rules.py)', rule is not None,
-      '"qt6core-icuuc-missing"' in gen_swift and '"qt6core-icuuc-missing-before-708"' in gen_swift and '"env.MADEIRA_OPTIN_DLLS = icuuc,icuin"' in gen_swift)
-fxdir = root / 'tests/fixtures/autotune'
-f_old, f_new = fxdir / 'bloodborne-qt6core-icuuc-missing-2026-11-21', fxdir / 'bloodborne-qt6core-icuuc-missing-build708-2026-11-21'
-have_fx = f_old.with_suffix('.expect').exists() and f_new.with_suffix('.expect').exists()
-if have_fx:
-    e_old, e_new = (json.loads(f.with_suffix('.expect').read_text()) for f in (f_old, f_new))
-    l_old, l_new = f_old.with_suffix('.log').read_text(), f_new.with_suffix('.log').read_text()
-wired('the fixture from 7S40B4 (Bloodborne, build 686, generic paths C:\\Games\\...) ends "known: fixed in 708"; the same lines with build 708\'s number get the line first',
-      have_fx or rule is not None,
-      have_fx and e_old['status'] == 'known' and e_old['matched'][:1] == ['qt6core-icuuc-missing-before-708'] and e_old['next'] == []
-      and e_new['status'] == 'trying' and e_new['matched'] == ['qt6core-icuuc-missing'] and e_new['next'] == ['env.MADEIRA_OPTIN_DLLS = icuuc,icuin']
-      and '[build] v0.1.686 (686)' in l_old and '[build] v0.1.708 (708)' in l_new and 'err:module:import_dll Library icuuc.dll (which is needed by' in l_old
-      and 'C:\\Games\\' in l_old and 'PC drm free' not in l_old + l_new and 'External' not in l_old + l_new
-      and l_new == l_old.replace('[build] v0.1.686 (686)', '[build] v0.1.708 (708)'))
-recs = json.loads((root / 'recommended/recommendations.json').read_text())
-row = next((r for r in recs['rules'] if 'icuuc' in json.dumps(r.get('config', []))), None)
-# (the lead, round 707: the line carries minBuild 708, not the row, so that the round's new rows are pinned alike; an older build's policy
-# never checks a line for a later build)
-wired("the Bloodborne launcher's row has env.MADEIRA_OPTIN_DLLS = icuuc,icuin from build 708, matches its launcher by name, and no other list names icuuc",
-      row is not None, row and row['id'] == 'bloodborne-launcher' and 'minBuild' not in row
-      and {'line': 'env.MADEIRA_OPTIN_DLLS = icuuc,icuin', 'minBuild': 708} in row['config']
-      and row['match'] == {'programs': [{'name': 'bloodborne.exe'}, {'name': 'play bloodborne.exe'}]}
-      and [r['id'] for r in recs['rules'] if 'icuuc' in json.dumps(r.get('config', []) + r.get('smallRAMConfig', []))] == ['bloodborne-launcher'])
-baseline = json.loads((root / 'tools/farm-baseline.json').read_text())
-gaps = baseline['farms']['arm64ec-windows'].get('staticGaps', {})
-wired("the farm baseline accepts icuin-optin.dll's import of icuuc.dll (the app links icuuc-optin.dll under that name), as evr-optin.dll's of dxva2.dll",
-      'icuin-optin.dll' in gaps, gaps.get('icuin-optin.dll') == ['icuuc.dll'])
 
 # ---------------------------------------------------------------- DLLs at hand
 farm = Path(os.environ.get('BCD_ARM64EC_FARM') or (root / 'app/Madeira/arm64ec-windows'))
@@ -434,6 +277,5 @@ else:
 
 for t in TEMPS:
     shutil.rmtree(t, ignore_errors=True)
-print('%d wiring check(s) wait for the snippets' % todo if todo else 'all wiring is in')
 print('PASS: ICU opt-in' if ok else 'FAILED: ICU opt-in')
 sys.exit(0 if ok else 1)

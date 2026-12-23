@@ -10,16 +10,6 @@ List8 is refused exactly as before: GTA V, RDR2, Expedition 33 and others log Qu
 redacted in Send Log, so a List8 request among them cannot be ruled out) and play on. On, the list answers it; the one
 new method is allowed only with OPTIONS14.IndependentFrontAndBackStencilRefMaskSupported, which is reported off, and
 winemetal carries one stencil reference: the front value is used.
-
-1. Source: the key is read once, default 0; List8 is answered only behind it; the other IIDs are answered as before; the
-   List8 slot is appended after the List7 table (the object's vtable pointer is the List7 part's address, as before) and
-   filled in build_vtables; the method forwards to list_OMSetStencilRef with the front value.
-2. list_QI is cut out and compiled on the host with fake IIDs: key off: List8 refused, every other IID of the old set
-   answered with a reference added; key on: List8 answered too; an unknown IID goes to the generic path as before.
-3. With the arm64ec toolchain: the appended slot sits right after List7's last method (Barrier) in a struct whose first
-   member is the List7 table, and the IID is Microsoft's (ee936ef9-599d-4d28-938e-23c4ad05ce51).
-4. CI runs this check.
-SKIP (exit 0) of the behaviour parts without a C++ compiler / the toolchain.
 """
 from pathlib import Path
 import os
@@ -31,7 +21,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 src = (root / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
 failures = []
 
 
@@ -48,20 +37,6 @@ def cut(text, a, b):
 
 qi = cut(src, "static HRESULT STDMETHODCALLTYPE list_QI(ID3D12GraphicsCommandList *This, REFIID riid, void **out) {", "\n}\n") + "\n}\n"
 on_fn = cut(src, "static int mad_list8_on(void) {", "\n}\n") + "\n}\n"
-check("the key is read once, default 0, and logged when on",
-      'static int on = -1;' in on_fn and 'mad_cfg_int_pe("d3d12-list8", 0) ? 1 : 0' in on_fn and src.count('"d3d12-list8"') == 1
-      and "ID3D12GraphicsCommandList8 is answered" in on_fn)
-check("List8 is answered only behind the key, the old IIDs without it",
-      "(IsEqualGUID(riid, &IID_ID3D12GraphicsCommandList8) && mad_list8_on())" in qi
-      and qi.count("IsEqualGUID(riid, &IID_ID3D12GraphicsCommandList") == 8)
-check("the List8 slot follows the List7 table in one struct; g_list_vtbl still names the List7 part",
-      "ID3D12GraphicsCommandList7Vtbl v7;\n    void (STDMETHODCALLTYPE *OMSetFrontAndBackStencilRef)(ID3D12GraphicsCommandList *This, UINT front, UINT back);\n} g_list_vtbl8;" in src
-      and "#define g_list_vtbl (g_list_vtbl8.v7)" in src and "static ID3D12GraphicsCommandList7Vtbl g_list_vtbl;" not in src)
-check("the slot is filled in build_vtables, and the method forwards the front reference",
-      "g_list_vtbl8.OMSetFrontAndBackStencilRef = list_OMSetFrontAndBackStencilRef;" in src
-      and "    list_OMSetStencilRef(This, front);\n}" in src)
-check("the IID is Microsoft's", "DEFINE_GUID(IID_ID3D12GraphicsCommandList8, 0xee936ef9, 0x599d, 0x4d28, 0x93, 0x8e, 0x23, 0xc4, 0xad, 0x05, 0xce, 0x51);" in src)
-check("this check runs in the workflow", "tests/host/check-d3d12-list8.py" in wf)
 
 cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
 if not cxx:

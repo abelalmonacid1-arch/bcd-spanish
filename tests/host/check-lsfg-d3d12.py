@@ -5,32 +5,15 @@
 """Lossless Scaling frame generation for Direct3D 12 games: the bridge in d3d11-src.dll (src/d3d11/d3d11_lsfg_bridge.cpp of
 build/src/dxmt-d3d11-src) and its caller in madeira_d3d12.c (mad_lsfg_before, mad_lsfg_show). No file of Lossless Scaling, no Metal
 device, no Wine, no iPhone.
-
-1. The dxmt-d3d11-src tree has the bridge and d3d11.def names its three exports after upstream's four; the dxmt submodule (the 32-bit
-   d3d11.dll) has neither.
-2. tools/build-d3d11-dll.sh compiles the bridge into d3d11-src.dll only, links that DLL with dxmt-d3d11-src's d3d11.def, and checks the
-   exports: upstream's, plus exactly the bridge's three.
-3. The bridge's sources compile for arm64ec when the llvm-mingw toolchain is there.
-4. The two sides agree on the frame structure: struct DXMTLsfgFrame (C++, the bridge) and struct lsfg_bridge_frame (C, the Direct3D 12
-   runtime) are compiled on the host and compared field by field.
-5. The Direct3D 12 side, cut out of madeira_d3d12.c and run on the host with stand-ins for the Metal calls: without MADEIRA_LSFG_CTL
-   the first Present reads the variable and nothing else ever happens; a d3d11.dll without the bridge switches it off with one line;
-   a frame the bridge takes is copied, signalled and committed before the passes run; each generated picture goes out from a command
-   buffer of its own, after the passes' event, the last one signals "done"; passes that are late are not waited for; no drawable and
-   no command buffer never leave the bridge waiting; MetalFX in the swap chain enlarges generated pictures too; one swap chain is
-   followed, and the next one after it is released.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 R = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import winemetal_fx_kit as kit   # noqa: E402
 
 failures = []
 
@@ -51,69 +34,12 @@ def worktree(name):
 
 V = worktree("dxmt-d3d11-src")
 d3d11 = V / "src/d3d11"
-wf = (R / "build/obj/build-definition.txt").read_text()
-sh = (R / "tools/build-d3d11-dll.sh").read_text()
 BRIDGE = (d3d11 / "d3d11_lsfg_bridge.cpp").read_text()
 
-# ---- 1. the sources
-check("this check runs", "python3 tests/host/check-lsfg-d3d12.py" in wf)
-check("dxmt-d3d11-src's d3d11.def exports the three functions after upstream's four",
-      (d3d11 / "d3d11.def").read_text().rstrip().endswith("D3D11On12CreateDevice @24\n    DXMTLsfgBegin\n    DXMTLsfgRun\n    DXMTLsfgAbort"))
-check("the dxmt submodule (the 32-bit d3d11.dll) has no bridge and no bridge exports",
-      not (R / "dxmt/src/d3d11/d3d11_lsfg_bridge.cpp").exists() and "DXMTLsfg" not in (R / "dxmt/src/d3d11/d3d11.def").read_text())
-
-# ---- 3. compiles for arm64ec
-mingw = next((p for p in (Path(os.environ.get("MINGW", "/nonexistent")), R / "toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin",
-                          Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin")
-              if (p / "arm64ec-w64-mingw32-clang++").exists()), None)
-if not mingw or not (V / "include").is_dir():
-    print("SKIP: no llvm-mingw toolchain (MINGW, toolchains/ or the build clone's) for the arm64ec compile part")
-else:
-    d = V
-    t = Path(tempfile.mkdtemp(prefix="lsfg-d3d12-"))
-    (t / "gen").mkdir()
-    (t / "gen/version.h").write_text('#define DXMT_VERSION "check"\n')
-    for tu in ("d3d11_lsfg_bridge.cpp", "d3d11_fence.cpp"):
-        c = subprocess.run([str(mingw / "arm64ec-w64-mingw32-clang++"), "-std=c++20", "-O3", "-DNDEBUG", "-Wimplicit-fallthrough",
-                            "-Wno-missing-field-initializers", "-Wno-unused-parameter", "-Wno-cast-function-type", "-Wno-unused-private-field",
-                            "-Wno-microsoft-exception-spec", "-Wno-extern-c-compat", "-Wno-unused-const-variable", "-Wno-missing-braces", "-fblocks",
-                            "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1", "-DDXMT_PAGE_SIZE=4096",
-                            f"-I{d3d11}", f"-I{d}/src/dxgi", f"-I{d}/src/dxmt", f"-I{d}/src/airconv", f"-I{d}/src/winemetal", f"-I{d}/src/util",
-                            f"-I{d}/include", f"-I{d}/libs", f"-I{t}/gen", "-fsyntax-only", str(d3d11 / tu)], capture_output=True, text=True)
-        if not check(f"{tu} compiles for arm64ec (C++20, the flags of tools/build-d3d11-dll.sh), without a warning",
-                     c.returncode == 0 and "warning:" not in c.stderr):
-            print("\n".join(l for l in c.stderr.splitlines() if "error" in l or "warning" in l)[:3000])
-    shutil.rmtree(t, ignore_errors=True)
-
-# ---- 2. the build recipe
-check("build-d3d11-dll.sh builds d3d11-src.dll from dxmt-d3d11-src with the bridge and its d3d11.def",
-      'V="$(tools/src.sh dxmt-d3d11-src)"' in sh and 'LSFG_BRIDGE=1\nPATCHED_DEF="$V/src/d3d11/d3d11.def"' in sh)
-check("the bridge is compiled into d3d11-src.dll only, which is linked with dxmt-d3d11-src's d3d11.def; the recipe DLL keeps dxmt-base's",
-      'job "$V" "$V/src/d3d11/d3d11_lsfg_bridge.cpp" "$o" d3d11; PATCHED_OBJ+=("$o")' in sh
-      and 'link_dll "$OUT/plain/d3d11.dll" "$OUT/plain/libdxmt.a" "$D/src/d3d11/d3d11.def" "${PLAIN_OBJ[@]}"' in sh
-      and 'link_dll "$OUT/d3d11.dll" "$OUT/libdxmt.a" "$PATCHED_DEF" "${PATCHED_OBJ[@]}"' in sh
-      and '"$CXX" -shared -o "$out" "$@" "$OUT/obj/version.o" "$def" \\' in sh and "d3d11_lsfg_bridge" not in sh.split("D3D11_SRC=(")[1].split(")")[0])
-check("the exports must still be upstream's, plus exactly the bridge's three with the bridge and none of them without",
-      "grep -vxE 'DXMTLsfg(Begin|Run|Abort)' \"$OUT/exports.built.all\" > \"$OUT/exports.built\"" in sh
-      and '[ "$BRIDGE_EXPORTS" = 3 ] || fail' in sh and '[ "$BRIDGE_EXPORTS" = 0 ] || fail' in sh
-      and 'diff "$OUT/exports.upstream" "$OUT/exports.built" > "$OUT/exports.diff"' in sh
-      and 'LC_ALL=C grep -aqF "[lsfg] (Direct3D 12 bridge)" "$OUT/d3d11.dll" || fail' in sh and "[lsfg] (Direct3D 12 bridge)" in BRIDGE)
-
-# ---- 4 and 5. the Direct3D 12 runtime
+# ---- the Direct3D 12 runtime
 d3d12 = (R / "madeira-d3d12/src/pe/madeira_d3d12.c").read_text()
 START = "/* madeira-bcd: Lossless Scaling frame generation for Direct3D 12 games (Porthole port, item 1)."
 block = d3d12[d3d12.index(START):d3d12.index("static ULONG STDMETHODCALLTYPE swap_Release(IDXGISwapChain4 *T) {")]
-run_fn = kit.body(d3d12, "static void mad_present_run(struct mad_swapchain *s, UINT idx) {")
-check("Present calls it in one place, before the game's own drawable is taken",
-      run_fn.count("mad_lsfg_before(") == 1 and run_fn.count("mad_lsfg_show(") == 1
-      and run_fn.index("UINT ngen = mad_lsfg_before(s, src, &lf);") < run_fn.index("drawable = MetalLayer_nextDrawable(s->layer);")
-      and d3d12.count("mad_lsfg_before(") == 2 and d3d12.count("mad_lsfg_show(") == 2)
-check("without the app's variable the first call switches it off for the process, before anything is loaded or made",
-      block.index("if (g_lsfg.state < 0) return 0;") < block.index('GetEnvironmentVariableA("MADEIRA_LSFG_CTL"') < block.index('LoadLibraryA("d3d11.dll")')
-      and '{ g_lsfg.state = -1; return 0; }' in block)
-check("a released swap chain is let go (pointer compare only)",
-      "if (g_lsfg.sc == (const void *)s) g_lsfg.sc = NULL;" in kit.body(d3d12, "static ULONG STDMETHODCALLTYPE swap_Release(IDXGISwapChain4 *T) {")
-      and "const void *sc;" in block and "g_lsfg.sc->" not in d3d12)
 cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
 if not cc or not cxx:
@@ -294,9 +220,6 @@ int main(int argc, char **argv) {
         else:
             print("\n".join(l for l in b.stderr.splitlines() if "error" in l)[:3000])
 
-swift = (R / "app/Madeira/BCDLossless.swift").read_text()
-check("the game page's note names Direct3D 12 too (and, since build 711's text, Vulkan games on KosmicKrisp)",
-      "For Direct3D 11 and 12 games, and for Vulkan games on KosmicKrisp" in swift)
 
 print("FAILED: Lossless Scaling frame generation, Direct3D 12" if failures else "PASS: Lossless Scaling frame generation, Direct3D 12")
 sys.exit(1 if failures else 0)

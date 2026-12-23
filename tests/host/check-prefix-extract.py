@@ -6,20 +6,7 @@
 
 PrefixExtractor.c unpacks the bundled Wine prefix (a gzipped tar) into the app's container. It is built
 here on the host with zlib (with AddressSanitizer and UBSan when clang has them) into a small driver and
-given synthetic archives:
-
-  1. a normal archive (prefix/ stripped, nested directories, a file of exactly one block, an empty file,
-     a ustar prefix field, names that merely contain dots such as "a..b" and "..hidden") unpacks byte for
-     byte and returns 0;
-  2. an entry with a ".." component (first, in the middle, last), or an absolute path, makes it return -1
-     and writes nothing outside the destination; entries before it stay, which is the old behaviour for
-     any failing archive;
-  3. a size field that is not octal, or that does not fit an int, or that would overflow the block
-     padding, returns -1 (before: a negative size skipped the data and read the next block as a header,
-     and a huge one wrapped the padding);
-  4. a directory entry with an empty name does not read before the buffer.
-
-Nothing here changes what a well-formed archive does, so the games' prefix is unchanged.
+given synthetic archives.
 """
 import gzip
 import io
@@ -166,11 +153,6 @@ try:
           r.stderr[-300:])
     check("  and it has a registry and drive_c", (dest / "drive_c").is_dir() and any(dest.glob("*.reg")))
 
-    # the source carries the three guards
-    s = SRC.read_text()
-    check("source: parse_octal refuses an overflow", "INT_MAX >> 3" in s)
-    check("source: the size field is checked against the padding", "size > INT_MAX - BLOCK" in s)
-    check("source: absolute paths and '..' components are refused", "unsafe path rejected" in s and "relname[0] == '/'" in s)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

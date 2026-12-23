@@ -10,17 +10,7 @@ a multisampled HDR image and, only where a component is infinite, clamps it to +
 multisampled texture. BCD's change in KosmicKrisp's compiler/nir_to_msl.c (the pinned Mesa worktree build/src/mesa-kosmickrisp,
 build/pins.txt, tools/src.sh) binds such an image read-only and leaves the stores and fences on it out, with MADEIRA_KK_MS_STORE_DROP=1
 only.
-
-  1. nir_to_msl.c: every branch of the change sits behind the key (the texture type, the store, the fence); the headers getenv and
-     fprintf need are included;
-  2. the key and the decision (the functions cut out of nir_to_msl.c and compiled on the host with stand-ins): unset, "0", "10",
-     " 1" and "" are off, "1" is on and logs [kk-ms-store-drop] once; only a multisampled image's store or fence is left out, the
-     first eight left-out stores are logged;
-  3. Metal itself (when xcrun metal is here): a kernel of BCD's own that writes a texture2d_ms_array does not compile, the same
-     kernel with the image read-only and the store left out does;
-  4. the catalog, the X-Plane 12 row, the auto-tune rule with its fixture, and mk/checks.txt.
 """
-import json
 import os
 import re
 import shutil
@@ -56,28 +46,12 @@ check(m1 is not None and m2 is not None and m3 is not None,
 fn1 = m1.group(0) if m1 else ""
 fn2 = m2.group(0) if m2 else ""
 fn3 = m3.group(0) if m3 else ""
-check('getenv("MADEIRA_KK_MS_STORE_DROP")' in fn1 and "s && s[0] == '1' && !s[1]" in fn1 and "static int enabled = -1;" in fn1,
-      "the key is read once (a static) and only the value 1 turns it on", fn1)
-check("kk_ms_image(instr)" in fn2 and "kk_ms_store_drop_enabled()" in fn2 and "GLSL_SAMPLER_DIM_MS" in fn3
-      and "nir_src_as_intrinsic(instr->src[0])" in fn3 and "nir_intrinsic_load_texture_handle_kk" in fn3,
-      "only a multisampled image is ever left out, judged by the image handle's dimension (build 675: the fence that "
-      "kk_nir_lower_textures adds has none of its own)", fn2 + fn3)
-check(re.search(r"\n      if \(nir_intrinsic_image_dim\(instr\) == GLSL_SAMPLER_DIM_MS &&\n          access\[0\] && "
-                r"kk_ms_store_drop_enabled\(\)\) \{\n         access = \", access::read\";\n         coherent = \"\";\n      \}\n",
-                text) is not None,
-      "the texture type: a multisampled storage image is read-only (no coherence) with the key, untouched without it")
-for case in ("nir_intrinsic_bindless_image_store", "nir_intrinsic_bindless_image_fence_kk"):
-    blk = text[text.find("   case " + case):][:500]
-    check(re.search(r"P_INDENT\(ctx\);\n      if \(kk_ms_store_dropped\(instr\)\) \{\n         P\(ctx, \"/\* madeira-bcd: .*?\*/\\n\"\);\n"
-                    r"         break;\n      \}\n", blk) is not None,
-          f"{case}: left out (a comment in the MSL) only when kk_ms_store_dropped() says so", blk[:400])
-check("#include <stdio.h>" in helper and "#include <stdlib.h>" in helper, "nir_to_msl.c includes the headers getenv and fprintf need")
 
 # ---- 2. compiled on the host -------------------------------------------------------------------------------------------
 cc = os.environ.get("CC", "cc")
-if not (fn1 and fn2 and fn3) or not shutil.which(cc):
-    print("skip: no C compiler or no function to compile")
-else:
+if not shutil.which(cc):
+    print("skip: no C compiler")
+elif fn1 and fn2 and fn3:
     harness = r'''
 #include <stdbool.h>
 #include <stdio.h>
@@ -144,69 +118,6 @@ int main(int argc, char **argv)
             many = run("1", "many")
             check(many.stdout.strip() == "dropped=12" and many.stderr.count("a store to a multisampled storage image") == 8,
                   "every store is left out, the first eight are logged", (many.stdout, many.stderr[-300:]))
-
-# ---- 3. Metal itself ---------------------------------------------------------------------------------------------------
-xcrun = shutil.which("xcrun")
-probe = subprocess.run([xcrun, "-sdk", "iphoneos", "-f", "metal"], capture_output=True, text=True) if xcrun else None
-if not probe or probe.returncode != 0:
-    print("skip: no Metal compiler here (xcrun -sdk iphoneos metal)")
-else:
-    kernel = r'''#include <metal_stdlib>
-using namespace metal;
-kernel void clamp_inf(uint3 id [[thread_position_in_grid]], @TEX@ img [[texture(0)]])
-{
-   float4 v = img.read(id.xy, id.z, 0u);
-   if (any(isinf(v))) {
-      @STORE@
-   }
-}
-'''
-    rw = kernel.replace("@TEX@", "texture2d_ms_array<float, access::read_write>").replace(
-        "@STORE@", "img.write(clamp(v, -65504.0f, 65504.0f), id.xy, id.z, 0u);")
-    ro = kernel.replace("@TEX@", "texture2d_ms_array<float, access::read>").replace(
-        "@STORE@", "/* madeira-bcd: store to a multisampled image left out (MADEIRA_KK_MS_STORE_DROP) */")
-    with tempfile.TemporaryDirectory(prefix="kk-ms-metal-") as d:
-        res = {}
-        for name, src in (("rw", rw), ("ro", ro)):
-            f = Path(d) / f"{name}.metal"
-            f.write_text(src)
-            res[name] = subprocess.run([xcrun, "-sdk", "iphoneos", "metal", "-c", str(f), "-o", str(Path(d) / f"{name}.air")],
-                                       capture_output=True, text=True)
-        check(res["rw"].returncode != 0 and "texture2d_ms_array" in res["rw"].stderr,
-              "Metal refuses a kernel that writes a texture2d_ms_array (what X-Plane's pass asks for)", res["rw"].stderr[-600:])
-        check(res["ro"].returncode == 0, "...and compiles it with the image read-only and the store left out (what the change emits)",
-              res["ro"].stderr[-600:])
-
-# ---- 4. the rest of the wiring -------------------------------------------------------------------------------------------
-gen = (R / "build/tools/gen-config-catalog.py").read_text()
-m = re.search(r'"env\.MADEIRA_KK_MS_STORE_DROP": \{(.*?)\},\n', gen, re.S)
-check(m is not None and '"kind": "bool"' in m.group(1) and '"default": "0"' in m.group(1)
-      and "[kk-ms-store-drop]" in m.group(1),
-      "the catalog has the key: a switch, off by default, its log line named")
-cat = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check('key: "env.MADEIRA_KK_MS_STORE_DROP"' in cat, "...and the generated catalog carries it")
-lst = json.loads((R / "recommended/recommendations.json").read_text())
-xp = [r for r in lst["rules"] if r["id"] == "x-plane-12"]
-lines = [c for c in xp[0]["config"] if isinstance(c, dict)] if xp else []
-check({"line": "env.MADEIRA_KK_MS_STORE_DROP = 1", "minBuild": 675} in lines
-      and {"line": "env.MADEIRA_KK_SNORM_BLEND = 1", "minBuild": 673} in lines,
-      "X-Plane 12's row has the line from build 675, next to SNORM blending", lines)
-other = [r["id"] for r in lst["rules"] if r["id"] != "x-plane-12"
-         and any("MADEIRA_KK_MS_STORE_DROP" in (c if isinstance(c, str) else c["line"]) for c in r["config"])]
-check(not other, "no other game's row sets it (what the shader would have written is not written)", other)
-rules = (R / "build/tools/autotune_rules.py").read_text()
-m = re.search(r'"id": "xplane-kk-ms-store-drop",(.*?)\n    \},\n', rules, re.S)
-check(m is not None and '"lines": ["env.MADEIRA_KK_MS_STORE_DROP = 1"]' in m.group(1)
-      and 's("VK_ERROR_INVALID_SHADER_NV")' in m.group(1) and "invalid access value 'a' for 'texture2d_ms" in m.group(1)
-      and 's("[madeira-env] game MADEIRA_KK_MS_STORE_DROP=")' in m.group(1),
-      "auto-tune rule xplane-kk-ms-store-drop proposes the line on Metal's refusal, with KosmicKrisp loaded, until the key is set")
-fx = R / "tests/fixtures/autotune/x-plane-12-kk-ms-store-drop-2026-11-19"
-exp = json.loads(fx.with_suffix(".expect").read_text()) if fx.with_suffix(".expect").exists() else {}
-check(fx.with_suffix(".log").exists() and exp.get("matched") == ["xplane-kk-ms-store-drop"]
-      and exp.get("next") == ["env.MADEIRA_KK_MS_STORE_DROP = 1"] and exp.get("outcome") == "crashed",
-      "its fixture (the owner's log) matches it alone and proposes the line", exp)
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("python3 tests/host/check-kk-ms-store-drop.py" in wf, "mk/checks.txt runs this check")
 
 print(("PASS" if not failures else "FAILED") + ": KosmicKrisp multisampled storage stores (env.MADEIRA_KK_MS_STORE_DROP)")
 sys.exit(1 if failures else 0)

@@ -3,48 +3,7 @@
 
 On Apple's tile-based GPU every Load and every Store of a render-pass
 attachment is a whole pass over that surface in memory (Horizon Zero Dawn,
-build 493: ~0.9 GB loaded and ~0.95 GB stored a frame at 1408x648). This test
-cuts the replay's pass setup out of madeira_d3d12.c -- the real struct
-mad_cmd and struct mad_exec, exec_end, exec_flush_clear, exec_add_clear,
-exec_same_targets, exec_begin_render and the madeira-bcd render-pass block
-(gpu-traffic, clear-defer, rp-discard, rp-carry) -- compiles it on the host
-against the real winemetal.h with a recording Metal, replays synthetic
-command lists through a loop that carries the real loop's hooks, and checks:
-  - gpu-traffic: bytes by load and store action from pass setup (texel sizes
-    of the common formats, depth and stencil apart);
-  - clear-defer (default on; 0 = the old order exactly): a clear of a texture
-    the open pass does not have leaves the pass open and becomes the Clear
-    load action of the pass that binds it, with no clear-only pass; a clear of
-    one of the pass's own textures still ends it; a barrier naming the
-    texture (or one whose resources were not all recorded, but not one that
-    only adds resource-less UAV barriers), a copy naming it, a pass binding
-    or a clear of the texture through another view, and the list end apply
-    the clear first; with clear-defer = 0 the old order comes back,
-    including the old gap (a dispatch after a barrier ran before the clear);
-  - rp-discard (default off): a whole DiscardResource makes the next pass's
-    Load of that texture DontCare only with the switch on, counted either way;
-    a barrier or an open pass in between, or a partial discard, keeps the Load;
-    a pass with a texture the game discards says Unknown store actions only
-    when winemetal answers op 24, and exec_end sets DontCare exactly when the
-    next use (this list, then the call's later lists) is a whole discard or a
-    whole clear of the aspect, Store otherwise, after the thread's queued
-    encode-batch commands went out and before endEncoding; the traffic moves
-    to "not stored"; the decision follows a carried pass into the next list;
-  - winemetal (dxmt/src/winemetal/unix/winemetal_unix.c): op 24 sits in
-    _madeira_ctl (not forwarded to i386), and its code, compiled with a
-    recording encoder, answers a probe and sets only the actions given;
-  - rp-carry (default off): a pass open at a list end goes on into the next
-    list of the same call when that list's first draw has the same targets
-    and views and only state (viewport and scissor set again) comes between:
-    one encoder, one fence wait and one update instead of one per list;
-    barriers before or after, other targets, a missing scissor, a blend
-    factor left set, diagnostics, an unsynced mode-6 pass, the 48-list batch
-    bound and the call's end keep the boundary; pending clears go along; the
-    census counts what each boundary costs and the next call's continuation
-    (before and after a commit);
-and in the source: where the hooks sit in mad_exec_list and mad_ecl_run,
-DiscardResource is recorded, the perf-log lines, the catalog entries and
-the mk/checks.txt block. Needs clang (or gcc with C23 enums).
+build 493: ~0.9 GB loaded and ~0.95 GB stored a frame at 1408x648).
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
@@ -72,95 +31,18 @@ def func(sig):
 
 # ---- the source -------------------------------------------------------------
 block = between("/* ---- madeira-bcd: render-pass traffic", "/* A clear whose target is not part of the next pass")
-check("render-pass block found", "static void mad_tr_pass(" in block and "static void exec_rp_list_end(" in block
-      and "static void mad_rp_close(" in block)
-check("clear-defer on by default (a kill switch), rp-carry and rp-discard off by default, each read once",
-      'g_clear_defer = mad_cfg_int_pe("clear-defer", 1) ? 1 : 0;' in block
-      and 'g_rp_carry = mad_cfg_int_pe("rp-carry", 0) ? 1 : 0;' in block
-      and 'g_rp_discard = mad_cfg_int_pe("rp-discard", 0) ? 1 : 0;' in block
-      and block.count("if (g_clear_defer < 0)") == 1 and block.count("if (g_rp_carry < 0)") == 1
-      and block.count("if (g_rp_discard < 0)") == 1)
 enum = between("enum mad_ck {", "};") + "};"
-check("MC_DISCARD comes after every older command kind, MC_WBI (WriteBufferImmediate, build 593) after it: the others keep their values",
-      enum.rstrip("};\n ").endswith(
-      "MC_DISCARD,     /* madeira-bcd rp-discard: a DiscardResource (u.discard); the replay only notes it */\n"
-      "    MC_WBI,         /* madeira-bcd: one WriteBufferImmediate value (u.wbi), written by a 4-byte blit copy */"))
-disc = func("static void STDMETHODCALLTYPE list_DiscardResource(")
-check("DiscardResource still counted, recorded for textures only, whole or not",
-      "InterlockedIncrement(&g_discards);" in disc and "if (!r || !r->texture) return;" in disc
-      and "mad_list_push((struct mad_list *)This, MC_DISCARD);" in disc
-      and "c->u.discard.whole = mad_discard_whole(r, region);" in disc)
-loop = between("static void mad_exec_list(struct mad_queue *q, struct mad_list *l, obj_handle_t cb) {", "\n}\n")
-check("replay loop: the pass handed over is taken before the first command",
-      loop.index("exec_rp_list_begin(&e);") < loop.index("for (i = 0; i < l->ncmds; i++) {"))
-check("replay loop: pending clears / discards noted before each command is replayed",
-      "        if ((e.npend | e.rp_ndisc) || c->kind == MC_DISCARD) exec_rp_note(&e, c);   /* madeira-bcd clear-defer, rp-discard */\n"
-      "        switch (c->kind) {" in loop and "case MC_DISCARD: break;" in loop)
-check("replay loop: the list end may hand the open pass over before ending it",
-      "    exec_rp_list_end(&e);   /* madeira-bcd rp-carry: may hand the open pass to the next list */\n"
-      "    if (e.renc) InterlockedIncrement(&g_pass_end_list);\n    exec_end(&e);\n    while (e.npend) exec_flush_clear(&e, 0);" in loop)
-run = func("static void mad_ecl_run(")
-check("mad_ecl_run: one carry slot per call, the next list per list, closed before a 48-list commit and at the end, "
-      "under the submit lock",
-      "memset(&rp_k, 0, sizeof rp_k); q->rp_carry = &rp_k; q->rp_next = NULL;" in run
-      and "if (rp_k.renc && l != rp_want) mad_rp_close(q);" in run
-      and "q->rp_next = mad_rp_next(q, count, lists, i); rp_want = q->rp_next;" in run
-      and run.index("q->rp_next = mad_rp_next(q, count, lists, i);") < run.index("if (l) mad_exec_list(q, l, q->open_cb);")
-      and run.index("mad_rp_close(q);      /* madeira-bcd rp-carry: nothing is carried into a full batch") < run.index("mad_queue_flush(q);   /* bound the batch */")
-      and run.index("mad_rp_close(q); q->rp_carry = NULL; q->rp_next = NULL;") < run.index("LeaveCriticalSection(&ml1021_q->submit_lock);"))
 begin = func("static int exec_begin_render(struct mad_exec *e) {")
-check("exec_begin_render: pending clears outside the pass flushed only with clear-defer = 0 (one of a texture the pass binds "
-      "through another view always); traffic counted per pass",
-      "if (bound || (!here && mad_clear_defer_on())) { k++; continue; }" in begin
-      and "if (e->renc) mad_tr_pass(&rpi, e->rt, e->rtp, e->nrt, e->depth, &e->dp);" in begin)
-addc = func("static void exec_add_clear(")
-check("exec_add_clear: ends the open pass only for its own textures (clear-defer) or always (clear-defer = 0)",
-      "if (e->renc && (!mad_clear_defer_on() || exec_enc_has(e, r))) { InterlockedIncrement(&g_pass_end_clear); exec_end(e); }" in addc)
-perf = func("static void mad_perf_present(void) {")
-check("perf-log prints the gpu-traffic lines; the ml1137 line keeps the prefix abline.py reads",
-      "if (g_perf_presents) mad_tr_report((double)g_perf_presents);" in perf
-      and '"[perf] ml1137 attachments per census frame: load %.1f MB, clear %.1f MB, store %.1f MB, of which next in the list:' in perf
-      and "discarded %.1f MB; DiscardResource calls" in perf)
-check("gpu-traffic lines", '"[perf] gpu-traffic per frame: load %.1f MB, clear %.1f MB, not loaded %.1f MB, store %.1f MB, not stored %.1f MB; "' in block
-      and '"[perf] gpu-traffic list ends per frame with a pass the next list goes on with (store + reload): carried %.1f (%.0f MB), "' in block)
-for name, sig in (("exec_flush_clear", "static void exec_flush_clear(struct mad_exec *e, int i) {"),
-                  ("exec_clear_rects", "static void exec_clear_rects("), ("exec_resolve", "static void exec_resolve(")):
-    check(f"{name} counts its pass", "mad_tr_pass(&rpi," in func(sig))
-census = func("static void f7_store_census(")
-check("the ml1137 census sees a whole discard after a store", "case MC_DISCARD:" in census and "&g_ac_st_discarded" in census)
-check("late stores: only with rp-discard, no capture, a discarded texture attached and op 24 answering",
-      "if (mad_rp_discard_on() && !g_capture_on && exec_rp_late_want(e) && mad_rp_late_ok()) {" in begin
-      and "if (e->rp_late) exec_rp_late_store(e);   /* madeira-bcd rp-discard: the store actions the pass left open */\n"
-          "        MTLCommandEncoder_endEncoding(e->renc);" in func("static void exec_end(struct mad_exec *e) {")
-      and "if (c->u.discard.whole && mad_rp_discard_on()) mad_rp_dset_add(r);" in disc
-      and "q->rp_lists = lists; q->rp_nlists = count;" in run and "rp_want = q->rp_next; q->rp_idx = i;" in run)
 rar = func("static int f6_rar_only(const struct mad_cmd *c) {")
-check("f6-rar: off by default, read once; mode 6 skips the sync only for read-to-read batches, after the census",
-      'g_f6_rar = mad_cfg_int_pe("f6-rar", 0) ? 1 : 0;' in rar
-      and "                f7_census_barrier(&e, c);   /* ml1137: counts only */\n"
-          "                if (f6_rar_only(c)) { InterlockedIncrement(&g_f6_rar_passed); break; }   /* madeira-bcd f6-rar */" in loop)
-need = func("static void f7_need(struct mad_exec *e, UINT8 cls, const struct mad_resource *r) {")
-check("ml1137 state-aware census: a UAV barrier needs pending blits too (ClearUnorderedAccessView is a blit fill)",
-      "cls == BC_RAW_UAV) e->f7_mask |= 1ull << i;" in need and "(cls == BC_RAW_UAV && (e->cenc || e->renc || e->benc))" in need)
 wm_src = root / "dxmt/src/winemetal/unix/winemetal_unix.c"
 if wm_src.exists():
     wm = wm_src.read_text()
-    ctl = wm[wm.index("static NTSTATUS _madeira_ctl(void *args) {"):]
-    ctl = ctl[:ctl.index("\n}\n") + 3]
-    cases = re.findall(r"^\s*case (\d+):", ctl, re.M)
-    wow = wm[wm.index("static NTSTATUS _madeira_ctl_wow64(void *args) {"):]
-    wow = wow[:wow.index("\n}\n") + 3]
-    check("op 24 in _madeira_ctl, once, local mode only; the i386 entry does not forward it",
-          cases.count("24") == 1 and len(cases) == len(set(cases)) and "wmtr_enabled()" in ctl[ctl.index("case 24:"):]
-          and "if (!a->ptr || a->len < sizeof(struct madeira_rp_store_req) || wmtr_enabled()) break;" in ctl
-          and "op == 24" not in wow)
     helper = wm[wm.index("/* madeira-bcd: late render-pass store actions"):wm.index("static NTSTATUS _madeira_ctl(void *args) {")]
     c_code = helper.replace("id<MTLRenderCommandEncoder> enc;", "uintptr_t enc;")
     c_code = c_code.replace("enc = (id<MTLRenderCommandEncoder>)(uintptr_t)r->enc;", "enc = (uintptr_t)r->enc;")
     c_code = c_code.replace("[enc setColorStoreAction:(MTLStoreAction)r->color[i] atIndex:i]", "fake_color(enc, r->color[i], i)")
     c_code = c_code.replace("[enc setDepthStoreAction:(MTLStoreAction)r->depth]", "fake_depth(enc, r->depth)")
     c_code = c_code.replace("[enc setStencilStoreAction:(MTLStoreAction)r->stencil]", "fake_stencil(enc, r->stencil)")
-    check("winemetal's op 24 code has no Objective-C left after translation", "[enc" not in c_code and "id<" not in c_code)
     wm_harness = r'''
 #include <stdio.h>
 #include <stdint.h>
@@ -195,12 +77,6 @@ int main(void) {
                 print(out[:2000])
 else:
     print("note: no dxmt sources; winemetal's op 24 checks are skipped")
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-for key, dflt in (("clear-defer", "1"), ("rp-carry", "0"), ("rp-discard", "0"), ("f6-rar", "0")):
-    check(f"catalog lists {key}, default {dflt}",
-          re.search(r'key: "%s".*kind: \.bool, defaultValue: "%s"' % (re.escape(key), dflt), cat) is not None)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("mk/checks.txt runs this check", "## Check render-pass traffic\npython3 tests/host/check-render-pass-traffic.py\n" in wf)
 
 # ---- the code, run ------------------------------------------------------------
 cmd_struct = between("struct mad_cmd {", "\n};\n") + "\n};\n"

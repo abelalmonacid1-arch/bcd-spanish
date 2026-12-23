@@ -16,21 +16,9 @@ or takes a lock, every inline-SMC fault keeps its log line (auto-tune counts the
 BCD's addition to upstream's WOW64 commit (which enabled the tracker's hot pages but left the module's SyscallHandler without
 IsHotSMCCodePage, so blocks on a hot page were not checked): the WOW64 handler answers IsHotSMCCodePage (guest page in, host page to the
 tracker) and, as the ARM64EC module does, a fault on an already hot page skips the inline single step.
-
-Checks (FEX tree: $FEX_SRC, FEX/ of this checkout, ~/madeira-bcd/FEX; skipped without it):
-  - the source of both modules and of FEXCore: the defaults, the exact key reading, the log lines printed only when on, the sampling only
-    with the key on (the unsampled line text is the old one), the call-ret limiter default, the WOW64 override and its address conversion;
-  - the tracker's hot-page table (EnableHotSMCPages, IsHotSMCPage, CountSMCWriteFault, ForgetHotSMCPages cut out of InvalidationTracker.cpp
-    and run on the host with a fake clock): threshold 0 never counts, never reads the clock and never marks a page; N faults inside the window
-    make exactly the Nth one hot; a gap longer than the window restarts the count; two pages that share a slot evict each other; a 65th hot
-    page is refused; freed pages are forgotten and their slot is reused; page 0 is ignored;
-  - IosSkipInvalidationCallRetReset (cut out of Core.cpp, fake clock): unset, empty, "0" or a word never skips and never reads the counter
-    frequency; N skips a second reset of the same thread within N ms and not after; another thread is not affected;
-  - the settings catalog entries (both off), the auto-tune rules and their fixtures, and CI runs this check.
-The host run is skipped when no C++ compiler is found.
 """
 from pathlib import Path
-import json, os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -42,87 +30,24 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-fex-hot-smc-pages.py" in wf)
-cat = (root / "build/tools/gen-config-catalog.py").read_text()
-for key, kind in (("MADEIRA_SMC_HOT_PAGE", "int"), ("MADEIRA_CALLRET_RESET_RATE", "int")):
-    entry = cat[cat.index('"env.%s"' % key):] if ('"env.%s"' % key) in cat else ""
-    entry = entry[:entry.index("},\n") + 3] if entry else ""
-    check(f"the settings catalog lists {key}, off by default", f'"kind": "{kind}"' in entry and '"default": "0"' in entry, entry[:300])
-
-rules = (root / "build/tools/autotune_rules.py").read_text()
-check("auto-tune: the protector counter loop tries the key, and the old verdict stays for a session that already had it",
-      '"id": "protector-incode-counter-hot-page"' in rules and '"env.MADEIRA_SMC_HOT_PAGE = 64"' in rules
-      and '"id": "protector-incode-counter-loop"' in rules)
-fix = root / "tests/fixtures/autotune"
-for name, want in (("far-cry-primal-protector-counter-2026-10-28", "trying"), ("watch-dogs-2-protector-counter-2026-10-29", "trying"),
-                   ("far-cry-primal-protector-counter-hot-on-synthetic", "known")):
-    p = fix / (name + ".expect")
-    exp = json.loads(p.read_text()) if p.exists() else {}
-    check(f"fixture {name}: {want}", exp.get("status") == want, exp.get("status"))
-
 cands = ([Path(os.environ["FEX_SRC"]).expanduser()] if os.environ.get("FEX_SRC") else []) + [root / "FEX", Path("~/madeira-bcd/FEX").expanduser()]
 fex = next((c for c in cands if (c / "Source/Windows/Common/InvalidationTracker.cpp").is_file()), None)
 if fex is None:
-    print("skip the FEX part: no FEX tree (set FEX_SRC)")
-    print("PASS: FEX hot SMC pages" if ok else "FAILED: FEX hot SMC pages")
-    sys.exit(0 if ok else 1)
+    sys.exit("FAILED: FEX hot SMC pages: no FEX tree (set FEX_SRC)")
 
-ec = (fex / "Source/Windows/ARM64EC/Module.cpp").read_text()
-wow = (fex / "Source/Windows/WOW64/Module.cpp").read_text()
 core = (fex / "FEXCore/Source/Interface/Core/Core.cpp").read_text()
 trk = (fex / "Source/Windows/Common/InvalidationTracker.cpp").read_text()
 hdr = (fex / "Source/Windows/Common/InvalidationTracker.h").read_text()
 
-for name, text in (("ARM64EC", ec), ("WOW64", wow)):
-    check(f"{name}: off unless the key names a number, read once at start",
-          text.count("uint32_t HotThreshold = 0;") == 1 and text.count('getenv("MADEIRA_SMC_HOT_PAGE")') == 1
-          and "HotThreshold = static_cast<uint32_t>(strtoul(Hot, nullptr, 0));" in text and "uint32_t HotThreshold = 64;" not in text)
-    i = text.index("uint32_t HotThreshold = 0;")
-    blk = text[i:text.index("  }\n  ImageTracker.emplace", i)]
-    check(f"{name}: the [smc-hot] line is printed only when on, and the tracker is told the threshold",
-          "InvalidationTracker->EnableHotSMCPages(HotThreshold);" in blk and "if (HotThreshold) {\n      LogMan::Msg::EFmt(\"[smc-hot]" in blk
-          and blk.count("[smc-hot]") == 1)
-check("ARM64EC: the unsampled inline-SMC line is the old text, sampling only with the key on",
-      '''if (!InvalidationTracker->HotSMCPagesEnabled()) {
-          LogMan::Msg::DFmt("Handled inline self-modifying code: pc: {:X} rip: {:X} fault: {:X}", NativeContext->Pc,
-                            Thread->CurrentFrame->State.rip, FaultAddress);
-        } else {''' in ec and "InlineN <= 16 || (InlineN % 4096) == 0" in ec)
-check("ARM64EC: a fault on an already hot page skips the inline single step", "if (!SmcHotPage && CTX->IsAddressInCodeBuffer(Thread, NativeContext->Pc)" in ec
-      and "HandleRWXAccessViolation(Thread, NativeContext->Pc, FaultAddress, &SmcHotPage)" in ec)
-check("ARM64EC: IsHotSMCCodePage asks the tracker for the alias's PE page too",
-      "bool IsHotSMCCodePage(uint64_t Address) override {" in ec and "InvalidationTracker->IsHotSMCPage(OrigAddr)" in ec)
-# lead (round 632): with MADEIRA_SMC_HOT_PAGE off no page can be hot, so both overrides answer false before any lookup
-check("ARM64EC: IsHotSMCCodePage answers false at once while hot pages are off",
-      "bool IsHotSMCCodePage(uint64_t Address) override {\n    // madeira-bcd (round 632): no page can be hot while MADEIRA_SMC_HOT_PAGE is off, so a compile asks nothing more.\n"
-      "    if (!InvalidationTracker->HotSMCPagesEnabled()) {\n      return false;\n    }\n#ifdef FEX_IOS_HOST" in ec)
-check("WOW64: IsHotSMCCodePage answers for the guest page through the window, and false at once while hot pages are off",
-      "bool IsHotSMCCodePage(uint64_t Address) override {\n    return InvalidationTracker->HotSMCPagesEnabled() && "
-      "InvalidationTracker->IsHotSMCPage(GuestWindow::ToHost(Address));\n  }" in wow)
-check("WOW64: a fault on an already hot page skips the inline single step",
-      "HandleRWXAccessViolation(Thread, Context->Pc, FaultAddress, &SmcHotPage)" in wow and "if (!SmcHotPage && CTX->IsAddressInCodeBuffer(Thread, Context->Pc)" in wow)
-check("FEXCore asks IsHotSMCCodePage only for the mtrack mode and treats a hot page like SMCChecks=full",
-      "Config.SMCChecks == FEXCore::Config::CONFIG_SMC_MTRACK && SyscallHandler" in core
-      and "Config.SMCChecks == FEXCore::Config::CONFIG_SMC_FULL || Block.ForceFullSMCDetection || HotSMCBlock" in core)
-_c = trk[trk.index("bool InvalidationTracker::CountSMCWriteFault(uint64_t Page) {"):]
-_c = _c[:_c.index("\n}\n")]
-check("the fault counter returns before it reads a clock or takes the lock when off",
-      _c.index("if (!HotPageThreshold) {\n    return false;\n  }") < _c.index('mrs %0, cntvct_el0') < _c.index("std::scoped_lock Lock(HotPagesLock);"))
-check("the call-ret limiter is off unless the key names a number, and reads the frequency only then",
-      "uint64_t Ms = 0;" in core and "uint64_t Ms = 50;" not in core and "if (Ms) {\n      __asm volatile(\"mrs %0, cntfrq_el0\"" in core)
-
 cxx = shutil.which("clang++") or shutil.which("c++") or shutil.which("g++")
 if not cxx:
-    print("skip the host run: no C++ compiler")
-    print("PASS: FEX hot SMC pages" if ok else "FAILED: FEX hot SMC pages")
-    sys.exit(0 if ok else 1)
+    sys.exit("FAILED: FEX hot SMC pages: no C++ compiler")
 
 # ---- the tracker's table ---------------------------------------------------------------------------------------------------------
 a = trk.index("void InvalidationTracker::EnableHotSMCPages(uint32_t Threshold) {")
 b = trk.index("void InvalidationTracker::ForgetHotSMCPages(uint64_t Begin, uint64_t End) {")
 funcs = trk[a:trk.index("\n}\n", b) + 3]
 CLK = '  __asm volatile("mrs %0, cntvct_el0" : "=r"(Now));\n  __asm volatile("mrs %0, cntfrq_el0" : "=r"(Frequency));\n'
-check("the counter reads the virtual counter and its frequency", CLK in funcs)
 funcs = funcs.replace(CLK, "  Now = FakeNow;\n  ClockReads++;\n  Frequency = 1000;\n")
 members = hdr[hdr.index("  static constexpr size_t HotFaultSlots = 64;"):hdr.index("// Slots of HotPages in use (high-water mark)\n") + len("// Slots of HotPages in use (high-water mark)\n")]
 acc_a = hdr.index("  bool HotSMCPagesEnabled() const {")
@@ -229,7 +154,6 @@ la = core.index("static bool IosSkipInvalidationCallRetReset(FEXCore::Core::Inte
 lfn = core[la:core.index("\n}\n", la) + 3]
 LNOW = '  __asm volatile("mrs %0, cntvct_el0" : "=r"(Now));\n'
 LFRQ = '      __asm volatile("mrs %0, cntfrq_el0" : "=r"(Frequency));\n'
-check("the limiter reads the counter and the frequency", LNOW in lfn and LFRQ in lfn)
 lfn = lfn.replace(LNOW, "  Now = LNow;\n").replace(LFRQ, "      Frequency = 1000;\n      FreqReads++;\n")
 
 L_HARNESS = r'''

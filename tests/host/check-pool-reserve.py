@@ -5,19 +5,6 @@
 """The JIT pool's range reserved at exec time (pool-bss) and the dropped mode-A floor (pool-floor = 0);
 branch pool-reserve, 2026-10-18 (docs/research/open-fork-2026-10-18/playport.md §3 P1.2-P1.3).
 
-Source contracts (every host):
-  - JITAllocator.c: BCD_POOL_BSS_MB is 0 unless the build defines it, the reservation exists only
-    under `#if BCD_POOL_BSS_MB > 0`, as a 16 KB-aligned zero-fill section of its own segment
-    (__BCDPOOL), sized 1152-1408 MB; the image-load constructor asks it first and otherwise runs as
-    before; without the define bcd_pool_reserve_at_load() is `return 0`;
-  - StikJITHelper.allocatePool: without a reservation (the default build) and without pool-floor = 0
-    every step it took before is unchanged (32 pin chunks, the 0x119000000 floor, the placeholder,
-    the census in the same block, the same request loop); the slice is released right before the
-    request and the rest given back right after it; every pool it returns passes floorAliasChecked,
-    which does nothing unless pool-floor = 0; the split regions keep their guards (no gap holding
-    the executable window, region C only above it);
-  - mk/checks.txt runs this check.
-
 Compiled (xcrun clang, iOS SDK): JITAllocator.c with and without the define; the default object has
 no __BCDPOOL section or reservation symbol; 1152 gives a zero-fill section of exactly 1152 MB;
 out-of-range sizes do not compile.
@@ -25,8 +12,7 @@ out-of-range sizes do not compile.
 Arithmetic: for the slides of the alpha logs (iOS 27, 0.14-76.8 MB) and the largest one (80 MB), the
 slice never touches the executable window, stays inside the reservation, keeps the floor when it is
 on (624 MB), and gives 864 MB or more with pool-floor = 0; the parts given back are exactly the
-reservation less the slice and the window (random cases too); the reservation covers the window at
-every slide, and the image's end stays at least 64 MB under the lowest main-thread stack mapping.
+reservation less the slice and the window (random cases).
 
 Run on this Mac (C, cc): a harness built from JITAllocator.c's own pool-reserve functions with a real
 __BCDPOOL segment declared as the app declares it. Untouched, it adds no footprint and no resident
@@ -49,8 +35,6 @@ root = Path(__file__).resolve().parents[2]
 app = root / "app/Madeira"
 alloc = (app / "JITAllocator.c").read_text()
 header = (app / "JITAllocator.h").read_text()
-stik = (app / "StikJITHelper.swift").read_text()
-workflow = (root / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -60,125 +44,15 @@ def check(label, cond, detail=""):
     ok = ok and bool(cond)
 
 
-def braced(text, signature):
-    start = text.index(signature)
-    i = text.index("{", start)
-    depth = 0
-    while True:
-        depth += (text[i] == "{") - (text[i] == "}")
-        i += 1
-        if depth == 0:
-            return text[start:i]
-
-
-def code(text):
-    """Swift text without // comments (a // inside a string literal stays)."""
-    out = []
-    for line in text.splitlines():
-        head = line.split("//")[0]
-        out.append(line if head.count('"') % 2 else head)
-    return "\n".join(out)
-
-
 MB = 1 << 20
 WIN, WIN_SIZE, FLOOR = 0x140000000, 0x8000000, 0x119000000
 
-# ---- source contracts: JITAllocator.c ---------------------------------------------------------
-check("BCD_POOL_BSS_MB is 0 unless the build defines it",
-      "#ifndef BCD_POOL_BSS_MB\n#define BCD_POOL_BSS_MB 0\n#endif" in alloc)
-gated = alloc[alloc.index("#if BCD_POOL_BSS_MB > 0"):]
-gated = gated[:gated.index("#endif") + 6]
-check("the reservation exists only under #if BCD_POOL_BSS_MB > 0, in a zero-fill section of its own segment, 16 KB aligned",
-      '__attribute__((used, aligned(0x4000), section("__BCDPOOL,__reserve,zerofill")))' in gated
-      and "unsigned char bcd_jit_pool_reservation[(unsigned long)BCD_POOL_BSS_MB << 20];" in gated
-      and alloc.count("bcd_jit_pool_reservation[") == 1)
-check("its size is bounded to 1152-1408 MB at compile time",
-      "_Static_assert(BCD_POOL_BSS_MB >= 1152 && BCD_POOL_BSS_MB <= 1408," in gated)
-check("without the define bcd_pool_reserve_at_load() returns 0",
-      "#else\nstatic int bcd_pool_reserve_at_load(void) { return 0; }\n#endif" in gated)
-claim = braced(alloc, "__attribute__((constructor(101), used)) static void madeira_early_va_claim(void)")
-body = [l.strip() for l in claim.splitlines()[1:] if l.strip() and not l.strip().startswith(("{", "const ", "vm_address_t", "vm_size_t"))]
-check("the image-load constructor asks it first, and otherwise runs as before",
-      body and body[0].startswith("if (bcd_pool_reserve_at_load()) return;")
-      and claim.count("bcd_pool_reserve_at_load") == 1
-      and "vm_allocate(mach_task_self(), &a, winsz, VM_FLAGS_FIXED)" in claim)
-keep = braced(alloc, "int bcd_pool_res_keep(unsigned long base, unsigned long size)")
-check("at load: pool-bss = 0 gives it back, otherwise it is kept PROT_NONE with the window inside it (or given back when it is not)",
-      'madeira_cfg_bool("pool-bss", 0)' in keep and "bcd_pool_res_load_setting == 0" in keep
-      and "base + size < BCD_POOL_RES_WIN + BCD_POOL_RES_WIN_SIZE" in keep and "VM_PROT_NONE" in keep
-      and "madeira_early_window_base = BCD_POOL_RES_WIN;" in keep)
-check("JITAllocator.h declares the plan, rest, release, give-back, keep and self-test functions",
-      all(s in header for s in ("int bcd_pool_res_plan(", "int bcd_pool_res_rest(", "int bcd_pool_res_release(",
-                                "int bcd_pool_res_give_back(", "int bcd_pool_res_keep(", "int bcd_pool_rw_rx_selftest(")))
-
-# ---- source contracts: StikJITHelper.allocatePool ---------------------------------------------
-pool = code(braced(stik, "static func allocatePool("))
-check("the plan is asked before the pin chunks, with the floor the census uses",
-      "let reservePlan = PoolReserve.planForPool(wanted: poolSize, floor: floorOff ? 0x100000000 : 0x119000000)" in pool
-      and pool.index("PoolReserve.planForPool(") < pool.index("for i in 0..<maxChunks"))
-check("without pool-floor = 0: 32 pin chunks and the 0x119000000 floor, as before",
-      "let maxChunks = floorOff ? 0 : 32" in pool and "let goodLow = floorOff ? 0x100000000 : 0x119000000" in pool
-      and "let pinTarget: vm_address_t = 0x119000000" in pool)
-check("without a plan the census block runs as it did (it only replaced `do {`)",
-      "if reservePlan == nil {" in pool and pool.count("if reservePlan == nil {") == 1
-      and "ml1036: free holes >=64MB in [0x%lx,0x7000000000) with the window held: " in pool)
-check("the slice comes free right before the request and the rest goes back right after it",
-      pool.index("if let plan = reservePlan { poolSize = PoolReserve.releaseSlice(plan) }")
-      < pool.index("for attempt in 0..<3 {") < pool.index("requestRegion(attemptSize, attempt: attempt, region: \"A\")")
-      < pool.index("if let plan = reservePlan { PoolReserve.finish(plan, rx: rxPtrOpt, size: poolSize) }"))
-check("the request itself is unchanged (the same two requestRegion calls, placement checks and re-rolls; "
-      "six in the file, as check-jit-no-debugger counts them)",
-      "if a >= goodLow && !inGuestWindow && !hitsExeWindow {" in pool and pool.count("requestRegion(") == 2
-      and code(stik).count("requestRegion(") == 6)
-returns = re.findall(r"\n(\s*)return \(rx: rxPtr, rw: rwPtr, size: (\w+)\)", pool)
-# build 666 (pull request #55): `taggedPool ||` in front (the tagged pool ran the same self-test per region in prepareTaggedPool before it
-# could get here) and the tagged pool's "published" mark between the check and the return; without pool-tagged both do nothing
-guards = re.findall(r"guard taggedPool \|\| floorAliasChecked\(floorOff, rx: rxPtr, rw: rwPtr, size: (\w+)\) else \{ return nil \}[^\n]*\n"
-                    r"\s*taggedPublished = true\n\s*return \(rx: rxPtr, rw: rwPtr, size: (\w+)\)", pool)
-check("every pool allocatePool returns passed floorAliasChecked first", len(returns) == 4 and len(guards) == 4
-      and all(a == b for a, b in guards) and "guard prepareTaggedPool(" in pool, str(returns))
-fac = code(braced(stik, "private static func floorAliasChecked("))
-check("floorAliasChecked does nothing unless pool-floor = 0; a failed self-test refuses the launch",
-      "guard floorOff || taggedPool else { return true }" in fac and "guard !taggedPool || poolFailure == nil else { return false }" in fac
-      and "bcd_pool_rw_rx_selftest(" in fac
-      and "poolTaken = false" in fac and "poolFailure =" in fac)
-plan_src = code(braced(stik, "static func planForPool("))
-check("in a build without a reservation planForPool only says so (when pool-bss is set) and returns nil",
-      plan_src.index("guard built != 0 else {") < plan_src.index("bcd_pool_res_give_back(")
-      and re.search(r"guard built != 0 else \{\s*if on \{\s*LogStore\.shared\.log\([^}]*\}\s*return nil\s*\}", plan_src))
-check("a held reservation not used by this game goes back (but the window) before anything is placed",
-      "guard on else {" in plan_src and "bcd_pool_res_give_back(0, 0, BCD_POOL_RES_DROPPED)" in plan_src)
-floor_src = code(braced(stik, "static func floorOff()"))
-req_src = code(braced(stik, "static func requested()"))
-check("pool-floor and pool-bss are read per game (the game's file wins over bcd.cfg); only 0 drops the floor, only 1 uses the reservation",
-      'MadeiraConfig.gameValue("pool-floor") ?? MadeiraConfig.get("pool-floor")' in floor_src
-      and '["0", "off", "no", "false"].contains(v)' in floor_src
-      and 'MadeiraConfig.gameValue("pool-bss") ?? MadeiraConfig.get("pool-bss")' in req_src
-      and '["1", "on", "true", "yes"].contains(v)' in req_src)
-second = code(braced(stik, "private static func takeSecondRegion("))
-low = code(braced(stik, "private static func takeLowRegion("))
-check("the split regions keep their guards: no gap holding the window (B, M), region C only above it",
-      "let gapHitsWindow = aEnd < exeWindow.base + exeWindow.size && best.base > exeWindow.base" in second
-      and "guard poolRx >= exeWindow.base + exeWindow.size else {" in low)
-
-# ---- the checks ----------------------------------------------------------------------------------
-check("mk/checks.txt runs this check", "python3 tests/host/check-pool-reserve.py" in workflow)
-
-# ---- arithmetic: slides, the window, the stack ------------------------------------------------
-# Build 571: __TEXT + __DATA_CONST + __DATA = 0x4914000 (73.1 MB) before __BCDPOOL, __LINKEDIT 0x13f0000.
-# Alpha logs (iOS 27; ~/madeira-local/intake/2026-10-17): the map's lowest address (= image base) and
-# the lowest mapping of the main thread's stack seen at the largest slide.
-OFFSET, LINKEDIT, DYLD = 0x4918000, 0x13f0000, 6 * MB      # dyld: up to 4 MB of slide plus its own ~2 MB
+# ---- arithmetic: the image's slides ------------------------------------------------------
+# Build 571: __TEXT + __DATA_CONST + __DATA = 0x4914000 (73.1 MB) before __BCDPOOL.
+# Alpha logs (iOS 27; ~/madeira-local/intake/2026-10-17): the map's lowest address (= image base).
+OFFSET = 0x4918000
 SLIDES = [0x24000, 0x3dc000, 0x444000, 0x78c000, 0xb38000, 0x27e0000, 0x2940000, 0x2fec000, 0x4394000,
           0x44c0000, 0x4ccc000, 0x5000000 - 0x4000]
-STACK_LOW_AT_MAX_SLIDE = 0x16b000000 - (0x5000000 - 0x4ccc000)    # 0x16b000000 at 76.8 MB, moved down to 80 MB
-for size_mb in (1152, 1408):
-    size = size_mb * MB
-    ends = [0x100000000 + s + OFFSET + size + LINKEDIT + DYLD for s in SLIDES]
-    check(f"{size_mb} MB: the window is inside the reservation at every slide and image size",
-          0x100000000 + size >= WIN + WIN_SIZE and all(0x100000000 + s + OFFSET + 256 * MB <= WIN for s in SLIDES))
-    check(f"{size_mb} MB: the image and dyld end at least 64 MB under the lowest main-thread stack mapping "
-          f"(at 80 MB: 0x{max(ends):x} vs 0x{STACK_LOW_AT_MAX_SLIDE:x})", max(ends) + 64 * MB <= STACK_LOW_AT_MAX_SLIDE)
 
 # ---- compiled: JITAllocator.c with and without the define (iOS SDK) ---------------------------
 sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True).stdout.strip() \

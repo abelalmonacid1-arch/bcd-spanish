@@ -2,31 +2,16 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""The display truth in every log (round 626, agent H S1; Hollow Knight: Silksong DF0537 = GXX35R, build 625, iPad17,1).
+"""The display rate meter in the log (DisplayRateMeter, cut from app/Madeira/ProMotionIntent.swift, compiled and run on the host).
 
-A player saw 120 FPS on the HUD and a game that looked like 60. The logs could not say what iOS granted: the two "[promote]" lines
-went to stderr before stderr reaches the log, and has30Cap's first read published intent 0 over the intent apply(mode:) had set
-(37 archive logs print display_intent=0Hz in MAX, RAW or the 40 cap). Log text only; nothing here changes pacing:
-  * ProMotionIntent.setActive logs "[promote] display link armed ..." / "released" through LogStore (no stderr), apply(mode:) logs
-    one "[promote] apply ..." line, and tick(_:) feeds DisplayRateMeter, which logs what the link was granted ("granted N Hz",
-    "-- BELOW the request") and what the main run loop received ("arrived", "-- callbacks arrived late"), 12 lines a session at most;
-  * LibraryModel.begin logs "[display-rate] session start: ..." after applying the pacing;
-  * has30Cap's initialiser publishes the last intent instead of 0;
-  * win32u's "[vmode] synthesized CURRENT = WxH @NHz" says the rate Windows programs are told.
-
-Checks: the strings and call sites above; the meter (cut from ProMotionIntent.swift between "display-rate-meter:begin" and
-"display-rate-meter:end", Foundation only) compiled with a harness: 120 Hz gives one line after 2 s and stays quiet, 60 Hz granted for
-120 asked is flagged BELOW, a move 60 -> 120 is logged once more, a late main thread is told apart, a long pause is not read as a low
-rate, never more than 12 lines, the first callbacks log nothing; the names other checks grep stay (holdMaximum, has30Cap,
-ThermalPacing); CI runs this check.
+The meter logs what the display link was granted ("granted N Hz", "-- BELOW the request") and what the main run loop received
+("arrived", "-- callbacks arrived late"), 12 lines a session at most.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 pm = (root / "app/Madeira/ProMotionIntent.swift").read_text()
-lib = (root / "app/Madeira/Library.swift").read_text()
-sp = (root / "build/win32u-unix/sysparams_ios.c").read_text()
 ok = True
 
 
@@ -36,35 +21,9 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-check("no [promote] line goes to stderr any more (a session's first stderr is not in the log yet)", 'fputs("[promote]' not in pm)
-check("setActive logs the link armed and released through LogStore",
-      'LogStore.shared.log("[promote] display link armed preferred=' in pm and 'LogStore.shared.log("[promote] display link released")' in pm)
-check("apply(mode:) records the intent and logs it once per call", "lastIntent = hz" in pm
-      and 'LogStore.shared.log("[promote] apply mode=\\(mode) intent=\\(hz)Hz panel_max=\\(panelMaxFPS)Hz hold-in-60-cap=\\(holdMaximum ? 1 : 0)")' in pm)
-init = pm[pm.index("static var has30Cap: Bool = {"):]
-init = init[:init.index("}()")]
-check("has30Cap's first read publishes the last intent, not 0 (DXMT's [frame] line said intent 0 while the link ran)",
-      "madeira_set_display_max_fps(Int32(panelMaxFPS), Int32(lastIntent))" in init and "madeira_set_display_max_fps(Int32(panelMaxFPS), 0)" not in init)
-tick = pm[pm.index("@objc private func tick(_ sender: CADisplayLink)"):]
-tick = tick[:tick.index("\n    }\n") + 6]
-check("tick(_:) feeds the meter with the link's own timestamps and logs what it returns",
-      "meter.note(timestamp: sender.timestamp, targetTimestamp: sender.targetTimestamp" in tick and "LogStore.shared.log(line)" in tick)
-check("a new link starts a new measurement", "meter.reset()" in pm[pm.index("func setActive("):pm.index("static func maxHz(for mode: Int32)")])
-check("the names other checks read are kept", "static var holdMaximum: Bool" in pm and "static var has30Cap: Bool" in pm
-      and "final class ThermalPacing {" in pm and 'MadeiraConfig.flag("MADEIRA_PROMOTE", fallback: false)' in pm)
-beg = lib[lib.index("ProMotionIntent.apply(mode: entry.effectiveFPSMode)"):]
-beg = beg[:600]
-check("LibraryModel.begin logs the session's display rate after applying the pacing",
-      'LogStore.shared.log("[display-rate] session start: limit=' in beg and "reported-to-Windows=\\(ProMotionIntent.reportedHz(for: entry.effectiveFPSMode)) Hz" in beg)
-check('win32u says the rate Windows programs are told ("[vmode] synthesized CURRENT = WxH @NHz")',
-      'dprintf(2, "[vmode] synthesized %s = %dx%d @%uHz\\n",' in sp and "(unsigned int)devmode->dmDisplayFrequency" in sp)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-display-rate.py" in wf)
-
 b = pm.index("// display-rate-meter:begin")
 e = pm.index("// display-rate-meter:end")
 meter = pm[b:e]
-check("the meter is pure (Foundation only)", "UIScreen" not in meter and "CADisplayLink" not in meter and "LogStore" not in meter)
 HARNESS = r'''
 import Foundation
 var failed = 0

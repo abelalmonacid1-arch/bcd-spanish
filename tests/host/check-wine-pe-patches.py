@@ -3,29 +3,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""The Wine changes of the rebuilt 64-bit Wine set (round 2026-11-15), as committed in the wine submodule: each is in its files and they compile.
+"""The Wine loader's import diagnostics, [import-stub] and [delay-fail] detail (log only), as committed in the wine submodule.
 
-  ntdll [rtcs] CPU area guard     the `[rtcs] pre:` argument is not read through a NULL CPU area
-  loader import diagnostics       round 660 M024 (d) / M093: [import-stub] and [delay-fail] detail (log only)
-  import-appdir                   round 669 (B S7, Doki Doki Literature Club): [import-miss] (log only) and the keyed application-folder search
-  MessageBoxTimeout               round 660 M106: MessageBoxTimeoutA/W honour the timeout (keyless)
-  wintrust diagnostics            round 660 M072: [wintrust] (log only)
-  wintrust code-signing root pin  round 707 M3 S18: env.MADEIRA_CODESIGN_ROOTS, one pinned code-signing root for wintrust's own chains (MGSV)
-  wow64 NULL SID                  Garry's Mod
-  mf session keep node            2026-11-25, Wine pull request #78 (wenze-allen): a session keeps a renderer node whose allocator fails
-  wm_reader compressed streams    same pull request: the sync reader's compressed samples per stream; a failed reinit keeps its streams
-  mfplat d3d9 discard copy        same pull request: ContiguousCopyFrom of a d3d9 surface buffer locks with D3DLOCK_DISCARD
-  (tests/host/check-wine-mf-patches.py checks those three further: what each changes and the compile with the i386 flags)
-
-For each: its marker is in its files as pinned (read with git show, so a tree an earlier step changed does not matter), and with llvm-mingw and a Wine build
-tree (wine/build-arm64ec, ~/madeira-bcd/wine/build-arm64ec) each file compiles with the module's own flags without an error. What the changes do is read from the
-files: the application-folder search only behind its key, the MessageBoxTimeout timer, the wow64 NULL SID answer, the capped wintrust logs, the rtcs guard. The
-loader's probe, cut out of loader.c together with the loader's real find_name_in_exports, runs on the host over a made-up export directory: a sorted table, a name
-that is not there, an UNSORTED table (the loader's binary search misses a name a plain walk finds: the case the diagnostic is for), an ordinal, and the
-once-per-pair cap.
+The loader's probe, cut out of loader.c (read with git show) together with the loader's real find_name_in_exports, runs on the host over a made-up export
+directory: a sorted table, a name that is not there, an UNSORTED table (the loader's binary search misses a name a plain walk finds: the case the diagnostic is
+for), an ordinal, and the once-per-pair cap.
 """
 from pathlib import Path
-import json
 import os
 import re
 import shutil
@@ -49,9 +33,8 @@ for cand in (root / "wine", Path(os.environ.get("WINE_SRC", "/nonexistent")), Pa
         wine = cand
         break
 if not wine:
-    print("SKIP: no pinned wine checkout (wine/, WINE_SRC or ~/madeira-bcd/wine)")
-    print("PASS: wine PE patches (static part)")
-    sys.exit(0)
+    print("FAILED: no pinned wine checkout (wine/, WINE_SRC or ~/madeira-bcd/wine)")
+    sys.exit(1)
 
 
 def pinned(rel):
@@ -59,162 +42,11 @@ def pinned(rel):
     return r.stdout if r.returncode == 0 else None
 
 
-# each change: its files, and the markers that say it is in them
-CHANGES = {
-    "ntdll [rtcs] CPU area guard": ["dlls/ntdll/signal_arm64ec.c"],
-    "loader import diagnostics": ["dlls/ntdll/loader.c", "dlls/ntdll/exception.c"],
-    "import-appdir": ["dlls/ntdll/loader.c"],
-    "MessageBoxTimeout": ["dlls/user32/msgbox.c"],
-    "wintrust diagnostics": ["dlls/wintrust/wintrust_main.c", "dlls/wintrust/softpub.c"],
-    "wintrust code-signing root pin": ["dlls/wintrust/softpub.c"],
-    "wow64 NULL SID": ["dlls/wow64/security.c"],
-    "mf session keep node": ["dlls/mf/session.c"],
-    "wm_reader compressed streams": ["dlls/winegstreamer/wm_reader.c"],
-    "mfplat d3d9 discard copy": ["dlls/mfplat/buffer.c"],
-}
-MARKERS = {
-    "ntdll [rtcs] CPU area guard": ("Native threads can have no EC CPU area.",),
-    "loader import diagnostics": ("madeira-bcd: [import-stub]",),
-    "import-appdir": ("madeira-bcd: [import-miss]",),
-    "MessageBoxTimeout": ("madeira-bcd: MessageBoxTimeout",),
-    "wintrust diagnostics": ("madeira-bcd: [wintrust]",),
-    "wintrust code-signing root pin": ("madeira-bcd: code-signing root pin",),
-    "wow64 NULL SID": ("madeira-bcd: NULL SID",),
-    "mf session keep node": ("madeira-bcd: mf-session-keep-node-v1",),
-    "wm_reader compressed streams": ("madeira-bcd: wmreader-compressed-streams-v1",),
-    "mfplat d3d9 discard copy": ("madeira-bcd: mfplat-d3d9-discard-copy-v1",),
-}
-
-
-def tool(*names):
-    for tc in sorted((Path.home() / "madeira-bcd/toolchains").glob("llvm-mingw-*/bin")) + sorted((root / "toolchains").glob("llvm-mingw-*/bin")):
-        for n in names:
-            if (tc / n).is_file():
-                return str(tc)
-    return None
-
-
-def build_dir(arch):
-    cands = [wine / ("build-" + arch)]
-    if wine == Path.home() / "madeira-bcd/wine":
-        cands.append(Path.home() / "madeira-bcd/wine" / ("build-" + arch))
-    for cand in cands:
-        if (cand / "compile_commands.json").is_file():
-            return cand
-    return None
-
-
-def compile_flags(arch, rel, template_rel=None):
-    """the compile command of a source of the module in a build tree, as (build dir, argv, file, exact): the tree of the architecture when it has the file,
-    else (aarch64 only) the arm64ec tree's command of a template source, which the caller adapts"""
-    import shlex
-    for a in ([arch] if arch == "arm64ec" else [arch, "arm64ec"]):
-        b = build_dir(a)
-        if not b:
-            continue
-        cmds = json.loads((b / "compile_commands.json").read_text())
-        # Out-of-tree Wine configure can emit absolute source names. Match
-        # the whole path so the flags never come from a same-named module.
-        def entry_for(source):
-            paths = ("../" + source, str(b.parent.resolve() / source))
-            return next((e for e in cmds if e["file"] in paths), None)
-
-        entry = entry_for(rel)
-        if entry:
-            return b, shlex.split(entry["command"]), entry["file"], a == arch
-        if a != arch and template_rel:
-            entry = entry_for(template_rel)
-            if entry:
-                return b, shlex.split(entry["command"]), entry["file"], False
-    return None
-
-
-def syntax_compile(rel, path, template_rel=None, aarch64=False):
-    tc = tool("arm64ec-w64-mingw32-clang")
-    got = compile_flags("aarch64" if aarch64 else "arm64ec", rel, template_rel)
-    if not tc or not got:
-        return None, "no llvm-mingw or no wine build tree"
-    b, argv, srcfile, exact = got
-    assert argv.count(srcfile) == 1, (rel, srcfile)
-    out, skip = [], False
-    for a in argv:
-        if skip:
-            skip = False
-            continue
-        if a == "-o":
-            skip = True
-            continue
-        out.append(str(path) if a == srcfile else a)
-    out = [a for a in out if a != "-c"] + ["-c", "-fsyntax-only"]
-    if aarch64 and not exact:   # the arm64ec tree's command of another source, adapted
-        out = [("aarch64-windows" if x == "arm64ec-windows" else x) for x in out] + ["-I../dlls/%s" % rel.split("/")[1]]
-        out[0] = "aarch64-w64-mingw32-clang"
-    # A partial ARM64EC build can have a compile database but no mfplat
-    # headers yet. Use that checkout's native WIDL and source, following
-    # its Makefile rule. Keep the output beside the temporary test copy.
-    if rel == "dlls/mfplat/buffer.c" and not (b / "include/rtworkq.h").exists():
-        widl = b.parent / "build-native/tools/widl/widl"
-        include = b.parent / "include"
-        if widl.is_file() and (include / "rtworkq.idl").is_file():
-            generated = path.parent / "generated"
-            generated.mkdir(exist_ok=True)
-            subprocess.run([widl, "-o", generated / "rtworkq.h", "--nostdinc", "-Ldlls/*",
-                            "-Iinclude", "-I" + str(include), "-D__WINESRC__", include / "rtworkq.idl"],
-                           cwd=b, check=True)
-            out.append("-I" + str(generated))
-    out[0] = os.path.join(tc, "aarch64-w64-mingw32-clang" if aarch64 else "arm64ec-w64-mingw32-clang")
-    r = subprocess.run(out, cwd=str(b), capture_output=True, text=True, env={**os.environ, "PATH": tc + ":" + os.environ.get("PATH", "")})
-    return r, ""
-
-
 with tempfile.TemporaryDirectory(prefix="wine-pe-patches-") as tmp:
     tmp = Path(tmp)
-    present = {}
-    for name, files in CHANGES.items():
-        texts = [pinned(rel) for rel in files]
-        if None in texts:
-            check("%s: %s are in the pinned source" % (name, ", ".join(files)), False)
-            continue
-        check("%s is in %s" % (name, ", ".join(files)), all(any(m in text for m in MARKERS[name]) for text in texts))
-        present[name] = True
-
-    # round 669: the application-folder search stays behind the key
-    if pinned("dlls/ntdll/exception.c"):
-        lt = pinned("dlls/ntdll/loader.c")
-        helper = lt[lt.index("static NTSTATUS ios_import_miss("):lt.index("static BOOL import_dll(")]
-        check("import-appdir: the second search runs only with MADEIRA_IMPORT_APPDIR=1, only after load_dll said STATUS_DLL_NOT_FOUND, "
-              "and the log line is capped at 8",
-              "if (!on || !dir_len) return status;" in helper
-              and helper.index("if (!on || !dir_len) return status;") < helper.index("status = load_dll( alt, libname, 0, pwm, system );")
-              and 'RtlInitUnicodeString( &nm, L"MADEIRA_IMPORT_APPDIR" );' in helper and "if (InterlockedIncrement( &said ) <= 8)" in helper
-              and "    if (status == STATUS_DLL_NOT_FOUND)   /* madeira-bcd: [import-miss]" in lt)
-
-    # the files compile with the module's own flags
-    if os.environ.get("WINE_PE_NO_COMPILE"):
-        print("SKIP: WINE_PE_NO_COMPILE is set: the files are not compiled for the PE targets")
-    elif tool("arm64ec-w64-mingw32-clang") and build_dir("arm64ec"):
-        done = set()
-        for name, files in CHANGES.items():
-            if name not in present:
-                continue
-            for rel in files:
-                if rel in done:
-                    continue
-                done.add(rel)
-                aa = name == "wow64 NULL SID"
-                src = tmp / ("pin-" + rel.replace("/", "_"))
-                src.write_text(pinned(rel))
-                r, why = syntax_compile(rel, src, template_rel="dlls/user32/msgbox.c" if aa else None, aarch64=aa)
-                if r is None:
-                    print("SKIP: %s: %s" % (rel, why))
-                    continue
-                check("%s compiles with the module's flags (no error)" % rel, r.returncode == 0, (r.stderr or "")[-1200:])
-    else:
-        print("SKIP: no llvm-mingw or no Wine build tree: the files are not compiled")
-
     # the loader's probe, on the host
     cc = shutil.which("cc") or shutil.which("clang")
-    if "loader import diagnostics" in present and cc:
+    if cc:
         text = pinned("dlls/ntdll/loader.c")
         fn = re.search(r"static int find_name_in_exports\(.*?\n}\n", text, re.S).group(0)
         probe = text[text.index("static void ios_import_probe("):text.index("/* the module that called a stub")]
@@ -327,34 +159,7 @@ int main(int argc, char **argv)
             o = run(6)
             check("one line per (importer, exporter) pair, eight pairs at most", len(o) == 8 and all(l.startswith("[import-stub]") for l in o), o)
     else:
-        print("SKIP: no loader change or no C compiler: the probe is not run")
+        check("a C compiler is found to run the loader's probe", False)
 
-    # the other files: what the changes add
-    if "MessageBoxTimeout" in present:
-        m = pinned("dlls/user32/msgbox.c")
-        check("msgbox: the timer id, the WM_TIMER branch ending the dialog with 32000, no timer for 0 or INFINITE, MessageBoxIndirect* pass 0, the FIXME is gone",
-              "#define MADEIRA_MSGBOX_TIMER    0x4d42" in m and "EndDialog(hwnd, MADEIRA_MB_TIMEDOUT)" in m and "NtUserKillTimer(hwnd, MADEIRA_MSGBOX_TIMER)" in m and "#define MADEIRA_MB_TIMEDOUT     32000" in m
-              and "if (timeout && timeout != INFINITE && timeout <= 0x7fffffff)" in m and "return msgbox_indirect_w( msgbox, 0 );" in m
-              and "return msgbox_indirect_a( msgbox, 0 );" in m and "timeout not supported" not in m)
-    if "wow64 NULL SID" in present:
-        m = pinned("dlls/wow64/security.c")
-        i = m.index("if (!sid)   /* madeira-bcd: NULL SID")
-        check("wow64: a NULL SID stores Owner = 0 and answers with *retlen = 4, STATUS_BUFFER_TOO_SMALL below 4 bytes, before the SubAuthorityCount read",
-              "if (len >= sizeof(*owner32)) owner32->Owner = 0;" in m[i:i + 600] and "*retlen = sizeof(*owner32);" in m[i:i + 600]
-              and i < m.index("sid_len = offsetof( SID, SubAuthority[sid->SubAuthorityCount] );", i))
-    if "wintrust diagnostics" in present:
-        a = pinned("dlls/wintrust/wintrust_main.c")
-        b = pinned("dlls/wintrust/softpub.c")
-        check("wintrust: three failure-path logs, each capped (8, 3 chains, 8), the error kept",
-              "InterlockedIncrement(&told) <= 8" in a and "InterlockedIncrement(&told) > 3" in b and b.count("InterlockedIncrement(&told) <= 8") == 1
-              and "if (err) SetLastError(err);" in a)
-    if "ntdll [rtcs] CPU area guard" in present:
-        m = pinned("dlls/ntdll/signal_arm64ec.c")
-        check("rtcs: the CPU area is read only when there is one",
-              ("get_arm64ec_cpu_area() ? get_arm64ec_cpu_area()->InSimulation : 0 );" in m
-               or "Native threads can have no EC CPU area." in m))
-
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-wine-pe-patches.py" in wf)
 print("PASS: wine PE patches" if ok else "FAILED: wine PE patches")
 sys.exit(0 if ok else 1)

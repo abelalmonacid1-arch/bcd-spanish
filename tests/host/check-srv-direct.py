@@ -25,11 +25,6 @@ then AddressSanitizer + UBSan:
   - a request that ends its thread returns -1, frees the request data once and leaves the
     caller's reply untouched (the caller then fails on its closed pipe, as today);
   - a timer added by a direct request wakes the loop once, after the lock is released.
-Then textually: the whitelist (no thread or process lifetime, suspension, context, APC,
-async I/O or message requests), the loop's lock discipline around its sleep, the timer flag
-in add_timeout_user, the client hook in server_call_unlocked (after the abort and [bg-qos]
-checks, before the write, only with the switch on), the bridge's per-launch global, the
-catalog entry and the CI step.
 Needs python3 and a C compiler with pthreads (CC, default cc).
 """
 from pathlib import Path
@@ -44,9 +39,6 @@ ROOT = Path(__file__).resolve().parents[2]
 FD = (ROOT / "build/wineserver/fd_ios.c").read_text(encoding="utf-8")
 REQ = (ROOT / "build/wineserver/request_ios.c").read_text(encoding="utf-8")
 NTDLL = (ROOT / "build/ntdll-unix/server_ios.c").read_text(encoding="utf-8")
-BRIDGE = (ROOT / "app/Madeira/WineProcessBridge.m").read_text(encoding="utf-8")
-CAT = (ROOT / "app/Madeira/ConfigCatalog.generated.swift").read_text(encoding="utf-8")
-CI = (ROOT / "build/obj/build-definition.txt").read_text(encoding="utf-8")
 
 failures = []
 
@@ -80,11 +72,8 @@ level = func_body(REQ, "static int ios_srv_direct_level( enum request req )")
 run = func_body(REQ, "static int ios_srv_run_direct( struct thread *thread, union generic_reply *reply, void *reply_data )")
 call = func_body(REQ, "int ios_srv_direct_call( unsigned int tid, client_ptr_t teb, const union generic_request *request,")
 try_direct = func_body(NTDLL, "static BOOL ios_srv_try_direct( struct __server_request_info *req, unsigned int *status )")
-check(all((enter, leave, exit_, level, run, call, try_direct)), "the loop's lock helpers, the direct-request functions "
-      "and the client's ios_srv_try_direct are found")
 g0 = REQ.find("os_unfair_lock ios_srv_lock = OS_UNFAIR_LOCK_INIT;")
 g1 = REQ.find("extern volatile int g_madeira_srv_direct;  /* WineProcessBridge.m */")
-check(0 <= g0 < g1, "the direct-request globals are found")
 globals_block = REQ[g0:g1]
 
 listed1 = re.findall(r"case (REQ_\w+):", level[:level.find("return 1;")])
@@ -507,85 +496,6 @@ else:
                       label, "stress (loop, 4 clients, switch toggling)" if mode else "single-threaded cases",
                       "" if r.returncode == 0 else ": " + r.stderr[-1500:]))
     shutil.rmtree(tmp, ignore_errors=True)
-
-# ---- textual ---------------------------------------------------------------------
-never = ("REQ_new_thread", "REQ_init_first_thread", "REQ_init_thread", "REQ_terminate_thread", "REQ_terminate_process",
-         "REQ_suspend_thread", "REQ_resume_thread", "REQ_get_thread_context", "REQ_set_thread_context", "REQ_queue_apc",
-         "REQ_new_process", "REQ_get_new_process_info", "REQ_read", "REQ_write", "REQ_ioctl", "REQ_register_async",
-         "REQ_get_message", "REQ_send_message", "REQ_post_quit_message", "REQ_set_queue_mask", "REQ_alloc_file_handle",
-         "REQ_dup_handle", "REQ_get_inproc_sync_fd")
-check(not any(n in names for n in never), "no thread/process lifetime, suspension, context, APC, async I/O, message "
-      "or descriptor-in-flight request is listed")
-check({"REQ_create_file", "REQ_get_handle_fd", "REQ_close_handle", "REQ_open_mapping", "REQ_remove_completion",
-       "REQ_release_semaphore", "REQ_event_op"} <= set(listed1),
-      "level 1 covers the requests the HZD census ranks highest (file, descriptor, close, mapping, completion, semaphore, event)")
-check(set(listed2) == {"REQ_select", "REQ_create_timer", "REQ_open_timer", "REQ_set_timer", "REQ_cancel_timer",
-                       "REQ_get_timer_info", "REQ_set_cursor"},
-      "level 2 adds select, the timer requests and set_cursor only")
-check("thread->teb != teb" in call and "thread->req_toread" in call and "thread->reply_towrite" in call,
-      "the thread must be the caller (TEB) with no request half read and no reply half written")
-check(call.find("set_current_time();") < call.find("ios_srv_run_direct( thread, &reply, reply_data );"),
-      "the clock is updated before the handler, as the loop does after each wake")
-check(call.find("os_unfair_lock_unlock( &ios_srv_lock );\n    if (wake) ios_wineserver_wake();") > 0,
-      "the timer wake is sent after the lock is released")
-m = re.search(r"static void call_req_handler\( struct thread \*thread \)\n\{(.*?)\n\}\n", REQ, re.S)
-check(bool(m) and "ios_req_census( thread, req );" in m.group(1) and "ios_req_census( thread, req );" in run,
-      "the pipe path and the direct path share one census")
-for step in ("current->reply_size = 0;", "clear_error();", "reply->reply_header.error = current->error;",
-             "reply->reply_header.reply_size = current->reply_size;", "kill_thread( current, 1 );", "current = NULL;"):
-    check(step in run, "the direct path repeats call_req_handler's step: " + step)
-
-loop = FD[FD.find("void main_loop(void)"):]
-i_enter0 = loop.find("ios_srv_loop_enter();   /* madeira-bcd: MADEIRA_SRV_DIRECT; the lock is let go only to sleep */")
-i_while = loop.find("while (active_users)")
-i_tmo = loop.find("timeout = get_next_timeout( &next_ts );")
-i_flag = loop.find("ios_srv_timer_added = 0;")
-i_wake_at = loop.find("ios_srv_loop_wake_at = monotonic_counter() + sleep_ns / 100;")
-i_leave = loop.find("ios_srv_loop_leave();", i_wake_at)
-i_sem = loop.find("semaphore_timedwait( ios_srv_wake_sem, wts );")
-i_enter1 = loop.find("ios_srv_loop_enter();    /* madeira-bcd: MADEIRA_SRV_DIRECT */")
-i_bell = loop.find("ios_doorbell_service();")
-i_exit = loop.find("ios_srv_loop_exit();")
-i_exited = loop.find('ws_log("[wineserver-fd] main_loop EXITED!')
-check(0 <= i_enter0 < i_while < i_tmo < i_flag < i_wake_at < i_leave < i_sem < i_enter1 < i_bell < i_exit < i_exited,
-      "the loop locks before its first pass, publishes its wake time and unlocks only around the sleep, "
-      "relocks before the bells, and turns direct requests off when it ends")
-check(loop.count("ios_srv_loop_leave();") == 1 and loop.count("ios_srv_loop_enter();") == 2,
-      "the loop lets the lock go in exactly one place")
-atu = func_body(FD, "struct timeout_user *add_timeout_user( timeout_t when, timeout_callback func, void *private )")
-check("if (__atomic_load_n( &ios_srv_direct_live, __ATOMIC_RELAXED ))" in atu and
-      "if (due < (timeout_t)ios_srv_loop_wake_at) ios_srv_timer_added = 1;" in atu and
-      atu.find("list_add_before( ptr, &user->entry );") < atu.find("ios_srv_timer_added = 1;"),
-      "add_timeout_user flags a timer due before the sleeping loop wakes, only while direct requests are live")
-
-cu = func_body(NTDLL, "unsigned int server_call_unlocked( void *req_ptr )")
-i_abort = cu.find("if (ios_section_state() & IOS_SECTION_ABORT) return STATUS_THREAD_IS_TERMINATING;")
-i_bg = cu.find("ios_bg_qos_check();")
-i_direct = cu.find("if (__atomic_load_n( &g_madeira_srv_direct, __ATOMIC_RELAXED ) > 0 && ios_srv_try_direct( req, &ret ))\n        return ret;")
-i_send = cu.find("if ((ret = send_request( req ))) return ret;")
-check(0 <= i_abort < i_bg < i_direct < i_send, "the client tries a direct request after the abort and [bg-qos] checks, "
-      "before writing to its pipe, and only with the switch on")
-td = func_body(NTDLL, "static BOOL ios_srv_try_direct( struct __server_request_info *req, unsigned int *status )")
-check("if (ret <= 0) return FALSE;" in td and "*status = req->u.reply.reply_header.error;" in td and
-      "(client_ptr_t)(ULONG_PTR)NtCurrentTeb()" in td,
-      "anything not taken (or a request that ended the thread) goes on to the pipe; the TEB names the caller")
-check(td.find("int ret, err = errno;") < td.find("ios_srv_direct_call(") < td.find("errno = err;") < td.find("if (ret <= 0) return FALSE;"),
-      "the caller's errno is the same after a direct request as after a pipe round trip")
-
-check("volatile int g_madeira_srv_direct = 0;" in BRIDGE, "the bridge defines g_madeira_srv_direct, off")
-i_env = BRIDGE.find('fprintf(stderr, "[madeira-env] game %s=%s\\n", k.UTF8String, v.UTF8String);')
-i_set = BRIDGE.find("g_madeira_srv_direct = (dr && (dr[0] == '1' || dr[0] == '2') && !dr[1]) ? dr[0] - '0' : 0;")
-i_end = BRIDGE.find('unsetenv("MADEIRA_SRV_ECO_FOLLOW"); unsetenv("MADEIRA_SRV_DIRECT");')
-i_clear = BRIDGE.find("g_madeira_srv_direct = 0;", i_end)
-i_stop = BRIDGE.find("wineserver_stop();", i_end)
-check(0 <= i_env < i_set and 'const char *dr = getenv("MADEIRA_SRV_DIRECT");' in BRIDGE[i_env:i_set],
-      "the bridge sets it from MADEIRA_SRV_DIRECT (1 or 2) after the game's env lines")
-check(i_set < i_end < i_clear < i_stop, "the session end unsets it and clears the global before the server stops")
-
-check('key: "env.MADEIRA_SRV_DIRECT"' in CAT and re.search(r'key: "env.MADEIRA_SRV_DIRECT", title: "[^"]+", kind: \.text, '
-                                                          r'defaultValue: "0"', CAT) is not None,
-      "the catalog documents env.MADEIRA_SRV_DIRECT, default 0")
-check("python3 tests/host/check-srv-direct.py" in CI, "CI runs this check")
 
 print()
 if failures:

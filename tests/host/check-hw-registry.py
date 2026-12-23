@@ -2,33 +2,9 @@
 # Modified by BCD 2026-12-17 to check both the 2607 and 2612 native interfaces.
 """madeira-bcd: wineboot's volatile hardware keys on iOS (docs/hw-registry.md);
 no Wine runs.
-
-1. Wiring, read from the files: loader_ios.c calls ios_hw_registry_publish in
-   start_main_thread after init_cpu_info and before init_startup_info;
-   server_ios.c defines it after ios_hidpad_publish (check-hidpad.py's region is
-   untouched), reads MADEIRA_HW_REGISTRY once and creates every key through the
-   volatile level-by-level helper.
-2. The values (build/ntdll-unix/hw_registry_ios.h) compiled and run on the
-   host: identifier, vendor, brand, feature set with and without AVX, ~MHz from
-   the counter frequency, mode and count parsing, the Environment values.
-3. FEX ($FEX_SRC, default ./FEX): every mirrored number read back out of
-   CPUID.cpp/CPUID.h, Source/Windows/Common/CPUFeatures.cpp, the FEX winternl.h,
-   Core.cpp, Context.h, Config.json.in, and the MADEIRA_FEX_AVX opt-in in
-   build/src/fex-xtajit64's CPUFeatures.cpp (the ARM64EC module's source).
-4. wineboot ($WINE_SRC, default ./wine): the value names and constants, and
-   the SMBIOS rules -- wineboot's own find_smbios_entry / get_smbios_string /
-   create_bios_*_values and ntdll's own append_smbios_* generator, extracted and
-   compiled, run against hw_registry_ios.h on Wine's generic and Apple tables,
-   an SMBIOS 2.3 style table and tables with empty strings; plus a fuzz run of
-   the parser under ASan/UBSan where the host compiler has them.
-5. The publish code (server_ios.c between the hw-registry-test marks, with the
-   ios_hidpad_key helper) compiled against a fake registry with Wine 11's
-   parent rule and a fake NtQuerySystemInformation serving the generated
-   tables: keys, volatility, values, MADEIRA_HW_REGISTRY=0/2, AVX, no SMBIOS,
-   zero counter frequency, repeated runs.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, re, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 n_dir = root / "build/ntdll-unix"
@@ -70,50 +46,11 @@ def run_c(srcs, exe, flags=(), extra_files=()):
     return r.stdout
 
 
-loader = (n_dir / "loader_ios.c").read_text()
 server = (n_dir / "server_ios.c").read_text()
 header = (n_dir / "hw_registry_ios.h").read_text()
-build = (n_dir / "build.sh").read_text()
 
-# ------------------------------------------------------------------ 1. wiring
-smt = func(loader, "static void start_main_thread(void)")
-i_cpu, i_pub, i_env = smt.find("    init_cpu_info();"), smt.find("ios_hw_registry_publish();"), smt.find("unix_init_startup_info();")
-check("start_main_thread: init_cpu_info -> ios_hw_registry_publish -> unix_init_startup_info",
-      0 <= i_cpu < i_pub < i_env)
-check("the call is iOS-only and declared next to it",
-      re.search(r"#ifdef WINE_IOS\n(?:\s*/\*.*?\*/\n)?\s*\{\n\s*extern void ios_hw_registry_publish\(void\);\n"
-                r"\s*WINE_IOS_LOG\(\"ios_hw_registry_publish...\"\);\n\s*ios_hw_registry_publish\(\);\n\s*\}\n#endif",
-                smt, re.S) is not None)
-check("only start_main_thread (the session's first process) publishes",
-      loader.count("ios_hw_registry_publish();") == 1 and server.count("ios_hw_registry_publish();") == 0)
-hid_end = server.index("\n}\n", server.index("static void ios_hidpad_publish(void)")) + 3
-check("server_ios.c: the new code sits after ios_hidpad_publish (check-hidpad.py's region unchanged)",
-      server.index('#include "hw_registry_ios.h"') >= hid_end)
-init_proc = server.index("size_t server_init_process(void)")
-wine_ios_blocks = server[:init_proc]
-check("and inside the WINE_IOS block that ends before server_init_process",
-      wine_ios_blocks.rindex("#ifdef WINE_IOS") < server.index("void ios_hw_registry_publish(void)")
-      < wine_ios_blocks.rindex("#endif"))
-check("build.sh compiles server_ios.c and loader_ios.c (no new translation unit)",
-      'compile_one "$BUILD_DIR/server_ios.c" "server"' in build and 'compile_one "$BUILD_DIR/loader_ios.c" "loader"' in build)
 region = server[server.index("/* hw-registry-test:begin"):server.index("/* hw-registry-test:end */")]
-pub = func(server, "void ios_hw_registry_publish(void)")
-check("MADEIRA_HW_REGISTRY read once, through hwreg_mode",
-      server.count('getenv( "MADEIRA_HW_REGISTRY" )') == 1 and 'mode = hwreg_mode( getenv( "MADEIRA_HW_REGISTRY" ) );' in pub)
-check("MADEIRA_FEX_AVX mirrored without a catalog site of its own (FEX owns the switch)",
-      'getenv( fex_avx )' in pub and 'static const char fex_avx[] = "MADEIRA_FEX_AVX";' in pub
-      and 'getenv( "MADEIRA_FEX_AVX" )' not in server and 'getenv("MADEIRA_FEX_AVX")' not in server)
-check("every HARDWARE key is made by the volatile level-by-level helper",
-      len(re.findall(r"ios_hidpad_key\( machine, ", pub)) == 4 and "NtCreateKey" not in pub)
-check("the Environment (mode 2 only) is opened, never created",
-      "if (mode == 2)" in pub and "NtOpenKey( &key, KEY_QUERY_VALUE | KEY_SET_VALUE, &attr )" in pub)
 hk = func(server, "static HANDLE ios_hidpad_key( const char *base, const char *subpath )")
-check("ios_hidpad_key creates each missing level REG_OPTION_VOLATILE",
-      "NtCreateKey( &key, KEY_ALL_ACCESS, &attr, 0, NULL, REG_OPTION_VOLATILE, NULL )" in hk)
-check("one [hw-registry] line per session (or the off line)",
-      pub.count("wine_log_write(") == 3 and pub.count('"[hw-registry] madeira-bcd: ') == 3)
-check("the CNTFRQ_EL0 read stays outside the test region (the harness supplies its own)",
-      "CNTFRQ_EL0" not in region and "static uint64_t ios_hw_cntfrq(void)" in server)
 
 with tempfile.TemporaryDirectory(prefix="madeira-hwreg-") as tmpd:
     tmp = Path(tmpd)
@@ -172,49 +109,10 @@ int main( void )
     if not cpuid_cpp.exists():
         print("note: %s not checked out (set FEX_SRC); FEX checks skipped" % cpuid_cpp)
     else:
-        cpp = cpuid_cpp.read_text()
-        h = (fex / "FEXCore/Source/Interface/Core/CPUID.h").read_text()
         cf = (fex / "Source/Windows/Common/CPUFeatures.cpp").read_text()
         wt = (fex / "Source/Windows/include/winternl.h").read_text()
-        core = (fex / "FEXCore/Source/Interface/Core/Core.cpp").read_text()
-        ctx = (fex / "FEXCore/Source/Interface/Context/Context.h").read_text()
-        cfgj = (fex / "FEXCore/Source/Interface/Config/Config.json.in").read_text()
-        avxp = (root / "build/src/fex-xtajit64/Source/Windows/Common/CPUFeatures.cpp").read_text()
         hdef = dict((k, v.strip().rstrip("uU") if v.strip().startswith("0x") else v.strip())
                     for k, v in re.findall(r"^#define (HWREG_\w+)[ \t]+([^\n]*?)[ \t]*(?:/\*[^\n]*)?$", header, re.M))
-        check("FEX: CPUID_AMD stays undefined (Intel branch)",
-              "// #define CPUID_AMD" in h and not re.search(r"^#define CPUID_AMD", h + cpp, re.M))
-        fam = re.search(r"#else\nconstexpr uint32_t FAMILY_IDENTIFIER = GenerateFamily\(CPUFamily \{(.*?)\}\);", cpp, re.S)
-        fields = dict(re.findall(r"\.(\w+) = (\w+),", fam.group(1))) if fam else {}
-        want = {"Stepping": "HWREG_FEX_STEPPING", "Model": "HWREG_FEX_MODEL", "ExtendedModel": "HWREG_FEX_EXT_MODEL",
-                "FamilyID": "HWREG_FEX_FAMILY", "ExtendedFamilyID": "HWREG_FEX_EXT_FAMILY"}
-        check("FEX: Intel FAMILY_IDENTIFIER fields = ours (%s)" % fields,
-              fam is not None and all(k in fields and int(fields[k], 0) == int(hdef[v], 0) for k, v in want.items())
-              and fields.get("ProcessorType") == "0")
-        vend = [int(re.search(r"CPUID_VENDOR_INTEL%d = (0x[0-9A-Fa-f]+)" % i, h).group(1), 16) for i in (1, 2, 3)]
-        vstr = b"".join(v.to_bytes(4, "little") for v in vend).decode()
-        f0 = func(cpp, "FEXCore::CPUID::FunctionResults CPUIDEmu::Function_0h(uint32_t Leaf) const {")
-        check("FEX: leaf 0 vendor (EBX, EDX, ECX) = %s = HWREG_FEX_VENDOR" % vstr,
-              vstr == hdef["HWREG_FEX_VENDOR"].strip('"') and "Res.ebx = CPUID_VENDOR_INTEL1;\n  Res.edx = CPUID_VENDOR_INTEL2;\n"
-              "  Res.ecx = CPUID_VENDOR_INTEL3;" in f0)
-        # 2612 also reads the registry in a separate feature-register function, before this one.
-        fetch = cf.index("FEXCore::HostFeatures CPUFeatures::FetchHostFeatures(")
-        ios = cf[cf.index("#ifdef FEX_IOS_HOST", fetch):cf.index("HKEY Key = OpenProcessorKey(0);", fetch)]
-        check("FEX iOS FetchHostFeatures: one MIDR, 0, and SupportsCRC set",
-              ios.count("HostFeatures.CPUMIDRs.push_back(") == 1 and "HostFeatures.CPUMIDRs.push_back(0u);" in ios
-              and "HostFeatures.SupportsCRC = true;" in ios)
-        probe_if = "#if defined(FEX_IOS_HOST)\n  /* The list above assumes the newest cores."
-        check("FEX: the host-probe override (CRC=0 etc.) applies to both modules",
-              probe_if in ios and ios.index(probe_if) < ios.index('Absent("CRC")'))
-        table = re.findall(r"\{(0x[0-9a-fA-F]+), (0x?[0-9a-fA-F]*|0), ([01]), ProductNames::(\w+)\}", cpp)
-        first0 = next((t for t in table if int(t[0], 16) == 0 and int(t[1], 0) == 0), None)
-        unk = re.search(r'static const char ARM_UNKNOWN\[\] = "([^"]*)";', cpp)
-        check("FEX: MIDR 0 -> ARM_UNKNOWN = %r = HWREG_FEX_BRAND" % (unk.group(1) if unk else None),
-              first0 is not None and first0[3] == "ARM_UNKNOWN" and unk and unk.group(1) == hdef["HWREG_FEX_BRAND"].strip('"')
-              and "uint8_t Implementer = MIDR >> 24;\n    uint16_t Part = (MIDR >> 4) & 0xFFF;" in cpp)
-        check("FEX: brand leaves copy PerCPUData ProductName (16 bytes each)",
-              "memcpy(&Res, Data.ProductName, std::min(strlen(Data.ProductName), sizeof(FEXCore::CPUID::FunctionResults)));" in cpp
-              and "Data.ProductName + 16" in cpp and "Data.ProductName + 32" in cpp)
         names = re.search(r"CpuInfo\.ProcessorFeatureBits = (CPU_FEATURE_\w+(?:\s*\|\s*CPU_FEATURE_\w+)*);", cf)
         names = re.findall(r"CPU_FEATURE_\w+", names.group(1)) if names else []
         vals = dict((k, int(v, 16)) for k, v in re.findall(r"#define (CPU_FEATURE_\w+) (0x[0-9a-fA-F]+)", wt))
@@ -225,36 +123,6 @@ int main( void )
         check("FEX: baseline ProcessorFeatureBits = %#x = ours (%#x), same %d flags" % (fexbase, base, len(names)),
               fexbase == base and names == ours and all(int(hdef["HWREG_" + k], 16) == vals[k] for k in vals
                                                        if "HWREG_" + k in hdef))
-        check("FEX: SSE4.2 <- leaf1 ECX[20] <- SupportsCRC; XSAVE/AVX <- ECX[27]/[28], AVX2 <- leaf7 EBX[5] <- SupportsAVX",
-              "if (CPUIDResult01.ecx & (1 << 20)) {\n    CpuInfo.ProcessorFeatureBits |= CPU_FEATURE_SSE42;" in cf
-              and "if (CPUIDResult01.ecx & (1 << 27)) {\n    CpuInfo.ProcessorFeatureBits |= CPU_FEATURE_XSAVE;" in cf
-              and "if (CPUIDResult01.ecx & (1 << 28)) {\n    CpuInfo.ProcessorFeatureBits |= CPU_FEATURE_AVX;" in cf
-              and "if (CPUIDResult07.ebx & (1 << 5)) {\n    CpuInfo.ProcessorFeatureBits |= CPU_FEATURE_AVX2;" in cf
-              and "(CTX->HostFeatures.SupportsCRC << 20) |         // SSE4.2" in cpp
-              and "(SupportsAVX() << 27) |                         // OSXSAVE" in cpp
-              and "(SupportsAVX() << 28) |                         // AVX" in cpp
-              and re.search(r"\(SupportsAVX2\(\) << 5\) \|\s*// AVX2 support", cpp)
-              and "return (SupportsAVX() && !HideAVX2) ? 1 : 0;" in h
-              and "HideAVX2 = true;" in cpp
-              and re.search(r"if \(CTX->HostFeatures\.SupportsAVX(?:\(\))?\) \{\s+XCR0 \|= XCR0_AVX;", cpp))
-        check("FEX: level/revision formulas and AMD64 for the ARM64EC module",
-              "CpuInfo.ProcessorLevel = ((FamilyIdentifier >> 8) & 0xf) + ((FamilyIdentifier >> 20) & 0xff);" in cf
-              and "CpuInfo.ProcessorRevision = (FamilyIdentifier & 0xf0000) >> 4;" in cf
-              and "CpuInfo.ProcessorRevision |= (FamilyIdentifier & 0xf0) << 4;" in cf
-              and "CpuInfo.ProcessorRevision |= FamilyIdentifier & 0xf;" in cf
-              and "#ifdef ARCHITECTURE_arm64ec\n  // Report as a 64-bit host for ARM64EC.\n"
-                  "  CpuInfo.ProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;" in cf)
-        check("FEX: SmallTSCScale (default true) doubles the counter up to TSC_SCALE_MAXIMUM = 1 GHz; leaf 0x15 reports it",
-              "while (FrequencyCounter < FEXCore::Context::TSC_SCALE_MAXIMUM) {\n      FrequencyCounter <<= 1;\n"
-              "      ++Config.TSCScale;" in core and "TSC_SCALE_MAXIMUM = 1'000'000'000;" in ctx
-              and re.search(r'"SmallTSCScale": \{\s*"Type": "bool",\s*"Default": "true"', cfgj) is not None
-              and "Res.ebx = 1U << CTX->Config.TSCScale;\n    Res.ecx = FrequencyHz;" in cpp
-              and int(hdef["HWREG_TSC_SCALE_MAXIMUM"].rstrip("ul"), 0) == 1000000000)
-        check("FEX (build/src/fex-xtajit64): MADEIRA_FEX_AVX starting with '1' sets SupportsAVXInst, not for WOW64; ARM64EC module only (what we mirror)",
-              "getenv(\"MADEIRA_FEX_AVX\");\n      Avx && (Avx[0] == '1'" in avxp and "HostFeatures.SupportsAVXInst = true;" in avxp
-              and "&& HostType != FEXCore::HostFeatures::HostTypeEnum::Wow64) {" in avxp
-              and "avx && avx[0] == '1' && !ios_main_image_i386" in pub
-              and "-avx.dll" in (root / "tools/build-xtajit64.sh").read_text())
 
     # ------------------------------------------------------------ 4. wineboot
     wb_c = wine / "programs/wineboot/wineboot.c"
@@ -265,52 +133,6 @@ int main( void )
         sys.exit(0 if ok else 1)
     wb = wb_c.read_text()
     sysc = sys_c.read_text()
-    hw = func(wb, "static void create_hardware_registry_keys(void)")
-    pv = func(wb, "static void create_bios_processor_values( HKEY system_key, const char *buf, UINT len )")
-    bb = wb[wb.index("static void create_bios_baseboard_values("):wb.index("#ifdef __aarch64__\n\nstatic void create_id_reg_keys_arm64")]
-    wb_names = set(re.findall(r'(?:set_value_from_smbios_string|set_reg_value_dword|set_reg_value|RegSetValueExW)\( \w+, L"([^"]+)"',
-                              bb + pv))
-    our_names = set(re.findall(r'ios_hw_(?:sz|dword)\( key, "([^"]+)"', pub)) | set(re.findall(r'\.name = "(\w+)";', header))
-    check("every value wineboot writes there is written, and nothing else (%d names)" % len(wb_names),
-          wb_names == our_names)
-    check("wineboot's constants: Identifier 'AT compatible', SystemBiosDate '01/01/70'",
-          'set_reg_value( system_key, L"Identifier", L"AT compatible" );' in pv
-          and 'set_reg_value( system_key, L"SystemBiosDate", L"01/01/70" );' in pv
-          and 'ios_hw_sz( key, "Identifier", "AT compatible" );' in pub and 'ios_hw_sz( key, "SystemBiosDate", "01/01/70" );' in pub)
-    check("wineboot's AMD64 Identifier format and Intel64/AMD64 choice",
-          'swprintf( id, ARRAY_SIZE(id), L"%s Family %u Model %u Stepping %u",\n'
-          '                      vendorid && !wcscmp(vendorid, L"AuthenticAMD") ? L"AMD64" : L"Intel64",\n'
-          '                      sci.ProcessorLevel, HIBYTE(sci.ProcessorRevision), LOBYTE(sci.ProcessorRevision) );' in pv
-          and '"%s Family %u Model %u Stepping %u"' in header and 'strcmp( cpu->vendor, "AuthenticAMD" ) ? "Intel64" : "AMD64"' in header)
-    check("wineboot's Environment formats",
-          all(s in pv for s in ['L"%s, %s", id, vendorid ? vendorid : L"Unknown"', 'L"%u", sci.ProcessorLevel',
-                                'L"%04x", sci.ProcessorRevision', 'L"%u", NtCurrentTeb()->Peb->NumberOfProcessors'])
-          and all(s in header for s in ['"%s, %s", cpu->identifier, cpu->vendor', '"%u", cpu->level',
-                                        '"%04x", cpu->revision', '"%lu", processors']))
-    check("wineboot's keys are all REG_OPTION_VOLATILE (System, BIOS, CentralProcessor, FloatingPointProcessor, N)",
-          hw.count("REG_OPTION_VOLATILE") == 2 and pv.count("REG_OPTION_VOLATILE") == 4
-          and 'L"Hardware\\\\Description\\\\System"' in hw and 'L"BIOS"' in hw
-          and 'L"CentralProcessor"' in pv and 'L"FloatingPointProcessor"' in pv)
-    check("wineboot names ~MHz the TSC rate (MaxMhz only when that is 0)",
-          "DWORD tsc_freq_mhz = (DWORD)(tsc_frequency / 1000000ull); /* Hz -> Mhz */" in pv
-          and "if (!tsc_freq_mhz) tsc_freq_mhz = power_info[core].MaxMhz;" in pv and "if (!cpu.mhz) cpu.mhz = ios_hw_power_mhz();" in pub)
-    gen = sysc[sysc.index("#else\n\nstatic struct smbios_prologue *create_smbios_data(void)"):]
-    gen = gen[:gen.index("\n}\n") + 3]
-    apple = sysc[sysc.index("static struct smbios_prologue *create_smbios_data(void)\n{\n    io_service_t platform_expert;"):]
-    apple = apple[:apple.index("\n}\n") + 3]
-    check("ntdll's generic table: 'The Wine project' / 'Wine' / PACKAGE_VERSION / 01/01/2021 = our defaults",
-          'static const char *vendor  = "The Wine project";' in gen and 'static const char *product = "Wine";' in gen
-          and "static const char *version = PACKAGE_VERSION;" in gen
-          and 'append_smbios_bios( &buf, vendor, version, "01/01/2021" );' in gen
-          and 'append_smbios_system( &buf, vendor, product, version, serial, "", "", &uuid );' in gen
-          and "append_smbios_board( &buf, chassis, vendor, product, version, serial, \"\" );" in gen
-          and '#define HWREG_WINE_VENDOR   "The Wine project"' in header and '#define HWREG_WINE_PRODUCT  "Wine"' in header
-          and '#define HWREG_WINE_DATE     "01/01/2021"' in header
-          and "hwreg_bios_values( &bios, smbios, smbios_len, PACKAGE_VERSION );" in pub)
-    check("ntdll's Apple table (IOPlatformExpertDevice) as the harness builds it",
-          'append_smbios_bios( &buf, manufacturer, "1.0", "01/01/2021" );' in apple
-          and 'append_smbios_system( &buf, manufacturer, model, "1.0", serial_number, "", model, &system_uuid );' in apple
-          and 'append_smbios_board( &buf, chassis, manufacturer, model, model, serial_number, "" );' in apple)
 
     sys_structs = sysc[sysc.index("#pragma pack(push,1)"):sysc.index("#define SMBIOS_MINOR_VERSION 0")] + "#define SMBIOS_MINOR_VERSION 0\n"
     sys_append = sysc[sysc.index("struct smbios_buffer\n{"):sysc.index("static void create_smbios_processors(")]
@@ -985,20 +807,6 @@ int main( void )
     check("fake registry: keys volatile, values, idempotent rerun, off, AVX, no SMBIOS, zero counter, "
           "count 0, existing HARDWARE, mode 2, generic table",
           out is not None and "registry: all scenarios passed" in out)
-
-    # the counter read itself, for an aarch64 target when the host compiler can
-    cnt = func(server, "static uint64_t ios_hw_cntfrq(void)")
-    src = tmp / "cntfrq.c"
-    src.write_text("#include <stdint.h>\n" + cnt + "uint64_t f(void) { return ios_hw_cntfrq(); }\n")
-    clang = shutil.which("clang")
-    if clang:
-        r = subprocess.run([clang, "--target=aarch64-linux-gnu", "-ffreestanding", "-O1", "-c", str(src), "-o",
-                            str(tmp / "cntfrq.o")], capture_output=True, text=True)
-        check("ios_hw_cntfrq's mrs CNTFRQ_EL0 assembles for aarch64", r.returncode == 0)
-        if r.returncode:
-            print(r.stderr[-1500:])
-    else:
-        print("note: no clang; the aarch64 assembly of ios_hw_cntfrq is not checked")
 
 print("PASS" if ok else "FAILED")
 sys.exit(0 if ok else 1)

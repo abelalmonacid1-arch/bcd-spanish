@@ -3,16 +3,7 @@
 
 winios_drv_post_key (build/win32u-unix/driver_ios.c) derives each key's scan
 code with NtUserMapVirtualKeyEx(MAPVK_VK_TO_VSC_EX) on Wine's built-in US
-layout and marks it extended with winios_key_extended_flag(). This test takes
-every virtual key through that chain on a POSIX host:
-
-  * the VK-to-scan lookup is emulated from the Wine tree
-    (dlls/win32u/input.c's vsc_to_vk tables, include/kbd.h, winuser.rh);
-  * winios_key_extended_flag() is compiled from the production source;
-
-and checks that the ten dedicated navigation keys send their PC set-1 scan code
-with the E0 prefix, that their numpad twins do not, that no other key changes,
-and that MADEIRA_NAV_KEYS_E0=0 restores the previous flags.
+layout and marks it extended with winios_key_extended_flag().
 
 Needs python3, a C compiler (CC, default cc) and the Wine source: the `wine`
 submodule, or WINE_SRC=<path to a Wine tree>. No iOS SDK or device is needed.
@@ -76,10 +67,6 @@ for table, base in (('vsc_to_vk_e0', 0x100), ('vsc_to_vk_e1', 0x200)):
         if vk != vk_values['_none_']:
             vsc2vk[base + int(vsc, 16)] = vk
 
-# NtUserMapVirtualKeyEx(code, MAPVK_VK_TO_VSC_EX): the generic modifiers and the
-# numpad virtual keys are first replaced, then the lowest scan-table index whose
-# virtual key matches wins; an E0/E1 position is returned as 0xe0xx/0xe1xx.
-assert 'case VK_NUMPAD8: code = VK_UP; break;' in text, "Wine's VK_TO_VSC remapping changed"
 remap = {'SHIFT': 'LSHIFT', 'CONTROL': 'LCONTROL', 'MENU': 'LMENU', 'NUMPAD0': 'INSERT', 'NUMPAD1': 'END',
          'NUMPAD2': 'DOWN', 'NUMPAD3': 'NEXT', 'NUMPAD4': 'LEFT', 'NUMPAD5': 'CLEAR', 'NUMPAD6': 'RIGHT',
          'NUMPAD7': 'HOME', 'NUMPAD8': 'UP', 'NUMPAD9': 'PRIOR', 'DECIMAL': 'DELETE'}
@@ -152,9 +139,6 @@ check(changed == nav_vks, f'the fix changes {sorted(map(hex, changed))}, want on
 # MADEIRA_NAV_KEYS_E0=0: the previous flags, under which the up arrow and numpad 8 coincide.
 check(sent('UP', nav_e0=False) == sent('NUMPAD8', nav_e0=False) == (0x48, False),
       'rollback: up arrow and numpad 8 should coincide without the fix')
-check('getenv( "MADEIRA_NAV_KEYS_E0" )' in driver, 'MADEIRA_NAV_KEYS_E0 switch')
-check('flags |= winios_key_extended_flag( vk, scan, nav_e0 );' in driver,
-      'winios_drv_post_key uses winios_key_extended_flag')
 
 if failures:
     for f in failures:

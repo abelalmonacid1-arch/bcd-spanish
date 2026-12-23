@@ -9,27 +9,12 @@ longer than the file is mapped by extending the file, instead of STATUS_INVALID_
 Path of Exile 2's LMDB caches (Shaders, Pipelines) map their whole map size (0x1900000000) over a data file of two pages; BCD's own log of
 that game (build 625, KQBXZH) shows the two refusals as [nt-fail] NtMapViewOfSection status=c000001f. The change must run only where the
 old code returned that status, so everything that works today is untouched.
-
-1. Source anchors in virtual_map_section: the grow test is inside the branch that returned STATUS_INVALID_VIEW_SIZE (the only other
-   remaining return of that status in the function is the fall-through), never for an image; the cap cannot overflow; the file is
-   extended only after map_view reserved the range and before the file is mapped; a failed extension deletes the view and keeps the error;
-   a commit in a view the code grew succeeds and any other file view keeps STATUS_ALREADY_COMMITTED.
-2. The wineserver's map_view lets the section follow the file, before its range check, for file-backed non-image sections only.
-3. The helper region (between the sectiongrow-test markers) is compiled on the host with stand-ins for Wine's types and driven on real
-   files: a grown file reaches the end of the view and stays sparse; a file that is not the section's (another size, a pipe, an unlinked
-   file, no descriptor) is refused and left alone; the file is never shortened; the table of 16 grown views refuses a 17th live one,
-   reuses the slot of a view that is gone and the slot of the same base; the log keeps its first 16 lines, says CAPPED, names the end of the
-   path and not the whole path, and warns at three quarters of a capped view; MADEIRA_SECTION_VIEW_GROW (default on, 0 turns it off,
-   only for MEM_RESERVE) and MADEIRA_SECTION_VIEW_CAP_GB (default 16, 1-48) are read as documented.
-4. The catalog overlay names both keys, the credit is in the three notices files, and the check is wired into the workflow.
-5. With a wine checkout (WINE_SRC, default ./wine) and the iOS SDK, virtual_ios.c and mapping_ios.c still compile with the build's flags.
 """
 from pathlib import Path
 import os, re, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 virt = (root / "build/ntdll-unix/virtual_ios.c").read_text()
-srv = (root / "build/wineserver/mapping_ios.c").read_text()
 ok = True
 
 
@@ -39,53 +24,7 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-def body(text, start, end="\n}\n"):
-    i = text.index(start)
-    return text[i:text.index(end, i) + len(end)]
-
-
-# ---- 1. virtual_map_section and allocate_virtual_memory -------------------------------------------------------------
-ms = body(virt, "static unsigned int virtual_map_section(")
-gate = ms.index("if (size > full_size - offset.QuadPart)")
-ref = ms.index("return STATUS_INVALID_VIEW_SIZE;", gate)
-grow_test = ms.index("ios_section_view_grow_ok( alloc_type )", gate)
-check("the grow test sits inside the old refusal branch, before its return", gate < grow_test < ref
-      and ms[gate:grow_test].count("{") == 1, ms[gate:ref][-600:])
-check("only a non-image section is grown", "!image_info && ios_section_view_grow_ok( alloc_type )" in ms)
-check("the refusal stays as the fall-through (one return of that status in the function)",
-      ms.count("return STATUS_INVALID_VIEW_SIZE;") == 1 and "            else\n#endif\n            return STATUS_INVALID_VIEW_SIZE;" in ms)
-check("the cap is applied without overflow (the offset is below the cap first)",
-      "(ULONGLONG)offset.QuadPart < ios_section_view_cap()" in ms
-      and "if (size > ios_section_view_cap() - (ULONGLONG)offset.QuadPart)" in ms
-      and ms.index("offset.QuadPart < ios_section_view_cap()") < ms.index("size = ios_section_view_cap() - (ULONGLONG)offset.QuadPart"))
-mv = ms.index("res = map_view( &view,")
-gr = ms.index("ios_section_view_grow( unix_handle,")
-mf = ms.index("map_file_into_view_ex( view, unix_handle")
-check("the file is extended once the range is reserved and before the file is mapped", mv < gr < mf)
-check("a refused extension deletes the view and keeps the status",
-      "delete_view( view );\n        goto done;" in ms[gr:mf] and "(res = ios_section_view_grow(" in ms[gr - 40:gr + 60])
-check("nothing runs when no grow was asked for", "if (ios_grow_to && (res = ios_section_view_grow(" in ms)
-av = virt[virt.index("else  /* commit the pages */"):]
-av = av[:av.index("SERVER_START_REQ")]
-check("a commit in a grown view succeeds; every other file view keeps STATUS_ALREADY_COMMITTED",
-      "ios_section_view_grown( view ) ? STATUS_SUCCESS : STATUS_ALREADY_COMMITTED" in av and av.count("STATUS_ALREADY_COMMITTED") == 1
-      and "else if (view->protect & SEC_FILE)" in av)
-check("both switches are read from the environment, grow by name and cap by name",
-      'getenv( "MADEIRA_SECTION_VIEW_GROW" )' in virt and 'getenv( "MADEIRA_SECTION_VIEW_CAP_GB" )' in virt)
-check("the code, the credit and the version marker are in the file",
-      virt.count("madeira-bcd section-view-grow-v1") >= 5 and "Dragooon" in virt and "pull request #632" in virt)
-
-# ---- 2. the wineserver ----------------------------------------------------------------------------------------------
-mp = body(srv, "DECL_HANDLER(map_view)")
-check("the section follows the file before the range check, for file-backed non-image sections only",
-      mp.index("mapping->size = st.st_size;") < mp.index("req->start >= mapping->size ||")
-      and "!(mapping->flags & SEC_IMAGE) && mapping->fd" in mp and "S_ISREG( st.st_mode )" in mp
-      and "(mem_size_t)st.st_size > mapping->size" in mp and "madeira-bcd section-view-grow-v1" in mp)
-check("it only looks at a request past the recorded size and never shrinks the section",
-      "req->start + req->size > round_size( mapping->size, page_mask )" in mp[:mp.index("mapping->size = st.st_size;")]
-      and mp.count("mapping->size =") == 1)
-
-# ---- 3. the helper region on real files ------------------------------------------------------------------------------
+# ---- the helper region on real files ---------------------------------------------------------------------------------
 begin = virt.index("/* sectiongrow-test:begin */")
 end = virt.index("/* sectiongrow-test:end */")
 region = virt[begin:end]
@@ -330,46 +269,6 @@ with tempfile.TemporaryDirectory() as t:
                   len(warn) == 1 and "Shaders/full.mdb has 7 MB written of a 8 MB view" in warn[0], warn)
         else:
             print("note: not Darwin: the path and warning lines are checked on the Mac only")
-
-# ---- 4. catalog, credits, workflow ----------------------------------------------------------------------------------
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the catalog overlay names both keys with their defaults (grow on, cap 16)",
-      re.search(r'"env\.MADEIRA_SECTION_VIEW_GROW": \{[^}]*"kind": "bool", "default": "1"', gen, re.S) is not None
-      and re.search(r'"env\.MADEIRA_SECTION_VIEW_CAP_GB": \{[^}]*"kind": "int", "default": "16"', gen, re.S) is not None)
-notices = [root / "THIRD-PARTY-NOTICES.md", root / "app/Madeira/legal/THIRD-PARTY-NOTICES.md", root / "app/Madeira/licenses/THIRD-PARTY-NOTICES.txt"]
-check("Dragooon and pull request #632 are named in all three notices files",
-      all("Dragooon" in n.read_text() and "#632" in n.read_text() for n in notices), [n.name for n in notices])
-check("the bundled long notice is the repository's, word for word", notices[0].read_text() == notices[1].read_text())
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the check is a workflow step", "python3 tests/host/check-section-view-grow.py" in wf)
-
-# ---- 5. the real files, when a wine checkout and the iOS SDK are there --------------------------------------------------
-wine = Path(os.environ.get("WINE_SRC", root / "wine"))
-xcrun = shutil.which("xcrun")
-bld = next((p for p in (wine / "build-macos", wine / "build-arm64ec") if (p / "include/config.h").exists()), None)
-if bld and xcrun and (wine / "dlls/ntdll/unix").is_dir():
-    sdk = subprocess.run([xcrun, "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
-    shims = root / "build/ntdll-unix/shims"
-    cmd = [xcrun, "-sdk", "iphoneos", "clang", "-arch", "arm64", "-isysroot", sdk, "-miphoneos-version-min=17.0", "-O2",
-           "-fsyntax-only", "-fno-strict-aliasing", "-Wno-implicit-function-declaration", "-Wno-int-conversion",
-           "-include", str(bld / "include/config.h"), "-include", str(shims / "wine_ios_exit.h"), "-I" + str(shims),
-           "-I" + str(bld / "dlls/ntdll"), "-I" + str(wine / "dlls/ntdll"), "-I" + str(wine / "dlls/ntdll/unix"),
-           "-I" + str(bld / "include"), "-I" + str(wine / "include"), "-D__WINESRC__", "-DLTC_NO_PROTOTYPES", "-DLTC_SOURCE",
-           "-D_NTSYSTEM_", "-D_ACRTIMP=", "-DWINBASEAPI=", "-DWINE_UNIX_LIB", "-DWINE_IOS=1",
-           "-Dget_thread_context=ntdll_get_thread_context", "-Dset_thread_context=ntdll_set_thread_context",
-           str(root / "build/ntdll-unix/virtual_ios.c")]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    check("virtual_ios.c compiles for iOS arm64 with build.sh's flags", r.returncode == 0 and "error:" not in r.stderr, r.stderr)
-    new = [l for l in r.stderr.split("\n") if "warning:" in l and re.search(r"ios_(section_view|grown|grow_)|ios_grow", l)]
-    check("and none of its warnings is in the new code", not new, new[:3])
-    cmd = [xcrun, "-sdk", "iphoneos", "clang", "-arch", "arm64", "-isysroot", sdk, "-miphoneos-version-min=17.0", "-fsyntax-only",
-           "-include", str(bld / "include/config.h"), "-I" + str(wine / "server"), "-I" + str(bld / "server"),
-           "-I" + str(bld / "include"), "-I" + str(wine / "include"), "-D__WINESRC__", "-D_GNU_SOURCE", "-DWINE_IOS=1",
-           "-Wno-implicit-function-declaration", "-Wno-int-conversion", str(root / "build/wineserver/mapping_ios.c")]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    check("mapping_ios.c compiles for iOS arm64 against Wine's server headers", r.returncode == 0 and "error:" not in r.stderr, r.stderr)
-else:
-    print("note: no wine checkout or iOS SDK here; virtual_ios.c and mapping_ios.c are compiled by the build only")
 
 print("PASS: section-view-grow" if ok else "FAILED: section-view-grow")
 sys.exit(0 if ok else 1)

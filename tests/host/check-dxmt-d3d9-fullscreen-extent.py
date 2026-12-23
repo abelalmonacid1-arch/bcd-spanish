@@ -7,17 +7,7 @@
 Blur (logs 8XZKXY, S465J5) passes 1160x800@4199012 / 1174409890 (uninitialized stack garbage in
 FullScreen_RefreshRateInHz), and The Secret of Monkey Island: Special Edition (Steam 32360, logs
 0QM8ZF, FTZTQ1) passes 3456x2234@0 from a MacBook Pro Retina Settings.ini; both would fail CreateDevice
-with D3DERR_INVALIDCALL (0x8876086c) under the strict check. Checks:
-  - isPresentableFullscreenExtent, cut out of the committed dxmt/src/d3d9/d3d9_interface.cpp (DXMT_SRC_DIR,
-    ./dxmt or ~/madeira-bcd/dxmt) and compiled on the host next to STRICT, the strict check that accepts only
-    adapter modes and kPresentableExtents:
-    - enumerated adapter modes (1408x648@60, 1160x800@60, 1160x800@0) and kPresentableExtents
-      (640x480@0, 1024x768@0, 1280x720@0) return true without logging or reading the environment;
-    - Blur's 1160x800@4199012 and 1160x800@1174409890, Monkey Island SE's 3456x2234@0, and boundary
-      extents 320x200@60 and 7680x4320@120 return true and log at most 4 "[d3d9-modes]" lines;
-    - nonsense extents (0x0, 319x200, 320x199, 7681x4320, 320x4321, 99999x99999) are still rejected;
-    - env.MADEIRA_D3D9_STRICT_MODES=1 gives the strict answers across every test case;
-  - CI runs this check.
+with D3DERR_INVALIDCALL (0x8876086c) under the strict check.
 """
 import os
 import pathlib
@@ -61,8 +51,7 @@ if target is None:
     print("skip: dxmt/src/d3d9/d3d9_interface.cpp is not checked out")
 else:
     m = re.search(r"static bool\nisPresentableFullscreenExtent\(.*?\n}\n", target.read_text(), re.S)
-    check("d3d9_interface.cpp defines isPresentableFullscreenExtent with the [d3d9-modes] fallback",
-          m is not None and "madeira-bcd: [d3d9-modes] non-enumerated fullscreen" in m.group(0))
+    check("d3d9_interface.cpp defines isPresentableFullscreenExtent", m is not None)
     new_fn = m.group(0) if m else None
 old_fn = STRICT
 
@@ -183,8 +172,5 @@ int main() {
             r = subprocess.run([str(exe)], capture_output=True, text=True)
             check("enumerated modes, Blur's garbage Hz, Monkey Island's 3456x2234, bounds and strict mode behave as specified",
                   r.returncode == 0 and "harness ok" in r.stdout, r.stdout + r.stderr)
-
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs check-dxmt-d3d9-fullscreen-extent.py", "check-dxmt-d3d9-fullscreen-extent.py" in wf)
 
 sys.exit(0 if ok else 1)

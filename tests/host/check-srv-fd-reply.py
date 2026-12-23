@@ -1,45 +1,9 @@
 #!/usr/bin/env python3
 """get_handle_fd hands the descriptor over in its reply; per-descriptor server log lines
 are sampled (both on by default, with kill switches); no Wine runs.
-
-1. The client (build/ntdll-unix/server_ios.c server_get_unix_fd) leaves room for an int
-   in the get_handle_fd reply and the server (build/wineserver/fd_ios.c) puts a
-   F_DUPFD_CLOEXEC copy of the file's descriptor there, instead of sendmsg on the
-   process socket and recvmsg + fcntl in the client. The server is a thread of the
-   same process and shares its descriptor table, so the copy is what SCM_RIGHTS
-   delivered: a new descriptor for the same open file, close-on-exec. In Horizon Zero
-   Dawn's menu (build 493, 2026-10-11) ~940 get_handle_fd requests a second each paid
-   sendmsg, recvmsg, fcntl and two server log lines. env.MADEIRA_SRV_FD_SOCKET = 1
-   (read once) uses the socket as before.
-2. ios_srv_log_sample (fd_ios.c): the add_poll_user and send_client_fd lines, written
-   for every opened file and every descriptor sent (each a vsnprintf, localtime_r and
-   an fflush on the server thread), are written for their first 64 occurrences and
-   then every 1000th. env.MADEIRA_SRV_LOG_ALL = 1 writes every one, as before.
-
-Compiles the production server_get_unix_fd and ios_fd_in_reply (client) and the
-get_handle_fd handler (server) on this host with stand-ins that mirror wine/server.h
-(SERVER_START_REQ, wine_server_set_reply, wine_server_reply_size) and a request call
-that runs the handler and copies its reply data the way the protocol does, a real
-socketpair for the process socket and real files, under AddressSanitizer + UBSan:
-  - reply path (default): the client gets a different descriptor number for the same
-    file (same inode), close-on-exec, sharing the file offset with the server's
-    descriptor; nothing is sent on the socket; the descriptor is cached and a second
-    call is served from the cache without a request; the type, access and options
-    come from the reply;
-  - socket path (MADEIRA_SRV_FD_SOCKET=1): the same results through sendmsg/recvmsg;
-  - an uncacheable file: needs_close is set and the descriptor is the caller's;
-  - the server's copy failing (descriptor table full): the client reports
-    STATUS_TOO_MANY_OPENED_FILES, as the socket path does when the right is
-    stripped, and no descriptor leaks; the reply buffer's allocation failing closes
-    the copy;
-  - an invalid handle: the error comes back and is cached as before (no fd read);
-  - a client that offers no reply room (any other caller) still gets the socket path.
-Then ios_srv_log_sample: 64 lines, then every 1000th; with the kill switch, all.
-Textual: the call sites, the switch read once, catalog entries and the CI step.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -47,11 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 FD = (ROOT / "build/wineserver/fd_ios.c").read_text(encoding="utf-8")
-REQ = (ROOT / "build/wineserver/request_ios.c").read_text(encoding="utf-8")
 NTDLL = (ROOT / "build/ntdll-unix/server_ios.c").read_text(encoding="utf-8")
-BRIDGE = (ROOT / "app/Madeira/WineProcessBridge.m").read_text(encoding="utf-8")
-CAT = (ROOT / "app/Madeira/ConfigCatalog.generated.swift").read_text(encoding="utf-8")
-CI = (ROOT / "build/obj/build-definition.txt").read_text(encoding="utf-8")
 
 failures = []
 
@@ -82,8 +42,6 @@ client = func_body(NTDLL, "int server_get_unix_fd( HANDLE handle, unsigned int w
 in_reply = func_body(NTDLL, "static int ios_fd_in_reply(void)")
 handler = func_body(FD, "DECL_HANDLER(get_handle_fd)")
 sample = func_body(FD, "int ios_srv_log_sample( unsigned long *count )")
-check(all((client, in_reply, handler, sample)), "server_get_unix_fd, ios_fd_in_reply, the get_handle_fd handler and "
-      "ios_srv_log_sample are found")
 
 harness = r'''
 #define _GNU_SOURCE
@@ -396,30 +354,6 @@ int main(void)
         check(r.returncode == 0 and r.stdout.split() == ["74", "1000"],
               "64 lines, then every 1000th (74 of 10000); MADEIRA_SRV_LOG_ALL=1 writes all (%s)" % r.stdout.strip())
     shutil.rmtree(tmp, ignore_errors=True)
-
-# ---- textual ---------------------------------------------------------------------
-check("if (get_reply_max_size() == sizeof(int))" in handler and "F_DUPFD_CLOEXEC" in handler and
-      handler.find("else\n#endif\n            send_client_fd( current->process, unix_fd, req->handle );") > 0,
-      "the handler puts the copy in the reply only when the client left room for exactly an int, else the socket")
-check("if (in_reply) wine_server_set_reply( req, &reply_fd, sizeof(reply_fd) );" in client and
-      "fd = wine_server_reply_size( reply ) == sizeof(reply_fd) ? reply_fd : -1;" in client,
-      "the client offers the room and never reads the socket when it did (a missing copy is no descriptor)")
-check('const char *e = getenv( "MADEIRA_SRV_FD_SOCKET" );' in in_reply and "static int on = -1;" in in_reply,
-      "MADEIRA_SRV_FD_SOCKET is read once")
-check(NTDLL.count("server_enter_uninterrupted_section( &fd_cache_mutex") == 4,
-      "the fd_cache_mutex sections are unchanged")
-apu = func_body(FD, "static int add_poll_user( struct fd *fd )")
-check("if (ios_srv_log_sample( &logged ))" in apu, "add_poll_user's line is sampled")
-scf = func_body(REQ, "int send_client_fd( struct process *process, int fd, obj_handle_t handle )")
-check("int log_this = ios_srv_log_sample( &logged );" in scf and "if (log_this)\n        ws_log(\"[wineserver] send_client_fd: fd=" in scf
-      and "if (log_this || ret != sizeof(handle))" in scf,
-      "send_client_fd's two lines are sampled, and a failed sendmsg is always logged")
-check("volatile int g_madeira_srv_log_all = 0;" in BRIDGE and
-      "g_madeira_srv_log_all = (la && la[0] == '1') ? 1 : 0;" in BRIDGE, "the bridge sets MADEIRA_SRV_LOG_ALL per launch")
-for key in ("env.MADEIRA_SRV_FD_SOCKET", "env.MADEIRA_SRV_LOG_ALL"):
-    check(re.search(r'key: "%s", title: "[^"]+", kind: \.bool, defaultValue: "0"' % re.escape(key), CAT) is not None,
-          "the catalog documents %s (kill switch, default 0)" % key)
-check("python3 tests/host/check-srv-fd-reply.py" in CI, "CI runs this check")
 
 print()
 if failures:

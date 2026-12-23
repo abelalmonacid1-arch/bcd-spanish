@@ -1,28 +1,22 @@
 #!/usr/bin/env python3
 """Opt-in available physical memory (bcd.cfg avail-phys = 1); no Wine runs.
 
-  - wine/dlls/ntdll/unix/system.c: get_performance_info passes freeram
-    through ios_avail_phys right before AvailablePages is set (so
-    TotalCommittedPages agrees with it), on Apple only;
   - ios_avail_phys, cut out of build/ntdll-unix/virtual_ios.c and compiled on
     the host with stubs: off (the default) returns the phone's free memory
     untouched and never asks iOS; on, returns min(headroom, phone's free), and
     the phone's figure when iOS answers 0 or a "no limit" sentinel larger than
     the machine; the config is read once; one log line per band change
     (1000 MB / 400 MB, Chromium's levels), at most 64;
-  - the build runs this test; the catalog lists avail-phys, off by default.
-  - madeira-bcd avail-phys-cef-mb (read once with madeira_cfg_int, 0 = off):
-    only a Chromium browser (ios_avail_phys_chromium: SocialClubHelper.exe or
-    steamwebhelper.exe as the last component of the PEB's image path, any case;
-    compiled on the host against a stub PEB) sees at most N MB, with avail-phys
-    off (the phone's figure capped) or on (the headroom capped); everyone else
-    gets exactly what they got before; a smaller real figure is never raised;
-    the band log lines still follow the real headroom; at most 4 cap lines; the
-    catalog lists avail-phys-cef-mb, 0 by default.
+  - avail-phys-cef-mb (read once, 0 = off): only a Chromium browser
+    (ios_avail_phys_chromium: SocialClubHelper.exe or steamwebhelper.exe as the
+    last component of the PEB's image path, any case; compiled against a stub
+    PEB) sees at most N MB, with avail-phys off (the phone's figure capped) or
+    on (the headroom capped); other processes keep their figure; a smaller real
+    figure is never raised; at most 4 cap lines.
 The runtime part needs a host C compiler (CC, cc, gcc or clang).
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -34,36 +28,12 @@ def check(what, cond):
     ok &= bool(cond)
 
 
-system = root / "wine/dlls/ntdll/unix/system.c"
-if not system.exists():
-    print("note: %s not checked out; system.c checks skipped" % system)
-else:
-    src = system.read_text()
-    fn = src[src.index("static void get_performance_info( SYSTEM_PERFORMANCE_INFORMATION *info )"):]
-    fn = fn[:fn.index("\n}\n")]
-    call = fn.index("freeram = ios_avail_phys( freeram );")
-    check("freeram goes through ios_avail_phys after every host read, right before AvailablePages",
-          fn.rindex("freeram =", 0, call) < call and fn.rindex("host_statistics64", 0, call) < call
-          and call < fn.index("info->AvailablePages      = freeram / page_size;")
-          < fn.index("info->TotalCommittedPages = (totalram + totalswap - freeram - freeswap) / page_size;"))
-    block = fn[fn.rindex("#ifdef __APPLE__", 0, call):fn.index("#endif", call)]
-    check("Apple only, declared with the 64-bit prototype",
-          "extern unsigned long long ios_avail_phys( unsigned long long host_free );" in block)
-
 # --- ios_avail_phys on the host ---
 v = (root / "build/ntdll-unix/virtual_ios.c").read_text()
 start = v.index("unsigned long long ios_avail_phys( unsigned long long host_free )")
 func = v[start:v.index("\n}\n", start) + 3]
-check("ios_avail_phys reads avail-phys once with madeira_cfg_bool, off by default",
-      'on = madeira_cfg_bool( "avail-phys", 0 );' in func and "if (on < 0)" in func)
 cstart = v.index("static int ios_avail_phys_chromium( void )")
 chromium = v[cstart:v.index("\n}\n", cstart) + 3]
-check("avail-phys-cef-mb is read once with madeira_cfg_int (0 = off) next to avail-phys",
-      'mb = madeira_cfg_int( "avail-phys-cef-mb", 0 );' in func
-      and func.index("if (on < 0)") < func.index('madeira_cfg_int( "avail-phys-cef-mb"') < func.index("left = (unsigned long long)os_proc_available_memory()"))
-check("the cap is applied last, only for a Chromium browser, never raising a value",
-      func.index("cef && value > cef && ios_avail_phys_chromium()") > func.index("if (left < host_free) value = left;")
-      and v.index("static int ios_avail_phys_chromium( void )") < start)
 cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
 if not cc:
     print("note: no host C compiler; runtime checks skipped")
@@ -210,14 +180,6 @@ int main(void)
             if out.strip() != "ok":
                 print(out)
 
-# --- wiring ---
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the build runs this test", "python3 tests/host/check-avail-phys.py" in wf)
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("catalog lists avail-phys, off by default",
-      re.search(r'key: "avail-phys".*kind: \.bool, defaultValue: "0"', cat) is not None)
-check("catalog lists avail-phys-cef-mb, 0 (off) by default",
-      re.search(r'key: "avail-phys-cef-mb".*kind: \.int, defaultValue: "0"', cat) is not None)
 
 print("PASS" if ok else "FAILED")
 sys.exit(0 if ok else 1)

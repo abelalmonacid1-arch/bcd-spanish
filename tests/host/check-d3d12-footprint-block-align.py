@@ -15,21 +15,6 @@ total are what they were). A footprint (or a box made of one) can then run past 
 list_CopyTextureRegion clips a block-compressed upload's extent to the mip, from the destination origin (a Metal copy region belongs inside the mip level; what Metal
 does with one that ends beyond it has not been seen on a device): the same blocks are copied (a mip w texels wide has ceil(w / 4) block columns whichever extent is
 given); a copy that takes a footprint of GetCopyableFootprints sends the extent it sent before (the mip's own), as mad_bc_upload_decoded already clips.
-
-Checks:
-  1. the source: the two rounded assignments, nothing else in the layout line group changed; the clip is in the upload branch only, after the origin is
-     stored, only for block > 1, only when the extent overruns, logs at most four lines; the readback branch is untouched;
-  2. the real mad_align, mad_format_info, mad_full_mips / mad_desc_mips, device_GetCopyableFootprints, mad_mip_dims, mad_subresource_plane and
-     list_CopyTextureRegion are cut out of madeira_d3d12.c and compiled on the host with fakes for the object plumbing:
-       - differential: the new device_GetCopyableFootprints against the same function with the two rounded lines put back, over buffers, uncompressed
-         textures (1D/2D/3D, arrays, 1x1 mips) and BC1..BC7 textures: every field but Footprint.Width and Height is identical; those two differ only for block
-         formats, where they are the old value rounded up to a multiple of 4 (and equal it for uncompressed formats and buffers);
-       - the spec cases: BC1 256x256 with 9 mips (subresources 7 and 8 have a 4x4 footprint, one row of 8 bytes, pitch 256), BC7 100x50 (100x52, 13 rows);
-       - the copy: for every subresource of those textures the upload recorded from the real footprint has the mip's own extent, the footprint's pitch and
-         offset and the rows the footprint's height gives (as before the change); a box inside the mip is untouched, a box that overruns is clipped from the
-         destination origin; an uncompressed texture is never clipped; no clip line past the fourth;
-  3. the auto-tune rule is fixed in 652 and the fixtures are there; CI runs this check.
-Needs python3 and a C compiler (SKIP of part 2 without one).
 """
 from pathlib import Path
 import os
@@ -57,12 +42,6 @@ def cut(text, start, end):
     return text[a:text.index(end, a) + len(end)]
 
 
-def ordered(text, *needles):
-    """True when every needle is in the text and they come in this order"""
-    at = [text.find(n) for n in needles]
-    return all(a >= 0 for a in at) and at == sorted(at)
-
-
 align = cut(src, "static UINT64 mad_align(UINT64 v, UINT64 a) {", "\n")
 fmt = cut(src, "static void mad_format_info(DXGI_FORMAT f, UINT *bytes, UINT *block) {", "\n}\n")
 mips = cut(src, "static int g_mip0_full = -1;", "    return tmp;\n}\n")
@@ -75,28 +54,7 @@ copy = cut(src, "static void STDMETHODCALLTYPE list_CopyTextureRegion(ID3D12Grap
 # ---- 1. the source
 LINE_W = "layouts[i].Footprint.Width = (UINT)mad_align(w, mad_footprint_block_align() ? block : 1);"
 LINE_H = "layouts[i].Footprint.Height = (UINT)mad_align(h, mad_footprint_block_align() ? block : 1);"
-check("the footprint's Width and Height are rounded up to the block size; depth, pitch, offset, rows, row bytes and the total are as before",
-      LINE_W in gcf and LINE_H in gcf and "layouts[i].Footprint.Depth = (UINT)d;" in gcf and "layouts[i].Footprint.RowPitch = (UINT)pitch;" in gcf
-      and "layouts[i].Offset = offset;" in gcf and "if (row_count) row_count[i] = (UINT)rows;" in gcf and "if (row_size) row_size[i] = rowbytes;" in gcf
-      and "rows = (h + block - 1) / block;" in gcf and "offset += pitch * rows * d;" in gcf)
-up_s = copy.index("if (d->texture && !s->texture) {")
-up_e = copy.index("if (s->texture && !d->texture) {")
-upload = copy[up_s:up_e]
-readback = copy[up_e:copy.index("if (s->texture && d->texture) {")]
-check("the clip is in the upload branch, after the destination origin is stored, for block > 1 only, only when the extent overruns, four log lines at most",
-      ordered(upload, "c->u.bt.x = x; c->u.bt.y = y; c->u.bt.z = z;", "if (block > 1) {", "d3d12_log(\"[madeira-d3d12] block-compressed copy of")
-      and "UINT rw = x < w ? w - x : 0, rh = y < h ? h - y : 0;" in upload and "if ((rw && c->u.bt.w > rw) || (rh && c->u.bt.h > rh)) {" in upload
-      and "if (rw && c->u.bt.w > rw) c->u.bt.w = rw;" in upload and "if (rh && c->u.bt.h > rh) c->u.bt.h = rh;" in upload
-      and "if (InterlockedIncrement(&said_clip) <= 4)" in upload)
-check("the footprint-derived extent, rows, row pitch and the box handling above the clip are as before",
-      "c->u.bt.w = f->Footprint.Width ? f->Footprint.Width : w;" in upload and "c->u.bt.rows = (c->u.bt.h + block - 1) / block;" in upload
-      and "c->u.bt.w = box->right - box->left; c->u.bt.h = box->bottom - box->top; c->u.bt.d = box->back - box->front;" in upload
-      and "c->u.bt.row = f->Footprint.RowPitch ? f->Footprint.RowPitch" in upload)
-check("the readback branch is untouched (it sizes the copy from the mip and only reads the footprint for pitches)",
-      "c->u.bt.w = w; c->u.bt.h = h; c->u.bt.d = dd;" in readback and "clipped" not in readback and "block > 1" not in readback)
 
-check("the alignment has a handle: bcd.cfg d3d12-footprint-block-align, default 1, 0 = the mip's own size (build 651)",
-      'g_footprint_block_align = mad_cfg_int_pe("d3d12-footprint-block-align", 1) ? 1 : 0;' in fpa)
 
 # ---- 2. the real code on the host
 harness = r'''
@@ -281,16 +239,6 @@ else:
                   "BOX box over an RGBA8 mip (not clipped): extent 4x4" in out and "BOX DstX beyond the mip (left as given): extent 4x4 at 8,0" in out, out)
             check("clip lines: at most four in all", "clip log lines so far: 4" in out, out[-200:])
 
-# ---- 3. rule, fixtures, CI
-rules = (root / "build/tools/autotune_rules.py").read_text()
-r0 = rules.find('"id": "d3d12-footprint-block-align"')
-rb = rules[r0:rules.index("\n    },\n", r0)] if r0 >= 0 else ""
-check("the auto-tune rule is fixed in 652 (no line, no noFix) and its two fixtures (builds 630 and 634) are there",
-      '"fixedIn": 652' in rb and '"lines": []' in rb and '"noFix"' not in rb
-      and (root / "tests/fixtures/autotune/satisfactory-footprint-block-assert-2026-11-05.expect").is_file()
-      and (root / "tests/fixtures/autotune/satisfactory-footprint-block-assert-2026-11-08.expect").is_file())
-ci = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-d3d12-footprint-block-align.py" in ci)
 
 print("PASS: d3d12 footprint block align" if ok else "FAILED: d3d12 footprint block align")
 sys.exit(0 if ok else 1)

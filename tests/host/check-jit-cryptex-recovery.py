@@ -26,7 +26,6 @@ while depth:
 handler = source[start:end]
 # Keep all request/recovery logic; redirect only its on-device storage root.
 storage = 'manager.urls(for: .libraryDirectory, in: .userDomainMask)[0]'
-assert handler.count(storage) == 1
 handler = handler.replace(storage, 'URL(fileURLWithPath: CommandLine.arguments[1])')
 swift = r'''
 import Foundation

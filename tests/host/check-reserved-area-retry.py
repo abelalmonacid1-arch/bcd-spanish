@@ -32,8 +32,6 @@ lines and the window-room census have 64 lines each, and, after a skip that ende
 placement runs once more inside each stretch the kernel reports free of dead regions and live mappings (ios_reserved_kernel_hole;
 Wine's free-range table still picks the address). Only the request's last attempt on a small address map reaches it, with an
 ENOMEM refusal and env.MADEIRA_RESERVED_SKIP not 0; a healthy or merely retried placement reads no region.
-
-Source checks (every host) hold the shape; the retry loop is then compiled and run against fakes.
 """
 from pathlib import Path
 import os
@@ -61,128 +59,9 @@ retry_fn = function('static void *ios_reserved_retry(')
 typedefs = source[source.index('typedef void *(*ios_reserved_once_fn)'):source.index('static void *ios_reserved_retry(')]
 inner_fn = function('static void *map_reserved_area_inner( void *limit_low, void *limit_high, size_t size, int top_down,\n'
                     '                                      int unix_prot, size_t align_mask )\n{\n    struct ios_reserved_ctx')
-once_fn = function('static void *map_reserved_area_once( void *limit_low, void *limit_high, void *ctx_, void **refused, int *err )\n{')
-room_fn = function('static void ios_log_window_room(')
 
-check('the retry loop only calls the placement again; it maps, protects and unmaps nothing itself',
-      all(m not in retry_fn for m in ('mmap(', 'munmap(', 'mprotect(', 'anon_mmap', 'memset(', 'memcpy(')))
-check('a retry happens only after the kernel said ENOMEM, only up to the given number of tries',
-      'while (!ptr && refused && err == ENOMEM && n < max_tries)' in retry_fn)
-check('each retry lies strictly above (bottom-up) or below (top-down) the refused address',
-      'if (top_down) high = (char *)refused + size - 1;' in retry_fn
-      and 'else low = (char *)refused + align_mask + 1;' in retry_fn)
-check('the retry is on only on a small address map (ios_wow_small_va_slots), zero tries elsewhere',
-      'ios_wow_small_va_slots && !ios_reserved_skip_now ? IOS_RESERVED_RETRY_MAX : 0' in inner_fn and '#define IOS_RESERVED_RETRY_MAX 32' in source)
-check('the placement is still one MAP_FIXED over the reservation, and a failure of it is reported, not hidden',
-      once_fn.count('anon_mmap_fixed(') == 1 and '*refused = ptr;' in once_fn and '*err = errno;' in once_fn)
-check('a search that finds no range still returns NULL with no refusal recorded (nothing is retried)',
-      once_fn.count('return NULL;') == 2 and 'refused' not in once_fn[:once_fn.index('if (top_down)')].replace('void **refused', ''))
-check('the refusal is logged once-capped, with what Mach says about the address',
-      '++ra_n <= 64' in inner_fn and 'ios_va_describe( first_refused' in inner_fn)
-check('the free-range census reads only, and runs only on the failure path of a request that cannot relax',
-      all(m not in room_fn for m in ('mmap(', 'munmap(', 'mprotect(', 'anon_mmap')) and 'room_n++ >= 64' in room_fn
-      and 'if (!ptr && !ceiling_relaxable) ios_log_window_room( start, end, host_size, align_mask );' in source)
-check('map_fixed_area (a fixed address) is untouched', source.count('static NTSTATUS map_fixed_area(') == 1
-      and 'ios_reserved_retry' not in function('static NTSTATUS map_fixed_area('))
-
-remap_fn = function('static void *ios_reserved_remap(')
-check('the retry loop is as it was (the refused candidates are recorded by the placement, not by the loop)',
-      retry_fn.count('once(') == 2 and 'ctx' in retry_fn and 'refused_list' not in retry_fn and 'ios_va_regions' not in retry_fn)
-check('the last resort runs only when the placement is still NULL after a refusal, ENOMEM, a small address map, key on',
-      'if (!ptr && first_err == ENOMEM && ios_wow_small_va_slots && ios_reserved_remap_enabled())' in inner_fn
-      and inner_fn.index('if (first_refused)') < inner_fn.index('ios_reserved_remap( first_refused'))
-check('the last resort touches only a candidate Wine calls free: no view, wholly inside one reserved area, not the JIT pool',
-      'find_view_range( addr, size )' in remap_fn and 'mmap_is_in_reserved_area( addr, size ) != 1' in remap_fn
-      and 'ios_jit_pool_intersects( addr, size )' in remap_fn
-      and remap_fn.index('find_view_range') < remap_fn.index('munmap(') and remap_fn.index('ios_jit_pool_intersects') < remap_fn.index('munmap('))
-check('the last resort puts the PROT_NONE reservation back when the no-overwrite map fails',
-      'anon_mmap_fixed( addr, size, PROT_NONE, MAP_NORESERVE )' in remap_fn and remap_fn.index('anon_mmap_tryfixed(') < remap_fn.index('anon_mmap_fixed('))
-check('the new kernel reads (regions, the candidate after a refusal) happen only after a refusal',
-      once_fn.count('ios_va_regions(') == 1 and 'if (ptr && ctx->nrefused)' in once_fn
-      and inner_fn.count('ios_va_regions(') == 1 and inner_fn.index('ios_va_regions(') > inner_fn.index('if (first_refused)'))
-check('requests of 1 MB or more have a budget of their own (64, then every 64th); the small ones 64 then every 256th (round 624: was eight)',
-      'int first_err, show = 0, big = size >= 0x100000;' in inner_fn
-      and 'show = big ? (++ra_big_n <= 64 || !(ra_big_n % 64)) : (++ra_n <= 64 || !(ra_n % 256));' in inner_fn)
-check('the first [reserved-area] line keeps its words (tools and earlier logs read them)',
-      '"[reserved-area] #%lu MAP_FIXED over our own reservation refused: %p+0x%lx errno=%d (%s) | %s | "' in inner_fn
-      and '"%s (%u refused in all; small address map retry %s) rev=ajan5-motor\\n"' in inner_fn)
-check('the catalog lists env.MADEIRA_RESERVED_REMAP, on', '"env.MADEIRA_RESERVED_REMAP"' in (root / 'build/tools/gen-config-catalog.py').read_text())
-
-# ---- round 623: the skip past the kernel's fixed regions (Hotline Miami 2 3NB0B0, Metro: Last Light QJANDC) ----
-skip_fn = function('static void *ios_reserved_skip(')
-scan_fn = function('static int ios_va_blocker_scan(')
-blocker_fn = function('static int ios_va_blocker( const void *addr, size_t size, uintptr_t *blo, uintptr_t *bhi )\n{')
-check('the skip and the scan only call the placement again and read the kernel through a callback; they map, protect and unmap nothing',
-      all(m not in skip_fn + scan_fn for m in ('mmap(', 'munmap(', 'mprotect(', 'anon_mmap', 'memset(', 'memcpy(', 'mach_vm')))
-check('the kernel is read by mach_vm_region only, and only the blocker query reaches it',
-      'mach_vm_region(' in function('static int ios_va_region_next(') and 'ios_va_blocker_scan( (uintptr_t)addr, size, ios_va_region_next' in blocker_fn
-      and source.count('ios_va_blocker(') == 4)   # forward declaration, definition, the skip, the last resort
-check('a blocker is a region of MAXIMUM protection none (vm_region p/m 0/0), the one kind the log shows in every refusal',
-      'unsigned n = 0, prot = 0;' in scan_fn.replace('\n', ' ') or 'unsigned n = 0, prot = 0;' in scan_fn)
-check('the skip runs only in the request\'s last attempt, on a small address map, after an ENOMEM refusal, with its key on',
-      'if (!ptr && ios_reserved_skip_now && ctx.last_err == ENOMEM && ios_wow_small_va_slots && ios_reserved_skip_enabled())' in inner_fn
-      and inner_fn.index('ios_reserved_retry(') < inner_fn.index('ios_reserved_skip(') < inner_fn.index('ios_reserved_remap( first_refused')
-      and 'ios_wow_small_va_slots && !ios_reserved_skip_now ? IOS_RESERVED_RETRY_MAX : 0' in inner_fn)
-last_fn = function('static void *map_reserved_area_last(')
-check('the last attempt is map_reserved_area_last: the flag set round one map_reserved_area call and cleared again, nowhere else',
-      source.count('ios_reserved_skip_now = 1;') == 1 and last_fn.index('ios_reserved_skip_now = 1;') < last_fn.index('map_reserved_area(')
-      < last_fn.index('ios_reserved_skip_now = 0;') and source.count('ios_reserved_skip_now = 0;') == 1)
-call_at = source.index('map_reserved_area_last( start, end, host_size, top_down, unix_prot, align_mask )')
-check('map_reserved_area_last is called once, on a small address map, only where map_view is about to return STATUS_NO_MEMORY for a request that may not relax',
-      source.count('map_reserved_area_last(') == 2 and 'ios_wow_small_va_slots &&' in source[call_at - 200:call_at]
-      and source.rindex('if (!ceiling_relaxable)', 0, call_at) > call_at - 900
-      and 'return STATUS_NO_MEMORY;' in source[call_at:call_at + 700])
-check('each skip step moves strictly past the last refusal and the steps are capped',
-      '#define IOS_RESERVED_SKIP_MAX 64' in source and 'while (*jumps < IOS_RESERVED_SKIP_MAX)' in skip_fn
-      and 'if (next_low <= (uintptr_t)refused || next_low >= (uintptr_t)high)\n            { ios_reserved_skip_ended = "no room above the last kernel region"; break; }' in skip_fn
-      and 'if (blo <= size || blo <= (uintptr_t)low) { ios_reserved_skip_ended = "no room below the last kernel region"; break; }' in skip_fn)
-check('the skip ends at a placement, a refusal other than ENOMEM, a search that finds nothing, or a refusal no blocker explains',
-      'if (ptr) break;' in skip_fn
-      and 'if (!refused) { ios_reserved_skip_ended = "the search found no free range of that size past it"; break; }' in skip_fn
-      and 'if (err != ENOMEM) { ios_reserved_skip_ended = "a refusal other than ENOMEM"; break; }' in skip_fn
-      and 'if (!ios_va_blocker( refused, size, &blo, &bhi )) { ios_reserved_skip_ended = "a refusal no kernel region explains"; break; }' in skip_fn)
-check('round 624: every way the skip ends without a placement is named (five breaks and the step cap), and it starts with none',
-      skip_fn.count('ios_reserved_skip_ended = "') == 6 and 'ios_reserved_skip_ended = NULL;' in skip_fn
-      and 'if (!ptr && *jumps >= IOS_RESERVED_SKIP_MAX) ios_reserved_skip_ended = "the step cap";' in skip_fn)
-check('the last resort asks for a blocker before it unmaps (a region no munmap removes would only leave a hole)',
-      remap_fn.index('ios_va_blocker( addr, size') < remap_fn.index('munmap(') and 'remap not tried: the range holds a kernel region' in remap_fn)
-check('the placement records its newest refusal for the skip', 'ctx->last_refused = ptr; ctx->last_err = *err;' in once_fn)
-check('the first [reserved-area] line keeps its words; the skip has a line of its own',
-      '"[reserved-area] #%lu skip: %u step(s) past kernel regions' in inner_fn and 'rev=ajan58-skip' in inner_fn)
-check('the catalog lists env.MADEIRA_RESERVED_SKIP, on', '"env.MADEIRA_RESERVED_SKIP"' in (root / 'build/tools/gen-config-catalog.py').read_text())
 
 # ---- round 624 (Hotline Miami 2 4RHXR8, agent A S2): the failure-path line and the kernel's free stretches ----
-hole_fn = function('static void *ios_reserved_kernel_hole(')
-keep_fn = function('static void ios_kernel_hole_keep(')
-census_fn = function('static int ios_va_dead_census(')
-prot_fn = function('static int ios_va_region_prot(')
-check('S2.2 maps, protects and unmaps nothing itself: it only reads regions through a callback and calls the ordinary placement again',
-      all(m not in hole_fn + keep_fn + census_fn for m in ('mmap(', 'munmap(', 'mprotect(', 'anon_mmap', 'mach_vm', 'memset(', 'memcpy('))
-      and 'ptr = once( (void *)run_lo[k], (void *)run_hi[k], ctx, &refused, &err );' in hole_fn and 'info( a, &rlo, &rhi, &cur, &max )' in hole_fn)
-check('a stretch ends at a dead region (maximum protection none) or a live mapping; reservation and unmapped holes belong to it',
-      'if (!max || cur)' in hole_fn and 'if (rlo > from && rlo - from >= size) ios_kernel_hole_keep(' in hole_fn and 'from = rhi;' in hole_fn)
-check('at most 8192 regions are read (then only what was read counts) and IOS_KERNEL_HOLE_MAX stretches kept, the highest ones top-down',
-      'if (n++ >= 8192) { end = a; break; }' in hole_fn and '#define IOS_KERNEL_HOLE_MAX 64' in source
-      and 'if (!keep_top) return;' in keep_fn and 'ios_kernel_hole_keep( run_lo, run_hi, &nruns, from, rlo, top_down );' in hole_fn
-      and 'unsigned k = top_down ? nruns - 1 - i : i;' in hole_fn)
-check('S2.2 runs only inside the skip\'s own block (last attempt, small map, ENOMEM, key on), after a skip that placed nothing, still ENOMEM',
-      'skip_ran = 1;' in inner_fn and 'if (!ptr && ctx.last_err == ENOMEM)\n                hole_placed = (ptr = ios_reserved_kernel_hole( limit_low, limit_high, size, top_down, map_reserved_area_once, &ctx,' in inner_fn
-      and inner_fn.index('ios_reserved_skip(') < inner_fn.index('ios_reserved_kernel_hole(') < inner_fn.index('ios_reserved_remap( first_refused')
-      and inner_fn.count('ios_reserved_kernel_hole(') == 1 and source.count('ios_reserved_kernel_hole(') == 2)
-check('the real kernel is read by mach_vm_region with both protections, read-only',
-      'mach_vm_region(' in prot_fn and '*cur = (unsigned)info.protection; *max = (unsigned)info.max_protection;' in prot_fn
-      and all(m not in prot_fn for m in ('mmap(', 'munmap(', 'mprotect(', 'mach_vm_allocate', 'mach_vm_deallocate', 'mach_vm_protect')))
-check('the census of dead regions reads at most 8192 regions and says when it stopped there',
-      'if (n++ >= 8192) return 1;' in census_fn and '(8192 regions read: the walk stopped there)' in inner_fn)
-check('one "last attempt FAILED" line when the last attempt ends without a placement, with a budget of its own (64, then every 64th)',
-      'if (!ptr && ios_reserved_skip_now)' in inner_fn and 'if (++fail_n <= 64 || !(fail_n % 64))' in inner_fn
-      and '"[reserved-area] last attempt FAILED #%lu: 0x%lx bytes %s; first refused %p errno=%d; %u skip step(s) of %d, ended: %s; "' in inner_fn
-      and '"last kernel region 0x%lx+0x%lx; kernel\'s free stretches tried: %u; window %p-%p: %u run(s) of kernel regions of "' in inner_fn)
-check('the line says why the skip did not run, or why it ended',
-      '!skip_ran ? "not run (the refusal was not ENOMEM)"' in inner_fn and ': ios_reserved_skip_ended ? ios_reserved_skip_ended : "unknown";' in inner_fn)
-check('a placement by S2.2 is named in the first line and in the skip line',
-      'hole_placed ? "the last attempt placed it in a free stretch the kernel reported"' in inner_fn
-      and 'hole_placed ? "the skip did not place it; the kernel\'s free stretch did"' in inner_fn)
 
 harness = r'''
 #include <assert.h>

@@ -7,20 +7,7 @@ pipeline to winemetal at creation (MadeiraCtl op 10), and winemetal
 (dxmt/src/winemetal/unix/winemetal_unix.c) builds it with DXMT's own
 builder on one of N utility queues and release it at once, so only Metal's
 cached compile stays (first draws: 35-47 ms new, 0.3-0.5 ms cached; GTA V
-Enhanced, builds 447-451). Checks:
-  - dxmt/src/winemetal/unix/winemetal_unix.c has op 10 in _madeira_ctl with no
-    case value twice (ops 8 and 9 are the GPU fault ones), and the i386 entry
-    still forwards op 7 only;
-  - the warm-up code, compiled against a fake GCD that runs blocks at once:
-    off (pso-warm unset) answers 0 and builds nothing; with pso-warm = 2 a
-    render, a render + vertex descriptor and a compute request each answer 1,
-    reach the matching DXMT builder with a COPY of the info (and the vertex
-    descriptor right after it), alternate between the two queues, release the
-    built pipeline, and leave every retain balanced; bad requests answer 0;
-    the [pso-warm] line splits compiled ones from cache hits;
-  - madeira_d3d12.c sends both lazy kinds (render at its lazy point, compute
-    with the descriptor mad_cpso_realize builds) and stops when op 10 answers 0.
-Needs python3 and a C compiler with -fblocks (clang).
+Enhanced, builds 447-451).
 """
 from pathlib import Path
 import os
@@ -30,18 +17,10 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 wm_src = root / 'dxmt/src/winemetal/unix/winemetal_unix.c'
-d3d12 = (root / 'madeira-d3d12/src/pe/madeira_d3d12.c').read_text()
 patched = wm_src.read_text()
 
 ctl = patched[patched.index('static NTSTATUS _madeira_ctl(void *args) {'):]
 ctl = ctl[:ctl.index('\n}\n') + 3]
-assert '  case 10: {' in ctl and 'madeira_pso_warm_submit(' in ctl, 'op 10 is not in _madeira_ctl'
-cases = re.findall(r'^\s*case (\d+):', ctl, re.M)
-assert len(cases) == len(set(cases)), f'_madeira_ctl has a case value twice: {sorted(cases, key=int)}'
-wow = patched[patched.index('static NTSTATUS _madeira_ctl_wow64(void *args) {'):]
-wow = wow[:wow.index('\n}\n') + 3]
-assert 'a->op == 7' in wow and 'op == 10' not in wow, 'the i386 entry must not forward op 10'
-print('PASS: op 10 lives in _madeira_ctl, no case twice, the i386 entry forwards op 7 only')
 
 # --- the warm-up code, run --------------------------------------------------
 helpers = patched[patched.index('/* madeira-bcd: pipeline cache warm-up'):patched.index('static NTSTATUS _madeira_ctl(void *args) {')]
@@ -56,7 +35,6 @@ c_code = helpers
 c_code = re.sub(r'\[\(id\)(\w+(?:\[\w+\])?) retain\]', r'fake_retain((uintptr_t)(\1))', c_code)
 c_code = re.sub(r'\[\(id\)(\w+(?:\[\w+\])?) release\]', r'fake_release((uintptr_t)(\1))', c_code)
 c_code = c_code.replace('@autoreleasepool {', '{')
-assert '[' not in re.sub(r'(?:\w+|\))\[[^\]]*\]', '', c_code.replace('[pso-warm]', '')), 'an Objective-C message was left untranslated'
 
 harness = r'''
 #define _GNU_SOURCE
@@ -212,18 +190,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-pso-warm-c-') as directory:
     print('PASS: pso-warm = 2: render, render + vertex descriptor and compute reach their DXMT builder with copies, '
           'on alternating queues; built pipelines released, retains balanced, bad requests refused; '
           f'stats: {line[-1].split("madeira-bcd ")[1]}')
-
-# --- madeira_d3d12.c --------------------------------------------------------
-warm = d3d12[d3d12.index('static void mad_pso_warm('):]
-warm = warm[:warm.index('\n}\n') + 3]
-assert 'mad_cfg_int_pe("pso-warm", 0)' in warm and 'a.op = 10' in warm
-assert re.search(r'if \(!a\.ret\) \{\s*on = 0;', warm), 'the warm-up must stop when op 10 answers 0'
-assert 'mad_pso_warm(p->device_handle, &p->rp, p->has_vd ? &p->vd : NULL, p->has_vd ? 1 : 0);' in d3d12
-lazy_cs = d3d12[d3d12.index('p->lazy_cs = 1; p->device_handle = d->mtl_device;'):]
-lazy_cs = lazy_cs[:lazy_cs.index('return hr;')]
-assert 'ci.compute_function = p->vs_fn;' in lazy_cs and 'mad_pso_warm(p->device_handle, &ci, NULL, 2);' in lazy_cs
-realize_cs = d3d12[d3d12.index('static obj_handle_t mad_cpso_realize('):]
-realize_cs = realize_cs[:realize_cs.index('\n}\n')]
-assert 'memset(&ci, 0, sizeof ci);' in realize_cs and 'ci.compute_function = p->vs_fn;' in realize_cs
-print('PASS: madeira_d3d12.c sends render pipelines at their lazy point and compute ones with mad_cpso_realize\'s '
-      'descriptor, and stops when op 10 answers 0')

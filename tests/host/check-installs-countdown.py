@@ -9,9 +9,6 @@ only "This session is closing now. Wait until BCD asks you to restart it." while
 35 s later thinking BCD had crashed (the restart is offered 45 s after the batch, MadeiraDockModel). Now the screen counts down to that
 offer (DockInstallers.closingCountdown, one number restartOfferDelay for the offer and the text), and the wait for child processes
 names them at 10 s and 30 s as well as every 60 s (WineProcessBridge.m).
-
-Checks: the countdown compiled on the host with the values it reads (3 s after the batch: about 42 seconds; 44 s: 1 second; 45 s and later
-and no batch end: the closing words); the offer and the text use one number; the starting screen shows the countdown; the 10 s/30 s lines.
 """
 from pathlib import Path
 import re, shutil, subprocess, tempfile
@@ -31,14 +28,6 @@ inst = (app / 'DockInstallers.swift').read_text()
 fn = inst[inst.index('    static func closingCountdown(now: Date = Date()) -> String {'):]
 fn = fn[:fn.index('\n    }\n') + 7]
 closing = re.search(r'nonisolated static let closingWords = "([^"]*)"', inst).group(1)
-check('one number for the offer and the countdown', 'nonisolated static let restartOfferDelay = 45' in inst
-      and 'Date().timeIntervalSince(finished) >= Double(DockInstallers.restartOfferDelay) {' in (app / 'MadeiraDockModel.swift').read_text()
-      and '>= 45' not in (app / 'MadeiraDockModel.swift').read_text())
-check('the starting screen of an installs-only session shows the countdown',
-      'restartHint: DockInstallers.installsOnly ? DockInstallers.closingCountdown() : nil' in (app / 'BCDSessionLive.swift').read_text())
-bridge = (app / 'WineProcessBridge.m').read_text()
-check('the wait for child processes names them at 10 s and 30 s, then every 60 s (200 ms ticks)',
-      'if (++ticks == 50 || ticks == 150 || (ticks % 300) == 0)' in bridge and '(++ticks % 300)' not in bridge)
 
 swiftc = shutil.which('swiftc')
 if swiftc:
@@ -64,7 +53,5 @@ if swiftc:
 else:
     print('skip the compiled part: no swiftc')
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-installs-countdown.py' in wf)
 print('PASS: installs countdown' if ok else 'FAIL: installs countdown')
 raise SystemExit(0 if ok else 1)

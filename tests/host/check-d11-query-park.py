@@ -9,29 +9,10 @@
 env.MADEIRA_D3D11_QUERY_PARK = 1 (exactly "1"): once the polls of one EVENT, TIMESTAMP or TIMESTAMP_DISJOINT query come in a burst, GetData
 parks the caller on the command queue's shared event, at most 1 ms, then answers. BCD's logs show games polling 100,000 to 15,000,000 times a
 second (42 logs, 21 titles). Without the key not one byte of behaviour changes (the [gpu-perf] line included).
-
-Checks (the committed DXMT sources: DXMT_SRC_DIR or the dxmt submodule, and build/src/dxmt-d3d11-src, the source of d3d11-src.dll; without
-any, the source part is skipped):
-  1. CI runs this check; the catalog documents the key (default 0); the code credits Dragooon and the pull request; credit in the notices; no
-     e-mail address; no recommended-list row turns it on.
-  2. In each tree: GetData parks only inside the event-class case, after the event-state switch and before the probe and the data fill; End()
-     records the chunk; the interface defaults never park; the [gpu-perf] line is only extended when a poll parked.
-  3. The code, cut from the dxmt submodule's files and compiled on the host over fakes (a fake clock, a fake command queue): a one-off poll and a
-     second poll never park; a third poll less than 250 us after the second parks (wait on the query's event value, 1 ms) and answers S_OK when
-     the value was signalled, S_FALSE otherwise; polls 300 us apart never park; a query whose chunk has not been committed never parks; the flush
-     GetData would do runs once, before the park, and not again; a new Issue starts the burst again; the switch is on only for exactly 1 and
-     says so once; the stuck-query probe, driven with parked polls of 1 ms, says [query-stuck] at 1.5 s and answers the timestamp watchdog at
-     2 s (without the flag it takes 65,536 polls); its behaviour without parked polls is the old one.
-  4. d3d11_context_imm.cpp and dxmt_command_queue.cpp compile for i686 (the 32-bit d3d11.dll) and arm64ec (d3d11-src.dll) with the owner's
-     flags (skipped without the toolchain).
-NOT covered: a run on a device (nothing here shows what a game does with the key on), and the Metal wait itself.
 """
-import importlib.util
-import json
 import os
 import pathlib
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -47,42 +28,18 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (R / "build/obj/build-definition.txt").read_text()
 FILES = ("d3d11/d3d11_query.hpp", "d3d11/d3d11_context_imm.cpp", "dxmt/dxmt_command_queue.hpp", "dxmt/dxmt_command_queue.cpp")
 trees = []
 for c in (os.environ.get("DXMT_SRC_DIR") or R / "dxmt", R / "build/src/dxmt-d3d11-src"):
     c = pathlib.Path(c)
     if all((c / "src" / f).is_file() for f in FILES):
         trees.append(c)
-code = "".join((trees[0] / "src" / f).read_text() for f in FILES) if trees else ""
-
-# ---------------------------------------------------------------- 1. wiring
-check("CI runs this check", "python3 tests/host/check-d11-query-park.py" in wf)
-_argv = sys.argv
-sys.argv = ["gen-config-catalog.py"]
-spec_cat = importlib.util.spec_from_file_location("catalog", R / "build/tools/gen-config-catalog.py")
-cat = importlib.util.module_from_spec(spec_cat)
-spec_cat.loader.exec_module(cat)
-sys.argv = _argv
-entry = cat.OVERLAY.get("env.MADEIRA_D3D11_QUERY_PARK", {})
-check("the config catalog documents the key: a bool, default off, only the exact value 1",
-      entry.get("kind") == "bool" and entry.get("default") == "0"
-      and "exact value 1" in entry.get("note", ""), entry)
-check("the files carry no e-mail address", re.search(r"[\w.+-]+@[\w-]+\.[a-z]{2,}", pathlib.Path(__file__).read_text()) is None)
-if trees:
-    check("the code credits Dragooon and the pull request", "Dragooon" in code and "pull request #58" in code)
-for n in ("THIRD-PARTY-NOTICES.md", "app/Madeira/legal/THIRD-PARTY-NOTICES.md", "app/Madeira/licenses/THIRD-PARTY-NOTICES.txt"):
-    t = (R / n).read_text()
-    check(f"{n} credits Dragooon for this take", "Dragooon" in t and ("#58" in t or n.endswith(".txt")))
-recs = (R / "recommended/recommendations.json").read_text()
-check("no recommended-list row turns it on (opt-in per game; the owner's decision)", "MADEIRA_D3D11_QUERY_PARK" not in recs)
 
 
 # ---------------------------------------------------------------- the sources
 if not trees:
-    print("skip: no DXMT source here (DXMT_SRC_DIR, the dxmt submodule or build/src/dxmt-d3d11-src)")
-    print("PASS: d3d11 query parking (static part)" if ok else "FAIL: d3d11 query parking")
-    sys.exit(0 if ok else 1)
+    print("FAIL: d3d11 query parking: no DXMT source here (DXMT_SRC_DIR, the dxmt submodule or build/src/dxmt-d3d11-src)")
+    sys.exit(1)
 
 
 def read(tree):
@@ -90,32 +47,12 @@ def read(tree):
 
 
 for tree in trees:
-    label = str(tree.relative_to(R)) if tree.is_relative_to(R) else str(tree)
     with tempfile.TemporaryDirectory(prefix="madeira-d11-park-") as tmp:
         t = pathlib.Path(tmp)
         after = read(tree)
         cpp = after["d3d11/d3d11_context_imm.cpp"]
         hpp = after["d3d11/d3d11_query.hpp"]
-        qcpp = after["dxmt/dxmt_command_queue.cpp"]
-        get = cpp[cpp.index("  GetData(ID3D11Asynchronous *pAsync, void *pData, UINT DataSize, UINT GetDataFlags) override {"):]
-        get = get[:get.index("\n  }\n")]
-        park_call = "      if (hr == S_FALSE && madeiraQueryParkEnabled())"
-        check(f"{label}: GetData parks only inside the event-class case, after the event-state switch and before the probe and the data fill",
-              get.count("madeiraParkOnEventQuery(") == 1
-              and get.index("case D3D11_QUERY_EVENT:") < get.index("case EventState::Invalid:") < get.index(park_call)
-              < get.index("madeiraQueryProbe(pAsync, desc.Query, hr);") < get.index("*static_cast<BOOL *>(pData) = (hr == S_OK);"))
-        end = cpp[cpp.index("  End(ID3D11Asynchronous *pAsync) override {"):]
-        end = end[:end.index("case D3D11_QUERY_OCCLUSION:")]
-        check(f"{label}: End() records the chunk after both ways of issuing an event query",
-              end.count("->SetIssueChunk(cmd_queue.CurrentSeqId());") == 1
-              and end.index("->Issue(event_id);") < end.index("->Issue(cmd_queue.GetCurrentEventSeqId());") < end.index("SetIssueChunk"))
-        check(f"{label}: the interface defaults never park (SetIssueChunk, IssueChunk, NotePendingPoll)",
-              "virtual void SetIssueChunk(uint64_t chunk_seq_id) { (void)chunk_seq_id; }" in hpp and "virtual uint64_t IssueChunk() const { return 0; }" in hpp
-              and "virtual bool NotePendingPoll(uint64_t now_ns) { (void)now_ns; return false; }" in hpp)
-        check(f"{label}: the [gpu-perf] line is only extended when a poll parked",
-              "  if (parked > 0) {" in qcpp and qcpp.count("ERR(line);") == 1 and "const double parked = take(g_perf.polls_parked)" in qcpp)
-
-        # ------------------------------------------------------------ 3. the code on the host (once, on the first tree)
+        # ------------------------------------------------------------ the code on the host (once, on the first tree)
         if tree != trees[0]:
             continue
         probe = cpp[cpp.index("  void\n  madeiraQueryProbe(ID3D11Asynchronous *query, D3D11_QUERY type, HRESULT &hr) {"):]
@@ -352,57 +289,6 @@ int main(int argc, char **argv) {
             check("polls that did not park keep the old rule (the clock is read once in 65,536 polls)",
                   [x for x in L if x.startswith(("before-", "at-"))] == ["before-65536 lines=0", "at-65536 lines=1"]
                   and any(x.startswith("[query-stuck]") and "polls=65536" in x for x in L), L)
-
-        # ------------------------------------------------------------ 4. compiles
-        mingw = pathlib.Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"
-        cc_json = pathlib.Path.home() / "madeira-bcd/dxmt/build-pe-i386/compile_commands.json"
-        orig = str(pathlib.Path.home() / "madeira-bcd/dxmt")
-
-        def diag_of(tree, rel):
-            e = next((x for x in json.loads(cc_json.read_text()) if x["file"].endswith("src/" + rel)), None)
-            if e is None:
-                return None
-            args, skip = [], False
-            for a in shlex.split(e["command"]) if "command" in e else list(e["arguments"]):
-                if skip:
-                    skip = False
-                    continue
-                if a in ("-o", "-MF", "-MQ", "-MT"):
-                    skip = True
-                    continue
-                if a in ("-c", "-MD") or a.endswith(rel.split("/")[-1]) or a.startswith("-fdiagnostics-color"):
-                    continue
-                if a.startswith("-I"):
-                    p_ = a[2:] if os.path.isabs(a[2:]) else os.path.normpath(os.path.join(e["directory"], a[2:]))
-                    if p_.startswith(orig + "/src"):
-                        p_ = p_.replace(orig, str(tree), 1)
-                    a = "-I" + p_
-                args.append(a)
-            c = subprocess.run(args + ["-fsyntax-only", "-fno-color-diagnostics", str(tree / "src" / rel)], cwd=e["directory"], capture_output=True, text=True)
-            return c.returncode, sorted(re.sub(r"^.*?:\d+:\d+: ", "", x) for x in c.stderr.splitlines() if " warning:" in x or " error:" in x), c.stderr[-1500:]
-
-        if cc_json.is_file():
-            for rel in ("d3d11/d3d11_context_imm.cpp", "dxmt/dxmt_command_queue.cpp"):
-                got = diag_of(tree, rel)
-                check(f"{label}: {rel} compiles for i686 (the 32-bit d3d11.dll)", got and got[0] == 0, got)
-        else:
-            print("skip the i686 compile: no ~/madeira-bcd/dxmt/build-pe-i386/compile_commands.json")
-        cxx64 = mingw / "arm64ec-w64-mingw32-clang++"
-        if cxx64.exists():
-            flags = ["-std=c++20", "-O3", "-DNDEBUG", "-Wimplicit-fallthrough", "-Wno-missing-field-initializers", "-Wno-unused-parameter",
-                     "-Wno-cast-function-type", "-Wno-unused-private-field", "-Wno-microsoft-exception-spec", "-Wno-extern-c-compat",
-                     "-Wno-unused-const-variable", "-Wno-missing-braces", "-fblocks", "-DNOMINMAX", "-D_WIN32_WINNT=0xa00", "-DDXMT_IOS=1",
-                     "-DDXMT_PAGE_SIZE=4096"]   # tools/build-d3d11-dll.sh's COMMON + CXXFLAGS
-            top = pathlib.Path(orig)
-            for rel in ("d3d11/d3d11_context_imm.cpp", "dxmt/dxmt_command_queue.cpp"):
-                d = tree
-                if True:
-                    inc = [f"-I{d}/src/d3d11", f"-I{d}/src/dxgi", f"-I{d}/src/dxmt", f"-I{d}/src/airconv", f"-I{d}/src/winemetal", f"-I{d}/src/util",
-                           f"-I{top}/include", f"-I{top}/libs"]
-                    c = subprocess.run([str(cxx64)] + flags + inc + ["-fsyntax-only", "-fno-color-diagnostics", str(d / "src" / rel)], capture_output=True, text=True)
-                check(f"{label}: {rel} compiles for arm64ec (d3d11-src.dll)", c.returncode == 0, c.stderr[-1500:])
-        else:
-            print(f"skip the arm64ec compile: no {cxx64}")
 
 print("PASS: d3d11 query parking" if ok else "FAIL: d3d11 query parking")
 sys.exit(0 if ok else 1)

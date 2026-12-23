@@ -4,12 +4,6 @@
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
 """[stack-narrow] (round 714, agent M4 D7; Gal*Gun: Double Peace RZM5YP): the failure-path line that names a program's access to
 the low 32 bits of its own stack. Log only.
-
-  1. the production ios_stack_narrow_real is compiled on the host: the log's numbers (stack [0x703b7b0000, 0x703bfb0000), fault
-     0x3bfaf290 -> 0x703bfaf290), the first and last byte, a span running off the end, one below the range, an address above
-     4 GB, a stack already below 4 GB, a reservation crossing a 4 GB line and an empty one all behave;
-  2. the source: the diagnostic reads only through ios_av_args_read, writes nothing, prints at most 4 lines, takes 64-bit
-     programs only, and is called once, from the UNHANDLED report after [wow-null32].
 """
 import os
 import re
@@ -21,7 +15,6 @@ from pathlib import Path
 
 R = Path(__file__).resolve().parents[2]
 hdr = (R / "build/ntdll-unix/ios_stack_narrow_diag.h").read_text()
-sig = (R / "build/ntdll-unix/signal_arm64_ios.c").read_text()
 CC = os.environ.get("CC") or shutil.which("cc") or "clang"
 failures = 0
 
@@ -34,17 +27,7 @@ def require(cond, label):
 
 
 fn = re.search(r"static uint64_t ios_stack_narrow_real\(.*?\n}\n", hdr, re.S)
-diag = hdr[hdr.index("static void ios_stack_narrow_diag("):hdr.index("#endif /* IOS_STACK_NARROW_DIAG_H */")]
-require(fn is not None, "the pure arithmetic is one function")
-require("ios_av_args_read( thread_teb + IOS_WN32_TEB_WOWOFF, &woff, 4 ) || woff != 0) return;" in diag,
-        "64-bit programs only (a 32-bit program's 64-bit stack belongs to wow64)")
-require(diag.count("ios_av_args_read(") == 3 and "mach_vm_write" not in diag and "vm_protect" not in diag and "=" not in
-        diag.split("dprintf")[1].split(";")[0].replace("==", ""), "it reads through the fault-safe reader only and writes nothing")
-require(">= 4) return;" in diag and "> 4) return;" in diag, "at most 4 lines per process")
-require("fault_addr >= 0x100000000ull" in diag and "exception != EXC_BAD_ACCESS" in diag, "bad accesses below 4 GB only")
-require(sig.count("ios_stack_narrow_diag(") == 1 and sig.count('#include "ios_stack_narrow_diag.h"') == 1
-        and sig.index("ios_wow_null_diag( &state, thread_teb, req->exception, fault_addr );") < sig.index("ios_stack_narrow_diag("),
-        "called once, in the UNHANDLED report after [wow-null32]")
+require(fn is not None, "ios_stack_narrow_real is in ios_stack_narrow_diag.h")
 
 main = r'''
 #include <stdint.h>

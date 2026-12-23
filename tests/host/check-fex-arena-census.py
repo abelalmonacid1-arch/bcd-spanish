@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compile the actual failure census; verify clipping, protection accounting,
-alignment, bounded output and its failure-only integration."""
+alignment and bounded output."""
 from pathlib import Path
 import os
 import re
@@ -12,14 +12,6 @@ source = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 signature = 'static void ios_fex_arena_census( void *start, void *end, size_t request, size_t align_mask )'
 start = source.index(signature)
 body = source[start:source.index('\n}', start) + 2]
-call = 'if (!ptr) ios_fex_arena_census( start, end, size, align_mask );'
-assert source.count(call) == 1
-assert source.index('static BYTE get_page_vprot(') < start < source.index(call)
-site = source[source.index(call) - 120:source.index(call) + 230]
-assert '#ifdef WINE_IOS' in site and 'got mem with map_free_area' in site
-assert 'get_page_vprot( (void *)p )' in body
-for mutation in ('mprotect(', 'munmap(', 'VirtualFree(', 'malloc(', 'calloc(', 'mach_vm_read', '->base['):
-    assert mutation not in body
 
 harness = r'''
 #include <assert.h>
@@ -162,4 +154,4 @@ with tempfile.TemporaryDirectory(prefix='fex-arena-census-') as temp:
             assert len(result.strip().splitlines()) == 34
         if case == 7:
             assert 'failed_range=0x7d00008000..0x7d00010000' in summary
-print('PASS: live census clipping, committed accounting, alignment, overlaps, overflow, bucket/output cap and failure-only integration')
+print('PASS: live census clipping, committed accounting, alignment, overlaps, overflow and bucket/output cap')

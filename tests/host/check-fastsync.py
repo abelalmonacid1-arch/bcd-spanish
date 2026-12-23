@@ -1,30 +1,11 @@
 #!/usr/bin/env python3
 # Copyright 2026 125hz.  GPL-3.0-or-later, like the rest of this repository.
-"""Opt-in fastsync (wine/include/wine/madeira_fastsync.h, wine/server/event.c,
-semaphore.c, thread.c, wine/dlls/ntdll/unix/sync.c).
-
-1. The switches, compiled from the production sources on the host: the
-   client's mode parse (madeira_fast_parse_env in sync.c) and the server's
-   cell switch (madeira_fastsync_enabled / _sem_enabled in event.c). Unset,
-   0/off and unknown values are OFF on both sides; auto, 1/on/yes and cells
-   turn it on; madsync's device (inproc_device_fd / get_inproc_device_fd()
-   >= 0) turns it off on both sides whatever MADEIRA_FASTSYNC says;
-   MADEIRA_FASTSYNC_SEM needs fastsync on.
-2. The cell protocol host models against the real header:
-   fastsync-cellrace.c (a packed {gen,state} CAS never takes a token out of
-   a recycled cell) and fastsync-semrace.c (semaphore conservation, no lost
-   wakeup, timed waits, overflow, generation, mixed client/server liveness
-   with a control that must stall, and the timeout re-check).
-   FASTSYNC_TSAN=1 also runs the semaphore model under ThreadSanitizer.
-3. Source checks: every hook is iOS-only, the server allocates a cell only
-   when switched on, the timeout re-check and the process-init flush are in
-   place, and a closed handle leaves the cache through close_inproc_sync().
+"""Opt-in fastsync's switches (wine/server/event.c, wine/dlls/ntdll/unix/sync.c).
 
 Needs the wine submodule checked out and `cc` on PATH.
 """
 from pathlib import Path
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -37,10 +18,6 @@ if not header.exists():
     sys.exit(1)
 sync = (root / 'wine/dlls/ntdll/unix/sync.c').read_text()
 event = (root / 'wine/server/event.c').read_text()
-thread = (root / 'wine/server/thread.c').read_text()
-semaphore = (root / 'wine/server/semaphore.c').read_text()
-inproc = (root / 'wine/server/inproc_sync.c').read_text()
-server_ios = (root / 'build/ntdll-unix/server_ios.c').read_text()
 cc = os.environ.get('CC') or shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')
 failures = []
 
@@ -62,7 +39,7 @@ def func(text, header_line):
     return between(text, header_line, '\n}\n')
 
 
-# ------------------------------------------------------------------ 1. switches
+# ------------------------------------------------------------------ switches
 modes = between(sync, 'enum\n{\n    MADEIRA_FS_MODE_OFF', '};')
 env_is = func(sync, 'static int madeira_env_is(')
 parse = between(sync, '    const char *e = getenv( "MADEIRA_FASTSYNC" );',
@@ -129,10 +106,6 @@ int main(void)
 }
 '''
 
-models = [('fastsync-cellrace', []), ('fastsync-semrace', [])]
-if os.environ.get('FASTSYNC_TSAN') == '1':
-    models.append(('fastsync-semrace', ['-fsanitize=thread']))
-
 if not cc:
     check(False, 'a C compiler (cc) on PATH')
 else:
@@ -147,54 +120,6 @@ else:
             r = subprocess.run([str(exe)], capture_output=True, text=True)
             sys.stdout.write(r.stdout)
             check(r.returncode == 0, 'fastsync switches: off unless asked, never with madsync')
-
-        # -------------------------------------------------------------- 2. models
-        for name, extra in models:
-            exe = Path(tmp) / (name + ('-tsan' if extra else ''))
-            r = subprocess.run([cc, '-O2' if not extra else '-O1', '-g', '-Wall', *extra,
-                                '-I' + str(root / 'wine/include'), '-o', str(exe),
-                                str(root / 'tests/host' / (name + '.c')), '-lpthread'],
-                               capture_output=True, text=True)
-            label = name + (' (ThreadSanitizer)' if extra else '')
-            check(r.returncode == 0, f'{label} compiles against wine/include/wine/madeira_fastsync.h'
-                  + ('' if not r.returncode else ': ' + r.stderr[-2000:]))
-            if r.returncode:
-                continue
-            r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=600)
-            tail = '\n'.join(r.stdout.strip().splitlines()[-4:])
-            print(tail)
-            check(r.returncode == 0 and 'WARNING: ThreadSanitizer' not in r.stderr,
-                  f'{label} passes (exit {r.returncode})')
-
-# ------------------------------------------------------------------ 3. source checks
-block = between(sync, '#ifdef WINE_IOS\n\n/***********************************************************************\n'
-                      ' *   Madeira fastsync', '#endif /* WINE_IOS */')
-check('#include "wine/madeira_fastsync.h"' in block, 'the client block is iOS-only and uses the shared header')
-for name in ['NtSetEvent', 'NtResetEvent', 'NtReleaseSemaphore', 'NtQuerySemaphore',
-             'NtWaitForSingleObject', 'NtWaitForMultipleObjects']:
-    body = between(sync, f'NTSTATUS WINAPI {name}(', '\n}\n')
-    calls = [m.start() for m in re.finditer(r'madeira_fast\w*\(', body)]
-    ok = bool(calls)
-    for pos in calls:
-        pre = body[:pos]
-        ok &= pre.rfind('#ifdef WINE_IOS') > pre.rfind('#endif')
-    check(ok, f'{name}: every fastsync call is under #ifdef WINE_IOS')
-close = func(sync, 'void close_inproc_sync( HANDLE handle )')
-check(close.index('madeira_fast_close( handle )') < close.index('if (inproc_device_fd < 0) return;'),
-      'close_inproc_sync() drops the handle from the fastsync cache first (every NtClose/dup/APC close)')
-init_done = func(server_ios, 'void server_init_process_done(void)')
-check('madeira_fast_flush_pid();' in init_done, 'server_init_process_done() flushes a reissued process id')
-alloc = func(event, 'static int madeira_cell_alloc_kind(')
-check(re.search(r'\{\s*struct madeira_sync_cell \*cell;\s*int idx;\s*if \(!madeira_fastsync_enabled\(\)\) return -1;', alloc)
-      is not None, 'the server allocates a cell only when fastsync is switched on')
-check('madeira_fastsync_on = on && get_inproc_device_fd() < 0;' in srv_on, 'the server keeps madsync and fastsync exclusive')
-check('if (madeira_fastsync_cells_on() && wake_thread( thread ) != 0) return;' in thread,
-      'the timeout re-check runs only while fastsync cells exist')
-check('madeira_sem_cell_alloc( initial, max )' in semaphore and 'madeira_semaphore_cell_index( obj )' in inproc,
-      'semaphores allocate through the same switch and are learnt through get_inproc_sync_fd')
-for text, name in [(sync, 'sync.c'), (event, 'event.c'), (semaphore, 'semaphore.c'), (thread, 'thread.c')]:
-    added = [l for l in text.splitlines() if 'madeira_' in l.lower() and 'fast' in l.lower()]
-    check(not any(re.search(r'\bmalloc|calloc|realloc\b', l) for l in added), f'{name}: no allocation in the fastsync lines')
 
 print('check-fastsync:', 'FAIL' if failures else 'PASS')
 sys.exit(1 if failures else 0)

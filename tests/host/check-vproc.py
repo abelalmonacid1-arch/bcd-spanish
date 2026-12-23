@@ -11,9 +11,8 @@ against Wine's generated headers and the host FFmpeg check-wmv-asf.py builds (th
   - key on: NV12 -> RGB32 white/black halves, ARGB32 alpha 0xff, ABGR32 = RGB32 with red and blue swapped on a red picture,
     NV12 -> I420 copy, a bottom-up output flips the rows, a size change is refused, a second push before a read is
     MF_E_NOTACCEPTING, a read with nothing pushed is MF_E_TRANSFORM_NEED_MORE_INPUT, a buffer too small is MF_E_BUFFERTOOSMALL and
-    keeps the picture, the time stamp and flags are copied, get_status follows the pending picture, destroy logs its stats;
-  - the wiring of both tables (source check).
-SKIP when no configured Wine tree is found (set MADEIRA_WINE_SRC / MADEIRA_WINE_BUILD as for check-wmv-asf.py).
+    keeps the picture, the time stamp and flags are copied, get_status follows the pending picture, destroy logs its stats.
+SKIP when no configured Wine tree (set MADEIRA_WINE_SRC / MADEIRA_WINE_BUILD as for check-wmv-asf.py) or no host FFmpeg is found.
 """
 import hashlib
 import os
@@ -33,31 +32,13 @@ def check(what, cond):
 
 
 ntdll_unix = root / "build/ntdll-unix"
-lib_c = (ntdll_unix / "winegstreamer_unixlib_ios.c").read_text()
-vp_c = (ntdll_unix / "winegstreamer_vproc_ios.c").read_text()
-check("the converter is included right after the WMV transform", '#include "winegstreamer_wmv_ios.c"' in lib_c
-      and lib_c.index('#include "winegstreamer_wmv_ios.c"') < lib_c.index('#include "winegstreamer_vproc_ios.c"'))
-check("the 64-bit create asks vproc_wanted() before the WMV transform",
-      "if (vproc_wanted( params )) return vproc_transform_create( params );" in lib_c)
-wow64_fn = lib_c[lib_c.index("static NTSTATUS wow64_wma_transform_create("):]
-wow64_fn = wow64_fn[:wow64_fn.index("\n}\n")]
-check("the wow64 create does too",
-      "if (vproc_wanted( &params )) status = vproc_transform_create( &params );" in wow64_fn
-      or "status = vproc_wanted( &params ) ? vproc_transform_create( &params ) : transform_create( &params );" in wow64_fn)
-for entry in ("vproc_destroy", "vproc_get_output_type", "vproc_set_output_type", "vproc_push_data", "vproc_read_data",
-              "vproc_get_status", "vproc_drain", "vproc_flush"):
-    check("the shared entries reach %s for a converter handle" % entry, lib_c.count(entry + "(") >= 1)
-check("the wow64 push, read, get and set thunks tell a converter handle apart",
-      lib_c.count("vproc_is_handle( params32->transform )") == 4)
-check("the key is exactly '1' (MADEIRA_WG_VPROC), read once", 'getenv( "MADEIRA_WG_VPROC" )' in vp_c and "v[0] == '1' && !v[1]" in vp_c)
 
 wine = Path(os.environ.get("MADEIRA_WINE_SRC") or (root / "wine"))
 wine_build = Path(os.environ.get("MADEIRA_WINE_BUILD") or (wine / "build-macos"))
 if not (wine_build / "include/config.h").exists():
     print("SKIP the harness: %s is missing (point MADEIRA_WINE_BUILD / MADEIRA_WINE_SRC at a configured Wine tree)"
           % (wine_build / "include/config.h"))
-    print("PASS: raw video converter (source checks)" if ok else "FAILED: raw video converter")
-    sys.exit(0 if ok else 1)
+    sys.exit(0)
 
 # The host FFmpeg of check-wmv-asf.py (same flags, same cache key).
 FLAGS = [
@@ -75,8 +56,7 @@ prefix = os.environ.get("MADEIRA_HOST_FFMPEG") or str(
     Path.home() / ".cache/madeira-host-ffmpeg" / ("7.1.5-" + hashlib.sha256(" ".join(FLAGS).encode()).hexdigest()[:12]))
 if not (Path(prefix) / "lib/libavcodec.a").exists():
     print("SKIP the harness: no host FFmpeg at %s (run tests/host/check-wmv-asf.py once, it builds it)" % prefix)
-    print("PASS: raw video converter (source checks)" if ok else "FAILED: raw video converter")
-    sys.exit(0 if ok else 1)
+    sys.exit(0)
 inc, lib = Path(prefix) / "include", Path(prefix) / "lib"
 libs = [str(lib / "libavformat.a"), str(lib / "libavcodec.a"), str(lib / "libswresample.a"), str(lib / "libavutil.a"), "-lm", "-lpthread"]
 
@@ -243,7 +223,5 @@ with tempfile.TemporaryDirectory() as tmp:
         if r1.returncode:
             print("\n".join(r1.stderr.splitlines()[-20:]))
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-vproc.py" in wf)
 print("PASS: raw video converter" if ok else "FAILED: raw video converter")
 sys.exit(0 if ok else 1)

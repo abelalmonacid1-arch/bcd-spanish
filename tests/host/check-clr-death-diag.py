@@ -12,13 +12,9 @@ table. Now (unix side, nothing in the shipped PE ntdll changes):
     the process ends on an unhandled exception prints the record's parameters ("[unhandled]") and that process's last texts, read
     fault-safe and decoded with the right layout ("[dbgprint-last]");
   - build/ntdll-unix/process_ios.c's unwinder finds such an image's PE header on a 64 KB boundary below pc (fault-safe, 1 GB at most).
-
-Checks: both helpers compiled on the host with the real Mach read and driven (wide and ANSI texts, another process's texts left out, a
-freed text skipped, the ring keeping the last 16; an image found and bounded by its SizeOfImage, nothing without a header); the call
-sites (the record before anything else, the dump only on the unhandled path, the unwinder's fallback only when the pool tables miss).
 """
 from pathlib import Path
-import re, shutil, subprocess, tempfile
+import shutil, subprocess, tempfile
 
 root = Path(__file__).resolve().parents[2]
 ok = True
@@ -38,23 +34,6 @@ img = img[:img.index('\n}\n') + 3]
 unw_read = pr[pr.index('static int ios_unw_read( uint64_t addr, void *buf, unsigned int len )'):]
 _rd32 = '\nstatic int ios_unw_rd32( uint64_t a, unsigned int *v ) { return ios_unw_read( a, v, 4 ); }\n'
 unw_read = unw_read[:unw_read.index(_rd32) + len(_rd32)]
-
-raise_fn = th[th.index('NTSTATUS WINAPI NtRaiseException( EXCEPTION_RECORD *rec, CONTEXT *context, BOOL first_chance )'):]
-raise_fn = raise_fn[:raise_fn.index('\n}\n')]
-check('every OutputDebugString raise is recorded first (address only), before the dispatch',
-      raise_fn.index('ios_dbgprint_keep( rec );') < raise_fn.index('send_debug_event(')
-      and 'rec->ExceptionCode == DBG_PRINTEXCEPTION_WIDE_C || rec->ExceptionCode == DBG_PRINTEXCEPTION_C' in raise_fn[:raise_fn.index('ios_dbgprint_keep( rec );')])
-check('the parameters and the last texts are printed only on the unhandled path, right before the process ends',
-      raise_fn.count('ios_dbgprint_dump();') == 1 and raise_fn.index('ERR_(seh)("Unhandled exception code %x flags %x addr %p\\n"') < raise_fn.index('ios_dbgprint_dump();')
-      < raise_fn.index('NtTerminateProcess( NtCurrentProcess(), rec->ExceptionCode );')
-      and raise_fn.index('[dbgprint] swallowing') < raise_fn.index('ios_dbgprint_dump();'))
-dump_fn = pr[pr.index('static void ios_unwind_dump( uint64_t rip, const uint64_t *gregs, const char *tag )'):]
-check('the unwinder falls back to the image below pc only when the pool tables do not know pc',
-      'if (!mbase) mbase = ios_unw_image_below( pc, &msz );' in dump_fn
-      and dump_fn.index('ios_jit_module_base_for_va( pc, &msz );') < dump_fn.index('ios_unw_image_below( pc, &msz )'))
-check('the helpers read only through mach_vm_read_overwrite (no raw dereference of a guest address)',
-      'mach_vm_read_overwrite(' in ring and not re.search(r'\*\s*\(\s*(?:const\s+)?(?:unsigned\s+)?(?:char|short|int|uint\d+_t|WCHAR)\s*\*\s*\)\s*e\.text', ring)
-      and 'ios_unw_read(' in img)
 
 HARNESS = r'''
 #include <stdio.h>
@@ -142,7 +121,5 @@ if cc:
             check('the image below pc is found and bounded by its SizeOfImage; without a header, or past the image, nothing',
                   out.get('none') == '0' and out.get('inside') == '1 200000' and out.get('far') == '1' and out.get('beyond') == '0', out)
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-clr-death-diag.py' in wf)
 print('PASS: CLR death diagnostics' if ok else 'FAIL: CLR death diagnostics')
 raise SystemExit(0 if ok else 1)

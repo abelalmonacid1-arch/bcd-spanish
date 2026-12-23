@@ -11,9 +11,7 @@ prints the decorated names (the thrown type first, then what it converts to), wi
 
 The production functions are cut out of thread_ios.c and compiled on the host against a constructed image: an x64 throw of std::runtime_error
 (RVAs from the image base, name at type_info+16), a 32-bit throw in a WoW window (absolute guest pointers, name at +8), an unreadable ThrowInfo,
-names with non-printable bytes, the same ThrowInfo thrown twice (reported once) and the cap of twelve throws. Textually: it is called from
-NtRaiseException after the existing [cxx-throw] fix-up, for 3 or 4 parameters only, and reads only.
-Needs python3 and a C compiler.
+names with non-printable bytes, the same ThrowInfo thrown twice (reported once) and the cap of twelve throws.
 """
 from pathlib import Path
 import os
@@ -34,13 +32,6 @@ def check(what, cond, detail=''):
 f0 = src.index('static int ios_cxx_read( ULONG_PTR addr, void *buf, SIZE_T len, int guest32 )')
 f1 = src.index('\n}\n', src.index('static void ios_cxx_throw_diag')) + 3
 fn = src[f0:f1]
-nre = src[src.index('NTSTATUS WINAPI NtRaiseException('):]
-nre = nre[:nre.index('\n}\n')]
-check('it is called from NtRaiseException after the [cxx-throw] fix-up, for 3 or 4 parameters, before send_debug_event',
-      nre.index('[cxx-throw] ok ThrowInfo') < nre.index('ios_cxx_throw_diag( rec );') < nre.index('status = send_debug_event(')
-      and 'rec->ExceptionCode == 0xE06D7363 && (rec->NumberParameters == 4 || rec->NumberParameters == 3))\n        ios_cxx_throw_diag( rec );' in nre)
-check('it reads and prints only', not [t for t in ('NtWriteVirtualMemory', 'NtProtectVirtualMemory', 'NtTerminate', 'write(', 'NtSet') if t in fn])
-check('the only reader is NtReadVirtualMemory', fn.count('NtReadVirtualMemory') == 1)
 
 harness = r'''
 #include <stdint.h>
@@ -168,12 +159,6 @@ with tempfile.TemporaryDirectory() as tmp:
         check('at most twelve throws are reported (two lines each), 13 of 20 distinct ThrowInfos are left out',
               out.count('[cxx-type] build591') == 1 + 1 + 1 + 1 + 1 + (12 - 5), str(out.count('[cxx-type] build591')))
 
-# madeira-bcd (lead, 2026-10-23): the HRESULT of an ATL or COM exception (the EA installer's C7-2F79), read from the thrown object, log only
-_src = (Path(__file__).resolve().parents[2] / 'build/ntdll-unix/thread_ios.c').read_text()
-check('an ATL::CAtlException prints its hr (first field), a _com_error its m_hresult (after the vtable)',
-      'strstr( first, "CAtlException@ATL" ) && ios_cxx_read( obj, &hr, 4, guest32 )' in _src
-      and 'strstr( first, "_com_error@@" ) && ios_cxx_read( obj + ptr, &hr, 4, guest32 )' in _src
-      and '[cxx-type]   ATL::CAtlException hr=%#lx' in _src)
 
 print('PASS' if ok else 'FAIL')
 raise SystemExit(0 if ok else 1)

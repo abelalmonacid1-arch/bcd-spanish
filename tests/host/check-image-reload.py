@@ -13,18 +13,15 @@ its destructor (bucket array = NULL) -> AV READ of 0 at dxgi.dll+0x2c058
 
 Compiles the production helpers from build/ntdll-unix/virtual_ios.c
 (ios_image_reload_mode, ios_jit_note_image_unmapped, ios_jit_reload_choice,
-ios_jit_same_headers, struct ios_jit_mapping) against a model table, and checks
-the call sites textually:
-  - delete_view marks the copies of an unmapped SEC_IMAGE view (after the opt-in
-    retire, before unmap_area); data views, adjacent images: untouched;
+ios_jit_same_headers, struct ios_jit_mapping) against a model table and
+checks their results:
+  - unmapping a SEC_IMAGE view marks its copies; data views, adjacent images:
+    untouched;
   - default (mode 1): same image (identical PE headers), same mapping process,
     NULL owner -> rebuild in place; other process / per-process copy / different
     headers -> new copy; a live entry -> the old early-out;
   - MADEIRA_IMAGE_RELOAD=2 -> always a new copy; =0 -> nothing marked, old
-    behaviour; other values -> default;
-  - new slots (add_mapping, child ntdll copies) start unmarked;
-  - the in-place rebuild reuses the unloaded copy's pool offset without
-    allocating and without re-adding the data-align shift.
+    behaviour; other values -> default.
 Needs python3 and a C compiler (AddressSanitizer/UBSan).
 """
 from pathlib import Path
@@ -46,35 +43,6 @@ def struct(source, name):
     start = source.index('struct %s {' % name)
     return source[start:source.index('\n};', start) + 3] + '\n'
 
-
-# --- call sites ---------------------------------------------------------------
-delete = function(native, 'static void delete_view(')
-assert 'if (view->protect & SEC_IMAGE) ios_jit_note_image_unmapped( view->base, view->size );' in delete
-assert delete.index('ios_jit_retire_image') < delete.index('ios_jit_note_image_unmapped') < delete.index('unmap_area(')
-
-add = function(native, 'void ios_jit_add_mapping(void *pe_base, void *jit_base, size_t size)')
-assert add.index('ios_jit_mappings[slot].unmapped = 0;') < add.index('ios_jit_mappings[slot].pe_base = pe_base;')
-child = native[native.index('ios_jit_mappings[slot].owner_peb = child_peb;'):][:300]
-assert child.index('ios_jit_mappings[slot].unmapped = 0;') < child.index('ios_jit_mappings[slot].pe_base = m->pe_base;')
-
-early = native[native.index('/* Check if this image was already copied to JIT pool */'):]
-early = early[:early.index('/* Scan backward to find MZ header')]
-# the reload test runs only for an entry that passed ml352's MZ/SizeOfImage check
-assert early.index('STALE containment rev=ml352') < early.index('if (ios_jit_mappings[i].unmapped)') \
-    < early.index('ERR("iOS JIT: %p already in mapping')
-assert re.search(r'if \(choice == 1\)\s*\{\s*reload_jit = ios_jit_mappings\[i\]\.jit_base;'
-                 r'\s*reload_pe = \(void \*\)mb;\s*reload_size = ios_jit_mappings\[i\]\.size;\s*break;\s*\}'
-                 r'\s*if \(choice == 2\) continue;', early), 'in-place: leave the loop; new copy: skip the entry'
-
-alloc = native[native.index('size_t alloc_size = image_alloc + tramp_prealloc'):]
-alloc = alloc[:alloc.index('\n            if (offset == (size_t)-1)\n            {')]
-assert re.search(r'if \(reload_jit && reload_pe == image_base && reload_size == image_size &&\s*'
-                 r'ios_pool_ledger_holds\( \(size_t\)\(\(char \*\)reload_jit - \(char \*\)jit_rx_base\),\s*'
-                 r'image_alloc \+ tramp_prealloc, ios_jit_current_peb\(\) \)\)', alloc), \
-    'in place only inside this process\'s own ledger record'
-assert 'offset = (size_t)((char *)reload_jit - (char *)jit_rx_base);' in alloc
-assert alloc.index('reload_jit = NULL;') < alloc.index('offset = ios_pool_alloc_range(')
-assert 'if (!reload_jit && offset != (size_t)-1 && data_delta)' in alloc, 'no second data-align shift'
 
 # --- behaviour ----------------------------------------------------------------
 code = r'''

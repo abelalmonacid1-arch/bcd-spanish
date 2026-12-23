@@ -10,13 +10,9 @@ out of the source and compiled on the host:
     unchanged: a slip never mutes a game; "10".."200" scale it;
   - the scaling is exact (50 halves, 200 doubles) and 100 would change nothing;
   - the environment is read once; the setter works while the game runs and ignores values outside 10..200.
-And from the sources: the render callback scales only when the value is not 1000 (default: one comparison), before its clamp (so a boost cannot
-wrap); the endpoint reads the environment when it is made; the catalog lists the key; the game page's Sound rows write the game's own lines and
-nothing else; CI runs this check.
 
   check-audio-gain.py
 """
-import re
 import shutil
 import subprocess
 import sys
@@ -37,21 +33,7 @@ src = (R / "build/ntdll-unix/audio_null_ios.c").read_text()
 start = src.index("static _Atomic int g_gain_permille = 1000;")
 end = src.index("static struct ios_stream *stream_from_handle(")
 gain = src[start:end]
-render = src[src.index("static OSStatus ios_audio_render_cb("):]
-render = render[:render.index("\n}\n") + 3]
-create = src[src.index("static int ios_dev_create_locked(const struct ios_stream *s)"):]
-create = create[:create.index("\n}\n") + 3]
 
-# ---- the sources -----------------------------------------------------------------------------------------------
-check("the volume is per mille, 1000 by default, an atomic the render thread reads relaxed",
-      "static _Atomic int g_gain_permille = 1000;" in src and "atomic_load_explicit(&g_gain_permille, memory_order_relaxed)" in render)
-check("the render callback scales only when the value is not 1000, so the default is one comparison",
-      "if (gain != 1000) ios_apply_gain(out, total, gain);" in render)
-check("... after the clients are summed and before the clamp, so a boost cannot wrap into noise",
-      render.index("ios_mix_stream(s, out, nframes, dev_ch, dev_rate)") < render.index("ios_apply_gain(out, total, gain)") < render.index("if (out[k] > 1.0f)"))
-check("the endpoint reads the environment when it is made", "ios_audio_gain_init();" in create)
-check("the environment is read in one place", src.count('getenv("MADEIRA_AUDIO_GAIN")') == 1)
-check("the app's setter is exported and takes percent", "\nvoid madeira_audio_set_gain_percent(int percent)\n" in src)
 
 # ---- the code ---------------------------------------------------------------------------------------------------
 harness = r"""
@@ -116,21 +98,7 @@ else:
             r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
             check("the volume rules hold (unchanged unless 10..200, exact scaling, read once, the setter)", r.returncode == 0 and r.stdout.strip().endswith("ok"), r.stdout[-800:])
 
-# ---- the catalog, the page, CI ------------------------------------------------------------------------------------
-catalog = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-check("the settings catalog lists env.MADEIRA_AUDIO_GAIN and env.MADEIRA_AUDIO_LEAD_MS", 'key: "env.MADEIRA_AUDIO_GAIN"' in catalog and 'key: "env.MADEIRA_AUDIO_LEAD_MS"' in catalog)
-words = (R / "app/Madeira/BCDGameSound.swift").read_text()
-live = (R / "app/Madeira/BCDGamePageLiveSound.swift").read_text()
-check("the Sound rows write only the game's own lines: latency, volume, and the resume switch",
-      set(re.findall(r'"(env\.MADEIRA_AUDIO_[A-Z_]+)"', words)) == {"env.MADEIRA_AUDIO_LEAD_MS", "env.MADEIRA_AUDIO_GAIN", "env.MADEIRA_AUDIO_RESUME"}
-      and not re.search(r'"env\.', live))
-check("a game's line changes only when it differs, and a game the library does not hold yet is saved with it",
-      "if (file.get(key) ?? \"\") != (line ?? \"\") { file.set(key, line) }" in live and "LibraryModel.shared.save(entry)" in live)
-hooks = (R / "app/Madeira/BCDGamePageLive.swift").read_text()
-check("the page has the two hooks: the rows join the Sound section, and the setting", hooks.count("soundSettings(entry)") == 1 and hooks.count("soundSet(setting, to: value, for: game)") == 1)
-pbx = (R / "app/Madeira.xcodeproj/project.pbxproj").read_text()
-for f in ("BCDGameSound.swift", "BCDGamePageLiveSound.swift"):
-    check(f"the Xcode project builds {f}", pbx.count(f"/* {f} in Sources */") == 2 and pbx.count(f"path = {f};") == 1)
+# ---- the Sound rows ---------------------------------------------------------------------------------------------
 page = (R / "app/Madeira/BCDGamePage.swift").read_text()
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
@@ -144,7 +112,5 @@ with tempfile.TemporaryDirectory() as t:
         r = subprocess.run([str(t / "snd")], capture_output=True, text=True, timeout=60)
         bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL") or l.startswith("     ")]
         check("the Sound rows hold (defaults write nothing, choices are the driver's, hand-typed values stay)", r.returncode == 0, "\n".join(bad[:8]))
-wf = (R / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-audio-gain.py" in wf)
 print("PASS: audio gain" if ok else "FAILED: audio gain")
 sys.exit(0 if ok else 1)

@@ -57,9 +57,3 @@ int main(){
 '''
 p=t/'ml1250-batching.cpp';p.write_text(stub+'HRESULT Device::BeginScene()'+body('BeginScene')+'\nHRESULT Device::EndScene()'+body('EndScene')+main)
 o=t/'ml1250-batching';subprocess.run(['g++','-std=c++20','-O1','-fsanitize=address,undefined',str(p),'-o',str(o)],check=True);subprocess.run([str(o)],check=True)
-# Verify real ordering boundaries were retained in production sources.
-q=(r/'dxmt/src/d3d9/d3d9_query.cpp').read_text();p=(r/'dxmt/src/d3d9/d3d9_swapchain.cpp').read_text()
-assert q.count('m_device->FlushDrawBatch();')>=4
-assert 'm_device->FlushDrawBatch();\n  m_device->flushOpenWork();' in p
-assert 'FlushDrawBatch();\n  flushOpenWork();\n  emitCmdbufTailSignal();' in s
-print('PASS: production query, Present and forced submission drains preserved')

@@ -17,19 +17,6 @@ def function(prefix):
     return v[i:v.index("\n}\n", i) + 3]
 
 
-mv = function("static NTSTATUS map_view( struct file_view **view_ret, void *base, size_t size,")
-assert mv.index("if (base)\n    {") < mv.index("void *start = address_space_start;") < \
-       mv.index("if ((ptr = map_reserved_area( start, end,") < mv.index("int mode = ios_va_interior_mode(")
-assert mv.count("map_free_area_scanned(") == 1 and mv.count("ios_va_interior_report(") == 3
-assert "scan->mapped = ptr;" in mv and "scan->tries = ios_va_scan_tries - tries0;" in mv
-assert "ios_va_scan_tries - tries0 >= 1024" in mv
-assert v.count("map_free_area_inner( base, end, size, top_down, unix_prot, align_mask, scan )") == 2
-assert v.count("start, size, unix_prot, scan )") == 3
-assert "align_mask, NULL );" in function("static void *map_free_area( void *base, void *end,")
-assert 'compile_one "$BUILD_DIR/virtual_ios.c" "virtual"' in (root / "build/ntdll-unix/build.sh").read_text()
-assert "python3 tests/host/check-va-scan-interior.py" in (root / "build/obj/build-definition.txt").read_text()
-assert 'key: "env.MADEIRA_VA_SCAN_INTERIOR"' in (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-
 production = "".join(function(prefix) for prefix in (
     "static int ios_jit_low_overlaps(", "static int ios_jit_pool_intersects(",
     "static ULONG_PTR ios_wow_slot_reservation(", "static ULONG_PTR ios_wow_window_covering(",

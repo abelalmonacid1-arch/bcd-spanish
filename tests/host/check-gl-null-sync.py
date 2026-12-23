@@ -5,7 +5,7 @@
 """opengl32: get_unix_sync(NULL) is NULL (round 707, M3 S2; DOOM 3: BFG Edition 705H3D); no Wine runs.
 
 get_unix_sync in the Wine tree's dlls/opengl32/unix_private.h (WINE_SRC, the wine submodule or ~/madeira-bcd/wine; skipped without one),
-compiled on the host with a model struct, maps NULL to NULL and any other handle to its unix_handle. CI runs this check.
+compiled on the host with a model struct, maps NULL to NULL and any other handle to its unix_handle..
 """
 from pathlib import Path
 import os
@@ -23,15 +23,12 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / "build/obj/build-definition.txt").read_text()
 wine = next((w for w in (Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, root / "wine", Path.home() / "madeira-bcd/wine")
              if w and (w / "dlls/opengl32/unix_private.h").is_file()), None)
-check("CI runs this check", "python3 tests/host/check-gl-null-sync.py" in wf)
 if not wine:
     print("SKIP: no Wine tree (WINE_SRC)")
 else:
     src = (wine / "dlls/opengl32/unix_private.h").read_text()
-    check("the change is in unix_private.h", "madeira-bcd (round 707, M3 S2)" in src)
     tmp = Path(tempfile.mkdtemp(prefix="madeira-gl-sync-"))
     fn = src[src.index("static inline GLsync get_unix_sync( GLsync sync )"):]
     fn = fn[:fn.index("\n}\n") + 3]

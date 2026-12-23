@@ -7,28 +7,9 @@ dlls/ntdll/sync.c and dlls/ntdll/unix/sync.c, marked "madeira-bcd woa-recheck").
 Why: Ubisoft Connect's browser (upc.exe, 32-bit) stopped in 2 of 11 Far Cry 3 starts with threads parked for 80-100 s on
 SRW locks that were free; a waker removes the waiter's entry and then alerts the thread, and an alert that never arrives
 leaves the waiter asleep for good.
-
-Checks:
-  1. both files carry the marker; the unix hunks are in place;
-  2. RtlWaitOnAddress cut from wine/dlls/ntdll/sync.c with the helper, the queue code and compare_addr, compiled
-     with -Wall -Wextra -Werror and under ASan + UBSan (NtWaitForAlertByThreadId is a scripted stand-in):
-       - an infinite wait passes the slice (exactly -10000001) and nothing else; a wake (entry removed, ALERTED) returns
-         STATUS_SUCCESS with no log line;
-       - a lost alert (entry removed, the slice times out) returns STATUS_SUCCESS after one slice, logged as "dequeued";
-       - a value changed without a wake keeps waiting until the wake (no early return, no log);
-       - a genuine wait (value equal, entry queued) waits slice after slice and returns only when woken, no log;
-       - a wait with a timeout passes the caller's timeout once and returns STATUS_TIMEOUT, entry out of the queue;
-       - a value that differs on entry returns at once; the log stops after 32 lines;
-  3. the unix registry lines (NtWaitForAlertByThreadId in wine/dlls/ntdll/unix/sync.c) in a harness: the slices of one park
-     keep its start and count as infinite, another address or a non-slice wait starts a new park; the switch: only 1 turns
-     it on, anything else waits a slice out as the infinite wait it stands for; read at each slice;
-  4. the i386 guard: the PE change is only compiled for __i386__; the build runs this check; the catalog documents the key
-     (off by default), the session end clears it.
-NOT covered: that the iOS alert path loses an alert (the cause stays open; the log names the class), timing on a device.
-Needs the wine submodule checked out and `cc` on PATH.
 """
 from pathlib import Path
-import os, re, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 pe_path, ux_path = root / "wine/dlls/ntdll/sync.c", root / "wine/dlls/ntdll/unix/sync.c"
@@ -53,54 +34,8 @@ PE_HEAD = """/******************************************************************
 NTSTATUS WINAPI RtlWaitOnAddress( const void *addr, const void *cmp, SIZE_T size,
                                   const LARGE_INTEGER *timeout )
 {"""
-PE_WAIT_NEW = """#ifdef __i386__
-    if (!timeout) ret = madeira_woa_wait( queue, &entry, addr, size );   /* madeira-bcd woa-recheck */
-    else
-#endif
-    ret = NtWaitForAlertByThreadId( addr, timeout );
-"""
-UX_HEAD = """NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEGER *timeout )
-{"""
-UX_FIELD_NEW = """    ULONGLONG since;    /* NtQuerySystemTime at park entry */
-    int inf;            /* 1 = INFINITE wait */
-    const void *slice;  /* madeira-bcd woa-recheck: the address whose slice just timed out (the park goes on) */
-} ios_alert_waiters[IOS_ALERT_WAITER_MAX];
-"""
-UX_NORM_NEW = """        int ios_wslot;
-        int ios_woa_slice = timeout && timeout->QuadPart == MADEIRA_WOA_SLICE;   /* madeira-bcd woa-recheck */
-
-        if (ios_woa_slice && !madeira_woa_recheck())
-        {
-            timeout = NULL;   /* madeira-bcd woa-recheck not on: the infinite wait the slice stands for */
-            ios_woa_slice = 0;
-        }
-        if (timeout)
-        {
-            if (timeout->QuadPart == TIMEOUT_INFINITE)
-                timeout = NULL;
-            else
-                end = get_absolute_timeout( timeout );
-        }
-"""
-UX_REG_NEW = """            /* madeira-bcd woa-recheck: the next slice of the same park keeps its start and counts as infinite */
-            if (!ios_woa_slice || ios_alert_waiters[ios_wslot].slice != (address ? address : (const void *)0x1))
-                ios_alert_waiters[ios_wslot].since = ios_wnow.QuadPart;
-            ios_alert_waiters[ios_wslot].inf = !timeout || ios_woa_slice;
-            ios_alert_waiters[ios_wslot].slice = NULL;
-            ios_alert_waiters[ios_wslot].addr = address ? address : (const void *)0x1;
-"""
-UX_TIMEOUT_NEW = """            if (ret == -1 && errno == ETIMEDOUT)
-            {
-                if (ios_wslot >= 0)
-                {
-                    /* madeira-bcd woa-recheck: a slice that timed out leaves its park open for the next slice */
-                    ios_alert_waiters[ios_wslot].slice = ios_woa_slice ? ios_alert_waiters[ios_wslot].addr : NULL;
-                    ios_alert_waiters[ios_wslot].addr = NULL;
-                }
-"""
 
 pe, ux = pe_path.read_text(), ux_path.read_text()
-check("both files carry the marker", MARKER in pe and MARKER in ux)
 
 
 def cut(text, start, end="\n}\n"):
@@ -108,14 +43,10 @@ def cut(text, start, end="\n}\n"):
     return text[at:text.index(end, at) + len(end)]
 
 
-# ---------------------------------------------------------------- 2. the PE side
+# ---------------------------------------------------------------- the PE side
 fn = cut(pe, PE_HEAD)
 _h = pe.index("#ifdef __i386__\n/* " + MARKER)
 helper = pe[_h:pe.index("\n#endif\n", _h) + len("\n#endif\n")]
-check("the PE helper and the call are only compiled for __i386__ (the 32-bit ntdll this build compiles)",
-      helper.startswith("#ifdef __i386__\n") and helper.rstrip().endswith("#endif") and "static NTSTATUS madeira_woa_wait(" in helper
-      and pe.index(helper) < pe.index(PE_HEAD) and PE_WAIT_NEW.startswith("#ifdef __i386__\n")
-      and PE_WAIT_NEW in fn and fn.count("NtWaitForAlertByThreadId") == 1)
 structs = cut(pe, "struct futex_entry\n{", "\n};\n") + cut(pe, "struct futex_queue\n{", "\n};\n")
 spin = cut(pe, "static void spin_lock( LONG *lock )") + cut(pe, "static void spin_unlock( LONG *lock )")
 cmpf = cut(pe, "static BOOL compare_addr( const void *addr, const void *cmp, SIZE_T size )")
@@ -250,81 +181,24 @@ with tempfile.TemporaryDirectory() as tmp:
         r, out = build_and_run(pe_src, tmp, "pe_san" if san else "pe", san)
         check(f"RtlWaitOnAddress with the re-check compiles and behaves as documented, {label}", r is not None and r.returncode == 0, out)
 
-# ---------------------------------------------------------------- 3. the unix registry
-ux_fn = cut(ux, UX_HEAD)
-check("the unix hunks are inside NtWaitForAlertByThreadId, the field in the registry struct",
-      all(h in ux_fn for h in (UX_NORM_NEW, UX_REG_NEW, UX_TIMEOUT_NEW)) and UX_FIELD_NEW in ux)
+# ---------------------------------------------------------------- the unix switch
 _u = ux.index("/* " + MARKER + " (")
 ux_helper = ux[_u:ux.index("\n}\n", ux.index("static int madeira_woa_recheck(void)", _u)) + 3]
-check("the unix helper (the slice and the switch) comes before NtWaitForAlertByThreadId",
-      "#define MADEIRA_WOA_SLICE (-10000001)" in ux_helper and ux.index(ux_helper) < ux.index(UX_HEAD))
 UXH = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-typedef int64_t LONGLONG; typedef uint64_t ULONGLONG;
-typedef union { LONGLONG QuadPart; } LARGE_INTEGER;
-#define TIMEOUT_INFINITE ((LONGLONG)0x7fffffffffffffff)
-static struct { void *tid; const void *addr; ULONGLONG since; int inf; const void *slice; } ios_alert_waiters[4];
-static LONGLONG clock_now;
-static void NtQuerySystemTime( LARGE_INTEGER *t ) { t->QuadPart = clock_now; }
-static ULONGLONG get_absolute_timeout( const LARGE_INTEGER *t ) { return (ULONGLONG)(clock_now - t->QuadPart); }
 ''' + ux_helper + r'''
-/* one call of NtWaitForAlertByThreadId's registry part; timed_out: the wait ended by its timeout */
-static void park( const void *address, const LARGE_INTEGER *timeout, int timed_out )
-{
-    ULONGLONG end = 0;
-    int ios_wslot = 0;
-''' + UX_NORM_NEW.replace("        int ios_wslot;\n", "") + r'''
-    (void)end;
-    {
-        LARGE_INTEGER ios_wnow;
-        NtQuerySystemTime( &ios_wnow );
-''' + UX_REG_NEW + r'''
-    }
-    if (timed_out)
-    {
-        int ret = -1;
-        if (ret == -1)
-        {
-            if (ios_wslot >= 0)
-            {
-                ios_alert_waiters[ios_wslot].slice = ios_woa_slice ? ios_alert_waiters[ios_wslot].addr : NULL;
-                ios_alert_waiters[ios_wslot].addr = NULL;
-            }
-        }
-    }
-    else ios_alert_waiters[ios_wslot].addr = NULL;
-}
-static int fails;
-#define T(c) do { if (!(c)) { printf( "FAIL line %d: %s\n", __LINE__, #c ); fails++; } } while (0)
 int main( int argc, char **argv )
 {
-    LARGE_INTEGER slice = { -10000001 }, other = { -10000000 };
-    static int a, b;
-
     if (argc > 1) { printf( "%d\n", madeira_woa_recheck() ); return 0; }
-    setenv( "MADEIRA_WOA_RECHECK", "1", 1 );
-    clock_now = 1000; park( &a, &slice, 1 );
-    T( ios_alert_waiters[0].since == 1000 && ios_alert_waiters[0].inf == 1 && ios_alert_waiters[0].slice == &a );
-    clock_now = 2000; park( &a, &slice, 1 );
-    T( ios_alert_waiters[0].since == 1000 && ios_alert_waiters[0].inf == 1 );           /* the same park goes on */
-    clock_now = 3000; park( &b, &slice, 1 );
-    T( ios_alert_waiters[0].since == 3000 );                                             /* another address: a new park */
-    clock_now = 4000; park( &b, &other, 1 );
-    T( ios_alert_waiters[0].since == 4000 && ios_alert_waiters[0].inf == 0 && ios_alert_waiters[0].slice == NULL );   /* not a slice */
-    clock_now = 5000; park( &b, &slice, 0 );
-    T( ios_alert_waiters[0].slice == NULL && ios_alert_waiters[0].addr == NULL );      /* woken: nothing carried over */
-    clock_now = 6000; park( &b, &slice, 1 );
-    T( ios_alert_waiters[0].since == 6000 );
-    puts( fails ? "FAILED" : "ok" );
-    return fails != 0;
+    return 0;
 }
 '''
 with tempfile.TemporaryDirectory() as tmp:
     r, out = build_and_run(UXH, tmp, "ux", True)
-    check("the slices of one park keep its start and count as infinite; another address or wait starts a new park", r is not None and r.returncode == 0, out)
+    check("madeira_woa_recheck() from unix/sync.c compiles", r is not None and r.returncode == 0, out)
     if r is not None and r.returncode == 0:
         exe = Path(tmp) / "ux"
         got = {}
@@ -335,20 +209,6 @@ with tempfile.TemporaryDirectory() as tmp:
                 env["MADEIRA_WOA_RECHECK"] = val
             got[val] = subprocess.run([str(exe), "switch"], capture_output=True, text=True, env=env).stdout.strip()
         check("the switch: only '1' turns it on", got == {None: "0", "": "0", "1": "1", "0": "0", "11": "0", "true": "0"}, got)
-    off = UXH.replace('    setenv( "MADEIRA_WOA_RECHECK", "1", 1 );\n', "    (void)b; (void)other;\n    unsetenv( \"MADEIRA_WOA_RECHECK\" );\n")
-    off = off.replace("T( ios_alert_waiters[0].since == 1000 && ios_alert_waiters[0].inf == 1 && ios_alert_waiters[0].slice == &a );",
-                      "T( ios_alert_waiters[0].inf == 1 && ios_alert_waiters[0].slice == NULL );   /* off: the infinite wait */")
-    r, out = build_and_run(off.split("    clock_now = 2000;")[0] + "    puts( fails ? \"FAILED\" : \"ok\" );\n    return fails != 0;\n}\n", tmp, "ux_off", True)
-    check("the switch unset: a slice is waited out as an infinite wait (registered as infinite, no slice carried)",
-          r is not None and r.returncode == 0, out)
 
-# ---------------------------------------------------------------- 4. the build and the catalog
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the build runs this check", wf.count("python3 tests/host/check-woa-recheck.py") == 1)
-gen = (root / "build/tools/gen-config-catalog.py").read_text()
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-check("the catalog documents the key, off by default; the session end clears it",
-      re.search(r'"env\.MADEIRA_WOA_RECHECK": \{[^}]*"default": "0"', gen, re.S) is not None and 'key: "env.MADEIRA_WOA_RECHECK"' in cat and 'unsetenv("MADEIRA_WOA_RECHECK");' in bridge)
 print("PASS: woa-recheck" if ok else "FAILED: woa-recheck")
 sys.exit(0 if ok else 1)

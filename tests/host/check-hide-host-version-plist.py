@@ -7,14 +7,6 @@
 Ren'Py 6.99 (Doki Doki Literature Club 45E18B, 86QH9P; Coming Out on Top NQZKVF) stopped at start-up: Python's platform.mac_ver()
 found /System/Library/CoreServices/SystemVersion.plist through Wine's "absolute /path is a Unix path" rule and called os.uname(),
 which Python for Windows lacks (agent O1 S14, round 630).
-
-1. In the wine checkout's dlls/ntdll/unix/file.c ($WINE_SRC, ./wine or ~/madeira-bcd/wine): the helper ios_hidden_host_file sits
-   once before get_nt_and_unix_names and the call in its \\??\\unix\\ branch, after the separators are turned and before
-   find_drive_nt_root, returning "not found" with the name already handed to the caller.
-2. Compiles the helper: that exact path (in any case) is hidden; its folder, its neighbours, a longer name and other host paths
-   are not.
-3. CI runs this check.
-A host without a wine checkout says so and passes (CI and the Mac run it).
 """
 from pathlib import Path
 import os, subprocess, sys, tempfile
@@ -29,9 +21,6 @@ def check(what, cond, detail=""):
     ok = ok and bool(cond)
 
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-hide-host-version-plist.py" in wf)
-
 candidates = [Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, root / "wine", Path.home() / "madeira-bcd/wine"]
 real = next((c / "dlls/ntdll/unix/file.c" for c in candidates if c and (c / "dlls/ntdll/unix/file.c").exists()), None)
 if real is None:
@@ -41,15 +30,6 @@ if real is None:
 
 with tempfile.TemporaryDirectory(prefix="madeira-hide-plist-") as tmp:
     src = real.read_text()
-    fn = src[src.index("NTSTATUS get_nt_and_unix_names( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nt_name,"):]
-    fn = fn[:fn.index("\n}\n")]
-    branch = fn[fn.index("unix_prefixW, ARRAY_SIZE(unix_prefixW) ))"):fn.index("    else\n    {")]
-    check("the call is in the \\??\\unix\\ branch, after the separators are turned and before find_drive_nt_root, with the name handed over",
-          branch.index("*unix_name_ret = unix_name = malloc(") < branch.index("unix_name[i] = '/';")
-          < branch.index("if (ios_hidden_host_file( unix_name, lenA )) return STATUS_OBJECT_NAME_NOT_FOUND;")
-          < branch.index("status = find_drive_nt_root( unix_name, lenA, &buffer, disposition );"))
-    check("the helper is defined once, before get_nt_and_unix_names", src.count("static BOOL ios_hidden_host_file(") == 1
-          and src.index("static BOOL ios_hidden_host_file(") < src.index("NTSTATUS get_nt_and_unix_names( OBJECT_ATTRIBUTES"))
     start = src.index("static BOOL ios_hidden_host_file(")
     helper = src[start:src.index("\n}\n", start) + 3]
     code = "#include <string.h>\n#include <strings.h>\n#include <assert.h>\n#include <stdio.h>\ntypedef int BOOL; typedef unsigned int ULONG;\n" + helper + r'''

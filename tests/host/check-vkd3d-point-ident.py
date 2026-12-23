@@ -5,18 +5,6 @@
 """Wine's HLSL compiler reads `point` as a name unless a type or a modifier follows it (round 630, O3 S19).
 
 S.T.A.L.K.E.R. Clear Sky (RVFPNE): "E5000: syntax error, unexpected KW_POINT" in a Direct3D 9 shader that names a variable `point`.
-
-Checks:
-  - CI runs this check;
-  - Wine source (wine/ of this tree, WINE_SRC, or ~/madeira-bcd/wine; skipped without it): vkd3d-shader's hlsl.l has, instead of the one
-    stock keyword rule, a keyword rule that needs white space and a letter or underscore after `point`, and a name rule (ahead of the
-    {IDENTIFIER} rule) whose action is the {IDENTIFIER} rule's without its ConstantBuffer test; flex turns it into a scanner with no warning;
-  - the compiler itself (the Mac: a C compiler, flex, and the parser files of the full tree's i386 build): vkd3d-shader is built twice on
-    the host, with the stock keyword rule put back and with the tree's lexer, and eleven shaders are compiled with both: `point` as a
-    variable, a parameter, a vertex input, a struct member, in Shader Model 2, 3 and 4, and before "=" on the next line, compile only with
-    the tree's lexer; the geometry-shader keyword (space, new line, a modifier after it), identifiers that start with "point" and a shader
-    without the word give the same bytes with both;
-  - the auto-tune rule names the error and the fixture is there.
 """
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -35,21 +23,11 @@ def check(what, cond, detail=""):
 FILE = "libs/vkd3d/libs/vkd3d-shader/hlsl.l"
 STOCK_RULE = "point                   {return KW_POINT;               }\n"
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-vkd3d-point-ident.py" in wf)
-rules = (root / "build/tools/autotune_rules.py").read_text()
-rb = rules[rules.index('"id": "hlsl-point-keyword-name"'):]
-rb = rb[:rb.index("\n    },\n")]
-check("the auto-tune rule names the error (fixed in 630) and its fixture is there",
-      '"fixedIn": 630' in rb and 's("unexpected KW_POINT")' in rb
-      and (root / "tests/fixtures/autotune/stalker-clear-sky-hlsl-point-2026-10-30.expect").is_file())
-
 cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]
 wine = next((c for c in cands if c and (c / FILE).is_file()), None)
 if not wine:
-    print("skip: no Wine tree here (wine/, WINE_SRC or ~/madeira-bcd/wine); the CI and the Mac run the source part")
-    print("PASS: `point` is a name unless a type follows it" if ok else "FAILED: vkd3d point-ident")
-    sys.exit(0 if ok else 1)
+    print("FAILED: vkd3d point-ident: no Wine tree here (wine/, WINE_SRC or ~/madeira-bcd/wine)")
+    sys.exit(1)
 
 lex = (wine / FILE).read_text()
 point_block = (
@@ -59,20 +37,8 @@ point_block = (
     "                            return resolve_identifier(ctx, yytext, &yylval->identifier);\n"
     "                        }\n"
 )
-ident_head = "(::)?{IDENTIFIER}(::{IDENTIFIER})* {\n"
-check("the keyword rule needs white space and a letter or underscore after `point`; a name rule follows; the stock rule is gone",
-      lex.count(point_block) == 1 and STOCK_RULE not in lex and ident_head in lex
-      and lex.index(point_block) < lex.index(ident_head))
 patched = lex
 orig_lex = lex.replace(point_block, STOCK_RULE, 1)
-ident = lex[lex.index(ident_head):]
-ident = ident[:ident.index("\n                        }\n")]
-name = lex[lex.index("point                   {\n"):]
-name = name[:name.index("\n                        }\n")]
-strip = lambda block: [l.strip() for l in block.splitlines()[1:] if l.strip() and not l.strip().startswith(("/*", "*"))]
-ident_body = [l for l in strip(ident) if "ConstantBuffer" not in l and l != "return KW_CONSTANTBUFFER;"]
-check("the name rule's action is the {IDENTIFIER} rule's, without its ConstantBuffer test", strip(name) == ident_body,
-      (strip(name), ident_body))
 with tempfile.TemporaryDirectory(prefix="madeira-vkd3d-point-") as tmp:
     tmp = Path(tmp)
     flex = shutil.which("flex")
@@ -80,6 +46,7 @@ with tempfile.TemporaryDirectory(prefix="madeira-vkd3d-point-") as tmp:
     gen_src = wine / "build-i386/libs/vkd3d/libs/vkd3d-shader"
     if not flex:
         print("skip: no flex here")
+        sys.exit(0)
     else:
         (tmp / "o.l").write_text(orig_lex)
         (tmp / "p.l").write_text(patched)
@@ -91,6 +58,7 @@ with tempfile.TemporaryDirectory(prefix="madeira-vkd3d-point-") as tmp:
         if not cc or not all((gen_src / n).is_file() for n in need):
             print("skip: the compiler comparison needs a C compiler and the parser files of the full tree's i386 build "
                   "(wine/build-i386/libs/vkd3d/libs/vkd3d-shader)")
+            sys.exit(0 if ok else 1)
         else:
             V = wine / "libs/vkd3d"
             inc = tmp / "inc"

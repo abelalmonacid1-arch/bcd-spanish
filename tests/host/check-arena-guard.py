@@ -12,17 +12,7 @@ request with STATUS_CONFLICTING_ADDRESSES, which callers already handle (V8 retr
 skips its top slot when the arena lies in it.
 
 It changes where a game's own reservations may go, so in BCD it is OFF unless env.MADEIRA_ARENA_GUARD = 1: the games that
-run today have never been through it. The functions are cut out of virtual_ios.c and run on the host:
-  1. off (unset, empty, 0, anything but 1): nothing is refused, the steering top slot is usable, nothing is logged;
-  2. on: a fixed range overlapping the FEX_ONLY area is refused (a start inside, an end inside, one covering it) and logged
-     (the first 32 refusals, then every 256th); a range outside it, or one that overlaps only a generic reserved area, passes;
-     a request whose limits lie inside the arena (FEX's own, MEM_ADDRESS_REQUIREMENTS) passes; without an arena nothing is
-     refused;
-  3. on: the steering top slot [0x7c00000000, host limit) is skipped when the arena lies in it, logged once, and used
-     when there is no arena, or the arena is below the slot;
-  4. the source: map_view asks the guard right before map_fixed_area, the valve asks for the slot through its bound
-     (ios_steer_floor's caller) and nowhere else, and the switch is read once.
-Skipped when no C compiler is found.
+run today have never been through it. The functions are cut out of virtual_ios.c and run on the host.
 """
 from pathlib import Path
 import os
@@ -49,29 +39,6 @@ guard = src[a:b]
 f0 = src.index("static int ios_fex_high_overlap( ULONG_PTR lo, ULONG_PTR hi )")
 f1 = src.index("static int fex_arena_covers( const void *limit_low, const void *limit_high )", f0)
 covers = src[f0:src.index("\n}\n", f1) + 3]
-
-# ---- the source
-check("map_view retries the low window or the exact high request in a live WOW64 process after the cage retry",
-      "if (!ptr && (((char *)start == (char *)0xc00000000ULL && (char *)end == (char *)0xf00000000ULL) ||" in src
-      and "(limit_low == 0x7c00000000ULL && limit_high == 0x7fffffffffULL &&" in src
-      and "ios_fex_high_overlap( (ULONG_PTR)start, (ULONG_PTR)end ) && ios_wow_base())))" in src
-      and "ios_fex_overlap_retry = 1;\n                ptr = map_reserved_area( start, end, host_size, top_down, unix_prot, align_mask );\n                ios_fex_overlap_retry = 0;" in src
-      and src.index("if (!ptr && ios_cage_release_on_exhaustion( start, end, view_size ))") < src.index("ios_fex_overlap_retry = 1;"))
-check("the switch is read once and only '1' turns the guard on",
-      src.count('getenv( "MADEIRA_ARENA_GUARD" )') == 1 and "v = (e && e[0] == '1');" in guard)
-check("map_view asks the guard right before map_fixed_area",
-      "if (ios_arena_guard_refuses( base, size, limit_low, limit_high )) return STATUS_CONFLICTING_ADDRESSES;\n"
-      "        if ((status = map_fixed_area( base, size, unix_prot )))\n" in src and src.count("ios_arena_guard_refuses(") == 2)
-# (round 626, agent G2 S10: the refusal of a big fixed view names the kernel's regions ([map-block]) before it returns the status)
-valve = src[src.index("ULONG_PTR steer_lo = ios_steer_floor();"):src.index("if (!sst && ios_steer_n < IOS_STEER_MAX)")]
-check("the steering valve skips its top slot through the bound its retry also uses",
-      "if (!ios_steer_top_slot_usable()) steer_lo = (ULONG_PTR)host_addr_space_limit;" in valve and src.count("ios_steer_top_slot_usable()") == 1
-      and valve.count("steer_lo,") == 2)
-check("the settings catalog lists it",
-      "env.MADEIRA_ARENA_GUARD" in (R / "app/Madeira/ConfigCatalog.generated.swift").read_text())
-check("it is in no recommended list and no auto-tune rule line (opt-in, nobody's default)",
-      "MADEIRA_ARENA_GUARD" not in (R / "recommended/recommendations.json").read_text()
-      and "MADEIRA_ARENA_GUARD" not in (R / "build/tools/autotune_rules.py").read_text())
 
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 if not cc:

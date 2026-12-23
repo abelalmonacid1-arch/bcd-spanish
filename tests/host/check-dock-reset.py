@@ -1,35 +1,5 @@
 #!/usr/bin/env python3
-"""madeira-bcd: the Dock's "Reset one-time installs" (app/Madeira/DockReset.swift) and
-the session of one-time installs (owner's decision 2026-10-12).
-
-Source checks (every host):
-  * the switches MADEIRA_DOCK_RESET_CLEAN and MADEIRA_DOCK_INSTALL_SEPARATE are read and
-    listed in the config catalog;
-  * a reset runs DockReset.clean before the records go; Reset and "Reset and sign out of
-    Rockstar" are offered; the other games sharing the installs get Run at next start;
-  * a start with pending installs runs only them (no host on the command line, no sign-in
-    transfer left behind) and asks for a restart when the session ends;
-  * the app reads the fresh prefix's registry from prefix-template.tar.gz through the
-    bridging header; DockReset.swift is in the Xcode project.
-
-Swift fixture (macOS CI with --require-swift; skipped without a compiler): the real
-DockReset.swift against synthetic prefixes:
-  * what moves into the backup: the Rockstar Games Launcher, Social Club, ProgramData,
-    the Visual C++ Package Cache and cached packages, the Vulkan runtime, regular runtime
-    files in system32/syswow64 (never Madeira's links, never other DLLs, never Steam's
-    files or the game's), sign-in data only with sign-out;
-  * system.reg: the chain's uninstall entries, Windows Installer registrations, Burn
-    dependency keys, Rockstar keys and the Rockstar Service go; shared values go from
-    UpgradeCodes and Components (a key left empty goes too, hex continuations with
-    it); the VC++ markers get the template's values; Wine Mono, the games' own keys,
-    older runtimes and the Steam run records stay; the file keeps Wine's format;
-  * the backup holds the registry files as they were and a list;
-  * the real prefix-template.tar.gz registry: nothing of the chain is found, and
-    restoring its own VC++ markers from itself changes nothing;
-  * Madeira's vulkan-1.dll stand-in (MADEIRA_DOCK_VULKAN_STANDIN): a Vulkan loader an
-    installer wrote into system32 moves into the backup before a Dock start; Madeira's
-    link stays, and nothing moves when the app has no stand-in.
-"""
+"""madeira-bcd: the Dock's "Reset one-time installs" (app/Madeira/DockReset.swift)."""
 from pathlib import Path
 import argparse, os, re, shutil, subprocess, sys, tarfile, tempfile
 
@@ -49,89 +19,6 @@ def check(condition, label):
         failures += 1
 
 
-reset = (app / 'DockReset.swift').read_text(encoding='utf-8')
-installers = (app / 'DockInstallers.swift').read_text(encoding='utf-8')
-content = (app / 'ContentView.swift').read_text(encoding='utf-8')
-view = (app / 'MadeiraDockModel.swift').read_text(encoding='utf-8')
-# Wave 3 (2026-10-19): the classic Dock sheet (MadeiraDockView) is deleted; its Reset dialog is BCD's (BCDDock.swift,
-# mapped to the engine's requests by BCDDockLive.swift). MadeiraDockModel, which stays, holds the model assertions.
-bcd_dock = (app / 'BCDDock.swift').read_text(encoding='utf-8')
-bcd_dock_live = (app / 'BCDDockLive.swift').read_text(encoding='utf-8')
-dock = (app / 'MadeiraDock.swift').read_text(encoding='utf-8')
-screen = (app / 'DockStartScreen.swift').read_text(encoding='utf-8')
-library = (app / 'Library.swift').read_text(encoding='utf-8')
-bridging = (app / 'Madeira-Bridging-Header.h').read_text(encoding='utf-8')
-project = (app.parent / 'Madeira.xcodeproj/project.pbxproj').read_text(encoding='utf-8')
-catalog = (app / 'ConfigCatalog.generated.swift').read_text(encoding='utf-8')
-
-# ------------------------------------------------------------------ source checks
-for switch in ('MADEIRA_DOCK_RESET_CLEAN', 'MADEIRA_DOCK_INSTALL_SEPARATE', 'MADEIRA_DOCK_VULKAN_STANDIN',
-               'MADEIRA_DOCK_INSTALL_LAYOUT'):
-    check(f'flag("{switch}")' in installers, f'{switch} is read (default on, env.{switch} = 0 turns it off)')
-    check(f'key: "env.{switch}"' in catalog, f'{switch} is in the config catalog')
-prep = installers[installers.index('    static func prepare('):]
-prep = prep[:prep.index('\n    }\n')]
-check(prep.index('absorbResults(') < prep.index('DockReset.restoreStandIn(') < prep.index('guard enabled else'),
-      "every Dock start, before its session, puts an installer's Vulkan loader out of system32")
-check('appendingPathComponent("arm64ec-windows/vulkan-1.dll")' in prep, "only with Madeira's stand-in in the app")
-check('installSessionDroppedKeys: Set<String> = ["env.MADEIRA_SC_PA_POOLS", "env.MADEIRA_RDR2_VA_HOLD"]' in installers,
-      'a session of one-time installs leaves out only the two address-space holds that take the 32-bit slots')
-check('setenv("MADEIRA_DOCK_INSTALLS_SESSION", "1", 1)' in content and 'unsetenv("MADEIRA_DOCK_INSTALLS_SESSION")' in content and
-      content.index('profile.applyEnvironment()') < content.index('DockInstallers.applyInstallSessionConfig(extra: eaInstallLines)'),
-      'only an installs-only Dock start marks its session; the copy without them replaces the game file after the profile wrote it')
-check('setenv("MADEIRA_CFG_GAME", copy.path, 1)' in installers and 'bcd-game-installs.cfg' in installers,
-      'the session reads the copy (MADEIRA_CFG_GAME); the game\'s own file stays as it is')
-check('case .reset?, .resetSignOut?:' in installers and 'DockReset.clean(drive: drive, prefix: prefix' in installers,
-      'a reset (with or without sign-out) runs DockReset.clean')
-check(installers.index('DockReset.clean(') < installers.index('changed = try SteamInstallScripts.unmark(runs'),
-      'the installed components go before the records')
-check('signOut: request == .resetSignOut' in installers, 'sign-out only for "Reset and sign out of Rockstar"')
-check('case resetSignOut = "reset-signout"' in installers, 'the sign-out request has its own stored value')
-m = re.search(r'static func shareReset\(.*?\n    \}\n', installers, re.S)
-check(m is not None and 'alsoRun = shareReset(app, runs: runs, found: found, others: others, drive: drive, prefix: prefix, ledger: &ledger)' in installers,
-      'a reset that removed the installs hands them to the other games')
-check(m is not None and 'keys.contains(key(process.run)) || files.contains(file(process.executable))' in m.group(0) and
-      'SteamInstallScripts.unmark(shared, prefix: prefix)' in m.group(0) and 'ledger.runNext[String(other.id)] = nil' in m.group(0),
-      'another game recording under the same keys or running the same installer loses those records and gets Run at next start')
-check('others: MadeiraDock.games(drive: MadeiraDock.drive)' in content, 'the Dock start passes the other games')
-check('.init(title: "Reset and sign out of Rockstar", kind: .danger, id: id + "signout")' in bcd_dock
-      and 'backend.setRequest(game.id, .resetAndSignOut)' in bcd_dock and 'case .resetAndSignOut: return .resetSignOut' in bcd_dock_live,
-      'the Reset dialog offers sign-out (BCD\'s, mapped to the engine\'s resetSignOut)')
-check("a backup folder in BCD's Documents" in bcd_dock and 'bcd-reset-backup' in reset and 'madeira-reset-backup' not in bcd_dock + reset,
-      'the dialog names the backup folder (BCD\'s Documents; the folder is bcd-reset-backup)')
-check('installsOnly = flag("MADEIRA_DOCK_INSTALL_SEPARATE")' in installers, 'only a start that writes a batch runs installs only')
-check('host: !DockInstallers.installsOnly' in content, 'the session command line follows installsOnly')
-m = re.search(r'static func launchArguments\(width: Int, height: Int, installers: String\? = nil, host: Bool = true\) -> String \{(.*?)\n    \}', dock, re.S)
-check(m and 'guard host else { return "/desktop=madeira,\\(width)x\\(height) C:\\\\windows\\\\system32\\\\cmd.exe /c call \\(installers)" }' in m.group(1),
-      'without the host the batch runs alone (no "& dockhost.exe")')
-check(re.search(r'if DockInstallers\.installsOnly \{\s*// No host runs in this session: nothing will take the sign-in transfer\.\s*MadeiraDock\.cleanup\(\)', content) is not None,
-      'an installs-only session leaves no sign-in transfer on disk')
-check('LibraryModel.shared.restartNotice = DockInstallers.restartNotice(DockInstallers.poll(drive: MadeiraDock.drive))' in view and
-      'LibraryModel.shared.restartNotice = DockInstallers.restartNotice(ended)' in view,
-      'the end of an installs-only session asks for a restart')
-check('if allSucceeded { return "One-time installs completed successfully. Close BCD and open it again to play the game." }' in installers and
-      'allSucceeded = total > 0 && succeeded == total' in installers and 'allSucceeded = false' in installers,
-      'the alert in the owner\'s words when every install succeeded; otherwise the count and the failed ones')
-check(re.search(r'if DockInstallers\.installsOnly, running, !offered, let finished = DockInstallers\.finishedAt,\s*'
-                r'Date\(\)\.timeIntervalSince\(finished\) >= Double\(DockInstallers\.restartOfferDelay\) \{\s*offered = true', view) is not None
-      and 'nonisolated static let restartOfferDelay = 45' in installers,
-      'a session an installer\'s program keeps open: the restart is offered 45 s after the installs (after a registry save)')
-check('restartHint: DockInstallers.installsOnly ? DockInstallers.closingCountdown() : nil' in (app / 'BCDSessionLive.swift').read_text(encoding='utf-8') and
-      'if let restartHint { return' in screen,
-      'the starting screen says the session closes (no restart before Wine has saved the registry)')
-check('restartWords' not in library and 'restartWords' not in screen, 'only the end of the session asks for the restart')
-check('nonisolated static let restartWords' in installers and 'nonisolated static let closingWords' in installers,
-      'the restart and closing words can be read outside the main actor')
-check('DockReset.baselineProvider = { DockReset.templateRegistry { madeira_extract_prefix_tgz($0, $1) } }' in content,
-      'the app reads the fresh prefix registry from the bundled template')
-check('#include "PrefixExtractor.h"' in bridging, 'the template extractor is visible to Swift')
-check(sum('DockReset.swift' in line for line in project.splitlines()) == 4 and 'path = DockReset.swift;' in project,
-      'DockReset.swift is in the Xcode project (file, build file, group, sources)')
-check('Bundle.main.path(forResource: "prefix-template", ofType: "tar.gz")' in reset, 'the template comes from the app bundle')
-check('steamapps' in reset and '!lower.hasPrefix("program files (x86)/steam")' in reset, 'nothing of Steam is ever a target')
-check('moveItem(at:' in reset and 'removeItem(at: drive' not in reset and 'removeItem(atPath' not in reset,
-      'files move into the backup, nothing under drive_c is deleted')
-
 # ------------------------------------------------------------------ Swift fixture
 MONO = '{0591009C-75D7-5F33-B5DF-4F47111155EC}'
 BUNDLE = '{11111111-2222-3333-4444-555566667777}'
@@ -144,7 +31,6 @@ def packed(guid):
     return h[0:8][::-1] + h[8:12][::-1] + h[12:16][::-1] + ''.join(h[i + 1] + h[i] for i in range(16, 32, 2))
 
 
-assert packed(MONO) == 'C90019507D5733F55BFDF474111155CE'   # the template's Wine Mono product key
 PP, PX, PM = packed(PRODUCT), packed(X86), packed(MONO)
 
 

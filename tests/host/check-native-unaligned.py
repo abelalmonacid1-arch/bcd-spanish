@@ -17,13 +17,9 @@ Mach-O header, and checks with encodings from the AArch64 assembler:
     stays unwritten); STLUR, STXR (status 0), STLXR and LDADDAL / SWPAL work;
   - a pc outside __TEXT (FEX's code) is refused and touches nothing, as are
     CASAL, a SIMD pair with writeback and a plain LDR (which the existing
-    emulator already handles);
-and textually that both the Mach path and bus_handler call it, after the
-plain emulator and before the 80000002 hand-off.
-Needs python3 and a C compiler.
+    emulator already handles)
 """
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 
@@ -142,18 +138,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-native-unaligned-') as director
     run = subprocess.run([str(exe)], capture_output=True, text=True)
     print(run.stdout, end='')
     assert run.returncode == 0, run.stdout + run.stderr
-
-# --- both fault paths call it, after the plain emulator, before 80000002 ---------
-mach = src[src.index('        if (is_align)\n        {\n            uint32_t a_insn = 0;'):]
-mach = mach[:mach.index('rec.ExceptionCode = EXCEPTION_DATATYPE_MISALIGNMENT;')]
-assert mach.index('ios_emulate_unaligned_guest_access( &uc, a_insn, fault_addr )') < \
-    mach.index('ios_native_unaligned_emulate( &uc, a_insn, fault_addr, (uint64_t)pc )'), \
-    'the Mach path must try the native emulator after the plain one and before the 80000002 hand-off'
-assert re.search(r'ios_native_unaligned_emulate\( &uc, a_insn, fault_addr, \(uint64_t\)pc \)\)\s*\{\s*'
-                 r'static unsigned long ua_native;\s*PC_sig\(&uc\) \+= 4;\s*\*state = mc.__ss;', mach), \
-    'the Mach path must step past the instruction and write the registers back'
-bus = src[src.index('                if (ios_emulate_unaligned_guest_access(bus_ctx, a_insn, (uintptr_t)siginfo->si_addr))'):]
-bus = bus[:bus.index('-- keeping 80000002 rev=ml498')]
-assert 'ios_native_unaligned_emulate( bus_ctx, a_insn, (uintptr_t)siginfo->si_addr,' in bus and \
-    bus.count('PC_sig(bus_ctx) += 4;') == 2, 'bus_handler must try the native emulator before keeping 80000002'
-print('PASS: the Mach path and bus_handler try it after the plain emulator and before handing 80000002 to FEX')

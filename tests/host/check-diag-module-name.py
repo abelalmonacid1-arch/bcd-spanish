@@ -9,18 +9,12 @@ module of every code-like stack word with plain loads at the module record's bas
 image: in 8FWJCP the program ended itself (exit code 0x35, Steam not found), the scan read an unmapped uxtheme.dll record, BCD's own
 code faulted twice and the clean exit became c0000005 (the same in eight Rockstar Launcher logs of build 572). Both reports now read
 through the kernel (ios_diag_module_name, ios_ovf_module_name) and say "(unmapped record)" where the old reads would have faulted.
-
-Checks: neither report reads the module record with a plain load any more and both use the helpers; ios_diag_module_name with
-ios_unw_read, cut from process_ios.c and compiled on the host (macOS), gives the old labels for readable images (the export name,
-"(exe)" without one, "?" for no PE) and "(unmapped record)" for an unmapped page without a signal, and keeps a name on its own page
-when the next page is gone; the [stack-ovf] twin is the same function under another name; auto-tune's fixedIn rule and fixture; CI.
 """
 from pathlib import Path
-import json, shutil, subprocess, sys, tempfile
+import shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 P = (root / "build/ntdll-unix/process_ios.c").read_text()
-S = (root / "build/ntdll-unix/signal_arm64_ios.c").read_text()
 ok = True
 
 
@@ -46,18 +40,7 @@ def cut(src, sig):
     raise SystemExit("unbalanced " + sig)
 
 
-ts = P[P.index('dprintf(2, "[term-stack] ml660 sp+%03x: %s %llx  %.32s+0x%llx\\n",') - 400:P.index('dprintf(2, "[term-stack] ml660 sp+%03x: %s %llx  %.32s+0x%llx\\n",')]
-check("[term-stack] names the module through ios_diag_module_name (no plain load of the record)",
-      "const char *mname = ios_diag_module_name( mbase, msz, nb, sizeof(nb) );" in ts and "*(const unsigned int *)(mb + 0x3c)" not in P)
-ov = S[S.index('dprintf( 2, "[stack-ovf]   w%d +%03x: %llx  %.32s+0x%llx\\n",') - 900:S.index('dprintf( 2, "[stack-ovf]   w%d +%03x: %llx  %.32s+0x%llx\\n",')]
-check("[stack-ovf] names the module through ios_ovf_module_name (no plain load of the record)",
-      "mname = ios_ovf_module_name( mbase, msz, nb, sizeof(nb) );" in ov and "*(const unsigned int *)(mb + 0x3c)" not in S)
 diag = cut(P, "static const char *ios_diag_module_name( uint64_t mbase, unsigned long long msz, char *out, unsigned int cap )")
-ovf = cut(S, "static const char *ios_ovf_module_name( uint64_t mbase, unsigned long long msz, char *out, unsigned int cap )")
-check("the [stack-ovf] helper is the same function", diag.replace("ios_diag_module_name", "X").replace("ios_unw_rd32( ", "R4( ").replace("ios_unw_read( ", "RD( ")
-      .replace(", &e_lf )", ", &e_lf, 4 )").replace(", &exp_rva )", ", &exp_rva, 4 )").replace(", &name_rva )", ", &name_rva, 4 )").replace("R4( ", "RD( ")
-      .split("{", 1)[1].replace(" ", "").replace("/*thename'sownpageonly*/", "")
-      == ovf.replace("ios_ovf_module_name", "X").replace("ios_ovf_read( ", "RD( ").split("{", 1)[1].replace(" ", ""))
 unw = cut(P, "static int ios_unw_read( uint64_t addr, void *buf, unsigned int len )")
 HARNESS = r'''
 #include <stdint.h>
@@ -124,13 +107,5 @@ if cc and sys.platform == "darwin":
 else:
     print("note: not on macOS or no C compiler; the helper was not run")
 
-rules = (root / "build/tools/autotune_rules.py").read_text()
-r = rules[rules.index('"id": "term-stack-unmapped-module-record"'):] if '"id": "term-stack-unmapped-module-record"' in rules else ""
-r = r[:r.index("\n    },")] if r else ""
-check("auto-tune knows the crash of the builds before it (fixedIn 626)", '"fixedIn": 626' in r and "[term-stack] ml660" in r, r[:300])
-exp = root / "tests/fixtures/autotune/nier-automata-term-stack-unmapped-2026-10-31.expect"
-check("the fixture is there and expects the known verdict", exp.is_file() and "term-stack-unmapped-module-record" in json.loads(exp.read_text()).get("matched", []))
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-diag-module-name.py" in wf)
 print("PASS: fault-safe report names" if ok else "FAILED: fault-safe report names")
 sys.exit(0 if ok else 1)

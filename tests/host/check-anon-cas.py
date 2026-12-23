@@ -11,22 +11,6 @@ with, in an RWX allocation whose page is physically RX (the guest-visible write 
 The Mach handler's genuinely atomic CAS (ios_mach_emulate_cas) was reached only for the JIT pool's own
 views (`in_jit`); the anonymous-alias branch never called it, so the store was undecoded and the
 unhandled fault ended the process (exit c000001d after the access violation).
-
-This test compiles ios_mach_emulate_cas from the source and runs it on memory that stands for the alias
-(encodings from the AArch64 assembler: casal x8,x0,[x27] = 0xc8e8ff60, cas w1,w2,[x3] = 0x88a17c62,
-casa x1,x2,[x3] = 0xc8e17c62, casl w4,wzr,[x5] = 0x88a4fcbf):
-  - success: the value at the address becomes Xt and Xs receives the old value; failure: memory is
-    unchanged and Xs receives the value that was there (the 64-bit and 32-bit forms; a 32-bit form
-    zero-extends Xs and compares only the low 32 bits; XZR as Xt writes 0; XZR as Xs compares with 0 and
-    receives nothing);
-  - the byte, halfword and pair forms (CASB/CASH/CASP) and every other instruction decline;
-  - an unaligned address and x29/x30 decline (the Mach register array holds x0..x28);
-  - four threads incrementing one word with CAS lose no update (the emulation is atomic, not read-then-write).
-And textually, that the new branch in signal_arm64_ios.c is reached only after every earlier case left the
-store undecoded (`!emulated`), only for an anonymous alias (`!in_jit`: the pool case is untouched), only for
-a naturally aligned access whose last byte lies in the same alias run as its first, and sits before the
-[store-undecoded] report.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
 import subprocess
@@ -161,25 +145,6 @@ with tempfile.TemporaryDirectory() as tmp:
             print('     ' + line)
         check('the compiled checks pass', run.returncode == 0)
 
-# ---------------------------------------------------------------- the branch, textually
-marker = 'if (!emulated && !in_jit &&\n                        (insn & 0xbfa07c00u) == 0x88a07c00u)'
-check('one anonymous-alias CAS branch', src.count(marker) == 1)
-b = src.index(marker)
-undecoded = src.index('[store-undecoded] #%d rev=ml350', b)
-# round 630: the LD<OP>/CAS case (Madeira b7640ef, ported last) sits between this branch and the report; it has its own check
-# (tests/host/check-jit-alias-atomics.py), so this one reads up to it
-_lse = src.find('/* madeira-bcd (2026-11-03, round 630): LD<OP> and CAS, the other read-modify-write', b)
-pool = src.index('if (!emulated && in_jit &&\n                        (insn & 0xbfa07c00u) == 0x88a07c00u)')
-check('it comes after the pool CAS case and before the [store-undecoded] report', pool < b < undecoded)
-body = src[b:_lse if 0 <= _lse < undecoded else undecoded]
-check('naturally aligned access only', '!((uintptr_t)fault_addr & (cas_width - 1))' in body)
-check('the last byte must lie in the same alias run as the first',
-      'ios_jit_anon_alias_lookup( fault_addr + cas_width - 1 ) == rw_addr + cas_width - 1' in body)
-check('it calls the shared atomic emulation and nothing else writes memory',
-      'ios_mach_emulate_cas(insn, rw_addr, state.__x)' in body and 'memcpy' not in body and '*(uint' not in body)
-check('it logs a capped [anon-cas] line', 'cas_anon_logs++ < 16' in body and '[anon-cas] build580' in body)
-check('the pool case is unchanged (still gated on in_jit, same bounds)',
-      'cas_inside &&\n                            ios_mach_emulate_cas(insn, rw_addr, state.__x))' in src[pool:b])
 
 print('PASS: anon-alias CAS' if ok else 'FAIL: anon-alias CAS')
 raise SystemExit(0 if ok else 1)

@@ -16,12 +16,10 @@ The production helpers and the decision are cut from build/ntdll-unix/signal_arm
   - an address is an executable alias inside the pool's RX view (and not at its end), in the low pool, or when the anonymous alias
     lookup knows it; any other address is not;
   - for every combination of (write fault, Wine's expected protection, host protection), key off gives exactly the old `stripped`; key on
-    gives the old `stripped` for an address that is not an alias and 0 for one that is; the log text names the new case.
+    gives the old `stripped` for an address that is not an alias and 0 for one that is.
 Needs python3 and a C compiler.
 """
 from pathlib import Path
-import os
-import re
 import shutil
 import subprocess
 import sys
@@ -42,17 +40,10 @@ a = src.index("static int ios_alias_honor_prot_on(void)")
 helpers = src[a:src.index("#endif", a)]
 dec_start = src.index("int aliased = (ios_alias_honor_prot_on() || ios_anon_store_flush_on())")
 decision = src[dec_start:src.index("++wr_seen;", dec_start)]
-check("the decision requires tracked Wine protection and respects an intentional alias",
-      "int stripped = (is_write && want > 0 && (want & PROT_WRITE) && !aliased &&\n                                    host_prot >= 0 && !(host_prot & VM_PROT_WRITE));" in decision)
-check("the log line names the new case and keeps the old texts",
-      'aliased ? "(intentional alias protection, MADEIRA_ALIAS_HONOR_PROT)" :' in src
-      and 'stripped ? "<== HOST STRIPPED WRITE" : "(not a strip)"' in src and "rev=ml552" in src)
-heal = src[src.index("if (stripped)\n                    {\n                        enum { WR_HPAGE"):][:700]
-check("the heal itself is untouched", "if (!mprotect( hp, WR_HPAGE, want ))" in heal and "restored prot=%d on %p" in heal)
 
 cc = shutil.which("cc") or shutil.which("clang")
 if not cc:
-    print("note: no host C compiler; the helpers were not run")
+    check("a host C compiler is available", False)
 else:
     code = r'''
 #include <stdint.h>
@@ -127,12 +118,5 @@ int main( void )
             print("     " + run.stdout.strip().replace("\n", "\n     "))
             check("the decision holds for every input", run.returncode == 0, run.stdout)
 
-rules = (root / "build/tools/autotune_rules.py").read_text()
-check("auto-tune has the Stardew / CoreCLR rule that turns the key on", '"id": "alias-write-protection-coreclr"' in rules
-      and '"lines": ["env.MADEIRA_ALIAS_HONOR_PROT = 1"]' in rules)
-cat = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the catalog documents the key, off by default", re.search(r'"env\.MADEIRA_ALIAS_HONOR_PROT": \{[^}]*"default": "0"', cat, re.S) is not None)
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-alias-honor-prot.py" in wf)
 print("PASS: alias honor-protection (step 1)" if ok else "FAILED: alias honor-protection (step 1)")
 sys.exit(0 if ok else 1)

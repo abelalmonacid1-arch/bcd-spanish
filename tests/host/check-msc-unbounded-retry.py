@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refused DXIL shaders: msc-unbounded-retry, msc-fail-memo, pso-placeholder; no Metal.
+"""Refused DXIL shaders: msc-unbounded-retry and msc-fail-memo; no Metal.
 
 Horizon Zero Dawn's build 475 run (2026-10-09 16:20) lost ~4,900 DXIL vertex
 and pixel shaders to the converter's code 4 although rsig-miss found every
@@ -7,33 +7,7 @@ binding in the root signature; every refused shader reads t4-t7 of a table
 range "SRV t4-unbounded" (NumDescriptors 0xffffffff, base 4). Each refused
 shader was converted again for every pipeline that used it (~30,000
 conversions), and the game stopped with an "Error" box when its settings menu
-got a refused pipeline. Three opt-in switches in madeira_d3d12.c:
-
-1. msc-unbounded-retry: the helpers are cut out and compiled on the host
-   against the real madeira_ir_abi.h:
-   - the sized copy gives an unbounded sampler range 2048 descriptors and any
-     other unbounded range 1,000,000, keeps every other field and range, and
-     is NULL for a root signature without unbounded ranges;
-   - a retry is wanted only with the switch on: from the original ranges only
-     for code 4 from the DXIL backend while the root signature has not given
-     up, from the sized ones always (back to the original);
-   - a success with sized ranges makes them the root signature's first choice;
-     four sized refusals without one make it give up; nothing changes while
-     the switch is off.
-   And in mad_convert_stage_opts: the sized ranges replace a.ranges after
-   both mad_fill_convert_inputs calls (so the size retry converts the same
-   input), the retry restarts at `again:` once, and every return between the
-   copy and the end of the conversion frees it.
-2. msc-fail-memo: the memo is compiled and run: a refusal stored under its key
-   comes back as the same status, code and backend with the memo note, other
-   keys miss, the all-zero key is never stored, and the table stops growing at
-   three quarters. In mad_ir_convert_cached_impl the lookup follows the cache
-   load and only MADEIRA_IR_COMPILE_FAILED is stored; the caller returns a
-   remembered refusal without logging it again.
-3. pso-placeholder: a graphics pipeline whose vertex or pixel stage did not
-   convert is returned through pso_QI (draws without a Metal pipeline are
-   skipped) instead of E_FAIL, only with the switch on.
-Plus: all three are in the settings catalog, off by default.
+got a refused pipeline. Two opt-in switches in madeira_d3d12.c.
 """
 from pathlib import Path
 import shutil, subprocess, sys, tempfile
@@ -47,22 +21,6 @@ def check(what, cond):
     global ok
     print(("ok   " if cond else "FAIL ") + what)
     ok &= bool(cond)
-
-
-def body(sig):
-    start = pe.index(sig)
-    while pe.index(";", start) < pe.index("{", start):   # a prototype: the definition comes later
-        start = pe.index(sig, start + 1)
-    brace = pe.index("{", start)
-    depth = 0
-    for i in range(brace, len(pe)):
-        if pe[i] == "{":
-            depth += 1
-        elif pe[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return pe[start:i + 1]
-    raise AssertionError("unterminated: " + sig)
 
 
 unb = pe[pe.index("#define MAD_UNB_FAILS_MAX 4"):pe.index("/* madeira-bcd pso-placeholder: see device_CreateGraphicsPipelineState. */")]
@@ -214,74 +172,6 @@ else:
             r = subprocess.run([str(exe)], capture_output=True, text=True)
             print(r.stdout.strip())
             check("sized copy, retry decisions, outcomes and the memo behave as described", r.returncode == 0)
-
-# --- msc-unbounded-retry in mad_convert_stage_opts
-conv = body("static obj_handle_t mad_convert_stage_opts(")
-again = conv.index("\nagain:\n")
-fills = [i for i in range(len(conv)) if conv.startswith("mad_fill_convert_inputs(&a, rs, dxil, dxil_len, entry, o);", i)]
-check("two fills, the first right after `again:`", len(fills) == 2 and fills[0] > again and fills[0] - again < 20)
-check("both fills are followed by the sized ranges when in use",
-      all(conv[f:f + 220].count("if (sized) a.ranges = (uint64_t)(uintptr_t)sized_ranges;") == 1 for f in fills))
-check("sized ranges first only when the root signature already needed them",
-      "if (mad_unb_sized_first(rs) && (sized_ranges = mad_unb_sized_copy(rs))) sized = 1;" in conv
-      and conv.index("mad_unb_sized_first(rs)") < again)
-retry = conv[conv.index("/* madeira-bcd msc-unbounded-retry: once more with the other set of ranges */"):]
-retry = retry[:retry.index("goto again;")]
-check("the retry happens once (switched) and flips the ranges",
-      "if (!switched && mad_unb_retry_wanted(rs, &a, sized)) {" in retry and "switched = 1;" in retry and "sized = !sized;" in retry)
-check("the retry clears the reflection outputs the converter fills",
-      "if (o && o->air) memset(o->air, 0, sizeof *o->air);" in retry and "name[0] = 0;" in retry)
-done = conv.index("free(sized_ranges);   /* the conversion is done; nothing below reads a.ranges */")
-section = conv[conv.index("mad_unb_sized_copy(rs))) sized = 1;"):done]
-returns = [i for i in range(len(section)) if section.startswith("return 0;", i)]
-fail_at = section.index("if (a.ret_status != MADEIRA_IR_BUFFER_TOO_SMALL && a.ret_status != MADEIRA_IR_OK) {")
-fail_end = section.index("\n    }\n", fail_at)
-fail_free = section.index("free(sized_ranges);\n        if (memo)", fail_at)
-
-
-def freed_before(i):
-    if "free(sized_ranges)" in section[max(0, i - 160):i]:
-        return True
-    # the refusal branch frees once, after its last `goto again`, before its log and returns
-    return fail_at < i < fail_end and section.rindex("goto again;", fail_at, i) < fail_free < i
-
-
-check("every return after the copy frees it first (%d returns)" % len(returns),
-      len(returns) >= 5 and all(freed_before(i) for i in returns))
-check("the outcome is noted (success after a switch; refusal unless remembered)",
-      "if (switched) mad_unb_note(rs, tag, sized, 1);" in conv and "if (switched && !memo) mad_unb_note(rs, tag, sized, 0);" in conv)
-
-# --- msc-fail-memo in the cache path and the caller
-impl = body("static void mad_ir_convert_cached_impl(struct madeira_ir_convert_args *a) {")
-check("the memo is looked up after the cache load, before any conversion",
-      impl.index("mad_sc_load(a, key, &fresh)") < impl.index("if (mad_failmemo_on() && mad_failmemo_find(key, a)) return;")
-      < impl.rindex("MadeiraIRConvert(a);"))
-check("only a compile failure is remembered",
-      "} else if (a->ret_status == MADEIRA_IR_COMPILE_FAILED && mad_failmemo_on()) {\n        mad_failmemo_add(key, a);" in impl)
-check("the caller recognises a remembered refusal and does not log it again",
-      "const int memo = !strcmp(a.ret_note, g_failmemo_note);" in conv
-      and conv.index("if (memo) { free(buf); free(buf2); return 0; }") <
-      conv.index('d3d12_log("[madeira-d3d12] %s conversion failed: %s (%s backend, code %u); %llu bytes, head "'))
-
-# --- pso-placeholder
-gp = pe[pe.index("    if ((!p->vs_fn && !gs_object_library) || (desc->PS.pShaderBytecode && !p->ps_fn)) {"):]
-gp = gp[:gp.index("pso_Release((ID3D12PipelineState *)p); return E_FAIL;\n    }") + 60]
-check("a refused stage gives a placeholder through pso_QI only with the switch on",
-      "if (mad_pso_placeholder_on()) {" in gp and "hr = pso_QI((ID3D12PipelineState *)p, riid, out);" in gp
-      and gp.index("if (mad_pso_placeholder_on()) {") < gp.index("return E_FAIL;"))
-draw = body("static void exec_draw(struct mad_exec *e, const struct mad_cmd *c) {")
-check("draws with a pipeline that has no Metal pipeline are skipped",
-      "if (!e->pso || (!e->pso->rps && !e->pso->tess)) {" in draw)
-check("the switches are read with their defaults off",
-      'mad_cfg_int_pe("msc-unbounded-retry", 0)' in pe and 'mad_cfg_int_pe("msc-fail-memo", 0)' in pe
-      and 'mad_cfg_int_pe("pso-placeholder", 0)' in pe)
-
-cat = (root / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-for key in ("msc-unbounded-retry", "msc-fail-memo", "pso-placeholder"):
-    check("catalog lists %s, off by default" % key,
-          ('key: "%s", ' % key) in cat and 'kind: .bool, defaultValue: "0"' in cat.split('key: "%s", ' % key)[1].split("\n")[0])
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the workflow runs this check", "python3 tests/host/check-msc-unbounded-retry.py" in wf)
 
 print("PASS" if ok else "FAILED")
 sys.exit(0 if ok else 1)

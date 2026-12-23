@@ -4,7 +4,7 @@
 
 Upstream Madeira #609 (SirDank). Compiles the production slot table,
 ios_proc_socket_index and ios_register_proc_socket, and verifies slot reuse,
-64-child capacity, concurrent thread claims, and fd-close-before-PEB-clear.
+64-child capacity and concurrent thread claims.
 """
 from pathlib import Path
 import os
@@ -24,21 +24,11 @@ def require(condition, label):
         failures += 1
 
 
-def function(source, signature):
-    start = source.index(signature)
-    return source[start:source.index('\n}\n', start) + 3]
-
-
 start = server.index('#define IOS_MAX_PROC_SOCKETS')
 table = server[start:server.index('\n}\n', server.index('BOOL *ios_process_exiting_ptr(void)')) + 3]
 claim = server.index('#define IOS_PROC_SLOT_CLAIMED')
 register = server[claim:server.index('\n}\n', server.index('static void ios_register_proc_socket(void *peb_id, int fd)')) + 3]
-exit_path = function(server, 'void process_exit_wrapper( int status )')
 
-require('ios_proc_sockets[i].peb = NULL;' in exit_path and exit_path.index('close( ios_proc_sockets[i].fd );') <
-        exit_path.index('ios_proc_sockets[i].peb = NULL;'),
-        'an exiting child closes its fd before it frees its slot')
-require('__sync_fetch_and_add(&ios_proc_socket_count' not in server, 'no index is handed out without being taken back')
 
 harness = r'''
 #include <pthread.h>

@@ -20,10 +20,7 @@ and checks, with encodings from the AArch64 assembler:
     `add x8, x9, x18`, `add x8, x18, #16` and `mov x8, x18`;
   - declined: x18 shifted, an ADD that wrote another register, no x18, SUB,
     a base of x18 itself or x29..x31, an unreadable pc-4, and a trampoline that
-    is not the "via x18" one or does not branch back to the fault;
-and textually that the handler emulates only with x18 == 0, a fault address
-below 0x10000, and the access at thread_teb + fault_addr.
-Needs python3 and a C compiler.
+    is not the "via x18" one or does not branch back to the fault.
 """
 from pathlib import Path
 import subprocess
@@ -138,12 +135,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-x18-derived-') as directory:
     run = subprocess.run([str(exe)], capture_output=True, text=True)
     print(run.stdout, end='')
     assert run.returncode == 0, run.stdout + run.stderr
-
-# --- the emulation the check feeds: x18 == 0, a TEB offset, thread_teb + fault_addr ---
-emu = src[src.index('            if (!handled && state.__x[18] == 0 && thread_teb)\n'):]
-emu = emu[:emu.index('                        switch (insn & 0xffc00000)')]
-assert 'if (!is_exec_fault && fault_addr < 0x10000 &&' in emu, 'the x18 emulation must take only fault addresses below 0x10000'
-assert 'int x18_derived = ios_x18_derived_base( fault_pc, rn );' in emu, 'the handler must ask ios_x18_derived_base'
-assert emu.index('int x18_derived = ios_x18_derived_base( fault_pc, rn );') < emu.index('if (rn == 18 || x18_derived)') \
-    < emu.index('uintptr_t ea = thread_teb + fault_addr;'), 'a derived base must be emulated at thread_teb + fault_addr'
-print('PASS: the handler emulates a derived base only with x18 == 0 and a fault address below 0x10000, at thread_teb + fault_addr')

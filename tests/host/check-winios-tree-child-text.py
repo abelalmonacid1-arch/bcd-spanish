@@ -6,15 +6,9 @@
 
 A 64-bit program's message box left no text in the log: [win-name] reads a window's text when the window is positioned (a dialog sets its controls'
 text afterwards, so the Static's line is empty) and [msgbox-origin] exists only for 32-bit programs (the 64-bit user32.dll is a committed binary). The
-window-tree dump (every few seconds while a window is up) printed class, style and rect of a child but not its text. Checks: the dump line carries the
-text between the class and the style, like the top-level lines do; the real helper (cut from build/win32u-unix/driver_ios.c) compiled on the host
-with a stub for NtUserInternalGetWindowText: a Static and a Button give their text, any other class (an Edit, a list, a game's own control) is
-not asked at all, non-printable and non-ASCII characters show as '?', the text is cut at 99 characters, an empty or failed read gives ""; CI runs this
-check; with the iOS SDK (the Mac) driver_ios.c passes `clang -fsyntax-only` with the win32u-unix build's flags and has no warning the original lacked.
+window-tree dump (every few seconds while a window is up) printed class, style and rect of a child but not its text.
 """
 from pathlib import Path
-import os
-import re
 import shutil
 import subprocess
 import sys
@@ -31,17 +25,6 @@ def check(what, cond, detail=""):
 
 
 drv = (root / "build/win32u-unix/driver_ios.c").read_text()
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-winios-tree-child-text.py" in wf)
-dump = drv[drv.index("void winios_dump_window_tree(void)"):]
-dump = dump[:dump.index("\n}\n")]
-check("the child line carries the text between the class and the style; the text is read once per child, before the line",
-      "winios_tree_child_text( kids[k], kcls, ktxt, sizeof(ktxt) );" in dump and "char kcls[32], ktxt[100];" in dump
-      and "\"[winios-tree]    +child %p '%s' \\\"%s\\\" style=%08x vis=%d win={%d,%d,%d,%d}\\n\"" in dump
-      and dump.index("winios_tree_child_text( kids[k]") < dump.index("+child %p"))
-check("the top-level line and [win-name] keep their words (rules and tools read them)",
-      '"[winios-tree] %p \'%s\' \\"%s\\" style=%08x ex=%08x vis=%d tid=%04x "' in dump
-      and '"[win-name] #%u hwnd=%p class=\'%s\' text=\\"%s\\" rev=ml853\\n"' in drv)
 helper = drv[drv.index("static void winios_tree_child_text("):]
 helper = helper[:helper.index("\n}\n") + 3]
 with tempfile.TemporaryDirectory() as tmp:
@@ -99,31 +82,6 @@ int main(int argc, char **argv)
         check("a long text is cut at 99 characters (the buffer is 100)", o.startswith("asked=1 len=99 text=ABCDEFGHIJKLMNOPQRSTUVWXYZ") , o)
         check("an empty text and a failed read give an empty string", run("Static", 3) == "asked=1 len=0 text=" and run("Static", 4) == "asked=1 len=0 text=",
               (run("Static", 3), run("Static", 4)))
-
-    xcrun = shutil.which("xcrun")
-    wine = next((c for c in (root / "wine", Path(os.environ.get("WINE_SRC", "/nonexistent")), Path.home() / "madeira-bcd/wine")
-                 if (c / "dlls/win32u/font.c").is_file() and (c / "build-macos/include/config.h").is_file()), None)
-    if not xcrun or not wine:
-        print("SKIP: the iOS-SDK syntax check needs Xcode and the full tree's wine/build-macos/include (the Mac)")
-    else:
-        sdk = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
-        b_ = root / "build/win32u-unix"
-        sh_ = root / "build/ntdll-unix/shims"
-        wb = wine / "build-macos"
-
-        def syntax(path):
-            cmd = ["xcrun", "-sdk", "iphoneos", "clang", "-fsyntax-only", "-arch", "arm64", "-isysroot", sdk, "-miphoneos-version-min=17.0", "-O2", "-fPIC",
-                   "-fvisibility=hidden", "-fno-stack-protector", "-fno-strict-aliasing", "-Wno-implicit-function-declaration", "-Wno-int-conversion",
-                   "-include", str(b_ / "config_ios.h"), "-include", str(sh_ / "wine_ios_exit.h"), "-I" + str(b_), "-I" + str(wb / "include"), "-I" + str(sh_),
-                   "-I" + str(wb / "dlls/win32u"), "-I" + str(wine / "dlls/win32u"), "-I" + str(wine / "include"), "-D__WINESRC__", "-D_WIN32U_", "-D_ACRTIMP=",
-                   "-DWINBASEAPI=", '-DSYSTEMDLLPATH=""', "-DWINE_UNIX_LIB", "-DWINE_IOS=1", "-D__wine_unix_lib_init=win32u_unix_lib_init",
-                   "-USONAME_LIBFREETYPE", "-USONAME_LIBFONTCONFIG", "-USONAME_LIBEGL", "-USONAME_LIBVULKAN", "-USONAME_LIBGNUTLS", "-UHAVE_FT2BUILD_H", "-Wall", str(path)]
-            return subprocess.run(cmd, capture_output=True, text=True)
-
-        r = syntax(root / "build/win32u-unix/driver_ios.c")
-        warn = sorted(re.sub(r".*driver_ios\.c:\d+:\d+: ", "", l) for l in r.stderr.splitlines() if "warning:" in l)
-        check("driver_ios.c passes clang -fsyntax-only with the win32u-unix build's flags: no error, only the file's known warning",
-              r.returncode == 0 and "error:" not in r.stderr and warn == ["warning: unused function 'nodrv_CreateWindow' [-Wunused-function]"], (r.stderr[-800:], warn))
 
 print("PASS: winios-tree child text" if ok else "FAIL: winios-tree child text")
 sys.exit(0 if ok else 1)

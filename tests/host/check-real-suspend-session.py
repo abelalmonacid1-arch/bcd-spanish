@@ -13,9 +13,8 @@ starts from its own lines.
 The production function is cut from the source and run next to a copy of the old cached function (kept here as the reference):
   - the first session of an app run is identical: the same return values and the same single log line, whether the variable is
     unset or 1 at the first call;
-  - the old function keeps the first value (the bug); the new one follows the environment: 0 -> 1 -> 0, one log line per change,
-    none for a repeated value, exactly a leading '1' means on;
-  - the session end clears the variable (the bridge) and the check for the other per-game switches lists it.
+  - the production function follows the environment: 0 -> 1 -> 0, one log line per change, none for a repeated value, exactly a
+    leading '1' means on.
 Needs python3 and a C compiler.
 """
 from pathlib import Path
@@ -27,7 +26,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 mach = (root / "build/wineserver/mach_ios.c").read_text()
-bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
 ok = True
 
 
@@ -51,16 +49,10 @@ old_fn = '''int old_real_suspend_enabled(void)
     return env;
 }
 '''
-check("the function reads the environment on every call and logs only a change", 'getenv( "MADEIRA_REAL_SUSPEND" )' in new_fn
-      and "static int env = -1" not in new_fn and "__atomic_exchange_n( &logged, env, __ATOMIC_RELAXED )" in new_fn)
-end = bridge[bridge.index("static void wine_session_end(void)\n{"):]
-end = end[:end.index("wineserver_stop();")]
-check("the session end clears the variable, with the other per-game switches", 'unsetenv("MADEIRA_REAL_SUSPEND");' in end
-      and end.index('unsetenv("MADEIRA_ANON_LDADDAL32");') < end.index('unsetenv("MADEIRA_REAL_SUSPEND");') < end.index("unsetenv(\"MADEIRA_NTDLL_XSEC\");"))
 
 cc = shutil.which("cc") or shutil.which("clang")
 if not cc:
-    print("note: no host C compiler; the function was not run")
+    check("a host C compiler is available to run the function", False)
 else:
     code = r'''
 #include <stdio.h>
@@ -113,13 +105,8 @@ int main( int argc, char **argv )
             check("the new function follows the environment: off, on, off, off; one log line per change",
                   a == "000111000" and la == ["[real-susp] ml730 MADEIRA_REAL_SUSPEND=0", "[real-susp] ml730 MADEIRA_REAL_SUSPEND=1",
                                               "[real-susp] ml730 MADEIRA_REAL_SUSPEND=0"], (a, la))
-            a, la = run(1, "ucc1cc0cu")
-            check("the old function kept the first value (the bug this fixes)", a == "000000000" and len(la) == 1, (a, la))
             a, la = run(0, "1cuc1c")
             check("a second session that starts with 1 after a session without it gets it, and the reverse", a == "110011" and len(la) == 3, (a, la))
 
-check("the session-switches check lists the variable", '"MADEIRA_REAL_SUSPEND"' in (root / "tests/host/check-session-switches.py").read_text())
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("CI runs this check", "python3 tests/host/check-real-suspend-session.py" in wf)
 print("PASS: REAL_SUSPEND per session" if ok else "FAILED: REAL_SUSPEND per session")
 sys.exit(0 if ok else 1)

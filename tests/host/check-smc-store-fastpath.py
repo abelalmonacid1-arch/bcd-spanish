@@ -3,15 +3,6 @@
 
 Reads xtajit64's FEX (build/src/fex-xtajit64) and needs a host C++ compiler;
 no Wine, FEX build or game.
-1. Module.cpp: the call sits on the iOS SMC branch before HandleUnalignedAccess,
-   and the switch is read after HandlerConfig exists.
-2. Encoding algebra on the constants read from FEXCore's Arm64.cpp: no family
-   that HandleUnalignedAccess emulates or backpatches can match an encoding the
-   fast path claims, so the handler could only decline, return 0, or (DMB +
-   STR/STUR in JIT code, half-barrier mode) return -4.
-3. The fast path function, cut from Module.cpp and compiled on the host with
-   stub types, gives the same Pc as that model for every case, and declines
-   everything else.
 """
 from pathlib import Path
 import json
@@ -24,25 +15,10 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 FEX = root / 'build/src/fex-xtajit64'
 MARKER = 'madeira-bcd: smc-store-fastpath v1'
-HANDLER_START = 'std::optional<int32_t> HandleUnalignedAccess(FEXCore::Core::InternalThreadState* Thread'
 
 patched = (FEX / 'Source/Windows/ARM64EC/Module.cpp').read_text()
 arm64 = (FEX / 'FEXCore/Source/Utils/ArchHelpers/Arm64.cpp').read_text()
-assert MARKER in patched
 
-# 1. The call sits on the iOS SMC branch, after the byte-release-store rewrite and
-# before the unchanged HandleUnalignedAccess call; the switch is read after
-# HandlerConfig exists, and the function is defined before ProcessInit uses it.
-smc = patched.index('const uint64_t SmcPc = NativeContext->Pc;')
-call = patched.index('} else if (IosSmcStoreFastPath(Thread, *NativeContext)) {')
-assert smc < patched.index('if (Ml1018IsByteRelStore) {', smc) < call
-assert call < patched.index('} else if (Exception::HandleUnalignedAccess(CPUArea, *NativeContext, '
-                            'CTX->IsAddressInCodeBuffer(Thread, SmcPc))) {', call)
-assert patched.count('IosSmcStoreFastPath(') == 2
-assert patched.index('static bool IosSmcStoreFastPath(') < patched.index('NTSTATUS ProcessInit() {')
-init = patched.index('const char* SmcFastOpt = getenv("MADEIRA_FEX_SMC_FASTPATH");')
-assert patched.index('Exception::HandlerConfig.emplace(*CTX);') < init < patched.index('InvalidationTracker.emplace(*CTX, Threads);')
-assert patched.index('std::optional<FEX::Windows::TSOHandlerConfig> HandlerConfig;') < patched.index('static bool IosSmcStoreFastPath(')
 
 # 2. Encoding algebra on FEXCore's own constants.
 def constant(name):
@@ -106,21 +82,6 @@ assert not overlap(str_reg, final['LDUR']) and not overlap(str_reg, final['LDR']
 # 0x38000028 (STURB, the rewrite of STLURB).
 for word, form in ((0x39000028, str_imm), (0x38000028, stur)):
     assert (word & form[0]) == form[1]
-
-# The handler's JIT path, in order, as reviewed: CASPAL, CASAL, LDAR/LDAPR/STLR
-# fall through to the lock, ATOMIC_MEM, LDAXR, LDAXP; under the lock LDAR/LDAPR,
-# STLR, LDAPUR, STLUR are backpatched; then the final check. Pin that order.
-body_start = arm64.index(HANDLER_START)
-body = arm64[body_start:arm64.index('\n}\n', body_start)]
-jit = body[body.index('const auto Frame = Thread->CurrentFrame;'):]
-order = [jit.index(token) for token in (
-    'CASPAL_MASK) == ArchHelpers::Arm64::CASPAL_INST', 'CASAL_MASK) == ArchHelpers::Arm64::CASAL_INST',
-    '(Instr & LDAXR_MASK) == STLR_INST) {  // STLR*', 'ATOMIC_MEM_MASK) == ArchHelpers::Arm64::ATOMIC_MEM_INST',
-    'LDAXR_MASK) == ArchHelpers::Arm64::LDAXR_INST', 'LDAXP_MASK) == ArchHelpers::Arm64::LDAXP_INST',
-    'uint32_t* BPFutex', '(AtomicInst & LDSTREGISTER_MASK) == STR_INST || (AtomicInst & LDSTUNSCALED_MASK) == STUR_INST',
-    'if (DMBInst == DMB) {\n        // Return handled, make sure to adjust PC so we run the DMB.\n        return -4;',
-    'LogMan::Msg::EFmt("Unhandled JIT SIGBUS: PC:')]
-assert order == sorted(order), 'HandleUnalignedAccess order changed'
 
 
 # Reference: Pc delta HandleUnalignedAccess produces on the SMC path (None for

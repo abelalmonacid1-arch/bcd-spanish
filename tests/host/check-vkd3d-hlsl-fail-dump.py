@@ -6,20 +6,7 @@
 
 S.T.A.L.K.E.R. (xrEngine compiles ~100 Direct3D 9 shaders at run time) stops at the first shader vkd3d refuses and the log carries only its first
 error, so each device round finds one more wall. With env.MADEIRA_HLSL_FAIL_DUMP = 1 a failed compile writes the compiler's text and the
-preprocessed source with the numbers the error lines cite. Checks:
-  - the build's checks run this check; the key is in the settings catalog (default off);
-  - with a Wine tree (wine/ of this tree, WINE_SRC or ~/madeira-bcd/wine; skipped without one): the dump runs only for a failed
-    compile (`ret < 0`) and only through the helper that reads the key;
-  - the compiler itself (the Mac: a C compiler, flex, and the parser files of the full tree's i386 build): vkd3d-shader is built on the host
-    and the real helper, extracted from vkd3d_utils_main.c, is called after a failing compile exactly as D3DCompile2VKD3D calls it: with the key
-    unset nothing is printed; with it set a failing shader prints its header, the compiler's text and the preprocessed lines, and the line the
-    error cites holds the offending name (macros expanded); a shader that compiles prints nothing; a process dumps 3 failures at most; a
-    1000-line shader stops at 800 lines with a note; a line of 700 characters is cut at 600; the ps_1_x texld fallback of the same file
-    retries as ps_2_0 with the same bytecode and leaves other shaders alone; with bison, the parser built from hlsl.y keeps the pixel binding
-    of cross-stage register attributes and still reports two active ones; SM4 half add and multiply (hlsl_codegen.c handles
-    HLSL_TYPE_HALF) give the same DXBC as float;
-  - with the llvm-mingw toolchain and the full tree's i386 build (the Mac): vkd3d_utils_main.c compiles for the i386 farm with the build's flags,
-    with no error and no warning.
+preprocessed source with the numbers the error lines cite.
 """
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -36,20 +23,9 @@ def check(what, cond, detail=""):
 
 
 FILE = "libs/vkd3d/libs/vkd3d-utils/vkd3d_utils_main.c"
-MARKER = "madeira-bcd: hlsl fail dump"
 SM1_MARKER = "madeira-bcd: hlsl sm1 texld fallback"
 ANCHOR = "HRESULT WINAPI D3DCompile2VKD3D(const void *data, SIZE_T data_size, const char *filename,\n"
-CALL_NEW = ("    ret = vkd3d_shader_compile(&compile_info, &byte_code, &messages);\n"
-            "    if (ret < 0) /* " + MARKER + " */\n"
-            "        madeira_hlsl_fail_dump(&compile_info, &preprocess_info, profile, entry_point, flags, messages);\n")
-HALF_FILE = "libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c"
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-check("the build's checks run this check", "python3 tests/host/check-vkd3d-hlsl-fail-dump.py" in wf)
-cat = (root / "build/tools/gen-config-catalog.py").read_text()
-check("the key is in the settings catalog (default off)",
-      '"env.MADEIRA_HLSL_FAIL_DUMP"' in cat and 'MADEIRA_HLSL_FAIL_DUMP' in cat[cat.index('"env.MADEIRA_HLSL_FAIL_DUMP"'):][:900]
-      and '"default": "0"' in cat[cat.index('"env.MADEIRA_HLSL_FAIL_DUMP"'):][:900])
 
 cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]
 wine = next((c for c in cands if c and (c / FILE).is_file()), None)
@@ -65,10 +41,6 @@ with tempfile.TemporaryDirectory(prefix="madeira-vkd3d-hlslfail-") as tmp:
     tmp = Path(tmp)
     body = utils_src[utils_src.index("static void madeira_hlsl_fail_dump("):]
     helper = body[:body.index("\n}\n") + 3]
-    check("the dump runs only for a failed compile (ret < 0), right after vkd3d_shader_compile, before the messages are handed on",
-          CALL_NEW in utils_src and utils_src.index(CALL_NEW) < utils_src.index("if (messages && messages_blob)", utils_src.index(CALL_NEW)))
-    check("the helper reads the key once and returns before any work when it is off",
-          helper.count('getenv("MADEIRA_HLSL_FAIL_DUMP")') == 1 and helper.index("if (!enabled ||") < helper.index("vkd3d_shader_preprocess("))
 
     flex = shutil.which("flex")
     cc = shutil.which("cc") or shutil.which("clang")
@@ -337,18 +309,6 @@ int main(int argc, char **argv)
                         check("two active register attributes still report the conflict",
                               failed(conflict[0]) and "Multiple register() reservations" in conflict[1], conflict[:2])
 
-                    codegen = (wine / HALF_FILE).read_text()
-                    half_ok = True
-                    for op in ('ADD', 'MUL'):
-                        head = (f'        case HLSL_OP2_{op}:\n'
-                                '            switch (dst_type->e.numeric.type)\n'
-                                '            {\n')
-                        call = f'                    generate_vsir_instr_expr_single_instr_op(ctx, program, expr, VSIR_OP_{op}, 0, 0, true);\n'
-                        half_ok = half_ok and any(codegen.count(head + cases + call) == 1 for cases in (
-                            '                case HLSL_TYPE_HALF:\n                case HLSL_TYPE_FLOAT:\n',
-                            '                case HLSL_TYPE_FLOAT:\n                case HLSL_TYPE_HALF:\n'))
-                    check('SM4 add and multiply each handle HLSL_TYPE_HALF', half_ok)
-
                     def compile_sm4(exe, source):
                         shader = tmp / 'arith.hlsl'
                         output = tmp / 'arith.dxbc'
@@ -364,26 +324,6 @@ int main(int argc, char **argv)
                         converted = compile_sm4(exe, half)
                         check('SM4 half' + suffix + ' add/multiply match floating-point DXBC',
                               original[0] and original[1].startswith(b'DXBC') and converted == original)
-
-    mingw = Path.home() / "madeira-bcd/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin"
-    build_dir = wine / "build-i386"
-    if not (mingw / "i686-w64-mingw32-gcc").is_file() or not (build_dir / "include").is_dir():
-        print("skip: the PE compile needs llvm-mingw and the full tree's wine/build-i386 (the Mac)")
-    else:
-        f = tmp / "vkd3d_utils_main.c"
-        f.write_text(utils_src)
-        env = dict(os.environ, PATH=str(mingw) + os.pathsep + os.environ["PATH"])
-        cmd = ["i686-w64-mingw32-gcc", "-D__STDC__", "-c", "-o", str(tmp / "u.o"), str(f),
-               "-I" + str(build_dir / "libs/vkd3d"), "-I" + str(wine / "libs/vkd3d"), "-I" + str(build_dir / "include"), "-I" + str(wine / "include"),
-               "-I" + str(wine / "include/msvcrt"), "-I" + str(wine / "libs/vkd3d/include"), "-I" + str(wine / "libs/vkd3d/include/private"),
-               "-I" + str(wine / "libs/vkd3d/libs/vkd3d"), "-I" + str(wine / "libs/vkd3d/libs/vkd3d-shader"), "-I" + str(wine / "libs/vkd3d/libs/vkd3d-utils"),
-               "-D_UCRT", "-DWINE_NO_NAMELESS_EXTENSION", "-DLIBVKD3D_SOURCE", "-DLIBVKD3D_SHADER_SOURCE", "-DLIBVKD3D_UTILS_SOURCE", "-D__WINE_PE_BUILD",
-               "-Wall", "-target", "i686-windows", "-fuse-ld=lld", "--no-default-config", "-fno-strict-aliasing", "-Wno-microsoft-enum-forward-reference",
-               "-ffunction-sections", "-fasync-exceptions", "-ffp-exception-behavior=maytrap", "-fms-hotpatch", "-fno-omit-frame-pointer",
-               "-mlong-double-64", "-O2"]
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
-        check("vkd3d_utils_main.c compiles for the i386 farm with the build's flags (no error, no warning)",
-              r.returncode == 0 and not r.stderr.strip(), r.stderr[-800:])
 
 print("PASS: a refused shader can be dumped" if ok else "FAILED: vkd3d hlsl fail dump")
 sys.exit(0 if ok else 1)

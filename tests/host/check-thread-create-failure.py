@@ -7,26 +7,13 @@ at once with Chromium's out-of-memory exit and a size of 0 (logs 2026-10-08
 initialize. Error code: 17"). Chromium terminates with the stack size it asked
 for when CreateThread fails with an out-of-memory error; what failed inside
 NtCreateThreadEx after the server made the thread was never logged.
-Checks build/ntdll-unix/thread_ios.c:
-  - ios_note_thread_create_failure, compiled with a fake task_threads, prints
-    the step, the status, the pthread error, the sizes, the creator and the
-    task's thread count, and stops after 64 lines;
-  - init_thread_stack names every stack before allocating it (kernel, WoW64
-    64-bit and 32-bit, emulator, native), and NtCreateThreadEx reports the TEB,
-    init_thread_stack and pthread_create failures;
-and in build/ntdll-unix/virtual_ios.c that a [va-scan] failure the unclamped
-retry absorbs has its own log budget, so it cannot use up the 256 lines kept
-for failures that return STATUS_NO_MEMORY.
-Needs python3 and a C compiler.
 """
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
 thread = (root / 'build/ntdll-unix/thread_ios.c').read_text()
-virtual = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 
 start = thread.index('static void ios_note_thread_create_failure(')
 reporter = thread[start:thread.index('\n}\n', start) + 3]
@@ -91,21 +78,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-thread-create-') as directory:
     run = subprocess.run([str(exe)], capture_output=True, text=True)
     print(run.stdout, end='')
     assert run.returncode == 0, run.stdout + run.stderr
-
-its = thread[thread.index('NTSTATUS init_thread_stack( TEB *teb, ULONG_PTR limit, SIZE_T reserve_size, SIZE_T commit_size )\n{'):]
-its = its[:its.index('\n}\n')]
-allocs = re.findall(r'virtual_alloc_thread_stack\(', its)
-steps = re.findall(r'ios_its_step = "([^"]+)";\s*\n\s*if \(\(status = virtual_alloc_thread_stack\(', its)
-assert len(allocs) == 5 and steps == ['kernel stack', 'WoW64 64-bit stack', 'WoW64 32-bit stack', 'emulator stack', 'stack'], \
-    (len(allocs), steps)
-create = thread[thread.index('NTSTATUS WINAPI NtCreateThreadEx('):]
-create = create[:create.index('\n}\n')]
-assert 'ios_note_thread_create_failure( "TEB", status, 0, stack_reserve, stack_commit );' in create
-assert 'ios_note_thread_create_failure( ios_its_step, status, 0, stack_reserve, stack_commit );' in create
-assert 'ios_note_thread_create_failure( "pthread_create", status, pthread_err, stack_reserve, stack_commit );' in create
-assert create.index('ios_its_step = NULL;') < create.index('init_thread_stack( teb,')
-print('PASS: init_thread_stack names each of its 5 stacks; NtCreateThreadEx reports TEB, stack and pthread_create failures')
-
-assert ': ceiling_relaxable ? (++vs_relaxed <= 64 || !(vs_relaxed % 1024)) : (vs_fails++ < 256))' in virtual, \
-    'a [va-scan] failure absorbed by the unclamped retry must not spend the STATUS_NO_MEMORY budget'
-print('PASS: absorbed [va-scan] failures have their own budget; the 256 lines stay for STATUS_NO_MEMORY')

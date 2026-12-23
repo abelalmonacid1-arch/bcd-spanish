@@ -10,17 +10,11 @@ init_signals() and only while BCD's signal_init_process() has not run (it never 
 first puts back exactly what was installed before, prints the signal, the address, pc/lr/sp/fp, the thread, the loader step
 (ios_loader_phase, ten IOS_PHASE stores in the loader) and the frame chain, and returns: the instruction faults again into the old handler,
 so the process ends as it did (Wine's sentence and abort, or the default action).
-
-Checks: the header's calls are async-signal-safe ones only; the install site and its guard; the phase stores; compiled on the host and run
-in child processes with real faults: a SIGSEGV with the default action (the line, then death by SIGSEGV), a SIGSEGV with a previous handler
-(the line, then that handler's sentence and exit 77), a real SIGBUS and a real SIGILL (the line, then death by that signal), a reporter that
-was replaced afterwards (no line), and an install after BCD's handlers exist (nothing installed: only the old handler runs).
 """
 from pathlib import Path
-import os, re, subprocess, tempfile
+import os, subprocess, tempfile
 
 root = Path(__file__).resolve().parents[2]
-hdr = (root / 'build/wineserver/early_fault_ios.h').read_text()
 ok = True
 
 
@@ -29,38 +23,6 @@ def check(what, cond, detail=''):
     print(('ok   ' if cond else 'FAIL ') + what + (('\n     ' + str(detail)) if (detail and not cond) else ''))
     ok = ok and bool(cond)
 
-
-code = re.sub(r'/\*.*?\*/', '', hdr, flags=re.S)
-calls = set(re.findall(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\(', code)) - {'if', 'for', 'while', 'sizeof', 'return', 'defined'}
-allowed = {'write', 'sigaction', 'sigemptyset', 'memset', 'mach_thread_self', 'mach_task_self', 'mach_vm_read_overwrite',
-           'ios_early_index', 'ios_early_cat', 'ios_early_num', 'ios_early_fault', 'ios_early_fault_install',
-           '__darwin_arm_thread_state64_get_pc', '__darwin_arm_thread_state64_get_lr', '__darwin_arm_thread_state64_get_sp',
-           '__darwin_arm_thread_state64_get_fp'}
-check('the reporter calls only async-signal-safe functions (write, sigaction, fault-safe Mach reads), no stdio, allocation or exit',
-      calls <= allowed and not [x for x in ('printf', 'malloc', 'abort', 'exit(', 'pthread_', 'getenv', 'signal(') if x in code], sorted(calls - allowed))
-check('it puts back the previous disposition first, then reports and returns (no SA_RESETHAND, no direct call of the old handler)',
-      code.index('sigaction( sig, &ios_early_old[ios_early_index( sig )], NULL );') < code.index('"[early-fault] sig="')
-      and 'SA_RESETHAND' not in code and 'sa_handler(' not in code and 'sa_sigaction(' not in code)
-check('never installed once BCD\'s own handlers exist', 'if (ios_signal_init_done) return;' in code
-      and 'for (i = 0; i < 3; i++) sigaction( sigs[i], &sa, &ios_early_old[i] );' in code)
-main_c = (root / 'build/wineserver/main_ios.c').read_text()
-check('the server installs it right after init_signals()',
-      '#include "early_fault_ios.h"' in main_c and '    init_signals();\n    ios_early_fault_install();' in main_c)
-sig_c = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
-init = sig_c[sig_c.index('void signal_init_process(void)\n{'):]
-check('signal_init_process() marks BCD\'s handlers as installed before it installs them',
-      'volatile int ios_signal_init_done;' in sig_c and init.index('ios_signal_init_done = 1;') < init.index('sigaction(')
-      and sig_c.count('ios_signal_init_done = 1;') == 1)
-loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
-virt = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-shim = (root / 'build/ntdll-unix/shims/wine_ios_exit.h').read_text()
-phases = ['load-main-exe', 'jit-pool-copy', 'copy-verified', 'pe-sections', 'relocations', 'x18-gate', 'prot-ending', 'exec-fixup', 'eager-copy',
-          'map-image-done']
-check('the loader step: defined once (loader_ios.c), declared in the shared shim, ten stores with their names',
-      loader.count('const char *volatile ios_loader_phase = "boot";') == 1 and 'extern const char *volatile ios_loader_phase;' in shim
-      and '#define IOS_PHASE(s) (ios_loader_phase = (s))' in shim
-      and all((loader + virt).count('IOS_PHASE( "%s" )' % p) == 1 for p in phases)
-      and (loader + virt).count('IOS_PHASE(') == len(phases))
 
 harness = r'''
 #include "early_fault_ios.h"
@@ -141,7 +103,5 @@ with tempfile.TemporaryDirectory() as t:
         check('installed after BCD\'s handlers exist: nothing installed, only the old handler runs',
               '[early-fault]' not in r.stderr and 'wineserver crashed' in r.stderr and r.returncode == 77, (r.returncode, r.stderr[-800:]))
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-early-fault.py' in wf)
 print('PASS: [early-fault]' if ok else 'FAIL: [early-fault]')
 raise SystemExit(0 if ok else 1)

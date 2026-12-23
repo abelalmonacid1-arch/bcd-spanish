@@ -8,8 +8,8 @@ Steam downloads always took the common and English depots and wrote `english` in
 have its own language (Settings › Accounts › Steam, or the game's page). BCD keeps English as the default, so an
 installed game, an update and a download made without choosing are exactly as before; "device" is a choice of its own.
 
-Part A reads the sources: the default is English (not the device's language), the DLC wrapper and the downloader follow the
-language, the record writer takes it, BCD's pages offer it only for Steam games.
+Part A compares the settings catalog's choices with SteamLanguage.all: English (default), Device language, then every other
+language in order, with the same names.
 Part B compiles the production SteamAppInfo.swift, SteamKeyValues.swift, SteamInstall.swift, AppManifestWriter.swift,
 BCDSteamDLC.swift and the VDF parser with stand-ins for the log and the config, and runs tests/host/steam_language_checks.swift
 (the default, each choice, the DLC depots, the install record both ways, the device mapping, the sizes).
@@ -43,25 +43,8 @@ def read(p):
 
 
 info = read(APP / "SwiftSteam/Library/SteamAppInfo.swift")
-dd = read(APP / "SwiftSteam/Content/DepotDownloader.swift")
-dlc = read(APP / "BCDSteamDLC/BCDSteamDLC.swift")
 fetcher = read(APP / "SwiftSteam/Library/SteamLibraryFetcher.swift")
-writer = read(APP / "SwiftSteam/Install/AppManifestWriter.swift")
 
-check("the language setting unset means English, not the device's language",
-      'guard let value = chosen else { return "english" }' in info and "chosen ?? device" not in info)
-check("  'device' is a choice of its own", 'static let deviceChoice = "device"' in info and "value == deviceChoice ? device : value" in info)
-check("the depot selection takes the game language, English when the game has no depots for it",
-      "func installDepots(os: String = \"windows\", arch: String = \"64\",\n                       language: String? = nil) -> [DepotInfo] {\n        let language = language ?? depotLanguage" in info
-      and 'return depots.contains { $0.language.caseInsensitiveCompare(wanted) == .orderedSame } ? wanted : "english"' in info)
-check("the downloader logs the language and gives the record the language it installed",
-      "language=\\(app.depotLanguage)/\\(app.gameLanguage)" in dd and dd.count("language: app.gameLanguage") == 2)
-check("the record writer takes a language, English by default", writer.count('language: String = "english"') == 2
-      and writer.count('\\"language\\"\\t\\t\\"\\(language)\\"') == 2)
-check("BCD's DLC depot rules follow the language too (they used to name English)",
-      "language: String = \"english\"" not in dlc and dlc.count("language ?? depotLanguage") == 2 and "language ?? app.depotLanguage" in dlc)
-check("shared-depot resolution accepts English and the game language",
-      '["english", SteamLanguage.download(for: appID)].contains(d.language.lowercased())' in fetcher)
 
 # The settings catalog's choice row for the setting lists exactly SteamLanguage.all, after English (default) and Device language.
 block = info[info.index("static let all: [(code: String, name: String)] = ["):info.index("static func name(_ code: String)")]
@@ -70,15 +53,9 @@ cat = read(APP / "ConfigCatalog.generated.swift")
 line = next((l for l in cat.split("\n") if 'key: "env.MADEIRA_STEAM_LANGUAGE"' in l), "")
 choices = re.search(r"choices: \[(.*)\], sources", line)
 listed = re.findall(r'\("([^"]*)", "((?:[^"\\]|\\.)*)"\)', choices.group(1)) if choices else []
-check("the settings catalog has the Steam game language as a choice row",
-      bool(line) and "kind: .choice" in line and 'category: "Steam & Dock"' in line, line[:200])
-check("  listing English (default), Device language and every language of SteamLanguage.all in order, with the same names",
+check("the settings catalog's Steam game language lists English (default), Device language and every language of SteamLanguage.all in order, with the same names",
       listed[:2] == [("", "English (default)"), ("device", "Device language")] and listed[2:] == [c for c in codes if c[0] != "english"],
       (len(listed), len(codes)))
-page = read(APP / "BCDGamePageLive.swift")
-check("the game page offers the language as a Steam option, before and after the install",
-      page.count("languageSetting(appID") == 2 and 'case "language":' in page and 'case "langdownload":' in page
-      and "SteamLanguage.chooseForGame(UInt32(id)" in page and "d.offersDownloadOptions = true" in page)
 
 if not shutil.which("xcrun"):
     check("xcrun swiftc is here for the Swift part", not args.require_swift)

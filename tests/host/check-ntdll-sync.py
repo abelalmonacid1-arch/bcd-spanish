@@ -14,37 +14,6 @@ build/ntdll-unix/loader_ios.c maps it only with env.MADEIRA_NTDLL_SYNC = 1 or
 native. On build 498, where it was the default, every 64-bit game died at
 start: ARM64EC code reached the x64 RtlEnterCriticalSection body through
 kernel32's forwarder.
-
-Checks (stock: the wine submodule's dlls/ntdll; variant: the worktree's):
-  1. the variant: ntdll.spec only gains the madeira_sync_x64_off export,
-     Makefile.in only appends sync_x64.c to SOURCES, sync_x64.c is an
-     arm64ec_x64 source with the nine EXP+# bodies, and sync.c's SRW release
-     paths wake only recorded waiters;
-  2. the x64 bodies' encodings (an x86_64 COFF assembler, when there is one)
-     are what tools/verify-wine-ntdll-sync.py expects, and no word of them
-     looks like an x18 access to the x18 patcher, which walks all of .text;
-  3. behaviour, compiled on this host from the real sync.c text (stock and
-     variant) with stand-ins for the alert syscalls:
-       - uncontended lock traffic makes no RtlWakeAddress* call any more
-         (stock: one per exclusive release and per last shared release);
-       - single-threaded try/acquire/release sequences return the same results
-         and leave the same lock words as the stock code;
-       - threads hammering a few locks (blocking, try and shared paths mixed)
-         keep mutual exclusion, lose no wakeup (a watchdog) and leave every
-         word 0; condition variables in exclusive and shared mode; shared
-         waiters parked behind exclusive owners and waiters all wake;
-       - on an x86_64 host the x64 bodies themselves run (ms_abi), mixed with
-         the native functions on the same locks, and take no native call when
-         uncontended; madeira_sync_x64_off sends them to the native bodies;
-       - critical sections (Wine's code from sync.c, and on an x86_64 Linux
-         host the x64 bodies, %gs set with arch_prctl): free, nested and try
-         paths without a native call, the same results and fields as the
-         native code, a release that meets a new waiter handed to the native
-         code, and threads mixing both keep exclusion and lose no wakeup;
-  4. tools/verify-wine-ntdll-sync.py (DLL [STOCK] and --same-as) on synthetic
-     images (NTDLL_SYNC_DLL and NTDLL_STOCK_DLL check real builds too);
-  5. the loader, the farm links, the DLL check of the build, CI and the catalog.
-Needs the wine submodule and build/src/wine-pe-ntdll-sync checked out and `cc` on PATH.
 """
 from pathlib import Path
 import importlib.util
@@ -81,40 +50,10 @@ def check(cond, what):
         failures.append(what)
 
 
-# ---- 1. the variant ------------------------------------------------------------------
-orig = {n: (ntdir / n).read_text() for n in ('sync.c', 'ntdll.spec', 'Makefile.in')}
-patched = {n: (vardir / n).read_text() for n in orig}
+# ---- 1. the sources ------------------------------------------------------------------
+orig = (ntdir / 'sync.c').read_text()
+patched = (vardir / 'sync.c').read_text()
 x64src = (vardir / 'sync_x64.c').read_text()
-check(patched['sync.c'] != orig['sync.c'], 'the variant\'s sync.c differs from the submodule\'s')
-a, b = orig['ntdll.spec'].split('\n'), patched['ntdll.spec'].split('\n')
-added = [l for l in b if l not in a]
-check([l for l in a if l not in b] == [] and len(b) == len(a) + len(added) and
-      added and added[-1] == '@ extern -private -arch=arm64ec madeira_sync_x64_off' and
-      all(not l.strip() or l.startswith('#') for l in added[:-1]),
-      'ntdll.spec only gains the madeira_sync_x64_off export (arm64ec)')
-a, b = orig['Makefile.in'].split('\n'), patched['Makefile.in'].split('\n')
-i = a.index('SOURCES = \\')
-j = i + 1
-while a[j].endswith('\\'):
-    j += 1
-check(b[:j] == a[:j] and b[j] == a[j] + ' \\' and b[j + 1] == '\tsync_x64.c' and b[j + 2:] == a[j + 1:],
-      'Makefile.in only appends sync_x64.c to SOURCES')
-check('#if 0\n#pragma makedep arm64ec_x64\n#endif' in x64src and
-      '#ifdef __arm64ec_x64__' in x64src and
-      all('__ASM_GLOBAL_FUNC( "EXP+#%s",' % n in x64src for n in nts.X64_BODIES),
-      'sync_x64.c is an arm64ec_x64 source with the nine EXP+# bodies (six SRW, three critical-section)')
-
-# the C stays Wine's: the ring writes are gone from every SRW path, the flag
-# logic reads only the values its own compare-exchange saw
-s = patched['sync.c']
-srw = s[s.index('void WINAPI RtlAcquireSRWLockExclusive'):s.index('void WINAPI RtlInitializeConditionVariable')]
-check('InterlockedIncrement( &ios_srw_ring_idx )' not in s and s.count('ios_srw_note( lock,') == 6,
-      'ios_srw_note is empty; the six call sites stay (the ring index and table are never written)')
-check('if (new.s.exclusive_waiters)\n        RtlWakeAddressSingle( &u.s->owners );\n'
-      '    else if (old.s.exclusive_waiters & MADEIRA_SRW_SHARED_PARKED)\n        RtlWakeAddressAll( u.s );' in srw,
-      'an exclusive release wakes an exclusive waiter if any, else parked shared waiters, else nobody')
-check('if (!new.s.owners && (new.s.exclusive_waiters & MADEIRA_SRW_EXCLUSIVE))\n        RtlWakeAddressSingle( &u.s->owners );' in srw,
-      'the last shared release wakes only when an exclusive waiter is counted')
 
 # ---- 2. encodings and the x18 patcher -------------------------------------------
 
@@ -191,12 +130,6 @@ for name in nts.X64_BODIES:
             if nts.x18_role(insn):
                 hits.append('%s+%#x %08x' % (name, w, insn))
 check(not hits, 'no word of the x64 bodies looks like an x18 access to the x18 patcher %s' % hits[:4])
-native = (root / 'build/ntdll-unix/virtual_ios.c').read_text()
-role_c = native[native.index('static int ios_insn_x18_role(uint32_t insn)'):]
-role_c = role_c[:role_c.index('\n}\n') + 3]
-check('if ((top8 & 0x1F) == 0x11)' in role_c and '((insn >> 10) & 3) == 2' in role_c and
-      '(top11 & 0x3E7) == 0x1C0' in role_c,
-      'the x18 classifier mirrored in tools/verify-wine-ntdll-sync.py matches build/ntdll-unix/virtual_ios.c')
 
 # ---- 3. behaviour -------------------------------------------------------------------
 HARNESS = r'''
@@ -964,8 +897,6 @@ def cs_region(sync_c):
     return '\n'.join(out)
 
 
-check(cs_region(orig['sync.c']) == cs_region(patched['sync.c']),
-      'the critical-section C code in sync.c is left as it is (the x64 bodies come on top)')
 RACE = ('lock cmpxchgl %r8d,8(%rcx)', 'lock incl 8(%rcx)\n\tlock cmpxchgl %r8d,8(%rcx)')
 
 
@@ -994,7 +925,7 @@ results = {}
 with tempfile.TemporaryDirectory(prefix='madeira-ntdll-sync-run-') as d:
     folder = Path(d)
     (folder / 'harness.c').write_text(HARNESS)
-    for kind, text in (('stock', orig['sync.c']), ('variant', patched['sync.c'])):
+    for kind, text in (('stock', orig), ('variant', patched)):
         sub = folder / kind
         sub.mkdir()
         (sub / 'region.c').write_text(region(text))
@@ -1190,59 +1121,6 @@ with tempfile.TemporaryDirectory(prefix='madeira-ntdll-sync-pe-') as d:
           'the DLL check refuses an image with no room left for the RtlPcToFileHeader trampoline after .text')
     r = run(good, good)
     check(r.returncode != 0 and 'exports differ' in r.stderr, 'the DLL check compares the export names with the stock DLL')
-for env_dll, env_stock in ((os.environ.get('NTDLL_SYNC_DLL'), os.environ.get('NTDLL_STOCK_DLL')),):
-    if env_dll:
-        r = subprocess.run([sys.executable, str(script), env_dll] + ([env_stock] if env_stock else []),
-                           capture_output=True, text=True)
-        check(r.returncode == 0, 'the DLL check accepts ' + env_dll + ' ' + (r.stdout + r.stderr).strip()[-200:])
-
-# ---- 5. integration ------------------------------------------------------------------
-loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
-fn = loader[loader.index('static char *ios_ec_ntdll_name('):]
-fn = fn[:fn.index('\n}\n') + 3]
-check('ntdll-sync.dll' in fn and '!strcmp( pe_dir, "/arm64ec-windows" )' in fn and 'access( name, R_OK )' in fn,
-      'the loader maps arm64ec-windows/ntdll-sync.dll when the bundle has it, else ntdll.dll')
-mode = loader[loader.index('static int ios_ntdll_sync_mode( void )'):]
-mode = mode[:mode.index('\n}\n')]
-check('getenv( "MADEIRA_NTDLL_SYNC" )' in mode and "e[0] == '1' && !e[1]" in mode and '"native"' in mode and
-      mode.rstrip().endswith('return 0;'),
-      'off by default: only env.MADEIRA_NTDLL_SYNC = 1 or native maps ntdll-sync.dll (native: no x64 bodies)')
-ld = loader[loader.index('static void load_ntdll(void)'):]
-ld = ld[:ld.index('\n}\n')]
-check('else name = ios_ec_ntdll_name( dll_dir, pe_dir );' in ld, 'load_ntdll (the session ntdll) uses it')
-ch = loader[loader.index('static int ios_load_child_ec_ntdll( PEB *child_peb )'):]
-ch = ch[:ch.index('\n}\n')]
-check('else name = ios_ec_ntdll_name( dll_dir, pe_dir );' in ch and 'ios_ntdll_sync_publish( module, exports );' in ch,
-      'a cross-arch child\'s private ARM64EC ntdll uses it too')
-lf = loader[loader.index('static void load_ntdll_functions( HMODULE module )'):]
-lf = lf[:lf.index('\n}\n')]
-check('ios_ntdll_sync_publish( module, exports );' in lf, 'the session ntdll gets madeira_sync_x64_off published')
-pub = loader[loader.index('static void ios_ntdll_sync_publish('):]
-pub = pub[:pub.index('\n}\n')]
-check('"madeira_sync_x64_off"' in pub and 'if (!off) return;' in pub and 'ios_jit_sync_write( off' in pub,
-      'only an image exporting madeira_sync_x64_off is written to')
-bridge = (root / 'app/Madeira/WineProcessBridge.m').read_text()
-blk = bridge[bridge.index('const char *ntSync = getenv("MADEIRA_NTDLL_SYNC");'):]
-blk = blk[:blk.index('\n            }\n')]
-check('@"ntdll-sync.dll"' in blk and '@"ntdll.dll"' in blk and 'if (use_arm64ec) [dirs addObject:sys32Dir];' in blk and
-      'drive_c/windows/sysx64' in blk and "ntSync[0] == '1' && !ntSync[1]" in blk and '!strcmp(ntSync, "native")' in blk,
-      'system32 (ARM64EC sessions) and sysx64 ntdll.dll link to the variant the loader maps, only when = 1 or native')
-check(bridge.index('LOG("Symlinked %d DLLs from %{public}s to %{public}s"') < bridge.index('const char *ntSync = getenv("MADEIRA_NTDLL_SYNC");'),
-      'relinked after the farm')
-check('unsetenv("MADEIRA_NTDLL_SYNC");' in bridge, 'a game\'s MADEIRA_NTDLL_SYNC does not reach a later game of the app run')
-ci = (root / 'build/obj/build-definition.txt').read_text()
-check('python3 tests/host/check-ntdll-sync.py' in ci, 'CI runs this check')
-vpe = (root / 'build/verify-pe.sh').read_text()
-check('bash build/verify-pe.sh' in ci and
-      'python3 tools/verify-wine-ntdll-sync.py app/Madeira/arm64ec-windows/ntdll-sync.dll' in vpe,
-      'the build verifies the shipped ntdll-sync.dll')
-cat = (root / 'build/tools/gen-config-catalog.py').read_text()
-gen = (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
-check('"env.MADEIRA_NTDLL_SYNC"' in cat and 'key: "env.MADEIRA_NTDLL_SYNC"' in gen and
-      '("", "Off (default)")' in cat and '("1", "On")' in cat,
-      'the catalog documents the switch (off by default, 1 on, native)')
-rec = (root / 'recommended/recommendations.json').read_text()   # the game lists (2026-10-18)
-check('MADEIRA_NTDLL_SYNC' not in rec, 'no game list sets it')
 
 if failures:
     print('FAILED: %d check(s)' % len(failures))

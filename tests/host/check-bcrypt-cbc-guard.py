@@ -10,9 +10,9 @@ GnuTLS passes a CBC cipher's input straight to nettle, whose assert aborts the w
 unix side one block at a time and rejects an unaligned BCryptEncrypt/BCryptDecrypt itself (STATUS_INVALID_BUFFER_SIZE,
 bcrypt_main.c), so the call that arrived with another length is not one Windows would have accepted.
 
-dlls/bcrypt/gnutls.c (the Wine submodule; set WINE_SRC to a Wine tree to run this without the full BCD tree) now has
-check_cbc_length(), called in key_symmetric_encrypt and key_symmetric_decrypt after init_cipher_handle and before the
-GnuTLS call. The function is cut out of the source and compiled on the host, with the real enums of bcrypt_internal.h:
+dlls/bcrypt/gnutls.c (the Wine submodule; set WINE_SRC to a Wine tree to run this without the full BCD tree) has
+check_cbc_length(). The function is cut out of the source and compiled on the host, with the real enums of
+bcrypt_internal.h:
   - an AES key in CBC or ECB mode (ECB is CBC with an empty IV) and a 3DES key in CBC mode refuse a length that is not
     a multiple of 16 / 8 with STATUS_INVALID_BUFFER_SIZE, and take every multiple (and 0), as before;
   - AES in GCM or CFB mode (GnuTLS CFB8: any length), RC4 and every other key pass whatever the length;
@@ -20,7 +20,6 @@ GnuTLS call. The function is cut out of the source and compiled on the host, wit
   - only the first four refusals are logged.
 """
 from pathlib import Path
-import importlib.util
 import os
 import re
 import subprocess
@@ -41,30 +40,14 @@ wine = Path(os.environ.get('WINE_SRC') or (root / 'wine'))
 gnutls = wine / 'dlls/bcrypt/gnutls.c'
 internal = wine / 'dlls/bcrypt/bcrypt_internal.h'
 if not gnutls.exists():
-    print('note SKIPPED: no Wine sources here (%s); set WINE_SRC to a Wine tree' % gnutls)
+    check('the Wine sources are here (%s); set WINE_SRC to a Wine tree' % gnutls, False)
 else:
     src = gnutls.read_text()
     hdr = internal.read_text()
 
-    def body(name, text=src):
-        i = text.index('static NTSTATUS %s(' % name)
-        j = text.index('\n}\n', i) + 3
-        return text[i:j]
-
-    for fn, call in (('key_symmetric_encrypt', 'pgnutls_cipher_encrypt2'), ('key_symmetric_decrypt', 'pgnutls_cipher_decrypt2')):
-        b = body(fn)
-        a, g, c = b.index('init_cipher_handle( params->key )'), b.index('check_cbc_length( params->key, params->input_len, __func__ )'), b.index(call)
-        check('%s: init_cipher_handle, then check_cbc_length, then %s' % (fn, call), a < g < c)
-        check('%s: a refused length returns at once (no GnuTLS call on that path)' % fn,
-              'if ((status = check_cbc_length( params->key, params->input_len, __func__ ))) return status;' in b)
     guard = src[src.index('/* madeira-bcd, modified by BCD 2026-10-23'):]
     guard = guard[:guard.index('\nstatic NTSTATUS key_symmetric_encrypt')]
     fn = guard[guard.index('static NTSTATUS check_cbc_length'):]
-    check('it answers STATUS_INVALID_BUFFER_SIZE (the status Windows gives; the tests in dlls/bcrypt/tests/bcrypt.c)',
-          'return STATUS_INVALID_BUFFER_SIZE;' in fn)
-    tests = (wine / 'dlls/bcrypt/tests/bcrypt.c').read_text()
-    check('Wine\'s tests, run on Windows, expect that status for an input that is not a multiple of the block size',
-          'ok(ret == STATUS_INVALID_BUFFER_SIZE' in tests and tests.count('input size is not a multiple of block size') >= 4)
     enums = ''.join(re.search(r'enum %s\s*\{.*?\};' % e, hdr, re.S).group(0) + '\n' for e in ('alg_id', 'chain_mode'))
     harness = r'''
 #include <stdio.h>
@@ -134,22 +117,5 @@ int main(void)
                   len(logs) == 4 and all('[bcrypt-guard] test:' in l and 'input_len' in l and 'STATUS_INVALID_BUFFER_SIZE' in l for l in logs))
             print('     ' + out.replace('\n', '\n     ').rstrip()[:1500])
 
-# ---- the rule and its fixture (no Wine needed) ------------------------------------------------------------------
-spec = importlib.util.spec_from_file_location('autotune_rules', root / 'build/tools/autotune_rules.py')
-atr = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(atr)
-rule = {r['id']: r for r in atr.RULES}.get('nettle-cbc-unaligned-abort')
-check('auto-tune describes the build 591 guard on earlier captures for encrypt and decrypt',
-      rule and rule['lines'] == [] and rule['fixedIn'] == 591 and rule['priority'] == 1 and
-      rule.get('maxBuild') == 590 and rule['all'] == [{'has': ['Assertion failed: (!(length % block_size))', 'nettle_cbc_']}])
-later = {r['id']: r for r in atr.RULES}.get('nettle-cbc-unaligned-after-guard')
-check('a later assertion in a failed session requires new evidence', later and later.get('minBuild') == 591
-      and later.get('noFix') and later.get('fixedIn') is None)
-fx = root / 'tests/fixtures/autotune/plague-tale-innocence-2026-10-22'
-check('the fixture is the tester\'s log (the assert line) and its expect says known',
-      'Assertion failed: (!(length % block_size)), function nettle_cbc_decrypt' in fx.with_suffix('.log').read_text() and
-      '"status": "known"' in fx.with_suffix('.expect').read_text())
-wf = (root / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-bcrypt-cbc-guard.py' in wf)
 print('PASS: bcrypt CBC length guard' if ok else 'FAILED: bcrypt CBC length guard')
 sys.exit(0 if ok else 1)

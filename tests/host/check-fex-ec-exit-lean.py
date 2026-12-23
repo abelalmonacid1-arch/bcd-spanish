@@ -2,26 +2,6 @@
 """Check ExitFunctionECJit, the JIT's lean exit into ARM64EC code, in the xtajit64 source (build/src/fex-xtajit64).
 
 Needs the xtajit64 worktree and a host C++ compiler; no Wine, FEX build or game.
-1. Module.S: ExitFunctionECJit reads x28 only at the IOS_FRAME_* offsets,
-   writes no register but x4, x16, x17 and x23, has no FPCR or TPIDRRO_EL0
-   access, stores InSimulation before it loads the doorbell, and branches only
-   inside itself, into ExitFunctionEC's translation tail or to the suspend
-   point.
-2. CoreState.h compiled on the host for iOS ARM64EC: SuspendDoorbell and the
-   three fields IosCpuArea, IosXpCallCount and IosAliasHint (appended after
-   IosEcCodeBitMap) sit at the offsets Module.S hardcodes and Module.cpp's
-   static_asserts name.
-3. With a clang that targets AArch64 and Python's unicorn module (not on the
-   macOS CI runner, where this part is skipped with a note): Module.S is
-   assembled, linked in memory, and ExitFunctionEC and
-   ExitFunctionECJit run from the same states (alias hint hits and misses,
-   walks, no translation, a retired entry, aligned and misaligned stacks, an
-   exit-thunk return, the doorbell): same stop, registers, NZCV and memory
-   apart from the call counters and the last-hit pointers; the counts add up
-   and the per-thread hit is used.
-4. The frontend: ExitFunctionECJit only without AFP and not with
-   MADEIRA_FEX_EC_EXIT_LEAN=0; ThreadInit stores the CPU area in the frame
-   before it installs the exit and publishes the frame.
 """
 from pathlib import Path
 import importlib.util
@@ -41,46 +21,16 @@ def load(name, path):
     return module
 
 
-ev = load('fexpatch_eval', root / 'tests/host/fexpatch_eval.py')
 FEX = root / 'build/src/fex-xtajit64'
 
-CORE_STATE = 'FEXCore/include/FEXCore/Core/CoreState.h'
 ASM = 'Source/Windows/ARM64EC/Module.S'
 MODULE = 'Source/Windows/ARM64EC/Module.cpp'
-source = {rel: (FEX / rel).read_text() for rel in (CORE_STATE, ASM, MODULE)}
-assert 'ec-exit-lean-v1 madeira-bcd' in source[MODULE]
+source = {rel: (FEX / rel).read_text() for rel in (ASM, MODULE)}
 
-# 1. The stub's text.
 asm = source[ASM]
 DEFINES = dict((m.group(1), int(m.group(2), 0)) for m in re.finditer(r'#define (IOS_FRAME_\w+) (\w+)', asm))
-assert {'IOS_FRAME_SUSPEND_DOORBELL', 'IOS_FRAME_CPU_AREA', 'IOS_FRAME_XP_COUNT', 'IOS_FRAME_ALIAS_HINT'} <= set(DEFINES)
-stub = asm[asm.index('\nExitFunctionECJit:\n'):asm.index('#endif\n', asm.index('\nExitFunctionECJit:\n'))]
-if '\n.global ' in stub:   # the stubs that follow it (ExitFunctionECJitPool)
-    stub = stub[:stub.index('\n.global ')]
-lines = [l.split('//')[0].strip() for l in stub.split('\n')[2:]]
-lines = [l for l in lines if l]
-labels = {l[:-1] for l in lines if l.endswith(':')}
-code = [l for l in lines if not l.endswith(':')]
-assert not any(re.search(r'\b(fpcr|tpidrro_el0|x30|lr)\b', l, re.I) for l in code), 'FPCR, TPIDRRO_EL0 or LR in the stub'
-STORES = ('str', 'strb', 'stadd', 'ldadd')
-for l in code:
-    op, _, args = l.partition(' ')
-    regs = re.findall(r'\b([xw])(\d+)\b', args)
-    if 'x28' in args:
-        m = re.fullmatch(r'\w+ [xw]\d+, \[x28, #(IOS_FRAME_\w+)\]', l)
-        assert m and m.group(1) in DEFINES, f'x28 used other than as the frame base: {l}'
-    if op in ('ldr', 'add', 'sub', 'and', 'mov', 'ubfx', 'adrp') and regs:
-        assert regs[0][1] in ('4', '16', '17', '23'), f'writes a register outside the clobber set: {l}'
-    if op == 'ldadd':
-        assert regs[1][1] in ('4', '16', '17', '23'), l
-    if op.startswith('b') or op in ('cbz', 'cbnz'):
-        target = args.split(',')[-1].strip()
-        assert target in labels or target in ('2f', 'ios_ec_xlate_hit', 'ios_ec_xlate_done', 'ExitFunctionSuspendPoint'), l
-assert code.index('strb wzr, [x17, #0x0]') < code.index('ldr w17, [x28, #IOS_FRAME_SUSPEND_DOORBELL]') < \
-    code.index('cbnz w17, ExitFunctionSuspendPoint'), 'InSimulation is cleared before the doorbell is read'
-assert '\nios_ec_xlate_hit:\n' in asm and '\nios_ec_xlate_done:\n' in asm
 
-# 2. The frame layout, compiled on the host.
+# 1. The frame layout, compiled on the host.
 FIELDS = ('State', 'State.rip', 'State.L1Pointer', 'SuspendDoorbell', 'Pointers', 'Pointers.ExitFunctionEC',
           'IosLastEnterECRip', 'IosGuestBranchHistory', 'IosEcCodeBitMap')
 NEW = ('IosCpuArea', 'IosXpCallCount', 'IosAliasHint')
@@ -106,15 +56,8 @@ assert offsets['IosCpuArea'] == offsets['IosEcCodeBitMap'] + 8, 'the new fields 
 for define, field in (('IOS_FRAME_SUSPEND_DOORBELL', 'SuspendDoorbell'), ('IOS_FRAME_CPU_AREA', 'IosCpuArea'),
                       ('IOS_FRAME_XP_COUNT', 'IosXpCallCount'), ('IOS_FRAME_ALIAS_HINT', 'IosAliasHint')):
     assert DEFINES[define] == offsets[field], (define, DEFINES[define], offsets[field])
-    assert f'static_assert(offsetof(FEXCore::Core::CpuStateFrame, {field}) == {offsets[field]}, "{define} in Module.S");' \
-        in source[MODULE], define
-assert DEFINES['IOS_FRAME_SUSPEND_DOORBELL'] % 4 == 0 and DEFINES['IOS_FRAME_SUSPEND_DOORBELL'] <= 16380
-assert all(DEFINES[d] % 8 == 0 and DEFINES[d] <= 32760 for d in DEFINES if d != 'IOS_FRAME_SUSPEND_DOORBELL')
-for macros in ({'FEX_IOS_HOST': 1}, {'ARCHITECTURE_arm64ec': 1}, {}):
-    text = ev.preprocess(ev.strip_comments(source[CORE_STATE]), macros)
-    assert not any(f in text for f in NEW)
 
-# 3. Both stubs under emulation.
+# 2. Both stubs under emulation.
 emu = load('fexstub_emu', root / 'tests/host/fexstub_emu.py')
 TEXT, STUBS, DATA, FRAME, CPUAREA, TEB, TSD, STACK, JIT = (emu.TEXT, emu.STUBS, emu.DATA, emu.FRAME, emu.CPUAREA,
                                                            emu.TEB, emu.TSD, emu.STACK, emu.JIT)
@@ -126,8 +69,7 @@ def run(code, symbols, data_at, entry, state, stops):
 
 
 if emu.missing():
-    print('note: ' + emu.missing() + ' unavailable; the emulation of both stubs is skipped (the text and layout checks '
-          'above ran)')
+    print('note: ' + emu.missing() + ' unavailable; the emulation of both stubs is skipped (the layout check above ran)')
 else:
     code, _, symbols, data_at = emu.link(emu.assemble(asm))
     for name in ('IosXpFex', 'IosAliasEntries', 'IosAliasCount', 'IosAliasLast', 'X64ReturnInstr'):
@@ -255,19 +197,10 @@ else:
     shards, ring, count = calls(symbols['ExitFunctionECJit'], 130)
     assert count == 130 and shards == 128 and ring == [0x7ff100000040 + 16 * 63, 0x7ff100000040 + 16 * 127], (shards, ring)
 
-# 4. The frontend.
+# 3. The frontend.
 module = source[MODULE]
-init = module.index('NTSTATUS ProcessInit() {')
 block = module[module.index('    const char* LeanOpt = getenv("MADEIRA_FEX_EC_EXIT_LEAN");'):]
 block = block[:block.index('    LogMan::Msg::IFmt("FEX: ec-exit-lean-v1 madeira-bcd')]
-assert init < module.index(block) < module.index('  CTX->InitCore();', init)
-thread = module[module.index('NTSTATUS ThreadInit() {'):]
-area = '  Thread->CurrentFrame->IosCpuArea = reinterpret_cast<uint64_t>(CPUArea.Area);\n'
-pick = '  Thread->CurrentFrame->Pointers.ExitFunctionEC = reinterpret_cast<uintptr_t>(IosEcExitLean '
-statement = thread[thread.index(pick):thread.index(';', thread.index(pick))]
-assert 'IosEcExitLean ? &ExitFunctionECJit : &ExitFunctionEC)' in statement, statement
-assert thread.index(area) < thread.index(pick) < thread.index('  CPUArea.StateFrame() = Thread->CurrentFrame;') < \
-    thread.index('  CPUArea.Area->SuspendDoorbell = reinterpret_cast<ULONG*>(&Thread->CurrentFrame->SuspendDoorbell);')
 switch = r'''
 #include <cstdint>
 #include <cstdio>
@@ -294,12 +227,7 @@ with tempfile.TemporaryDirectory() as tmp:
             got = subprocess.run([str(exe), afp], env=env, capture_output=True, text=True, check=True).stdout.strip()
             assert got == (expect if afp == '0' else '0'), (afp, value, got)
 
-workflow = (root / 'build/obj/build-definition.txt').read_text()
-assert "b'ec-exit-lean-v1 madeira-bcd' not in module" in workflow
-catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
-assert '"env.MADEIRA_FEX_EC_EXIT_LEAN"' in catalog
-assert 'key: "env.MADEIRA_FEX_EC_EXIT_LEAN"' in (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 
-print('lean JIT exit: stub text and frame offsets '
+print('lean JIT exit: frame offsets '
       f'checked' + (f'; {emulated} states run through both stubs agree, 130 calls counted' if emulated else '') +
       '; only without AFP, MADEIRA_FEX_EC_EXIT_LEAN=0 keeps ExitFunctionEC')

@@ -7,47 +7,12 @@
 """Madeira Dock's client-component setup (SteamRuntime.swift): the production ZIP
 reader and Steam discovery-registry writer, compiled on the host with synthetic
 archives. Never downloads anything and never runs Steam or Wine.
-
-Also checks the pins: one HTTPS Valve host, well-formed sizes and SHA-256 sums,
-and a client DLL hash the pinned Dock host supports (madeira-dock).
-Pass real package files as arguments to also unpack them.
 """
 from pathlib import Path
-import hashlib, io, os, re, shutil, struct, subprocess, sys, tempfile, zipfile
+import hashlib, io, os, shutil, struct, subprocess, sys, tempfile, zipfile
 root = Path(__file__).resolve().parents[2]
 SWIFTC = os.environ.get('SWIFTC') or shutil.which('swiftc') or str(Path.home() / '.local/share/swiftly/bin/swiftc')
 source = root / 'app/Madeira/SteamRuntime.swift'
-text = source.read_text()
-assert 'static let origin = "https://client-update.akamai.steamstatic.com/"' in text
-pins = re.findall(r'Package\(file: "([^"]+)", bytes: ([0-9_]+),\s*sha256: "([0-9a-f]+)"\)', text)
-# Round 660 (M139, owner 2026-11-15): two client builds, January 2026 (three win32-manifest packages, the default) and September 2026 (two
-# win64-manifest packages: bins_win64 with steamclient.dll and steamclient64.dll, steam_win64 with steam.exe).
-# 2026-11-21: a third, November 2026 (Valve's win64 manifest 1794536281: the same two kinds of package). January 2026 stays the default.
-assert len(pins) == 7 and all(len(s) == 64 and int(b.replace('_', '')) > 0 and '/' not in f for f, b, s in pins), pins
-assert [f.split('.zip')[0] for f, _, _ in pins] == ['bins_win32', 'bins_win64_win32', 'steam_win32', 'bins_win64', 'steam_win64_steamrow',
-                                                    'bins_win64', 'steam_win64_steamrow'], pins
-assert len({f for f, _, _ in pins}) == 7 and len({s for _, _, s in pins}) == 7, 'two builds share a package'
-# the app's ZIP reader takes at most 64 MiB a package (SteamRuntimeFiles.unpack); a larger pin could never be installed
-assert all(int(b.replace('_', '')) <= 64 * 1024 * 1024 for _, b, _ in pins), pins
-assert pins[5] == ('bins_win64.zip.119a215939f1426cff28bdf03a5c55fcd865720c', '64_658_652',
-                   '5c9337cc6712adc696db81d483cc63663559bcf8604539f6b745883f505526d6'), pins[5]
-assert pins[6] == ('steam_win64_steamrow.zip.42bca491d43dcfea62720044b1b8abdbb185b3fc', '2_696_423',
-                   '3f23dea515f9ef1470fd69283603f6852a823598de0b11f743f97592e27bf49f'), pins[6]
-clients = re.findall(r'\], clientSHA256: "([0-9a-f]{64})"\)', text)
-assert len(clients) == 3 and clients[0].startswith('71b391fe9f3e') and clients[1].startswith('caba4826aa35') \
-    and clients[2] == '669fa08e259277fbf5a1dfe15ce88afe734e89151194304b44d92f418dcc985b', clients
-assert 'static let builds = [january, september, november]' in text
-assert 'return builds.first { $0.id == id } ?? january' in text and 'let id = UserDefaults.standard.integer(forKey: buildKey)' in text
-print('PASS: three client builds, January 2026 (3 packages) the default, September 2026 and November 2026 (2 packages each) only when '
-      'Settings chose one')
-layouts = root / 'madeira-dock/src/client_layout.c'
-if layouts.exists():
-    assert all(f'"{c}"' in layouts.read_text() for c in clients), 'a pinned client DLL is not a build the Dock host supports'
-    print('PASS: every pinned client DLL is a build the pinned Dock host supports')
-else:
-    print('SKIP: madeira-dock not checked out; client pin cross-check not run')
-assert 'url?.host == "client-update.akamai.steamstatic.com"' in text and 'url?.scheme == "https"' in text
-print('PASS: the pinned packages come from one HTTPS Valve host; redirects stay on it')
 with tempfile.TemporaryDirectory(prefix='madeira-runtime-') as tmp:
     tmp = Path(tmp)
     # Linux has no zlib module; macOS's SDK has its own (Modified by BCD, 2026-10-25: the shim only where /usr/include/zlib.h exists).
@@ -238,20 +203,3 @@ if mode == "registry" {
     for path in sys.argv[1:]:
         p=Path(path); data=p.read_bytes(); run(data)
         print('PASS: real package SHA-256',hashlib.sha256(data).hexdigest())
-
-# Modified by BCD (2026-10-25): the model that runs the setup logs what stopped it (the error and the registry value or file).
-model = (root / 'app/Madeira/MadeiraDockModel.swift').read_text()
-assert 'SteamLog.event("[dock-setup] client components failed: \\(error.localizedDescription)"' in model and \
-    '(SteamRuntimeFiles.lastConflict.map { " (at \\($0))" } ?? "")' in model
-print('PASS: the failure line names the error and the value or file that stopped the setup')
-# Night round 2026-11-11 (G10 S1): the Dock start puts the Steam sections back after the installs plan, before the service preparation and the session.
-content = (root / 'app/Madeira/ContentView.swift').read_text()
-repair = content.index('SteamRuntimeFiles.repairRegistry(prefix: MadeiraDock.prefix')
-assert content.index('DockInstallers.prepare(game, drive: MadeiraDock.drive') < repair < content.index('DockCEGService.prepare(game, drive: MadeiraDock.drive') < content.index('runWineFullSequence(profile: profile)', repair)
-assert 'if !DockInstallers.installsOnly, SteamSignIn.flag("MADEIRA_DOCK_REGISTRY_REPAIR", default: true)' in content
-print('PASS: startDock repairs the Steam registry sections after the installs plan and before the CEG service preparation')
-# Branch steam-client (2026-11-21): the client download and the change between builds put a value that names the desktop client's
-# folder back too (the registry phase above runs the rule); before, such a value stopped them with Failure.conflict.
-assert ('let stale: (String) -> Bool = { value in\n            if SteamRuntimeFiles.namesDesktopClient(value) { return true }\n'
-        '            guard value.lowercased().hasPrefix("c:\\\\") else { return false }') in text
-print("PASS: the client setup puts the desktop client's discovery values back instead of stopping on them")

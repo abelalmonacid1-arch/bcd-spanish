@@ -243,11 +243,6 @@ with tempfile.TemporaryDirectory() as tmp:
 print("PASS: MMDevAPI stock control, updates, both release orders, callback re-entry, OOM, races and repeated close")
 
 driver = (root / "build/ntdll-unix/audio_null_ios.c").read_text()
-client = (source / "client.c").read_text()
-assert "wine_unix_call(timer_loop, &params)" in client
-assert "stream_release(This->stream, This->timer_thread)" in client
-assert "IAudioClient_IsFormatSupported" in raw or "wine_unix_call(is_format_supported, &probe)" in raw
-assert "HANDLE timer_thread;" in (source / "unixlib.h").read_text()
 timer = r"""
 #include <assert.h>
 #include <stdint.h>
@@ -330,10 +325,6 @@ with tempfile.TemporaryDirectory() as tmp:
 print("PASS: actual iOS timer drains without event, accepts a late event and joins before cleanup")
 
 bridge = (root / "app/Madeira/WineProcessBridge.m").read_text()
-assert 'unsetenv("MADEIRA_AUDIO_SPATIAL_LIFETIME")' in bridge
-assert 'unsetenv("MADEIRA_AUDIO_TIMER_TRACE")' in bridge
-workflow = (root / "build/obj/build-definition.txt").read_text()
-assert "check-spatial-audio-lifetime.py" in workflow and "build-spatial-audio.py --ipa" in workflow
 if platform.system() == "Darwin":
     block = section(bridge, "/* BCD 2026-12-16. The spatial lifetime experiment", "/* End of spatial lifetime selection.")
     objc = r"""

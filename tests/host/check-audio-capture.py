@@ -22,8 +22,6 @@ key (it is read once):
   - the first audible buffer of a live stream (a sample of 0.001 or more): one ml2303 line per stream with the seconds since create_stream, the peak, and
     whether the endpoint is running, muted, paused, held by iOS or halted; silence and a whisper under the threshold print nothing; a stream with no endpoint
     (null mode) prints nothing; a second loud buffer prints nothing more.
-And from the sources: the settings catalog lists the key (off by default, category Audio), the 32-bit (wow64) table forwards the capture buffer's result, CI runs
-this check.
 """
 from pathlib import Path
 import os
@@ -34,8 +32,6 @@ import tempfile
 
 R = Path(__file__).resolve().parents[2]
 src = (R / "build/ntdll-unix/audio_null_ios.c").read_text()
-catalog = (R / "app/Madeira/ConfigCatalog.generated.swift").read_text()
-workflow = (R / "build/obj/build-definition.txt").read_text()
 ok = True
 
 
@@ -299,17 +295,6 @@ else:
             check("a muted stopped endpoint is said (endpoint stopped, mute=1)", len(lines) >= 2 and "endpoint stopped, mute=1, paused=0, held=0, halt=0" in lines[1], lines)
             check("paused, held by iOS and halted are said", len(lines) >= 3 and "peak 0.700; endpoint running, mute=0, paused=1, held=1, halt=1" in lines[2], lines)
             check("a stream with no endpoint (null mode) prints no line", res.get("audible_null_mode") == "audible_null_mode=0", r.stdout)
-
-# ---- from the sources ----------------------------------------------------------------------------------------------------------------
-check("the settings catalog lists env.MADEIRA_AUDIO_CAPTURE, off by default, in Audio",
-      'ConfigOption(key: "env.MADEIRA_AUDIO_CAPTURE", title: "Offer one silent recording device", kind: .bool, defaultValue: "0", category: "Audio"' in catalog)
-w = src[src.index("static NTSTATUS ios_wow64_get_capture_buffer(void *args)"):]
-w = w[:w.index("\n}\n")]
-check("the 32-bit table forwards the capture buffer's result (BioShock is a 32-bit game)",
-      "NTSTATUS status = ios_get_capture_buffer(&params);" in w and "params32->result = params.result;" in w)
-check("the capture branch is the only place the key is read, once",
-      src.count('getenv("MADEIRA_AUDIO_CAPTURE")') == 1 and "static int cached = -1;" in capture_on)
-check("CI runs this check", "python3 tests/host/check-audio-capture.py" in workflow)
 
 print("PASS: audio capture endpoint and first audible buffer" if ok else "FAIL: audio capture endpoint and first audible buffer")
 sys.exit(0 if ok else 1)

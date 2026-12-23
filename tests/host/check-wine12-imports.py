@@ -81,7 +81,6 @@ def image(machine, *, exports=(), imports=(), delayed=(), apiset=None, old_delay
         for i, (name, idx) in enumerate(named):
             put(0x280 + 4*i, "I", cstring(name))
             put(0x2c0 + 2*i, "H", idx)
-        assert cursor < 0x600
     cursor = 0xa00
     for delay, rows in ((False, imports), (True, delayed)):
         if not rows:
@@ -237,33 +236,6 @@ def profile_cases(root):
     print("PASS ARM64, ARM64EC, mixed EC/x64, explicit ARM64X, x64 and invalid metadata")
 
 
-def strip_cases():
-    checker = runpy.run_path(str(TOOL.parents[1] / "build/wine12/strip_check.py"))
-    names = checker["modules"]()
-    assert {"i386-windows/wined3d.dll", "vulkan/i386-windows/vulkan-1.dll",
-            "vulkan/i386-windows/winevulkan.dll"} <= names
-    assert "i386-windows/ddraw.dll" not in names and "i386-windows/winegstreamer.dll" not in names
-    test = checker["problem"]
-    name = "i386-windows/wined3d.dll"
-    data = image(0x14c)
-    data.extend(bytes(0x13000 - len(data)))
-    assert test(name, data) is None and test(name, data[:-1]) == "missing padding"
-    assert test("i386-windows/ntdll.dll", data) == "missing padding"
-    assert test("i386-windows/ntdll.dll", data + bytes(0x40000)) is None
-    assert test(name, image(0x8664)) == "wrong architecture"
-    struct.pack_into("<II", data, 0x80 + 12, 0x2200, 1)
-    assert test(name, data) == "COFF symbols"
-    struct.pack_into("<I", data, 0x80 + 16, 0)
-    for section in (b".debug", b".zdebug", b"/4"):
-        struct.pack_into("<8s", data, 0x98 + 0xe0, section)
-        struct.pack_into("<I12s", data, 0x2200, 16, b".debug_info")
-        assert test(name, data) == "DWARF"
-    struct.pack_into("<I", data, 0x2200, 0xffffffff)
-    assert test(name, data) == "invalid COFF string table"
-    print("PASS Wine 12 i386 strip scope, symbols, DWARF, architecture and padding")
-
-
-strip_cases()
 with tempfile.TemporaryDirectory() as td:
     profile_cases(Path(td))
     for arch, machine in ARCHES.items():

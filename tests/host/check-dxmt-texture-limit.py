@@ -10,12 +10,8 @@ The Witness (E9TQZT, J5NRJG), Rise/Shadow of the Tomb Raider, Transformers and D
 0x80000101, not an Objective-C exception, so no @try/@catch can stop it). DXMT's three public creation methods return
 E_INVALIDARG above Direct3D 11's limits (1D/2D 16384, 3D 2048, 2048 slices) and log "[dxmt-tex-limit] ... prev=WxH,WxH,WxH";
 winemetal's _MTLDevice_newTexture returns no texture above 32768 / 2048 (native, every API).
-This check reads the dxmt submodule's sources (or $DXMT_SRC_DIR), and runs the guard blocks and the native condition as plain
-C++/Objective-C on the host with a fake descriptor: the Witness's 3221225536, an in-limit request, the boundaries, the prev= ring.
-It also checks that d3d11-src.dll's build requires the guard's marker, the IPA's marker check and the auto-tune rule. SKIP of the
-source part when no dxmt sources exist.
 """
-import os, pathlib, re, shutil, subprocess, sys, tempfile
+import os, pathlib, shutil, subprocess, sys, tempfile
 
 
 R = pathlib.Path(__file__).resolve().parents[2]
@@ -31,9 +27,6 @@ def check(name, cond, detail=''):
             print('     ' + str(detail)[:1500])
 
 
-wf = (R / 'build/obj/build-definition.txt').read_text()
-check('CI runs this check', 'python3 tests/host/check-dxmt-texture-limit.py' in wf)
-
 src = pathlib.Path(os.environ.get('DXMT_SRC_DIR', R / 'dxmt')) / 'src'
 if not (src / 'd3d11/d3d11_device.cpp').exists():
     alt = pathlib.Path.home() / 'madeira-bcd/dxmt/src'
@@ -48,16 +41,6 @@ if dev.exists() and wm.exists():
         f1 = d[d.index('CreateTexture1D(const D3D11_TEXTURE1D_DESC *pDesc'):d.index('CreateTexture2D(const D3D11_TEXTURE2D_DESC *pDesc')]
         f2 = d[d.index('CreateTexture2D1(const D3D11_TEXTURE2D_DESC1 *pDesc'):d.index('CreateTexture3D1(const D3D11_TEXTURE3D_DESC1 *pDesc')]
         f3 = d[d.index('CreateTexture3D1(const D3D11_TEXTURE3D_DESC1 *pDesc'):][:2500]
-        check('each guard comes after the pDesc and tiled tests and before anything is created',
-              f1.index('if (pDesc->Width > 16384u || pDesc->ArraySize > 2048u)') < f1.index('CreateDeviceTexture1D(')
-              and f1.index('D3D11_RESOURCE_MISC_TILED') < f1.index('[dxmt-tex-limit]')
-              and f2.index('pDesc->Width > 16384u || pDesc->Height > 16384u || pDesc->ArraySize > 2048u') < f2.index('BCCensusRecord(')
-              < f2.index('CreateDeviceTexture2D(')
-              and f3.index('pDesc->Width > 2048u || pDesc->Height > 2048u || pDesc->Depth > 2048u') < f3.index('CreateDeviceTexture3D('))
-        check('every refusal returns E_INVALIDARG and is logged capped (8, then powers of two)',
-              all(f.count('return E_INVALIDARG;') >= 2 and '(n <= 8 || !(n & (n - 1)))' in f and '[dxmt-tex-limit]' in f for f in (f1, f2, f3)))
-        check('the marker the 64-bit DLL is checked for is in the 2D message', '[dxmt-tex-limit] CreateTexture2D refused ' in d)
-        check('<atomic> is included', '#include <atomic>' in d)
         # --- run the 2D block (with the ring) and the 1D / 3D blocks on the host
         def block(f, start):
             a = f.index(start)
@@ -122,12 +105,6 @@ int main() {
         fn = fn[:fn.index('\n}\n')]
         a = fn.index('  /* madeira-bcd: mtl-tex-fail')
         cond = fn[fn.index('if (desc.textureType', a):fn.index(') {', a) + 1]
-        check('the native guard comes after the descriptor is filled and before Metal is called; it frees the descriptor and returns no texture',
-              fn.index('fill_texture_descriptor(desc, info);') < a < fn.index('[device newTextureWithDescriptor:desc]')
-              and 'params->ret = 0;' in fn[a:] and '[desc release];\n    return STATUS_SUCCESS;' in fn[a:fn.index('[device newTextureWithDescriptor:desc]')]
-              and '[mtl-tex-fail] madeira-bcd #' in fn and '(n <= 8 || (n & (n - 1)) == 0)' in fn)
-        check('the native guard skips buffer textures and only looks at sizes above every Apple GPU limit',
-              'MTLTextureTypeTextureBuffer' in cond and '32768' in cond and '2048' in cond and 'desc.depth > 2048' in cond, cond)
         objc = r'''
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -158,16 +135,5 @@ int main(void) { @autoreleasepool {
 else:
     print(f'SKIP the source part: no dxmt sources at {src} (check out the submodule or set DXMT_SRC_DIR)')
 
-sh = (R / 'tools/build-d3d11-dll.sh').read_text()
-check('d3d11-src.dll is built when the shipped d3d11.dll lacks the guard\'s marker (a 64-bit game takes it with env.MADEIRA_D3D11_SRC = 1)',
-      '"[dxmt-tex-limit] CreateTexture2D refused "' in sh)
-check('the IPA is refused when no 64-bit d3d11.dll carries the guard',
-      '"[dxmt-tex-limit] CreateTexture2D refused "' in wf[wf.index('for m in "[copy-structure-count] skipped #"'):][:800])
-rules = (R / 'build/tools/autotune_rules.py').read_text()
-blk = rules[rules.index('"id": "metal-texture-descriptor-too-large"'):] if '"id": "metal-texture-descriptor-too-large"' in rules else ''
-blk = blk[:blk.index('\n    },\n')] if blk else ''
-check('auto-tune: the rule is fixed in 652 and names Metal\'s assertion; its fixture is there',
-      '"fixedIn": 652' in blk and 'MTLTextureDescriptor has' in blk and 'greater than the maximum allowed size' in blk
-      and (R / 'tests/fixtures/autotune/the-witness-metal-texture-descriptor-2026-11-08.expect').is_file(), blk[:300])
 print('PASS: DXMT texture size limits' if ok else 'FAILED: DXMT texture size limits')
 sys.exit(0 if ok else 1)

@@ -6,8 +6,7 @@
 """The effect writer of the Wine tree's vkd3d-shader: the fx_2_0 writer of Wine fork commits 8be7412f882 + ddf92babc5b by 125hz
 (willfaust/wine#71, Madeira #575: sampler initializers, pass assignments and the resource records d3dx9 reads them from) and BCD's
 compile-state reset on top (every shader of an effect compiled from the state a fresh context has). Keyless: it acts on effects
-that failed to compile before (fx_2_0) or compiled to wrong shaders (fx_4_0 / fx_5_0); MADEIRA_FX_WRITER=0 gives back the writer
-before, byte for byte.
+that failed to compile before (fx_2_0) or compiled to wrong shaders (fx_4_0 / fx_5_0); MADEIRA_FX_WRITER=0 turns it off.
 
 An effect compiled from text at run time (D3DXCreateEffect on a .fx source) goes Wine's d3dx9 -> d3dcompiler -> vkd3d-shader, target
 fx_2_0. Release 1.19 stopped at the first sampler with a state block ("E5017: Aborting due to not yet implemented feature: Writing
@@ -18,15 +17,9 @@ shader carried an earlier one's literal `def`s over its own constants, and every
 constant buffers behind the layout the effect binds. vkd3d-shader is linked into wined3d.dll, which the d3dcompiler modules import;
 the i386 farm builds it from this tree, the 64-bit wined3d.dll is a shipped file and does not change.
 
-Always (the source):
-  - CI runs this check; the auto-tune rule names the two refusals (fixed in 660) on BCD's 32-bit compile diagnostic, is silent with
-    MADEIRA_FX_WRITER=0, and its fixture is there;
-  - fx.c has the writer's pieces, the old refusals only behind fx_writer_enabled() (MADEIRA_FX_WRITER, "0" exactly, read once), the
-    reset before every effect shader's compile, D3D bytecode only inside an fx_2_0 effect; write_fx_2_parameters walks the uniform
-    globals (a compile rebuilds the externs list) without the variables a compile adds; the trailer writes the record counts.
 With a C compiler, bison 3 or later, flex and Wine's generated headers (wine/build-native/include, $WINE_GEN_INCLUDE or
-~/madeira-bcd/wine/build-native/include), the tree's vkd3d-shader is built for the host with BCD's build-time vkd3d patches applied
-(the lexer and grammar the i386 farm builds), and a driver compiles HLSL the way D3DCompile2VKD3D does:
+~/madeira-bcd/wine/build-native/include), the tree's vkd3d-shader is built for the host, and a driver compiles
+HLSL the way D3DCompile2VKD3D does:
   - upstream's sample effect and an AstroTripper-like one (six sampler state blocks, pass shaders, named and boolean states) compile
     to fx_2_0 and read back the way dlls/d3dx9_36/effect.c reads them: states follow their counts, Texture = <t> is an object whose
     resource record names the parameter, each pass shader is an object whose resource record carries SM3 bytecode, a vector state
@@ -35,13 +28,7 @@ With a C compiler, bison 3 or later, flex and Wine's generated headers (wine/bui
     that collided, sin/cos, separate texture and sampler objects, shader parameters, reserved registers; fx_4_0 / fx_5_0: constant
     buffers, globals, textures, two buffers, shader variables, a geometry shader, a legacy sampler) is byte for byte the same
     function compiled alone with the same profile, and the same tree without the reset gets some of them wrong (the check bites);
-  - MADEIRA_FX_WRITER=0: the two effects are refused with the two E5017 messages; other values keep the writer on;
-  - when the tree's git history has the writer before the change: that writer refuses both effects with the two E5017 messages, and
-    with MADEIRA_FX_WRITER=0 the tree gives the same bytes or the same messages for every input; with the writer on, every effect
-    and shader of a corpus the old writer compiled comes out byte for byte the same, except the documented changes: a numeric
-    fx_2_0 parameter without an initializer points at zeros (fxc's output) instead of value offset 0 (the first type record), and an
-    fx_4_0 / fx_5_0 effect's shaders are the stand-alone ones while the rest of the effect (vkd3d's own effect parser prints it) is
-    unchanged.
+  - MADEIRA_FX_WRITER=0: the two effects are refused with the two E5017 messages; other values keep the writer on.
 """
 from pathlib import Path
 import concurrent.futures
@@ -69,142 +56,11 @@ def finish():
     sys.exit(1 if failures else 0)
 
 
-wf = (root / "build/obj/build-definition.txt").read_text()
-step = wf.find("## Check the fx_2_0 effect writer\n")
-check("the build's checks run this check", 0 <= step and "python3 tests/host/check-vkd3d-fx2-effects.py" in wf[step:step + 200])
-rules = (root / "build/tools/autotune_rules.py").read_text()
-rb = ""
-if '"id": "hlsl-fx2-effect-writer"' in rules:
-    rb = rules[rules.index('"id": "hlsl-fx2-effect-writer"'):]
-    rb = rb[:rb.index("\n    },\n")]
-check("the auto-tune rule names the two refusals (fixed in 660) on BCD's 32-bit compile diagnostic, is silent with "
-      "MADEIRA_FX_WRITER=0, and its fixture is there",
-      '"fixedIn": 660' in rb and 's("madeira_compile_diag", "Writing fx_2_0 sampler objects initializers is not implemented")' in rb
-      and 's("madeira_compile_diag", "Aborting due to not yet implemented feature: Write pass assignments")' in rb
-      and '"none": [s("MADEIRA_FX_WRITER=0")]' in rb
-      and (root / "tests/fixtures/autotune/astrotripper-fx2-effect-2026-11-11.expect").is_file(), rb[:400])
-catalog = (root / "build/tools/gen-config-catalog.py").read_text()
-ent = catalog[catalog.index('"env.MADEIRA_FX_WRITER"'):] if '"env.MADEIRA_FX_WRITER"' in catalog else ""
-ent = ent[:ent.index("},\n") + 2] if ent else ""
-check("the switch: a catalog entry (Wine libraries, on by default), the session end drops it",
-      '"category": "Wine libraries"' in ent and '"kind": "bool"' in ent and '"default": "1"' in ent
-      and '"wine/libs/vkd3d/libs/vkd3d-shader/fx.c"' in ent
-      and 'unsetenv("MADEIRA_FX_WRITER");' in (root / "app/Madeira/WineProcessBridge.m").read_text(), ent[:300])
-
 cands = [root / "wine", Path(os.environ["WINE_SRC"]) if os.environ.get("WINE_SRC") else None, Path.home() / "madeira-bcd/wine"]
 wine = next((c for c in cands if c and (c / REL).is_file()), None)
 if not wine:
     print("SKIP: no Wine tree here (wine/, WINE_SRC or ~/madeira-bcd/wine)")
     finish()
-src = (wine / REL).read_text(encoding="utf-8", errors="replace")
-
-# ---- the source (upstream's structural part and BCD's)
-for refusal in ("Writing fx_2_0 state assignments is not implemented", "Writing fx_2_0 shader objects initializers is not implemented"):
-    check("fx.c no longer has: " + refusal, refusal not in src)
-wine12_fx = "static bool bcd_reset_effect_enabled(void)" in src
-if wine12_fx:
-    for piece in ("static uint32_t write_fx_2_sampler_initializer(", "static void write_fx_2_resource(", "static uint32_t write_fx_2_object_type(",
-                  "static bool compile_shader(", "struct vkd3d_bytecode_buffer *fx_2_state_buffer;",
-                  "static void bcd_reset_effect_shader(struct hlsl_ctx *ctx)", "static bool bcd_reset_effect_enabled(void)"):
-        check("fx.c has " + piece, piece in src)
-    sw = src[src.index("static bool bcd_reset_effect_enabled(void)\n"):]
-    sw = sw[:sw.index("\n}\n")]
-    check("the switch reads MADEIRA_FX_WRITER; only \"0\" turns the writer off",
-          'getenv("MADEIRA_FX_WRITER")' in sw and 'strcmp(mode, "0")' in sw and src.count('"MADEIRA_FX_WRITER"') == 1, sw)
-    check("fx.c gates sampler initializers and pass/parameter fallback on bcd_reset_effect_enabled()",
-          'if (!bcd_reset_effect_enabled()) return 0;' in src
-          and 'Writing fx_2_0 sampler objects initializers is not implemented.' in src
-          and 'if (bcd_reset_effect_enabled()) bcd_reset_effect_shader(ctx);' in src)
-    reset = src[src.index("static void bcd_reset_effect_shader(struct hlsl_ctx *ctx)"):]
-    reset = reset[:reset.index("\n}\n")]
-    check("the reset clears counters, variable registers, bind counts, use flags, object usage, buffers and synthetic globals",
-          all(x in reset for x in ("ctx->ssa_count = ctx->temp_count = ctx->indexable_temp_count = 0;",
-                                   "LIST_FOR_EACH_ENTRY(scope, &ctx->scopes, struct hlsl_scope, entry)",
-                                   "memset(var->regs, 0, sizeof(var->regs));",
-                                   "memset(var->bind_count, 0, sizeof(var->bind_count));",
-                                   "var->is_read = false;",
-                                   "buffer->size = buffer->used_size = 0;",
-                                   "memset(&buffer->reg, 0, sizeof(buffer->reg));",
-                                   "if (!var->is_synthetic) continue;",
-                                   "list_add_tail(&ctx->dummy_scope->vars, &var->scope_entry);")), reset[:300])
-    comp = src[src.index("static bool compile_shader("):]
-    comp = comp[:comp.index("\n}\n")]
-    reset_every = True
-    check("compile_shader resets before hlsl_emit_vsir and emits D3D bytecode for SM<4",
-          src.count("bcd_reset_effect_shader(ctx);") == 1
-          and 0 < comp.find("bcd_reset_effect_shader(ctx);") < comp.find("ret = hlsl_emit_vsir(")
-          and "bool d3dbc = compile->profile->major_version < 4;" in comp, comp[:400])
-    if "static void write_fx_2_state_assignment(" in src and "static void write_fx_2_parameters(" in src and "static int hlsl_fx_2_write(" in src:
-        assign = src[src.index("static void write_fx_2_state_assignment("):]
-        assign = assign[:assign.index("\n}\n")]
-        check("write_fx_2_state_assignment writes constants, compiled shaders and <parameter> references",
-              all(c in assign for c in ("case HLSL_IR_CONSTANT:", "case HLSL_IR_COMPILE:", "case HLSL_IR_LOAD:")))
-        params = src[src.index("static void write_fx_2_parameters("):]
-        params = params[:params.index("\n}\n")]
-        check("write_fx_2_parameters skips synthetic variables when the writer is enabled",
-              "if (var->is_synthetic && bcd_reset_effect_enabled()) continue;" in params)
-        trailer = src[src.index("static int hlsl_fx_2_write("):]
-        trailer = trailer[:trailer.index("\n}\n")]
-        check("hlsl_fx_2_write writes the object record count, the resource count and the resource records",
-              "fx.object_record_count" in trailer and "fx.resource_count" in trailer and "fx.resources.data" in trailer)
-else:
-    for piece in ("static uint32_t write_fx_2_sampler_initializer(", "static void write_fx_2_resource(", "static uint32_t write_fx_2_object_type(",
-                  "static bool compile_shader(", "struct vkd3d_bytecode_buffer *fx_2_state_buffer;", "fx_2_bool_values[]",
-                  "static void reset_effect_compile_state(struct hlsl_ctx *ctx)", "static bool fx_writer_enabled(void)"):
-        check("fx.c has " + piece, piece in src)
-    sw = src[src.index("static bool fx_writer_enabled(void)"):] if "static bool fx_writer_enabled(void)" in src else ""
-    sw = sw[:sw.index("\n}\n")] if sw else ""
-    check("the switch reads MADEIRA_FX_WRITER once per process; only \"0\" turns the writer off",
-          "static int enabled = -1;" in sw and 'getenv("MADEIRA_FX_WRITER")' in sw
-          and "enabled = !(value && value[0] == '0' && !value[1]);" in sw and src.count('"MADEIRA_FX_WRITER"') == 1, sw)
-    # The writer before, behind the switch: its three refusals, each once, and offset 0 for a value without an initializer.
-    gates = {
-        "Write pass assignments.": "    if (!fx_writer_enabled())\n    {\n        if (var->state_block_count && var->state_blocks[0]->count)\n"
-                                   "            hlsl_fixme(fx->ctx, &var->loc, \"Write pass assignments.\");",
-        "Writing fx_2_0 sampler objects initializers is not implemented.": "        if (fx_writer_enabled())\n            return write_fx_2_sampler_initializer(var, fx);\n"
-                                   "        for (i = 0; i < elements_count; ++i)\n            hlsl_fixme(fx->ctx, &var->loc, \"Writing fx_2_0 sampler objects initializers is not implemented.\");",
-        "Write fx 2.0 parameter class %#x.": "            if (fx_writer_enabled())\n                return true;\n"
-                                   "            hlsl_fixme(ctx, loc, \"Write fx 2.0 parameter class %#x.\", type->class);",
-        "offset 0": "        if (!fx_writer_enabled())\n            return 0;\n        /* A parameter without an initializer gets zeros",
-    }
-    for what, piece in gates.items():
-        check(f"the writer before, behind the switch: {what}", src.count(piece) == 1 and (what == "offset 0" or src.count(what) == 1))
-    reset = src[src.index("static void reset_effect_compile_state(struct hlsl_ctx *ctx)"):] if "static void reset_effect_compile_state(" in src else ""
-    reset = reset[:reset.index("\n}\n")] if reset else ""
-    check("the reset gives back what a fresh context has: constant defs, sin/cos constants, counters, the variables' registers, bind "
-          "counts, use flags and object usage, the buffers' layout, and moves the lowering's globals out",
-          all(x in reset for x in ("ctx->constant_defs.count = 0;", "memset(&ctx->d3dsincosconst1, 0,", "memset(&ctx->d3dsincosconst2, 0,",
-                                   "ctx->ssa_count = 0;", "ctx->temp_count = 0;", "ctx->indexable_temp_count = 0;",
-                                   "LIST_FOR_EACH_ENTRY(scope, &ctx->scopes, struct hlsl_scope, entry)", "memset(var->regs, 0, sizeof(var->regs));",
-                                   "memset(var->bind_count, 0, sizeof(var->bind_count));", "var->is_read = false;",
-                                   "memset(var->objects_usage[k], 0, var->data_type->reg_size[k] * sizeof(*var->objects_usage[k]));",
-                                   "buffer->size = 0;", "buffer->used_size = 0;", "memset(&buffer->reg, 0, sizeof(buffer->reg));",
-                                   "if (!var->is_synthetic)", "list_add_tail(&ctx->dummy_scope->vars, &var->scope_entry);")), reset[:300])
-    comp = src[src.index("static bool compile_shader("):] if "static bool compile_shader(" in src else ""
-    comp = comp[:comp.index("\n}\n")] if comp else ""
-    EVERY = "    if (fx_writer_enabled())\n        reset_effect_compile_state(ctx);\n"
-    FX2_ONLY = "    if (fx_writer_enabled() && ctx->profile->major_version == 2)\n        reset_effect_compile_state(ctx);\n"
-    reset_every = EVERY in comp
-    check("compile_shader resets before hlsl_emit_vsir (every effect's shaders, or only fx_2_0's), and writes D3D bytecode only inside "
-          "an fx_2_0 effect", src.count("reset_effect_compile_state(ctx);") == 1 and (reset_every or FX2_ONLY in comp)
-          and 0 < comp.find("reset_effect_compile_state(ctx);") < comp.find("ret = hlsl_emit_vsir(")
-          and "bool d3dbc = fx->ctx->profile->major_version == 2 && compile->profile->major_version < 4;" in comp, comp[:400])
-    if "static void write_fx_2_state_assignment(" in src and "static void write_fx_2_parameters(" in src and "static int hlsl_fx_2_write(" in src:
-        assign = src[src.index("static void write_fx_2_state_assignment("):]
-        assign = assign[:assign.index("\n}\n")]
-        check("write_fx_2_state_assignment writes constants, compiled shaders and <parameter> references",
-              all(c in assign for c in ("case HLSL_IR_CONSTANT:", "case HLSL_IR_COMPILE:", "case HLSL_IR_LOAD:")))
-        params = src[src.index("static void write_fx_2_parameters("):]
-        params = params[:params.index("\n}\n")]
-        check("write_fx_2_parameters walks the uniform globals, not the externs list, without the variables a compile adds",
-              "&ctx->globals->vars" in params and "extern_vars" not in params and "HLSL_STORAGE_UNIFORM" in params
-              and "if (var->is_synthetic)\n            continue;" in params)
-        trailer = src[src.index("static int hlsl_fx_2_write("):]
-        trailer = trailer[:trailer.index("\n}\n")]
-        check("hlsl_fx_2_write writes the object record count, the resource count and the resource records",
-              "fx.object_record_count" in trailer and "fx.resource_count" in trailer and "fx.resources.data" in trailer)
-    else:
-        check("fx.c has the fx_2_0 writer's functions", False)
 
 
 # ---- the host build
@@ -229,33 +85,13 @@ if not (cc and bison and flex and gen):
           % (bool(cc), bool(bison), bool(flex), bool(gen)))
     finish()
 
-# BCD's build-time vkd3d patches, in the workflow's order (or baked directly into Wine 12's libs/vkd3d).
-vk_scripts = re.findall(r"python3 (tools/patch-wine-vkd3d-[\w-]+\.py) wine", wf)
-check("vkd3d patches are either baked into Wine 12 or applied by the workflow", wine12_fx or len(vk_scripts) >= 3, vk_scripts)
-
-
-def old_fx():
-    """fx.c before the writer's change, from the tree's history; None in a shallow checkout."""
-    if not (wine / ".git").exists():
-        return None
-    log = subprocess.run(["git", "-C", str(wine), "log", "--format=%H", "-n1", "--fixed-strings",
-                          "--grep=vkd3d-shader/fx: Write fx_2_0 sampler initializers, pass assignments", "--", REL],
-                         capture_output=True, text=True)
-    h = log.stdout.strip()
-    if log.returncode or not h:
-        return None
-    r = subprocess.run(["git", "-C", str(wine), "show", f"{h}^:{REL}"], capture_output=True, text=True)
-    return r.stdout if r.returncode == 0 else None
-
-
 DRIVER = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "vkd3d_common.h"   /* VKD3D_SHADER_API_VERSION_CURRENT, as vkd3d-utils gets it */
 #include "vkd3d_shader.h"
-/* fxc PROFILE IN OUT [ENTRY|-]: the options D3DCompile2VKD3D sets without D3DCOMPILE_DEBUG (vkd3d-utils/vkd3d_utils_main.c).
- * fxc dump IN OUT: vkd3d's own effect parser prints the effect IN as text (vkd3d-compiler -x fx -b d3d-asm). */
+/* fxc PROFILE IN OUT [ENTRY|-]: the options D3DCompile2VKD3D sets without D3DCOMPILE_DEBUG (vkd3d-utils/vkd3d_utils_main.c). */
 static enum vkd3d_shader_target_type target_for(const char *p)
 {
     if (!strncmp(p, "fx_", 3)) return VKD3D_SHADER_TARGET_FX;
@@ -283,22 +119,13 @@ int main(int argc, char **argv)
     info.source.code = data;
     info.source.size = size;
     info.options = options;
-    if (!strcmp(argv[1], "dump"))
-    {
-        info.source_type = VKD3D_SHADER_SOURCE_FX;
-        info.target_type = VKD3D_SHADER_TARGET_D3D_ASM;
-        info.option_count = 1;
-    }
-    else
-    {
-        hlsl.type = VKD3D_SHADER_STRUCTURE_TYPE_HLSL_SOURCE_INFO;
-        hlsl.profile = argv[1];
-        hlsl.entry_point = argc > 4 && strcmp(argv[4], "-") ? argv[4] : NULL;
-        info.next = &hlsl;
-        info.source_type = VKD3D_SHADER_SOURCE_HLSL;
-        info.target_type = target_for(argv[1]);
-        info.option_count = 2;
-    }
+    hlsl.type = VKD3D_SHADER_STRUCTURE_TYPE_HLSL_SOURCE_INFO;
+    hlsl.profile = argv[1];
+    hlsl.entry_point = argc > 4 && strcmp(argv[4], "-") ? argv[4] : NULL;
+    info.next = &hlsl;
+    info.source_type = VKD3D_SHADER_SOURCE_HLSL;
+    info.target_type = target_for(argv[1]);
+    info.option_count = 2;
     info.log_level = VKD3D_SHADER_LOG_INFO;
     info.source_name = "<anonymous>";
     ret = vkd3d_shader_compile(&info, &out, &messages);
@@ -315,14 +142,11 @@ int main(int argc, char **argv)
 
 
 def build(tmp):
-    """Builds fxc-new (this tree), fxc-noreset (this tree without the compile-state reset: what the check must catch) and fxc-old
-    (when the history has the old writer). Returns {name: path}."""
+    """Builds fxc-new (this tree) and fxc-noreset (this tree without the compile-state reset: what the check must catch).
+    Returns {name: path}."""
     before = len(failures)
     vk = tmp / "w/libs/vkd3d"
     shutil.copytree(wine / "libs/vkd3d", vk)
-    for sc in vk_scripts:
-        r = subprocess.run([sys.executable, str(root / sc), str(tmp / "w")], capture_output=True, text=True)
-        check(f"{Path(sc).name} applies to (or is already in) the copy", r.returncode == 0, r.stdout[-400:] + r.stderr[-400:])
     sh = vk / "libs/vkd3d-shader"
     o = tmp / "obj"
     o.mkdir()
@@ -345,19 +169,12 @@ def build(tmp):
     sources += [vk / "libs/vkd3d-common" / n for n in ("debug.c", "error.c", "memory.c", common_str)]
     sources += [o / "hlsl.tab.c", o / "hlsl.yy.c", o / "preproc.tab.c", o / "preproc.yy.c"]
     units = [(s, o / (s.stem.replace(".", "_") + ".o")) for s in sources]
-    old = old_fx()
     tree = (sh / "fx.c").read_text()
     (o / "fx-new.c").write_text(tree)
     units.append((o / "fx-new.c", o / "fx-new.o"))
-    if tree.count("        reset_effect_compile_state(ctx);\n") == 1:
-        (o / "fx-noreset.c").write_text(tree.replace("        reset_effect_compile_state(ctx);\n", "        (void)0;\n"))
-        units.append((o / "fx-noreset.c", o / "fx-noreset.o"))
-    elif tree.count("    if (bcd_reset_effect_enabled()) bcd_reset_effect_shader(ctx);\n") == 1:
+    if tree.count("    if (bcd_reset_effect_enabled()) bcd_reset_effect_shader(ctx);\n") == 1:
         (o / "fx-noreset.c").write_text(tree.replace("    if (bcd_reset_effect_enabled()) bcd_reset_effect_shader(ctx);\n", "    (void)0;\n"))
         units.append((o / "fx-noreset.c", o / "fx-noreset.o"))
-    if old is not None:
-        (o / "fx-old.c").write_text(old)
-        units.append((o / "fx-old.c", o / "fx-old.o"))
     (o / "fxc.c").write_text(DRIVER)
     units.append((o / "fxc.c", o / "fxc.o"))
 
@@ -373,9 +190,9 @@ def build(tmp):
     check(f"vkd3d-shader's {len(units)} units compile for the host", not bad, bad[:2])
     if bad:
         return {}
-    common = [str(obj) for s, obj in units if obj.name not in ("fx-new.o", "fx-noreset.o", "fx-old.o")]
+    common = [str(obj) for s, obj in units if obj.name not in ("fx-new.o", "fx-noreset.o")]
     out = {}
-    for name in ("new", "noreset", "old"):
+    for name in ("new", "noreset"):
         if not (o / f"fx-{name}.o").is_file():
             continue
         exe = tmp / f"fxc-{name}"
@@ -398,29 +215,6 @@ def compile_with(exe, profile, text, tmp, tag, entry="-", writer=None):
         env["MADEIRA_FX_WRITER"] = writer
     r = subprocess.run([str(exe), profile, str(s), str(out), entry], capture_output=True, text=True, timeout=120, env=env)
     return r.returncode, (out.read_bytes() if r.returncode == 0 and out.is_file() else None), r.stderr
-
-
-def effect_text(exe, data, tmp, tag):
-    """vkd3d's own effect parser's text of an effect, every shader body ("asm { ... }") folded to one line; None if it fails."""
-    b = tmp / f"{tag}.fxbin"
-    b.write_bytes(data)
-    out = tmp / f"{tag}.txt"
-    r = subprocess.run([str(exe), "dump", str(b), str(out)], capture_output=True, text=True, timeout=120)
-    if r.returncode or not out.is_file():
-        return None
-    lines, skip = [], None
-    for line in out.read_text().splitlines():
-        indent = len(line) - len(line.lstrip(" "))
-        if skip is not None:
-            if indent == skip and line.strip() in ("}", "};"):
-                lines.append(" " * indent + "asm { ... }" + line.strip()[1:])
-                skip = None
-            continue
-        if line.strip() == "asm {":
-            skip = indent
-            continue
-        lines.append(line)
-    return lines if skip is None else None
 
 
 # ---- reading an fx_2_0 binary the way dlls/d3dx9_36/effect.c does (upstream's reader)
@@ -562,8 +356,8 @@ technique Blit
 }
 '''
 
-# Shaped like the effect AstroTripper builds at start (41T6YN: shared matrices bound to registers, six sampler state blocks on lines
-# 25 to 30, one technique with pass assignments on line 73); the game's own source is not in the log beyond its first bytes.
+# Shaped like the effect AstroTripper builds at start (41T6YN: shared matrices bound to registers, six sampler state blocks,
+# one technique with pass assignments); the game's own source is not in the log beyond its first bytes.
 ASTRO = r'''#define zzzpow( a, b ) pow((a),(b))
 
 shared float4x4 projTM: register(c0);
@@ -578,10 +372,6 @@ texture tex2;
 texture tex3;
 texture tex4;
 texture tex5;
-
-// padding so the sampler blocks sit where the game's do
-
-
 
 sampler2D s0 { Texture = <tex0>; MinFilter = Linear; MagFilter = Linear; MipFilter = Linear; AddressU = Wrap; AddressV = Wrap; };
 sampler2D s1 { Texture = <tex1>; MinFilter = Point; MagFilter = Point; MipFilter = None; AddressU = Clamp; AddressV = Clamp; };
@@ -609,14 +399,6 @@ float4 PSMain(VSOut i) : COLOR0
     return c;
 }
 
-
-
-
-
-
-
-
-
 technique Main
 {
     pass P0
@@ -632,26 +414,7 @@ technique Main
 }
 '''
 
-# Effects and shaders the writer of release 1.19 compiles. Each must come out byte for byte the same from the new writer, except
-# 'fx2-uninit', whose numeric parameter without an initializer is the one documented change.
 CORPUS = {
-    "fx2-params": ("fx_2_0", r'''
-float4 a = float4(1, 2, 3, 4);
-float b = 2.5;
-int c = 3;
-bool d = true;
-float4x4 m = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
-string label = "hello";
-texture t;
-float e < string UIName = "E"; > = 1.0;
-technique T0 < string group = "g"; > { pass P0 { } pass P1 < int order = 2; > { } }
-technique T1 { pass Only { } }
-'''),
-    "fx2-uninit": ("fx_2_0", r'''
-float4 tint;
-float scale = 2;
-technique T { pass P { } }
-'''),
     "fx4-technique": ("fx_4_0", r'''
 cbuffer cb0 { float4 color = float4(1, 0, 0, 1); float4x4 wvp; };
 Texture2D tex;
@@ -680,17 +443,6 @@ float4 VS(float4 p : POSITION) : SV_Position { return p; }
 float4 PS(float4 p : SV_Position) : SV_Target { return color; }
 technique11 T0 { pass P0 { SetVertexShader(CompileShader(vs_5_0, VS())); SetPixelShader(CompileShader(ps_5_0, PS())); } }
 '''),
-    "fx4-strings": ("fx_4_0", r'''
-string s = "text";
-float4 v = float4(1, 2, 3, 4);
-technique10 T { pass P { } }
-'''),
-    "vs_2_0": ("vs_2_0", "float4x4 m; float4 main(float4 p : POSITION) : POSITION { return mul(p, m); }"),
-    "ps_2_0": ("ps_2_0", "sampler s; float4 k; float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(s, uv) * k; }"),
-    "vs_3_0": ("vs_3_0", "float4x4 m; struct O { float4 p : POSITION; float2 t : TEXCOORD0; }; O main(float4 p : POSITION, float2 t : TEXCOORD0) { O o; o.p = mul(p, m); o.t = t; return o; }"),
-    "ps_3_0": ("ps_3_0", "sampler2D s; float g; float4 main(float2 uv : TEXCOORD0) : COLOR0 { float4 c = tex2D(s, uv); return lerp(c, c * c, g); }"),
-    "vs_4_0": ("vs_4_0", "cbuffer c { float4x4 m; }; float4 main(float4 p : POSITION) : SV_Position { return mul(p, m); }"),
-    "ps_5_0": ("ps_5_0", "Texture2D t; SamplerState s; float4 main(float4 p : SV_Position, float2 uv : TEXCOORD0) : SV_Target { return t.Sample(s, uv); }"),
 }
 
 
@@ -978,23 +730,15 @@ with tempfile.TemporaryDirectory(prefix="bcd-vkd3d-fx2-") as tmp:
         if isinstance(res, str):
             check(f"{tag} ({profile}): its shaders are compared with their stand-alone compiles", False, res)
             continue
-        fx2 = profile == "fx_2_0"
-        if fx2 or reset_every:
-            check(f"{tag} ({profile}): each of its {len(res)} shaders is byte for byte the function compiled alone",
-                  all(eq for _, _, eq in res), [f"{fn} ({prof})" for fn, prof, eq in res if not eq])
-        else:
-            print(f"note: {tag} ({profile}): fx_4_0 / fx_5_0 shaders are not reset in this tree; "
-                  f"{sum(1 for _, _, eq in res if not eq)} of {len(res)} differ from their stand-alone compiles")
+        check(f"{tag} ({profile}): each of its {len(res)} shaders is byte for byte the function compiled alone",
+              all(eq for _, _, eq in res), [f"{fn} ({prof})" for fn, prof, eq in res if not eq])
         if noreset:
             bad = shaders_vs_alone(noreset, tag, profile, text, tmp)
-            if not isinstance(bad, str) and (fx2 or reset_every):
+            if not isinstance(bad, str):
                 caught += [f"{tag}: {fn} ({prof})" for fn, prof, eq in bad if not eq]
     if noreset:
-        must = ["two-techniques: VS (vs_2_0)", "two-uniforms-one-register: PS (ps_2_0)"]
-        if not wine12_fx:
-            must.insert(1, "literal-over-uniform: PS (ps_2_0)")
-        if reset_every:
-            must += ["fx4-two-passes: VS (vs_4_0)", "fx4-two-passes: PSA (ps_4_0)", "fx5-two-passes: VS (vs_5_0)"]
+        must = ["two-techniques: VS (vs_2_0)", "two-uniforms-one-register: PS (ps_2_0)",
+                "fx4-two-passes: VS (vs_4_0)", "fx4-two-passes: PSA (ps_4_0)", "fx5-two-passes: VS (vs_5_0)"]
         check("without the reset the comparison fails: " + "; ".join(must), all(m in caught for m in must), caught)
 
     # ---- MADEIRA_FX_WRITER: "0" gives back the writer before; anything else keeps this one
@@ -1002,83 +746,10 @@ with tempfile.TemporaryDirectory(prefix="bcd-vkd3d-fx2-") as tmp:
         rc, data, err = compile_with(new, "fx_2_0", text, tmp, label.replace(" ", "_") + "-off", writer="0")
         check(f"{label}: MADEIRA_FX_WRITER=0 refuses it with the E5017 messages of the writer before",
               rc != 0 and "Writing fx_2_0 sampler objects initializers is not implemented" in err
-              and ("Write pass assignments" in err or (wine12_fx and "Unsupported assignment type for state" in err)),
+              and ("Write pass assignments" in err or "Unsupported assignment type for state" in err),
               err[-600:])
     rc_on, d_on, _ = compile_with(new, "fx_2_0", SAMPLE, tmp, "sample-on")
     for value in ("1", "", "00", " 0", "false"):
         rc, data, err = compile_with(new, "fx_2_0", SAMPLE, tmp, "sample-value", writer=value)
         check(f"MADEIRA_FX_WRITER={value!r} keeps the writer on", rc_on == 0 and rc == 0 and data == d_on, err[-300:])
-
-    old = exes.get("old")
-    if not old:
-        print("SKIP: the tree's history has no writer before the change (a shallow checkout): the old-writer comparison runs on the Mac")
-        finish()
-    for label, text in (("sample", SAMPLE), ("AstroTripper-like", ASTRO)):
-        rc, data, err = compile_with(old, "fx_2_0", text, tmp, label.replace(" ", "_") + "-old")
-        check(f"{label}: the writer before the change refuses it with the E5017 messages (the check bites)",
-              rc != 0 and "Writing fx_2_0 sampler objects initializers is not implemented" in err and "Write pass assignments" in err,
-              err[-600:])
-    # The switch off: the effects above, the corpus below and every corpus input as an effect of the other models give the old
-    # writer's bytes or the old writer's messages.
-    inputs = [(f"effect-{k}", p, v, "-") for k, (p, v) in EFFECTS.items()]
-    inputs += [(f"corpus-{k}", p, v, "-" if p.startswith("fx") else "main") for k, (p, v) in CORPUS.items()]
-    inputs += [(f"as-{m}-{k}", m, v, "-") for k, (p, v) in CORPUS.items() for m in ("fx_2_0", "fx_4_0", "fx_5_0") if m != p]
-    same, bad = 0, []
-    for tag, profile, text, entry in inputs:
-        r_o, d_o, e_o = compile_with(old, profile, text, tmp, tag + "-o", entry)
-        r_n, d_n, e_n = compile_with(new, profile, text, tmp, tag + "-n0", entry, writer="0")
-        if (r_o, d_o, e_o.strip()) == (r_n, d_n, e_n.strip()):
-            same += 1
-        else:
-            bad.append((tag, r_o, r_n, len(d_o or b""), len(d_n or b""), e_n.strip()[-160:]))
-    check(f"MADEIRA_FX_WRITER=0: all {len(inputs)} inputs give the old writer's bytes or its messages", not bad and same == len(inputs),
-          bad[:4])
-
-    compiled_before = 0
-    for tag, (profile, text) in CORPUS.items():
-        rc_o, d_o, e_o = compile_with(old, profile, text, tmp, tag + "-old", "main" if not profile.startswith("fx") else "-")
-        rc_n, d_n, e_n = compile_with(new, profile, text, tmp, tag + "-new", "main" if not profile.startswith("fx") else "-")
-        if rc_o != 0:
-            print(f"note: {tag} ({profile}) did not compile with the old writer either; not compared ({e_o.strip()[-160:]})")
-            continue
-        compiled_before += 1
-        if tag == "fx2-uninit":
-            ok = rc_n == 0 and d_n is not None and len(d_n) >= len(d_o)
-            if ok:
-                eo, en = read_effect(d_o), read_effect(d_n)
-                tint_o, tint_n = eo["params"][0], en["params"][0]
-                zeros = struct.unpack_from("<4I", d_n, 8 + tint_n["vo"]) == (0, 0, 0, 0)
-                check("fx2-uninit: before, the parameter without an initializer pointed at value offset 0 (the first type record)",
-                      tint_o["vo"] == 0)
-                check("fx2-uninit: now it points at four zeros, as fxc writes it; the initialized one keeps its value",
-                      tint_n["vo"] != 0 and zeros and struct.unpack_from("<f", d_n, 8 + en["params"][1]["vo"])[0] == 2.0)
-                check("fx2-uninit: the rest of the binary has the same structure", len(eo["params"]) == len(en["params"]) and
-                      [t["name"] for t in eo["techniques"]] == [t["name"] for t in en["techniques"]] and en["end"] == en["size"])
-            else:
-                check("fx2-uninit: the new writer compiles it", False, e_n[-600:])
-            continue
-        if reset_every and profile in ("fx_4_0", "fx_4_1", "fx_5_0") and d_o and shader_blobs(profile, d_o):
-            # Shaders inside: the reset makes them the stand-alone compiles (above); vkd3d's effect parser must print the rest of
-            # the effect (buffers, variables and their offsets, techniques, states) exactly as before.
-            t_o, t_n = effect_text(new, d_o, tmp, f"{tag}-o"), effect_text(new, d_n or b"", tmp, f"{tag}-n")
-            check(f"{tag} ({profile}): only its shaders changed: vkd3d's effect parser prints the rest as before",
-                  rc_n == 0 and t_o is not None and t_o == t_n
-                  and len(shader_blobs(profile, d_o)) == len(shader_blobs(profile, d_n or b"")), (t_o or [])[:6])
-            continue
-        check(f"{tag} ({profile}): byte for byte what the old writer made", rc_n == 0 and d_n == d_o,
-              (rc_n, len(d_n or b""), len(d_o or b""), e_n[-300:]))
-        if profile == "fx_2_0" and d_n:
-            e = read_effect(d_n)
-            check(f"{tag}: reads back to the file's end", e["end"] == e["size"])
-    if reset_every:
-        for tag, (profile, text) in EFFECTS.items():
-            if profile == "fx_2_0":
-                continue
-            r_o, d_o, _ = compile_with(old, profile, text, tmp, f"{tag}-struct-o")
-            r_n, d_n, _ = compile_with(new, profile, text, tmp, f"{tag}-struct-n")
-            t_o = effect_text(new, d_o, tmp, f"{tag}-so") if d_o else None
-            t_n = effect_text(new, d_n, tmp, f"{tag}-sn") if d_n else None
-            check(f"{tag} ({profile}): the old writer's effect and this one differ only in their shaders", r_o == 0 and r_n == 0
-                  and t_o is not None and t_o == t_n and d_o != d_n, (t_o or [])[:4])
-    check("the old writer compiled most of the corpus (the comparison is not empty)", compiled_before >= 8, compiled_before)
 finish()

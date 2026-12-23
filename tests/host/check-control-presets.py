@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
 """Exercise the production touch-control layout store without an iOS SDK.
 
-Part A compiles the Foundation-only blocks (ControlAction/TouchControl from
+Compiles the Foundation-only blocks (ControlAction/TouchControl from
 ContentView.swift, the pure touch state from TouchGamepad.swift and the pure
 preset state from TouchControlPresets.swift) on the host: the built-in
 controller layout on phone and tablet screens, built-ins read-only, "Custom
 Layout N" naming, encode/decode and what loading a layout puts on screen.
 
 The preset is checked as data: its name, id and its 18 bindings, each an XInput
-mapping that produces a non-neutral pad sample; and the key sticks' glyphs. The
+mapping that produces a non-neutral pad sample; and the keys the key sticks post. The
 built-in PC keyboard layout (a WASD stick, the mouse buttons and the usual keys)
 is checked the same way, and the kind/plan the log line `[touch] layout=...` states
 and the built-in a game gets when its touch controls are on with nothing on screen.
 
-Part B checks the UI wiring in the same files: kill switches, the write-back
-on the end of an edit, the default for new users only, and the session slot.
 Set SWIFTC if Swift is not on PATH.
 """
 from pathlib import Path
@@ -28,14 +26,11 @@ content = (app / 'ContentView.swift').read_text()
 touch = (app / 'TouchGamepad.swift').read_text()
 presets = (app / 'TouchControlPresets.swift').read_text()
 
-# ---------------------------------------------------------------- Part A
 actions = content[content.index('enum ControlAction: Codable'):content.index('final class TouchControlsModel')]
 pure_touch = touch.split('// MARK: - Pure touch state', 1)[1].split('// MARK: - UIKit touch lifetime', 1)[0]
 pure_touch = pure_touch[pure_touch.index('struct GamepadSample'):]
 pure = presets.split('// MARK: - Pure preset state', 1)[1].split('// MARK: - Persistence', 1)[0]
 pure = pure[pure.index('struct ControlPreset'):]
-for block in (actions, pure):
-    assert 'SwiftUI' not in block and 'UIKit' not in block, 'the layout core stays Foundation-only'
 
 tests = r'''
 var failures = 0
@@ -206,15 +201,9 @@ require(ControlPresetLayout.defaultID(steam: true, touchPad: true) == ControlPre
         && ControlPresetLayout.defaultID(steam: false, touchPad: false) == ControlPresetLayout.keyboardID,
         "default built-in: the controller for a Steam game, the keyboard for any other, and for every game without touch XInput")
 
-// --- The key sticks carry a glyph that tells them apart; nothing else does.
-require(ControlAction.joystickWASD.stickGlyph == "keyboard", "the WASD stick's glyph is the keyboard")
-require(ControlAction.joystickArrows.stickGlyph == "arrow.up.and.down.and.arrow.left.and.right",
-        "the arrow-key stick's glyph is the arrows")
-require(ControlAction.joystickWASD.stickGlyph != ControlAction.joystickArrows.stickGlyph, "WASD and Arrows differ")
-let plain: [ControlAction] = [.none, .mouseLeft, .mouseRight, .keyboardToggle, .key(0x20), .pad("LS"), .pad("RS"), .pad("A")]
-require(plain.allSatisfy { $0.stickGlyph == nil }, "no other control (nor the controller sticks) has a stick glyph")
+// --- The keys the key sticks post.
 require(ControlAction.joystickWASD.stickKeys == [0x57, 0x44, 0x53, 0x41]
-        && ControlAction.joystickArrows.stickKeys == [0x26, 0x27, 0x28, 0x25], "the glyph does not change the keys a stick posts")
+        && ControlAction.joystickArrows.stickKeys == [0x26, 0x27, 0x28, 0x25], "the WASD and arrow-key sticks post their own keys")
 
 // --- Encode / decode round trip.
 var store = ControlPresetStore()
@@ -283,93 +272,3 @@ with tempfile.TemporaryDirectory(prefix='madeira-presets-') as tmp:
     src.write_text(header + actions + pure_touch + pure + tests)
     subprocess.run([os.environ.get('SWIFTC', 'swiftc'), str(src), '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-
-# ---------------------------------------------------------------- Part B
-def function(source, start):
-    i = source.index(start); b = source.index('{', i); depth = 1; k = b + 1
-    while depth:
-        depth += (source[k] == '{') - (source[k] == '}'); k += 1
-    return source[i:k]
-
-gamepad = (app / 'GamepadInput.swift').read_text()
-# (Wave 3, 2026-10-19: MADEIRA_CONTROLS_EDITOR_DONE, the classic bar's kill switch, is deleted with that bar.)
-for flag, where in (('MADEIRA_CONTROL_PRESETS', presets),):
-    assert f'.flag("{flag}")' in where, flag + ' is a kill switch'
-# Defaults an existing user would notice are opt-in: the built-in is never applied
-# automatically and player 1 is not reserved unless the switch is set to 1.
-for flag, where in (('MADEIRA_CONTROLS_XBOX_DEFAULT', presets), ('MADEIRA_PAD_EARLY_SLOT', gamepad)):
-    assert f'.optIn("{flag}")' in where and f'.flag("{flag}")' not in where, flag + ' is opt-in'
-assert '!= "0"' in function(gamepad, 'static func flag('), 'only "0" disables'
-assert '== "1"' in function(gamepad, 'static func optIn('), 'only "1" enables'
-assert 'Self.xboxDefault' in function(presets, 'var defaultPending: Bool {'), 'the automatic built-in needs the opt-in'
-
-model = content[content.index('final class TouchControlsModel'):content.index('/// Click-through EXCEPT')]
-assert 'if oldValue && !editing { ControlPresetsModel.shared.editingEnded(baseline: editBaseline) }' in model
-assert 'needsDefaultLayout = !FileManager.default.fileExists(atPath: Self.url.path)' in model, 'default only without a file'
-assert 'var layout: String?' in model, 'older controls files still decode'
-ended = function(presets, 'func editingEnded(baseline: [TouchControl]) {')
-assert ended.index('guard Self.enabled else { return }') < ended.index('s.overwrite(id: id'), 'write-back is switchable'
-default = function(presets, 'func applyDefaultIfNeeded(screen: ControlPresetScreen) {')
-assert 'm.controls.isEmpty' in default and 'm.needsDefaultLayout = false' in default, 'applied once, never over controls'
-assert 'Self.touchPad' in function(presets, 'var defaultPending: Bool {'), 'no controller default without touch XInput'
-overlay = function(content, 'struct TouchControlsOverlay: View {')
-assert 'ControlPresetsModel.enabled && m.visible && !m.editing' in overlay, 'menu only while touch controls are shown'
-# (Wave 3, 2026-10-19: the classic bar's Done button and MADEIRA_CONTROLS_EDITOR_DONE are deleted; BCD's editor has its own Done.)
-assert 'TouchControlsOverlay.showsLayoutMenu(self) ? 4 : 3) + 1' in model, 'the menu button is hit-testable'
-window = function(content, 'final class ControlsWindow: UIWindow {')
-assert window.index('if m.editing || m.sessionPanel {') < window.index('!hit.isDescendant(of: root)') \
-    < window.index('guard m.hitsInteractive('), 'menu and dialog presentations take their touches in play mode'
-reserve = function(gamepad, '@MainActor func reserveSessionSlot(touchControls: Bool) {')
-assert reserve.index('guard Self.enabled, gameSet || Self.optIn("MADEIRA_PAD_EARLY_SLOT")') < reserve.index('touchState.reserved = true')
-# Round 630 (agent T1 S1, Dokimon Quest): the game's own file can set it (a list row), exactly "1"; a set switch that reserves nothing says so.
-assert 'let gameSet = MadeiraConfig.gameValue("env.MADEIRA_PAD_EARLY_SLOT") == "1"' in reserve and 'slot=0 not reserved' in reserve
-run = function(content, 'private func runWineFullSequence(profile: LibraryEntry? = nil) {')
-assert run.index('GamepadInput.shared.reserveSessionSlot(') < run.index('DispatchQueue.global'), 'reserved before Wine starts'
-
-# The built-in reaches a library session through BCD's in-game menu (wave 3, 2026-10-19: LibraryHUD, its layout row and the
-# classic ControlLayoutMenu are deleted; check-bcd-touch.py pins BCD's touch section and layout menu), and a game remembers
-# the layout it was loaded from.
-lib = (app / 'Library.swift').read_text()
-assert 'if session && !m.editing { BCDSessionLiveLayer() } else { topBar }' in overlay, 'a session shows BCD\'s layer instead of the top bar'
-assert 'ControlLayoutMenu' not in lib + presets and 'struct LibraryHUD' not in lib, 'the classic layout menu and HUD are gone'
-entry = function(lib, 'struct LibraryEntry: Codable, Identifiable {')
-assert 'var controlLayout: String?' in entry, 'optional, so older library files decode'
-model_lib = function(lib, 'final class LibraryModel: ObservableObject {')
-begin = function(model_lib, 'func begin(_ entry: LibraryEntry')
-assert 'store.resolvedID(entry.controlLayout)' in begin and 'savedLayout = controls.layoutID' in begin
-assert begin.index('if let profile = entry.controls') < begin.index('resolvedID'), "the layout follows the game's own controls only"
-assert 'entry.controlLayout = controls.layoutID' in function(model_lib, 'func saveCurrentProfile()')
-fin = function(model_lib, 'private func finish()')
-assert fin.index('saveCurrentProfile()') < fin.index('controls.layoutID = savedLayout'), 'the session restores the shared layout after saving'
-
-# 578 (tester: "keyboard layout in custom games doesn't work ... need manually to add pc keyboard"): the built-in PC keyboard
-# layout is listed whether or not touch XInput is on, and a game whose touch controls are on with nothing on screen gets the
-# built-in that suits it. Only an empty overlay changes: controls or a layout the player has are never replaced.
-assert '.flag("MADEIRA_TOUCH_GAME_DEFAULT")' in presets and '.optIn("MADEIRA_TOUCH_GAME_DEFAULT")' not in presets, \
-    'the game default is on, with a kill switch at 0'
-available = function(presets, 'var available: [ControlPreset] {')
-# madeira-bcd (Porthole port, item 9): the pad layouts that follow the two need it too (ControlPresetLayout.needsTouchPad).
-assert 'ControlPresetLayout.needsTouchPad($0.id) == false || Self.touchPad' in available, 'only the controller built-ins need touch XInput'
-apply = function(presets, '@discardableResult func applyGameDefault(steam: Bool, reason: String) -> Bool {')
-for needle in ('Self.enabled', 'm.visible', '!m.editing', 'm.controls.isEmpty', 'm.layoutID == nil'):
-    assert needle in apply.split('guard Self.gameDefault')[0], 'the game default only fills an empty overlay: ' + needle
-assert apply.index('guard Self.gameDefault') < apply.index('load(id,'), 'the kill switch comes before the layout is put on screen'
-assert 'ControlPresetLayout.defaultID(steam: steam, touchPad: Self.touchPad)' in apply
-assert '[touch] default layout=' in apply and 'MADEIRA_TOUCH_GAME_DEFAULT=0' in apply, 'every decision is logged'
-# 578 (lead): no default at session start (an empty overlay with touch controls on may be the player's touch-as-mouse
-# setup); only turning touch controls on in the in-game menu fills an empty overlay.
-assert 'applyGameDefault(' not in begin and 'ControlPresetsModel.shared.sessionBegan()' in begin, \
-    'a session never puts a default layout on screen by itself'
-live = (app / 'BCDTouchLive.swift').read_text()
-set_visible = function(live, 'func setVisible(_ on: Bool) {')
-assert 'presets.applyGameDefault(' in set_visible and 'if on, let entry = library.activeEntry, inLibrarySession' in set_visible \
-    and set_visible.index('model.visible = on') < set_visible.index('applyGameDefault('), 'turning touch controls on in a library session fills an empty overlay'
-configure = function(overlay, 'private func configureGamepad(landscape: Bool) {')
-assert 'ControlPresetsModel.shared.logPlan(shown: landscape && m.visible, accepting: accepting)' in configure \
-    and configure.index('GamepadInput.shared.configureTouch(') < configure.index('logPlan('), 'the [touch] line follows what configureTouch was given'
-assert 'ControlPresetLayout.keyboardID' in function(presets, 'static func layout(of p: ControlPreset, screen: ControlPresetScreen?)'), \
-    'a keyboard built-in is laid out again for the screen it is loaded on'
-
-# The WASD stick's centre glyph: fed by the action (the classic stick face that drew it is deleted; BCD's controls draw their own).
-assert 'var stickGlyph: String?' in content, 'the action still names its stick glyph'
-print('PASS: switches (opt-in built-in default and session slot), edit write-back, the session\'s layout and stick glyph wiring')

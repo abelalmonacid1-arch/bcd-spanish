@@ -3,23 +3,6 @@
 
 Reads xtajit64's FEX (build/src/fex-xtajit64) and needs a host C++ compiler;
 no Wine, FEX build or game.
-1. Partial evaluation of BranchOps.cpp ExitFunction and
-   Dispatcher::EmitDispatcher: on every non-iOS-ARM64EC build the switch
-   IosEcReturnWithRet is compiled out. With it 0 (the kill switch) and 1,
-   only a guest CALL into ARM64EC code differs and leaves with `blr`; the
-   EnterEC fast path is the loop top's trap-flag check and L1 probe with
-   EC_CALL_CHECKER_PC_REG for RipReg, misses sent to the loop top and `ret`
-   for `br`.
-2. FEX's own emitter, built on the host, emits that fast path and the loop
-   top's probe; a small AArch64 interpreter runs both over a set of L1 and
-   trap-flag states: the fast path returns to exactly the block the loop top
-   would branch to, takes the loop top otherwise, writes no memory, and
-   leaves every register but TMP1/TMP2/TMP4 alone. Switched off it is a
-   single `b` to the loop top.
-3. ExitFunctionEC never reads the LR the `blr` sets: it loads LR itself on
-   the entry-thunk paths.
-4. MADEIRA_FEX_EC_RET: unset or anything but "0" enables, "0" disables; the
-   switch is set before InitCore emits the dispatcher.
 """
 from pathlib import Path
 import importlib.util
@@ -42,88 +25,31 @@ def load(name, path):
 ev = load('fexpatch_eval', root / 'tests/host/fexpatch_eval.py')
 
 FEX = root / 'build/src/fex-xtajit64'
-BRANCH = 'FEXCore/Source/Interface/Core/JIT/BranchOps.cpp'
 DISPATCH = 'FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp'
-EMITTER = 'FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp'
-EMITTER_H = 'FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.h'
 MODULE = 'Source/Windows/ARM64EC/Module.cpp'
-patched = {rel: (FEX / rel).read_text() for rel in (BRANCH, DISPATCH, EMITTER, EMITTER_H, MODULE)}
-module_s = (FEX / 'Source/Windows/ARM64EC/Module.S').read_text()
-assert 'ec-ret-v1 madeira-bcd' in patched[MODULE]
+patched = {rel: (FEX / rel).read_text() for rel in (DISPATCH, MODULE)}
 
-# 1. Partial evaluation.
-FUNCS = {BRANCH: 'DEF_OP(ExitFunction) {', DISPATCH: 'void Dispatcher::EmitDispatcher() {'}
+EMIT_DISPATCHER = 'void Dispatcher::EmitDispatcher() {'
 
 
-def fold(text, on):
-    """Evaluate the IosEcReturnWithRet conditions with a fixed value."""
-    while True:
-        m = re.search(r'\bif\s*\(\s*(?:([^{};]*?)\s*&&\s*)?IosEcReturnWithRet\s*\)\s*\{', text)
-        if not m:
-            assert 'IosEcReturnWithRet' not in text, 'unfolded IosEcReturnWithRet form'
-            return text
-        close = ev.match_brace(text, m.end() - 1)
-        rest = text[close + 1:]
-        r = re.match(r'\s*else\s*\{', rest)
-        assert r, 'IosEcReturnWithRet without an else block'
-        else_close = ev.match_brace(rest, r.end() - 1)
-        then_part, else_part = text[m.end():close], rest[r.end():else_close]
-        if on and m.group(1):
-            new = 'if (' + m.group(1) + ') {' + then_part + '} else {' + else_part + '}'
-        else:
-            new = '{' + (then_part if on else else_part) + '}'
-        text = text[:m.start()] + new + rest[else_close + 1:]
-
-
-def evaluate(text, macros, on=None):
-    text = ev.preprocess(ev.strip_comments(text), macros)
-    return fold(text, on) if on is not None else text
-
-
-def norm(text):
-    return [t for t in ev.tokens(text) if t not in '{}']
+def evaluate(text, macros):
+    return ev.preprocess(ev.strip_comments(text), macros)
 
 
 IOS_EC = {'FEX_IOS_HOST': 1, 'ARCHITECTURE_arm64ec': 1, '_WIN32': 1}
-CONFIGS = {
-    'iOS WOW64': {'FEX_IOS_HOST': 1, '_WIN32': 1},
-    'ARM64EC': {'ARCHITECTURE_arm64ec': 1, '_WIN32': 1},
-    'Linux arm64': {},
-}
-compared = 0
-for rel, header in FUNCS.items():
-    assert 'IosEcReturnWithRet' in ev.body(evaluate(patched[rel], IOS_EC), header)
-    for name, macros in CONFIGS.items():
-        assert 'IosEcReturnWithRet' not in ev.body(evaluate(patched[rel], macros), header), f'{rel} {header} has the switch under {name}'
-        compared += 1
-assert compared == 2 * len(CONFIGS)
 
-# Switched on: only a guest CALL into ARM64EC code leaves the JIT with blr.
-exit_on = re.sub(r'\s+', ' ', ev.body(evaluate(patched[BRANCH], IOS_EC, True), FUNCS[BRANCH]))
-exit_off = re.sub(r'\s+', ' ', ev.body(evaluate(patched[BRANCH], IOS_EC, False), FUNCS[BRANCH]))
-ec_exit = 'ldr(TMP2, STATE_PTR(CpuStateFrame, Pointers.ExitFunctionEC)); '
-assert exit_on.count(ec_exit) == 1 and exit_off.count(ec_exit) == 1
-assert exit_on.replace(ec_exit + 'if (Op->Hint == IR::BranchHint::Call) { blr(TMP2); } else { br(TMP2); }',
-                       ec_exit + '{ br(TMP2); }') == exit_off, 'switched on, more than the CALL exit changed'
-assert exit_on.count('blr(TMP2);') == exit_off.count('blr(TMP2);') + 1
-
-# Switched on: the EnterEC fast path is the loop top's TF check and L1 probe.
-disp = ev.body(evaluate(patched[DISPATCH], IOS_EC), FUNCS[DISPATCH])
+# The EnterEC fast path, and the loop top's TF check and L1 probe.
+disp = ev.body(evaluate(patched[DISPATCH], IOS_EC), EMIT_DISPATCHER)
 enter = disp[disp.index('AbsoluteLoopTopAddressEnterEC = GetCursorAddress'):disp.index('Align16B();')]
 m = re.search(r'\bif\s*\(\s*IosEcReturnWithRet\s*\)\s*\{', enter)
 fast = enter[m.end():ev.match_brace(enter, m.end() - 1)]
-assert enter.index('FillSpecialRegs(TMP1, TMP2, {.SetFIZ = false, .SetPredRegs = true});') < m.start(), 'fast path must follow the EnterEC setup'
 loop = disp[disp.index('(void)Bind(&LoopTop);'):]
 tf = re.search(r'ldrb\(TMP1, STATE_PTR\(CpuStateFrame, State\.flags\[X86State::RFLAG_TF_RAW_LOC\]\)\);\s*'
                r'\(void\)cbnz\(ARMEmitter::Size::i32Bit, TMP1, &CompileSingleStep\);', loop).group(0)
 probe = loop[loop.index('ARMEmitter::ForwardLabel L1Miss;'):loop.index('(void)Bind(&L1Miss);')]
 probe = probe[probe.index(';') + 1:]
-expect = (tf.replace('&CompileSingleStep', '&LoopTop') +
-          re.sub(r'\bRipReg\b', 'EC_CALL_CHECKER_PC_REG', probe).replace('&L1Miss', '&LoopTop').replace('br(TMP4)', 'ret(TMP4)'))
-assert norm(fast) == norm(expect), 'EnterEC fast path is not the loop-top probe'
-assert 'b(&LoopTop)' in re.sub(r'\s+', '', enter[ev.match_brace(enter, m.end() - 1):]).replace('(void)', '')
 
-# 2. Emit both with FEX's emitter and run them.
+# Emit both with FEX's emitter and run them.
 harness = r'''
 #include <CodeEmitter/Emitter.h>
 #include <bit>
@@ -154,16 +80,13 @@ constexpr auto TMP3 = ARMEmitter::XReg::x12;
 constexpr auto TMP4 = ARMEmitter::XReg::x13;
 constexpr auto EC_CALL_CHECKER_PC_REG = ARMEmitter::XReg::x9;
 #define STATE_PTR(STATE_TYPE, FIELD) STATE.R(), offsetof(FEXCore::Core::STATE_TYPE, FIELD)
-static uint32_t IosEcReturnWithRet;
 struct Harness : ARMEmitter::Emitter {
   using ARMEmitter::Emitter::Emitter;
   size_t Off() { return GetCursorAddress<uint8_t*>() - GetBufferBase(); }
   void EnterEC(size_t& LoopTopAt) {
     ARMEmitter::BiDirectionalLabel LoopTop {};
-    if (IosEcReturnWithRet) {
+    {
 ''' + fast + r'''
-    } else {
-      (void)b(&LoopTop);
     }
     (void)Bind(&LoopTop);
     LoopTopAt = Off();
@@ -199,13 +122,12 @@ int main() {
   printf("layout %zu %zu %zu %zu\n", offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer),
          offsetof(FEXCore::Core::CpuStateFrame, State.L1Mask), offsetof(FEXCore::Core::CpuStateFrame, State.flags[8]),
          sizeof(FEXCore::Core::CpuStateFrame));
-  for (int On = 0; On < 2; ++On) {
+  {
     alignas(16) static uint8_t Buf[512];
     Harness E(Buf, sizeof(Buf));
-    IosEcReturnWithRet = On;
     size_t LoopTopAt = 0;
     E.EnterEC(LoopTopAt);
-    Dump(On ? "enter-on" : "enter-off", Buf, E.Off(), LoopTopAt, 0);
+    Dump("enter-on", Buf, E.Off(), LoopTopAt, 0);
   }
   alignas(16) static uint8_t Buf[512];
   Harness E(Buf, sizeof(Buf));
@@ -315,28 +237,13 @@ for rip in (0x140001001, 0x140001003, 0x140001005, 0x7ffe00000005, 0x140001002, 
         assert e[0] in ('ret', 'stop') and got == loop_top, (hex(rip), tf, e[:2], loop_top)
         changed = {r for r in range(31) if e[2][r] != start[r]}
         assert changed <= {10, 11, 13}, f'fast path clobbers x{sorted(changed)}'
-        blob, stop, _ = code['enter-off']
-        assert run(blob, {stop}, dict(start), mem)[:2] == ('stop', stop)
         cases += 1
-assert len(code['enter-off'][0]) == 8 and code['enter-off'][1] == 4  # b LoopTop; brk
 assert struct.unpack_from('<I', code['enter-on'][0], code['enter-on'][1] - 4)[0] == 0xD65F01A0  # ret x13
 
-# 3. ExitFunctionEC loads LR itself before anything uses it.
-body = module_s[module_s.index('\nExitFunctionEC:'):module_s.index('\nExitFunctionSuspendPoint:')]
-lines = [l.split('//')[0].strip() for l in body.split('\n')]
-uses = [l for l in lines if re.search(r'\b(lr|x30|w30)\b', l)]
-assert uses == ['ldr lr, [x4], #0x8', 'adrp lr, X64ReturnInstr', 'ldr lr, [lr, #:lo12:X64ReturnInstr]'], uses
-for macro in ('IOS_XP_COUNT', 'IOS_LOAD_TEB'):
-    text = module_s[module_s.index(f'.macro {macro}'):]
-    assert not re.search(r'\b(lr|x30|w30)\b', text[:text.index('.endm')]), macro
-
-# 4. The frontend switch.
+# The frontend switch.
 module = patched[MODULE]
 block = module[module.index('    const char* EcRetOpt = getenv("MADEIRA_FEX_EC_RET");'):]
 block = block[:block.index('    LogMan::Msg::IFmt("FEX: ec-ret-v1 madeira-bcd')]
-init = module.index('NTSTATUS ProcessInit() {')
-assert init < module.index('FEX::Windows::Logging::Init();', init) < module.index(block) < module.index('  CTX->InitCore();', init)
-assert module.count('CTX->InitCore();') == 1
 switch = r'''
 #include <cstdint>
 #include <cstdio>
@@ -359,15 +266,7 @@ with tempfile.TemporaryDirectory() as tmp:
             env['MADEIRA_FEX_EC_RET'] = value
         got = subprocess.run([str(exe)], env=env, capture_output=True, text=True, check=True).stdout.strip()
         assert got == expect, (value, got)
-assert 'extern "C" uint32_t IosEcReturnWithRet = 0;' in patched[EMITTER]
-hdr = ev.preprocess(patched[EMITTER_H], IOS_EC)
-assert 'extern "C" uint32_t IosEcReturnWithRet;' in hdr
-assert 'IosEcReturnWithRet' not in ev.preprocess(patched[EMITTER_H], {'FEX_IOS_HOST': 1})
 
-catalog = (root / 'build/tools/gen-config-catalog.py').read_text()
-assert '"env.MADEIRA_FEX_EC_RET"' in catalog
-assert 'key: "env.MADEIRA_FEX_EC_RET"' in (root / 'app/Madeira/ConfigCatalog.generated.swift').read_text()
 
-print(f'EC return: the switch is compiled out of {compared} non-iOS-ARM64EC builds and switched on changes only the '
-      f'CALL exit; EnterEC fast path = loop-top probe, {cases} L1/trap-flag states '
-      'run through FEX-emitted code agree; ExitFunctionEC sets LR itself; MADEIRA_FEX_EC_RET=0 switches it off')
+print(f'EC return: EnterEC fast path = loop-top probe, {cases} L1/trap-flag states run through FEX-emitted code agree; '
+      'MADEIRA_FEX_EC_RET=0 switches it off')

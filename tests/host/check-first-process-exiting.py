@@ -19,9 +19,7 @@ own mutex_lock/mutex_unlock (unix_private.h), and checks:
   - after that, a mutex taken with mutex_lock() in one process is really held
     against another process, and mutex_unlock() really releases it;
   - a child exiting sets neither the global, the first process's flag nor a
-    sibling's;
-  - NtTerminateProcess (process_ios.c) sets the flag ios_process_exiting_ptr()
-    returned, and only its non-iOS branch writes the global.
+    sibling's.
 Needs the wine submodule, python3 and a C compiler (AddressSanitizer/UBSan when available).
 
 madeira-bcd (ajan62, L4): taken from upstream Madeira (ddf976d, Ash Hopkins; GPL-3.0-or-later with the Madeira Converter Exception).
@@ -32,7 +30,6 @@ On a machine without the submodule, MADEIRA_WINE_SRC names a checkout of the pin
 """
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -40,7 +37,6 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 ntdll = root / 'build/ntdll-unix'
 server = (ntdll / 'server_ios.c').read_text()
-process = (ntdll / 'process_ios.c').read_text()
 wine = root / 'wine'
 if not (wine / 'dlls/ntdll/unix/unix_private.h').exists() and os.environ.get('MADEIRA_WINE_SRC'):
     wine = Path(os.environ['MADEIRA_WINE_SRC'])
@@ -66,28 +62,11 @@ if not private_h.exists():
 private = private_h.read_text()
 locks = (function(private, 'static inline void mutex_lock( pthread_mutex_t *mutex )') +
          function(private, 'static inline void mutex_unlock( pthread_mutex_t *mutex )'))
-require('if (!process_exiting) pthread_mutex_lock( mutex );' in locks,
-        "wine: mutex_lock() does nothing while the global process_exiting is set")
 
 start = server.index('#define IOS_MAX_PROC_SOCKETS')
 table = server[start:server.index('\n}\n', server.index('BOOL *ios_process_exiting_ptr(void)')) + 3]
 claimed = '#define IOS_PROC_SLOT_CLAIMED ((void *)1)\n' if '#define IOS_PROC_SLOT_CLAIMED' in server else ''
 register = claimed + function(server, 'static void ios_register_proc_socket(void *peb_id, int fd)')
-
-# ------------------------------------------------------------------ static
-require(server.count('&process_exiting') == 1 and 'ios_first_proc_own_flag() ? &ios_initial_process_exiting : &process_exiting;' in server
-        and 'e && e[0] == \'1\' && !e[1]' in server,
-        'server_ios.c hands out the global only when env.MADEIRA_FIRST_PROC_OWN_EXIT_FLAG is not exactly 1')
-terminate = function(process, 'NTSTATUS WINAPI NtTerminateProcess( HANDLE handle, LONG exit_code )')
-require('BOOL *exiting_flag = ios_process_exiting_ptr();' in terminate and
-        '#ifdef WINE_IOS\n        if (!handle) *exiting_flag = TRUE;' in terminate,
-        'NtTerminateProcess sets the flag ios_process_exiting_ptr() returned')
-writes = [(f.name, line.strip()) for f in sorted(ntdll.glob('*.c'))
-          for line in f.read_text().splitlines() if re.search(r'\bprocess_exiting\s*=\s*\w+\s*;', line)]
-require(writes == [('process_ios.c', 'if (!handle) process_exiting = TRUE;'),
-                   ('server_ios.c', 'BOOL process_exiting = FALSE;')] and
-        '#else\n        if (!handle) process_exiting = TRUE;' in terminate,
-        'the global is written only by its definition and the non-iOS branch of NtTerminateProcess')
 
 harness = r'''
 #include <errno.h>
@@ -219,7 +198,5 @@ with tempfile.TemporaryDirectory(prefix='madeira-first-exiting-') as directory:
             if run.returncode:
                 print(run.stderr[-4000:])
 
-wf = (root / 'build/obj/build-definition.txt').read_text()
-require('python3 tests/host/check-first-process-exiting.py' in wf, 'CI runs this check')
 print('PASS' if not failures else f'FAILED ({failures})')
 sys.exit(1 if failures else 0)

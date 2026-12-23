@@ -19,10 +19,7 @@ ios_x18_arith_dest and checks:
   - SUB/SUBS are classified at all (the role mask used to keep the op bit, so
     only ADD matched and every SUB off x18 read the raw, zeroed x18);
   - loads, stores, LDP/STP and MOV are not taken by this rule;
-  - the rewritten instruction reads the destination where it read x18, and the
-    three setup words load the TEB into that register;
-and textually that the patcher emits this form before its "via x18" fallback.
-Needs python3 and a C compiler (AddressSanitizer/UBSan when available).
+  - the rewritten instruction reads the destination where it read x18.
 """
 from pathlib import Path
 import os
@@ -85,16 +82,6 @@ int main( void )
     return 0;
 }
 '''
-
-patcher = function(native, 'int ios_jit_patch_x18(char *text_rw, char *text_rx, size_t text_size,')
-arith = patcher.index('else if (arith_rd >= 0)')
-assert patcher.index('int arith_rd = (!is_mov_from_x18 && !is_int_ldr_imm) ? ios_x18_arith_dest(insn, role) : -1;') < arith
-assert arith < patcher.index('Use x18 itself.'), 'the destination form comes before the via-x18 fallback'
-block = patcher[arith:patcher.index('Use x18 itself.')]
-assert '0xD53BD060 | arith_rd' in block and '0x927DF000 | (arith_rd << 5) | arith_rd' in block
-assert '0xF9400000 | ((slot_off / 8) << 10) | (arith_rd << 5) | arith_rd' in block
-assert 'ios_insn_replace_x18(insn, role, arith_rd)' in block and 'tramp_off + 20 > tramp_size' in block
-print('PASS: the patcher emits the destination form for ADD/SUB before the via-x18 fallback')
 
 with tempfile.TemporaryDirectory(prefix='madeira-x18-arith-') as directory:
     folder = Path(directory)
