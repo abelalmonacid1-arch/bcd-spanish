@@ -157,9 +157,6 @@ python3 tests/host/check-itch-7z.py
 ## Check the EA store's formats
 python3 tests/host/check-ea-formats.py
 
-## Check the alpha IPA tool
-python3 tests/host/check-alpha-ipa.py
-
 ## Check Settings › Accounts, JIT and BCD Dock
 python3 tests/host/check-bcd-settings-accounts.py --require-preview
 
@@ -174,9 +171,6 @@ python3 tests/host/check-dock-script-registry.py --require-swift
 
 ## Check BCD's game starts and downloads
 python3 tests/host/check-bcd-launch.py --require-swift
-
-## Check altsource
-python3 tests/host/check-altsource.py
 
 ## Check audio downmix
 python3 tests/host/check-audio-downmix.py
@@ -822,9 +816,6 @@ python3 tests/host/check-ntprotect-early-store.py
 
 ## Check virtual storage device contracts
 python3 tests/host/check-storage-device.py
-
-## Check the BCD IPA and OTA publication contracts
-python3 tests/host/check-ota-variants.py
 
 ## Check the app's iOS 18 minimum
 python3 tests/host/check-ios-minimum.py

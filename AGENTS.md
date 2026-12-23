@@ -52,7 +52,7 @@ Notes for people and agents working on this repository: what it is, how it is ma
 
 ### Release machinery (not continued)
 
-- BCD built every release with a GitHub workflow (an unsigned IPA and `BCD-source.tar.xz` for GitHub Releases), published an AltStore / SideStore source hourly, and signed over-the-air builds with `tools/sign-and-publish-ota.sh`. The workflows are not in this repository.
+- BCD built every release with a GitHub workflow (an unsigned IPA and `BCD-source.tar.xz` for GitHub Releases), published an AltStore / SideStore source hourly, and signed over-the-air builds. The workflows and the tools for this are not in this repository.
 - `docs/local-build/BUILD-NUMBER` still gives the build number the app and the logs show.
 
 ## What broke when `thebcd69` disappeared
