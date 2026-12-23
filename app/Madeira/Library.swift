@@ -198,9 +198,9 @@ struct LibraryEntry: Codable, Identifiable {
     var arguments = ""
     /// The virtual monitor's size ("WxH"): the session default a game renders
     /// for (GuestDisplay.configureSessionDefault), and the Desktop entry's
-    /// desktop size. ml1172: new entries default to this screen's shape at
-    /// 1280x720's pixel count (ResolutionChoices: 1408x648 on a 19.5:9 iPhone,
-    /// as before, and 1152x800 on an 11-inch iPad, where a fixed 1408x648 left bars).
+    /// desktop size. New entries default to this screen's shape at 1280x720's
+    /// pixel count (ResolutionChoices: 1408x648 on a 19.5:9 iPhone), and to
+    /// 1280x720 on a screen taller than 16:9 (an iPad, the foldable iPhone).
     var resolution = ResolutionChoices.defaultValue
     /// How the monitor is scaled to the screen (DisplayMode raw value; nil = Fit).
     var display: String?
@@ -985,6 +985,7 @@ final class LibraryModel: ObservableObject {
             }
         }
         resetPhoneResolution()
+        resetTallScreenResolution()
         applyRecommendations()
         RecommendationsSource.start(idle: { [weak self] in self?.current == nil && wine_process_is_running() == 0 }, onChange: { [weak self] in self?.applyRecommendations() })   // BCD: the online recommended settings (GameRecommendationsSource.swift): at most one check in 6 hours; a newer list reaches the library's games at once, never a running game
         // madeira-bcd: a tuned session that never came back (AutoTune.swift); off, nothing.
@@ -1022,6 +1023,23 @@ final class LibraryModel: ObservableObject {
         }
         UserDefaults.standard.set(true, forKey: key)
         LogStore.shared.log("[library] ml1172 resolution default \(ResolutionChoices.defaultValue); \(reset) entries reset from \(phone)")
+    }
+
+    /// On a screen taller than 16:9 the default is 1280x720 (ResolutionChoices.defaultSize).
+    /// Entries saved with the screen-shaped default are moved to it once; nothing tells a
+    /// deliberate choice of that size from the default, so such a game is moved too.
+    private func resetTallScreenResolution() {
+        let key = "bcd.tall-screen-720p"
+        guard !readOnly, !UserDefaults.standard.bool(forKey: key) else { return }
+        let former = ResolutionChoices.formerDefaults(foldable: BCDFoldableDevice.isThisDevice)
+        let moved = entries.filter { former.contains($0.resolution) }.count
+        if moved > 0 {
+            var next = entries
+            for i in next.indices where former.contains(next[i].resolution) { next[i].resolution = ResolutionChoices.defaultValue }
+            guard persist(next) else { return }   // try again at the next start
+        }
+        UserDefaults.standard.set(true, forKey: key)
+        LogStore.shared.log("[library] resolution default \(ResolutionChoices.defaultValue); \(moved) entries moved from the screen-shaped default")
     }
 
     private var flagAnnounced = false

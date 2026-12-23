@@ -116,19 +116,16 @@ func check(_ what: String, _ ok: Bool, _ detail: String = "") {
         check("the two displays have nearly one shape (1.422 and 1.455: 2.3% apart)", abs(ResolutionChoices.aspect(inner) / ResolutionChoices.aspect(outer) - 1) < 0.025,
               "\(ResolutionChoices.aspect(inner)) \(ResolutionChoices.aspect(outer))")
         let d = ResolutionChoices.defaultSize(for: inner)
-        check("a new entry's default Resolution is 1152x808 (1280x720's pixel count in the inner display's shape)", d == (1152, 808), "\(d)")
-        check("... it fills the inner display and is within 2.5% of the outer's shape", ResolutionChoices.fills(d.w, d.h, screen: inner)
-              && abs(Double(d.w) / Double(d.h) / ResolutionChoices.aspect(outer) - 1) < 0.025)
+        check("a new entry's default Resolution is 1280x720 on both displays", d == (1280, 720) && ResolutionChoices.defaultSize(for: outer) == (1280, 720), "\(d)")
         let groups = ResolutionChoices.groups(for: inner)
         let own = groups[0].choices.map(\.value)
-        check("the screen-shaped choices are light, default, about 1080p and native", own == ["936x656", "1152x808", "1720x1208", "2670x1878"], "\(own)")
+        check("the screen-shaped choices are light, about 720p, about 1080p and native", own == ["936x656", "1152x808", "1720x1208", "2670x1878"], "\(own)")
         check("the 16:9 sizes say bars above and below, the 4:3 sizes bars at the sides", groups.map(\.title).contains { $0.contains("16:9") && $0.contains("bars above and below") }
               && groups.map(\.title).contains { $0.contains("4:3") && $0.contains("bars at the sides") }, groups.map(\.title).joined(separator: " | "))
-        check("no 720-lines special case: the default already has more than 720 lines", ResolutionChoices.screen720(for: inner) == nil)
-        // The screens the app has known until now are not touched by any of this.
+        check("no 720-lines special case: the default already has 720 lines", ResolutionChoices.screen720(for: inner) == nil)
         let ipad = ResolutionChoices.Screen(points: CGSize(width: 1180, height: 820), pixels: CGSize(width: 2360, height: 1640))
         let phone = ResolutionChoices.Screen(points: CGSize(width: 956, height: 440), pixels: CGSize(width: 2868, height: 1320))
-        check("an 11-inch iPad and a 19.5:9 iPhone keep their defaults", ResolutionChoices.defaultSize(for: ipad) == (1152, 800)
+        check("an 11-inch iPad defaults to 1280x720, a 19.5:9 iPhone to its own shape", ResolutionChoices.defaultSize(for: ipad) == (1280, 720)
               && ResolutionChoices.defaultSize(for: phone) == (1408, 648))
 
         // ---------------------------------------------------------------- the iPad layout's minimum width

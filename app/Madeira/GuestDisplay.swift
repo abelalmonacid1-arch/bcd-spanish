@@ -158,8 +158,11 @@ enum GuestDisplay {
 /// so a choice costs the GPU the same on every device, followed by the usual
 /// PC sizes (16:9, 4:3) with a note on how each fits this screen. The
 /// library's Resolution picker (games and the Desktop entry) and the
-/// developer interface's Resolution menu both show this list; its first
-/// choice is the default.
+/// developer interface's Resolution menu both show this list.
+/// The default is the screen's shape on a 16:9 or wider screen, and 1280x720
+/// on a taller one (an iPad, the foldable iPhone; 2026-12-23): most games are
+/// made for 16:9, and the mode list leaves out 1280x720 on a monitor with
+/// fewer pixels (Haven's Resolution setting was empty at 1152x792).
 enum ResolutionChoices {
     struct Choice: Hashable {
         let w: Int, h: Int
@@ -193,11 +196,10 @@ enum ResolutionChoices {
     }()
 
     /// Pixel counts of the screen-shaped choices: a light one (944x656's, 0.8x
-    /// an 11-inch iPad's points), the default (1280x720's: 1408x648 on a 19.5:9
-    /// iPhone, the size every entry had before these choices, so a game's mode
-    /// list is unchanged), then 1920x1080's.
+    /// an 11-inch iPad's points), 1280x720's (the default on a wide screen: 1408x648
+    /// on a 19.5:9 iPhone), then 1920x1080's.
     static let budgets: [(pixels: Int, name: String)] = [
-        (944 * 656, "light"), (1280 * 720, "default"), (1920 * 1080, "≈1080p"),
+        (944 * 656, "light"), (1280 * 720, "≈720p"), (1920 * 1080, "≈1080p"),
     ]
     static let defaultBudget = 1
     static let widescreen = [(960, 540), (1280, 720), (1600, 900), (1920, 1080), (2560, 1440)]
@@ -220,7 +222,21 @@ enum ResolutionChoices {
         h > 0 && abs(Double(w) / Double(h) / aspect(s) - 1) < 0.015
     }
 
-    static func defaultSize(for s: Screen = screen) -> (w: Int, h: Int) { shape(s, pixels: budgets[defaultBudget].pixels) }
+    /// Taller than 16:9 (by more than `fills` allows): the default is 1280x720.
+    static func tall(_ s: Screen) -> Bool { aspect(s) < 16.0 / 9 && !fills(1280, 720, screen: s) }
+
+    static func defaultSize(for s: Screen = screen) -> (w: Int, h: Int) {
+        tall(s) ? (1280, 720) : shape(s, pixels: budgets[defaultBudget].pixels)
+    }
+
+    /// The screen-shaped sizes that were a tall screen's default, which saved entries still have
+    /// (LibraryModel.resetTallScreenResolution); none on a wide screen. The foldable iPhone has
+    /// two screens, and an entry may come from either.
+    static func formerDefaults(for s: Screen = screen, foldable: Bool) -> Set<String> {
+        guard tall(s) else { return [] }
+        let d = shape(s, pixels: budgets[defaultBudget].pixels)
+        return Set(["\(d.w)x\(d.h)"] + (foldable ? ["1152x792", "1152x808"] : []))
+    }
     static var defaultValue: String { let d = defaultSize(); return "\(d.w)x\(d.h)" }
 
     /// madeira-bcd: the screen's shape at `lines` lines, the width a multiple of 8.
@@ -247,7 +263,8 @@ enum ResolutionChoices {
             let (w, h) = shape(s, pixels: b.pixels)
             // More pixels than the screen has only cost more (never the light or default size).
             if i > defaultBudget && w * h >= native.w * native.h { break }
-            own.append(Choice(w: w, h: h, label: "\(w)×\(h) · \(b.name)"))
+            let name = i == defaultBudget && !tall(s) ? "default" : b.name
+            own.append(Choice(w: w, h: h, label: "\(w)×\(h) · \(name)"))
             if i == defaultBudget, let l = screen720(for: s) {
                 own.append(Choice(w: l.w, h: l.h, label: "\(l.w)×\(l.h) · 720 lines"))
             }
@@ -263,7 +280,9 @@ enum ResolutionChoices {
             // A size already offered in this screen's shape (1280x720 on a 16:9 phone) is listed once.
             let rest = sizes.filter { size in !own.contains(where: { $0.w == size.0 && $0.h == size.1 }) }
             if !rest.isEmpty {
-                out.append(Group(title: "\(name) · \(note)", choices: rest.map { Choice(w: $0.0, h: $0.1, label: "\($0.0)×\($0.1)") }))
+                out.append(Group(title: "\(name) · \(note)", choices: rest.map { size in
+                    Choice(w: size.0, h: size.1, label: "\(size.0)×\(size.1)" + (tall(s) && size == (1280, 720) ? " · default" : ""))
+                }))
             }
         }
         return out

@@ -373,7 +373,7 @@ import UniformTypeIdentifiers
 
     /// BCD's names for the engine's sizes ("1408×648 · default" reads "1408 × 648").
     private static func size(_ choice: ResolutionChoices.Choice) -> String {
-        let words = ["light": "lighter", "≈1080p": "about 1080p", "native": "every pixel", "720 lines": "720 lines",
+        let words = ["light": "lighter", "≈720p": "about 720p", "≈1080p": "about 1080p", "native": "every pixel", "720 lines": "720 lines",
                      "saved": "set earlier", "default": ""]
         let note = choice.label.components(separatedBy: " · ").dropFirst().joined(separator: " · ")
         let said = words[note] ?? note

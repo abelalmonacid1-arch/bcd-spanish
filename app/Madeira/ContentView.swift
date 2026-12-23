@@ -2871,10 +2871,9 @@ struct ContentView: View {
             // is unchanged; env.MADEIRA_GDI_SHARED_SECTION = 0 in bcd.cfg, exported after
             // this, keeps the default for Dock sessions too.
             setenv("MADEIRA_GDI_SHARED_SECTION", "1", 1)
-            // ml1185: without desktop-size or a game's Resolution, this screen's shape
-            // (ml1172's default: 1408x648 on a 19.5:9 iPhone, 1152x800 on an 11-inch
-            // iPad), as every library entry defaults to; a fixed 1280x720 left bars
-            // above and below on an iPad.
+            // ml1185: without desktop-size or a game's Resolution, the size every library
+            // entry defaults to (ResolutionChoices.defaultSize: 1408x648 on a 19.5:9 iPhone,
+            // 1280x720 on an iPad and the foldable iPhone).
             var (width, height) = ResolutionChoices.defaultSize()
             if let txt = MadeiraConfig.get("desktop-size") {
                 let p = txt.lowercased().split(separator: "x").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
