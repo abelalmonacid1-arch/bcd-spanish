@@ -42,6 +42,21 @@ Notes for people and agents working on this repository: what it is, how it is ma
 - Apple's Metal Shader Converter is pinned in `build/madeira-d3d12/deps.sh`: the installer package and the macOS and iOS dylibs inside it (currently 4.0 beta 4). The package comes from developer.apple.com (Apple Developer Program). The iOS dylib, `app/Madeira/d3d12/libmetalirconverter.dylib`, is distributed under Apple's agreement and is not committed; place it before building. Moving to a newer converter means updating those hashes (and possibly code, if the API changed); a different converter also invalidates every cached shader.
 - Toolchain changes (Xcode, Homebrew's llvm and meson) are absorbed by the build steps or by commits in the forks (for example Xcode 27's Metal atomics and its `ld` refusing `-z`).
 
+### Following upstream DXMT
+
+Upstream was last read up to `f9bff57` (2026-12-14, after v0.81). Taken from it: `f9beaea`, `830eb41`, `e94c312`, `9839e55`.
+
+- Impression: picking fixes is cheap (four fixes: about 3 minutes of build, no surprises); choosing them is the work. Most of upstream is Direct3D 12 and DXIL, which this repository does not use (`madeira-d3d12` does that), so do not merge; read the `d3d11`, `dxmt`, `winemetal` and DXBC `airconv` commits and pick.
+- A subject missing from our log does not mean the fix is missing: some are in under another commit. Compare the code.
+- Upstream's patches often do not apply (renamed types and enums around the change). Make the same change by hand and keep the author and `(cherry picked from commit … of 3Shain/dxmt)`.
+- Put a fix on every branch that builds the file, then update `build/pins.txt`:
+  - `bcd/main`: 32-bit games' DLLs, and the iOS side of every game (airconv, winemetal, the 32-bit Direct3D 9 frontend);
+  - `bcd/d3d11-src`: 64-bit `d3d11-src.dll` (`src/d3d11`, `src/dxmt`);
+  - `bcd/d3d9-x64`: 64-bit `d3d9-dxmt.dll` (`src/dxmt` too).
+- 64-bit Direct3D 10/11 games run the seed's DLLs, so a fix in `src/d3d11` or `src/dxmt` reaches them only with `env.MADEIRA_DXMT_FRESH = 1` (or `env.MADEIRA_D3D11_SRC = 1`).
+- Upstream is LGPL-2.1-or-later after v0.80: record what was taken in `dxmt/LICENSE-MADEIRA.md`.
+- Push the fork's branches before this repository, or the pins cannot be fetched.
+
 ### Compatibility work
 
 - The main work is finding why a game fails and fixing Wine / FEX / DXMT / the driver layers. Changes land mostly in `app/Madeira`, `build/` (`ntdll-unix`, `win32u-unix`, `wineserver`, `wine12`, …), the forks, and `tests/`.

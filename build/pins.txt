@@ -7,8 +7,8 @@ fex-xtajit64                   FEX                                    66423d3088
 fex-xtajit-wow64               FEX                                    c4f7d9f4bb07a28a2a997432c75155f257f3c33b
 dxmt-base                      dxmt                                   55cecd983b1dc224a9cbd84ed4c682eb26a37ac7
 dxmt-dxgi-src                  dxmt                                   7872a5d41c874e70eb382a6cf5c7dc0473fc90da
-dxmt-d3d11-src                 dxmt                                   fe1ef758795f8c1ce870fc07d42a97ccec6e74b6
-dxmt-d3d9-x64                  dxmt                                   3a0c1e517011ae6b349fb284a5aa61c2dd52639e
+dxmt-d3d11-src                 dxmt                                   e10e93a52aab0973bad11739cc662c5b8aa43255
+dxmt-d3d9-x64                  dxmt                                   eac3b795049d9fd0b2ee5ab0ece8d4546a9f4b65
 wine-vkd3d-msl                 wine                                   de6804c8533c82abbcea085dc128829ecf9ee728
 wine-pe-combase-implicit-mta   wine                                   665e5cf118846aeef92423f6301ae8024cef2752
 wine-pe-dcomp-null             wine                                   0a074e199cd7bee21307c647a8fa254fc7ff8066
