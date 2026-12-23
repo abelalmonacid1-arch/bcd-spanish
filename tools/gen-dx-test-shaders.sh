@@ -9,6 +9,7 @@
 # (tests/dxtests/hlslc.c). That needs the wine submodule's native build tree for the generated parser
 # sources and headers (wine/build-native, which a build clone has). Usage, from anywhere:
 #   tools/gen-dx-test-shaders.sh [wine tree]        (default: <repository>/wine, else ~/madeira-bcd/wine)
+#   HDR=<file>   the header to write (default tests/dxtests/cube_shaders.h)
 set -eu
 R="$(cd "$(dirname "$0")/.." && pwd)"
 W="${1:-${WINE_TREE:-$R/wine}}"
@@ -22,11 +23,11 @@ OUT="${OUT:-$R/build/dx-tests}"
 SRC="$R/tests/dxtests"
 mkdir -p "$OUT/obj"
 
-FLAGS=(-O1 -w -DLIBVKD3D_SHADER_SOURCE -DLIBVKD3D_SOURCE -DWINE_NO_NAMELESS_EXTENSION
+FLAGS=(-O1 -w -DHAVE_STRTOF_L=1 -include xlocale.h -DLIBVKD3D_SHADER_SOURCE -DLIBVKD3D_SOURCE -DWINE_NO_NAMELESS_EXTENSION
        -DHAVE_SYNC_ADD_AND_FETCH=1 -DHAVE_SYNC_BOOL_COMPARE_AND_SWAP=1
        -I"$V/include" -I"$V/include/private" -I"$V/libs/vkd3d-shader" -I"$G" -I"$V" -I"$W/include" -I"$W/build-native/include")
 echo "=== vkd3d-shader for this Mac ==="
-for f in libs/vkd3d-common/debug.c libs/vkd3d-common/error.c libs/vkd3d-common/memory.c libs/vkd3d-common/utf8.c \
+for f in libs/vkd3d-common/debug.c libs/vkd3d-common/error.c libs/vkd3d-common/memory.c libs/vkd3d-common/string.c \
          libs/vkd3d-shader/checksum.c libs/vkd3d-shader/d3d_asm.c libs/vkd3d-shader/d3dbc.c libs/vkd3d-shader/dxbc.c \
          libs/vkd3d-shader/dxil.c libs/vkd3d-shader/fx.c libs/vkd3d-shader/glsl.c libs/vkd3d-shader/hlsl.c \
          libs/vkd3d-shader/hlsl_codegen.c libs/vkd3d-shader/hlsl_constant_ops.c libs/vkd3d-shader/ir.c \
@@ -46,7 +47,7 @@ for t in "vs_main vs_4_0" "ps_main ps_4_0" "vs_main vs_5_0" "ps_main ps_5_0"; do
     "$OUT/hlslc" "$HLSL" "$1" "$2" "$OUT/cube_$2.dxbc"
 done
 
-HDR="$SRC/cube_shaders.h"
+HDR="${HDR:-$SRC/cube_shaders.h}"
 {
     echo "// SPDX-License-Identifier: GPL-3.0-only"
     echo "// Copyright 2026 thebcd69 (BCD)"

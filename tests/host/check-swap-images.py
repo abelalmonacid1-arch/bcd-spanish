@@ -8,8 +8,8 @@ PE section is read() into anonymous memory, because its 4 KB-aligned address and
 512-byte file offset can never be mmapped on 16 KB pages.
 """
 from pathlib import Path
+import re
 import subprocess
-import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
@@ -56,7 +56,8 @@ prelude = r'''
 #include <assert.h>
 #include <signal.h>
 #include <sys/mman.h>
-#include <linux/falloc.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 typedef unsigned long ULONG_PTR;
 typedef long NTSTATUS;
 #define NT_SUCCESS(s) ((s) >= 0)
@@ -84,6 +85,7 @@ ULONG_PTR ios_fex_arena_base_unix = 0x7c00000000ULL, ios_fex_arena_end_unix = 0x
 void *ios_jit_rw_base_global = (void *)0x7000000000ULL;
 void *ios_jit_rx_base_global = (void *)0x119400000ULL;
 size_t ios_jit_pool_size_global = 0x20000000;
+static size_t jit_pool_offset, ios_jit_tail_reserved;
 static int ios_jit_low_overlaps( uintptr_t a, size_t size ) { (void)a; (void)size; return 0; }
 /* Wine's rules: WRITE and WRITECOPY are host-writable, EXEC maps to read here */
 static int get_unix_prot( unsigned char v )
@@ -115,11 +117,6 @@ static void *anon_mmap_fixed( void *a, size_t l, int prot, int flags )
     assert( !(l & host_page_mask) );
     return mmap( a, l, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0 );
 }
-struct fpunchhole { unsigned fp_flags; unsigned reserved; off_t fp_offset; off_t fp_length; };
-#define F_PUNCHHOLE 99
-static int test_fcntl( int fd, int cmd, struct fpunchhole *ph )
-{ (void)cmd; return fallocate( fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, ph->fp_offset, ph->fp_length ); }
-#define fcntl( fd, cmd, arg ) test_fcntl( fd, cmd, arg )
 static unsigned long long ios_swap_footprint_mb( void ) { return 1234; }
 static int cfg_mode = 1;
 static void ios_swap_cfg( int *mode, int *min_mb ) { *mode = cfg_mode; *min_mb = 0; }
@@ -130,6 +127,7 @@ static unsigned long long ios_swap_disk_used( void ) { return 0; }
 '''
 
 glue_stubs = r'''
+static int ios_avail_phys_chromium( void ) { return 0; }   /* defined after the core in virtual_ios.c */
 #undef ios_swap_image_take
 #undef ios_swap_image_map
 static int take_unlocked, map_unlocked, pwrite_locked, pwrite_fail;
@@ -162,30 +160,28 @@ harness = r'''
 static int bad;
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL: %s (line %d)\n", what, __LINE__); bad++; } } while (0)
 
-static char *region( uintptr_t at, size_t len )
+static char *region( size_t len )   /* on a host page, wherever the kernel has room */
 {
-    void *p = mmap( (void *)at, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0 );
-    if (p == MAP_FAILED || p != (void *)at) { printf( "FAIL: cannot map test region at %p (errno %d)\n", (void *)at, errno ); exit( 2 ); }
+    void *p = mmap( NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0 );
+    if (p == MAP_FAILED) { printf( "FAIL: cannot map a test region (errno %d)\n", errno ); exit( 2 ); }
     return p;
 }
-/* "rw-s" etc. and whether the mapping at p is the swap file (inode) */
-static int map_info( const void *p, char perm[5], unsigned long *inode )
+/* "rw" etc. and whether the mapping at p is a file's */
+static int map_info( const void *p, char perm[3], int *file )
 {
-    char line[512];
-    FILE *f = fopen( "/proc/self/maps", "r" );
-    int found = 0;
-    while (f && fgets( line, sizeof(line), f ))
-    {
-        unsigned long lo, hi, off, ino; char pm[5], dev[16];
-        if (sscanf( line, "%lx-%lx %4s %lx %15s %lu", &lo, &hi, pm, &off, dev, &ino ) == 6 && (uintptr_t)p >= lo && (uintptr_t)p < hi)
-        { memcpy( perm, pm, 5 ); *inode = ino; found = 1; break; }
-    }
-    if (f) fclose( f );
-    return found;
+    mach_vm_address_t a = (mach_vm_address_t)(uintptr_t)p;
+    mach_vm_size_t s = 0;
+    vm_region_extended_info_data_t info;
+    mach_msg_type_number_t c = VM_REGION_EXTENDED_INFO_COUNT;
+    mach_port_t obj;
+    if (mach_vm_region( mach_task_self(), &a, &s, VM_REGION_EXTENDED_INFO, (vm_region_info_t)&info, &c, &obj ) != KERN_SUCCESS ||
+        a > (uintptr_t)p) return 0;
+    perm[0] = (info.protection & VM_PROT_READ) ? 'r' : '-'; perm[1] = (info.protection & VM_PROT_WRITE) ? 'w' : '-'; perm[2] = 0;
+    *file = info.external_pager;
+    return 1;
 }
-static unsigned long swap_ino;
-static int is_file_backed( const void *p ) { char pm[5]; unsigned long ino = 0; return map_info( p, pm, &ino ) && pm[3] == 's' && ino == swap_ino; }
-static int is_anon( const void *p ) { char pm[5]; unsigned long ino = 1; return map_info( p, pm, &ino ) && ino == 0; }
+static int is_file_backed( const void *p ) { char pm[3]; int file = 0; return map_info( p, pm, &file ) && file; }
+static int is_anon( const void *p ) { char pm[3]; int file = 1; return map_info( p, pm, &file ) && !file; }
 static void fill( char *p, size_t n, int seed ) { size_t i; for (i = 0; i < n; i++) p[i] = (char)(i * 31 + seed); }
 static int same( const char *p, size_t n, int seed ) { size_t i; for (i = 0; i < n; i++) if (p[i] != (char)(i * 31 + seed)) return 0; return 1; }
 static void reset_tier( void )
@@ -224,7 +220,7 @@ static void test_note( void )
 
 static void test_flush( void )
 {
-    char *r = region( 0x7050000000ULL, 1u << 20 );
+    char *r = region( 1u << 20 );
     char *text = r + 0x4000, *data = r + 0x80000;
     unsigned long long bump0;
     reset_tier();
@@ -247,8 +243,8 @@ static void test_flush( void )
     CHECK( is_anon( r ) && is_anon( r + 0xa0000 ), "header page and the page past the noted range stay anonymous" );
     CHECK( same( r, 1u << 20, 7 ), "every byte of the view intact" );
     {
-        char pm[5]; unsigned long ino;
-        CHECK( map_info( text, pm, &ino ) && pm[0] == 'r' && pm[1] == '-', "protections re-applied (read-only pages)" );
+        char pm[3]; int file;
+        CHECK( map_info( text, pm, &file ) && pm[0] == 'r' && pm[1] == '-', "protections re-applied (read-only pages)" );
     }
     /* a store reaches the file */
     mprotect( data, 0x4000, PROT_READ | PROT_WRITE );
@@ -286,7 +282,7 @@ static void test_flush( void )
 
 static void test_refusals( void )
 {
-    char *r = region( 0x7058000000ULL, 1u << 20 );
+    char *r = region( 1u << 20 );
     reset_tier();
     have_view = 1;
     the_view.base = r; the_view.size = 1u << 20; the_view.protect = SEC_IMAGE;   /* not pure x64 */
@@ -332,7 +328,7 @@ static void test_refusals( void )
 
 static void test_broad_churn_and_census( void )
 {
-    char *r = region( 0x705c000000ULL, 4u << 20 );
+    char *r = region( 4u << 20 );
     int i;
     setenv( "MADEIRA_SWAP_COVERAGE", "broad", 1 );
     ios_swap_config();
@@ -366,15 +362,8 @@ int main( void )
     setenv( "MADEIRA_SWAP_MB", "256", 1 );
     setenv( "MADEIRA_SWAP_COVERAGE", "blocks", 1 );   /* merged free list: given-back ranges lower the bump */
     ios_swap_init();
-    {
-        char pm[5]; unsigned long ino = 0;
-        void *probe = mmap( NULL, 0x4000, PROT_READ, MAP_SHARED, ios_swap_fd, 0 );
-        map_info( probe, pm, &ino );
-        swap_ino = ino;
-        munmap( probe, 0x4000 );
-    }
     unlink( path );
-    if (ios_swap_fd < 0 || !swap_ino) { printf( "FAIL: tier did not start\n" ); return 1; }
+    if (ios_swap_fd < 0) { printf( "FAIL: tier did not start\n" ); return 1; }
     test_switch();
     test_note();
     test_flush();
@@ -385,17 +374,12 @@ int main( void )
 }
 '''
 
-if not sys.platform.startswith('linux'):
-    # fallocate, /proc/self/maps and MAP_FIXED_NOREPLACE, as check-swap-coverage.py
-    print('SKIP: needs Linux; the swap-tier code was extracted but not run')
-    raise SystemExit(0)
-else:
-  with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory() as tmp:
     c = Path(tmp) / 'swapimg.c'
     exe = Path(tmp) / 'swapimg'
     c.write_text(prelude + core + glue_stubs + pend_decl + note_fn + enabled_fn + flush_fn + harness)
     r = subprocess.run(['cc', '-O1', '-Wall', '-Wno-unused-function', '-Werror', '-o', str(exe), str(c)],
-                       capture_output=True, text=True)
+                     capture_output=True, text=True)
     check(r.returncode == 0, 'core + glue compile with -Wall -Werror' + ('' if r.returncode == 0 else ':\n' + r.stderr[-3000:]))
     if r.returncode == 0:
         run = subprocess.run([str(exe)], capture_output=True, text=True)
@@ -406,8 +390,8 @@ else:
         census = [l for l in err.splitlines() if l.startswith('[swap] census file-backed now=')]
         check(census and ' | images=0MB peak=' in census[-1] and 'sections=20' in census[-1], 'census carries the image figures')
         check('[swap] swap-images: 0 MB of image sections in the file' in err and '20 sections moved' in err,
-              'stats line carries the image figures')
-        check('[swap] swap-images: moved 0x7050004000+0x7c000 (image section' in err, 'moves are logged')
+            'stats line carries the image figures')
+        check(re.search(r'\[swap\] swap-images: moved 0x[0-9a-f]+000\+0x7c000 \(image section', err), 'moves are logged')
 
 if failures:
     print('FAILED:')

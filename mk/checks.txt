@@ -32,7 +32,7 @@ python3 tests/host/check-systests.py
 python3 tests/host/check-host-status.py
 
 ## Check the DirectX test programs
-python3 tests/host/check-dx-tests.py
+python3 tests/host/check-dx-tests.py --recompile
 
 ## Check the graphics, sound, video and input tests
 python3 tests/host/check-bcd-tests.py
@@ -45,7 +45,7 @@ python3 tests/host/check-7zip.py
 
 ## Check the runtime installer (downloads, checksums, XNA, PhysX, OpenAL, DirectX June 2010)
 export MINGW="$MINGW_DIR/bin"
-python3 tests/host/check-bcd-runtimes.py
+BCD_CHECK_RUNTIMES_NET=1 python3 tests/host/check-bcd-runtimes.py
 
 ## Check the screen orientation lock
 python3 tests/host/check-bcd-orientation.py
@@ -1343,6 +1343,7 @@ python3 tests/host/check-power-probe.py
 
 ## Check ntdll-sync
 python3 tests/host/check-ntdll-sync.py
+docker run --rm --platform linux/amd64 -v "$PWD:/w:ro" -w /w bcd-host-amd64 python3 tests/host/check-ntdll-sync.py
 
 ## Check the executable-section switches (D2R)
 python3 tests/host/check-shared-section-exec.py
@@ -1488,7 +1489,7 @@ python3 tests/host/check-wow64-token-null-sid.py
 python3 tests/host/check-pool-window-cut.py
 
 ## Check fex-callret-elide
-python3 tests/host/check-fex-callret-elide.py
+uv run --no-project --with unicorn==2.1.4 python3 tests/host/check-fex-callret-elide.py
 
 ## Check fex-callret-small
 python3 tests/host/check-fex-callret-small.py
@@ -1993,3 +1994,30 @@ python3 tools/check-availability-warnings.py --min "$(plutil -extract MinimumOSV
 
 ## Check the build steps
 python3 tests/host/check-mk-steps.py
+
+## Check anonymous store flush
+python3 tests/host/check-anon-store-flush.py
+
+## Check D3D12 view format compatibility
+python3 tests/host/check-d3d12-view-format-compat.py
+
+## Check the Dock's Valve client status
+python3 tests/host/check-dock-client-status.py
+
+## Check the drive cleaner
+python3 tests/host/check-drive-cleaner.py
+
+## Check fastsync
+python3 tests/host/check-fastsync.py
+
+## Check the FEX branch history
+uv run --no-project --with unicorn==2.1.4 python3 tests/host/check-fex-branch-history.py
+
+## Check JIT pairing
+python3 tests/host/check-jit-pairing.py
+
+## Check loader overrides and API sets
+python3 tests/host/check-loader-override-and-apiset.py
+
+## Check the VC++ runtime files
+python3 tests/host/check-vcruntime.py

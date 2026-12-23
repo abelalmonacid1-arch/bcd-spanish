@@ -440,7 +440,6 @@ lines alternate inside the functions BCD took.
 | `tests/host/check-dock-start-screen.py` | portions | 34 | #243 125hz 21; #398 NevesHenry 13 |
 | `tests/host/check-ea-formats.py` | whole file | 194 | #523 ft7t8drgwf-wq 194 |
 | `tests/host/check-ea.py` | portions | 16 | #523 ft7t8drgwf-wq 16 |
-| `tests/host/check-epic-cloud-legendary.py` | whole file | 150 | #443 Tabîrcă Nicolae-Eduard 150 |
 | `tests/host/check-first-process-exiting.py` | whole file | 94 | #461 Ash Hopkins 94 |
 | `tests/host/check-fixed-base-guard.py` | portions | 3 | `8deb759` 125hz 3 |
 | `tests/host/check-guest-ctx.py` | whole file | 82 | #526 ft7t8drgwf-wq 82 |

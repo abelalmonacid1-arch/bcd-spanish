@@ -163,16 +163,12 @@ int main(int argc, char **argv)
             objdump = shutil.which("llvm-objdump") or (subprocess.run(["xcrun", "-f", "llvm-objdump"], capture_output=True, text=True).stdout.strip()
                                                       if shutil.which("xcrun") else "")
             if objdump and (d / "tramp.bin").exists():
-                dis = subprocess.run([objdump, "-D", "-b", "binary", "--triple=aarch64", str(d / "tramp.bin")], capture_output=True, text=True)
-                if dis.returncode != 0:
-                    dis = subprocess.run([objdump, "-D", "--triple=aarch64", "--arch=aarch64", "-b", "binary", str(d / "tramp.bin")],
-                                         capture_output=True, text=True)
-                txt = dis.stdout
-                if "cbnz" in txt:
-                    check(txt.count("mrs\tx18, TPIDRRO_EL0") == 2 and txt.count("str\tx18, [x0]") == 2 and re.search(r"cbnz\tx18, 0x24", txt) is not None,
-                          "llvm-objdump reads the same: two TEB loads, two stores, cbnz x18 to offset 0x24 (the branch back)", txt[-1500:])
-                else:
-                    print("skip: llvm-objdump could not read the raw words here")
+                raw = (d / "tramp.bin").read_bytes()
+                (d / "tramp.s").write_text("".join(".inst 0x%08x\n" % int.from_bytes(raw[i:i + 4], "little") for i in range(0, len(raw) & ~3, 4)))
+                subprocess.run(["cc", "-c", "-arch", "arm64", str(d / "tramp.s"), "-o", str(d / "tramp.o")], check=True)
+                txt = subprocess.run([objdump, "-d", str(d / "tramp.o")], capture_output=True, text=True).stdout
+                check(txt.count("mrs\tx18, TPIDRRO_EL0") == 2 and txt.count("str\tx18, [x0]") == 2 and re.search(r"cbnz\tx18, 0x24", txt) is not None,
+                      "llvm-objdump reads the same: two TEB loads, two stores, cbnz x18 to offset 0x24 (the branch back)", txt[-1500:])
             if platform.machine() == "arm64" and sys.platform == "darwin":
                 check(out.get("run") == "1", "run on this Mac: 100,000 calls each stored the slot's value (the TEB stand-in)", out.get("run"))
                 check(out.get("zero") == "1", "a slot holding 0: the store writes 0 and the call returns (no loop)", out.get("zero"))

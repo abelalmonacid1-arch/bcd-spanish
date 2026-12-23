@@ -24,10 +24,9 @@ ARM64EC farm (BCD_ARM64EC_FARM, default the repository's arm64ec-windows folder 
 
   BCD_ICU_BUILD=1    run tools/build-icu-optin.sh for ARM64EC into a temporary folder first (needs llvm-mingw and the tarball: network, or
                      ICU_TARBALL=<file>; BCD_ICU_WORK=<dir> keeps the downloaded tarball, the source and the host build between runs)
-  BCD_HOST_WINE      a Wine that runs x86-64 programs (CrossOver's bin/wine works): with it, the x86-64 test flavour of the same build
-                     (ICU_TARGET=x86_64-w64-mingw32; BCD_ICU_X64_DIR = a folder with its icuuc.dll, icuin.dll and icu-probe.exe, else built
-                     as above) runs icu-probe.exe, which must answer exactly as expected: the DLLs load, export the names, carry the data.
-                     ARM64EC itself cannot run on a Mac: what a device has to show is listed in the owner's report.
+
+The shipped ARM64EC DLLs then run under the Wine of tests/host/wine (host_wine.py): build/icu-win/icu-probe.c, built for x86-64 against their
+exports, must answer exactly as expected: the DLLs load, export the names, carry the data.
 """
 from pathlib import Path
 import importlib.util
@@ -40,6 +39,8 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / 'tests/host'))
+import host_wine
 ok = True
 
 
@@ -235,45 +236,30 @@ if all((out_dir / n).exists() for n in ('icuuc.dll', 'icuin.dll')) and all((ship
     check('the shipped icuuc-optin.dll and icuin-optin.dll are the built ones',
           all((out_dir / (n + '.dll')).read_bytes() == (shipped_dir / (n + '-optin.dll')).read_bytes() for n in ('icuuc', 'icuin')))
 
-# ---------------------------------------------------------------- the host run (optional): the x86-64 flavour under a Wine
-wine = os.environ.get('BCD_HOST_WINE')
-x64 = os.environ.get('BCD_ICU_X64_DIR')
-if wine and not x64 and (mingw_dir / 'x86_64-w64-mingw32-clang').exists():
-    xt = Path(mk('check-icu-x64-'))
-    work = Path(os.environ.get('BCD_ICU_WORK') or (xt / 'work'))
-    r = sh(['bash', str(root / 'tools/build-icu-optin.sh')], env=dict(os.environ, ICU_TARGET='x86_64-w64-mingw32', MINGW=str(mingw_dir), WORK=str(work), OUT=str(xt / 'out')))
-    check('tools/build-icu-optin.sh ICU_TARGET=x86_64-w64-mingw32 builds the test flavour' if r.returncode == 0 else 'the x86-64 test flavour failed: ' + (r.stderr or r.stdout)[-600:], r.returncode == 0)
-    x64 = str(xt / 'out') if r.returncode == 0 else None
-if wine and x64 and all((Path(x64) / n).exists() for n in ('icuuc.dll', 'icuin.dll', 'icu-probe.exe')):
-    check_dlls('x86-64 test flavour', [Path(x64) / 'icuuc.dll', Path(x64) / 'icuin.dll'], 'x86_64', icu_source)
-    run = Path(mk('check-icu-wine-'))
-    for n in ('icuuc.dll', 'icuin.dll', 'icu-probe.exe'):
-        shutil.copy(Path(x64) / n, run / n)
-    env = dict(os.environ, WINEDEBUG='-all', WINEPREFIX=str(run / 'prefix'), WINEDLLOVERRIDES='winemac.drv=;mscoree,mshtml=')
-    cmd = [wine]
-    cx = re.match(r'(.*/SharedSupport/CrossOver)/', wine)
-    if cx:   # CrossOver's bin/wine is a wrapper that wants a bottle; its loader runs a prefix of ours directly
-        base = cx.group(1)
-        cmd = [base + '/lib/wine/x86_64-unix/wine']
-        env.update(CX_ROOT=base, WINEDLLPATH=base + '/lib/wine', WINELOADER=cmd[0], WINESERVER=base + '/bin/wineserver',
-                   DYLD_FALLBACK_LIBRARY_PATH='%s/lib/x86_64:%s/lib:/usr/lib' % (base, base))
-    try:
-        r = subprocess.run(cmd + ['icu-probe.exe'], cwd=run, env=env, capture_output=True, text=True, errors='replace', timeout=300)
-        got = r.stdout.replace('\r', '')
-        lines = [l for l in got.splitlines() if not l.startswith('info:')]
-        check('host Wine: icu-probe.exe (x86-64) loads icuuc.dll and icuin.dll, runs, and answers all %d expected lines exactly (rc %d)' % (expected.count('\n'), r.returncode),
-              r.returncode == 0 and '\n'.join(lines) + '\n' == expected)
-        if '\n'.join(lines) + '\n' != expected:
-            import difflib
-            print(''.join(difflib.unified_diff(expected.splitlines(True), [l + '\n' for l in lines], 'expected', 'got'))[:1500], r.stderr[:500])
-        info = [l for l in got.splitlines() if l.startswith('info:')]
-        check('the lines that differ by design are all there (%d)' % len(info), len(info) == 5)
-    finally:
-        if 'WINESERVER' in env:
-            subprocess.run([env['WINESERVER'], '-k'], env=env, capture_output=True)
-        shutil.rmtree(run, ignore_errors=True)
-else:
-    print('skip the host run (BCD_HOST_WINE names no wine, or no x86-64 test flavour: build it with ICU_TARGET=x86_64-w64-mingw32, or set BCD_ICU_X64_DIR)')
+# ---------------------------------------------------------------- the host run: an x86-64 program with the shipped DLLs under Wine
+with host_wine.workdir('check-icu-') as work:
+    work = Path(work)
+    libs = []
+    for n in ('icuuc', 'icuin'):
+        shutil.copy(shipped_dir / (n + '-optin.dll'), work / (n + '.dll'))
+        exports = re.findall(r'^\s+Name: (\S+)', sh([str(llvm_readobj), '--coff-exports', str(work / (n + '.dll'))]).stdout, re.M)
+        (work / (n + '.def')).write_text('LIBRARY %s.dll\nEXPORTS\n' % n + ''.join('  %s\n' % e for e in exports))
+        r = sh([str(mingw_dir / 'llvm-dlltool'), '-m', 'i386:x86-64', '-d', str(work / (n + '.def')), '-l', str(work / ('lib%s.a' % n))])
+        check('an x86-64 import library of %s.dll (%d names)' % (n, len(exports)), r.returncode == 0 and exports)
+        libs.append(str(work / ('lib%s.a' % n)))
+    r = sh([str(mingw_dir / 'x86_64-w64-mingw32-clang'), '-std=c11', '-O1', '-DU_DISABLE_RENAMING=1', '-I' + str(work_src / 'common'), '-I' + str(work_src / 'i18n'),
+            '-o', str(work / 'icu-probe.exe'), str(D / 'icu-probe.c'), *libs])
+    check('icu-probe.exe builds for x86-64 (%s)' % (r.stderr.strip()[-600:] or 'clean'), r.returncode == 0)
+    rc, got, err = host_wine.run(work, 'icu-probe.exe')
+    lines = [l for l in got.splitlines() if not l.startswith('info:')]
+    same = '\n'.join(lines) + '\n' == expected
+    check('host Wine: icu-probe.exe (x86-64) loads the shipped icuuc.dll and icuin.dll, runs, and answers all %d expected lines exactly (rc %d)' % (expected.count('\n'), rc),
+          rc == 0 and same)
+    if not same:
+        import difflib
+        print(''.join(difflib.unified_diff(expected.splitlines(True), [l + '\n' for l in lines], 'expected', 'got'))[:1500], err[:500])
+    info = [l for l in got.splitlines() if l.startswith('info:')]
+    check('the lines that differ by design are all there (%d)' % len(info), len(info) == 5)
 
 for t in TEMPS:
     shutil.rmtree(t, ignore_errors=True)

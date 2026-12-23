@@ -115,7 +115,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-wine-mono-') as tmp:
 
         tarball = root / ('build/wine-mono/wine-mono-%s-x86.tar.xz' % version)
         if not tarball.exists():
-            print('NOTE: %s is absent (run build/wine-mono/fetch.sh); the real-tarball run is skipped' % tarball.relative_to(root))
+            check(False, '%s is there (build/wine-mono/fetch.sh)' % tarball.relative_to(root))
         else:
             out = tmp / 'real'
             r = run('unpack', str(tarball), str(out), 'patch')

@@ -966,26 +966,16 @@ int main( int argc, char **argv )
     if (test_mp4_formats( mp4, mp4_size )) return 1;
     if (test_mp4_late_audio( mp4, mp4_size, seconds )) return 1;
     if (test_mp4_refusals()) return 1;
-    if (argc > 1)
     {
         size_t size; uint8_t *mp3 = read_file( argv[1], &size ); double secs = argc > 2 ? atof( argv[2] ) : 0;
         if (!mp3) { printf( "FAIL: cannot read %s\n", argv[1] ); return 1; }
         if (test_mpeg( mp3, size, "real MP3", 3, secs )) return 1;
         free( mp3 );
     }
-    else printf( "SKIP: no real MP3 available (set MADEIRA_TEST_MP3)\n" );
     free( mp2 ); free( wav ); av_free( mp4 );
     return failures ? 1 : 0;
 }
 """
-
-mp3 = os.environ.get("MADEIRA_TEST_MP3")
-if not mp3:
-    for cand in ["/mnt/c/Windows/ImmersiveControlPanel/SystemSettings/Assets/Aria.mp3",
-                 "/mnt/c/Windows/ImmersiveControlPanel/SystemSettings/Assets/Guy.mp3"]:
-        if Path(cand).exists():
-            mp3 = cand
-            break
 
 TAG = "[wg-parser] ml1990 "
 with tempfile.TemporaryDirectory() as t:
@@ -995,17 +985,17 @@ with tempfile.TemporaryDirectory() as t:
                     "-fno-sanitize-recover=undefined", "-I" + str(core.parent), "-I" + str(inc), str(c), "-o", str(exe),
                     str(lib / "libavformat.a"), str(lib / "libavcodec.a"), str(lib / "libswresample.a"),
                     str(lib / "libavutil.a"), "-lm", "-lpthread"], check=True)
-    args = [str(exe)]
-    if mp3:
-        args += [mp3]
+    mp3 = Path(t) / "tone.mp3"   # made by LAME, not by the libraries under test
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3:sample_rate=44100", "-ac", "2",
+                    "-c:a", "libmp3lame", "-b:a", "128k", str(mp3)], check=True)
+    args = [str(exe), str(mp3)]
     env = {k: v for k, v in os.environ.items() if not k.startswith("MADEIRA_")}
     env["ASAN_OPTIONS"] = "symbolize=0:detect_leaks=" + ("0" if sys.platform == "darwin" else "1")   # macOS ASan has no leak detector (it aborts at start-up)
-    if mp3:
-        # first pass: learn the stream's duration from the parser's own connect line
-        probe = subprocess.run(args + ["0"], env=env, capture_output=True, text=True)
-        m = re.search(r"container=mp3 codec=mp3\w* layer=3 .*? duration=(\d+)ms", probe.stderr)
-        assert m, probe.stdout + probe.stderr
-        args += ["%.3f" % (int(m.group(1)) / 1000.0)]
+    # first pass: learn the stream's duration from the parser's own connect line
+    probe = subprocess.run(args + ["0"], env=env, capture_output=True, text=True)
+    m = re.search(r"container=mp3 codec=mp3\w* layer=3 .*? duration=(\d+)ms", probe.stderr)
+    assert m, probe.stdout + probe.stderr
+    args += ["%.3f" % (int(m.group(1)) / 1000.0)]
     out = subprocess.run(args, env=env, capture_output=True, text=True)
     print(out.stdout, end="")
     assert out.returncode == 0, out.stdout + out.stderr

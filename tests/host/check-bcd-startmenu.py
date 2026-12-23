@@ -478,7 +478,7 @@ try:
                       and "C:\\windows\\syswow64\\control.exe" in dumped.stdout, dumped.stdout)
                 break
         else:
-            note("winedump is not built here (wine/build-native/tools/winedump): Wine's dumper was not run")
+            check("winedump is built (wine/build-native/tools/winedump)", False)
 
         # idempotent: a second run writes nothing
         before = {n_: f.read_bytes() for n_, f in files_by_name.items()}

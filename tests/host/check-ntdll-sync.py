@@ -995,7 +995,7 @@ if x86 and 'variant' in results:
         ok = ok and len(got) >= len(want) and all(not mk or g == w for g, w, mk in zip(got, want, mask))
     check(ok, 'the host assembler encodes the bodies as tools/verify-wine-ntdll-sync.py expects')
 else:
-    print('SKIP: not an x86_64 host; the x64 bodies are checked by encoding only (and by the build\'s DLL check)')
+    print('the x64 bodies run in the x86-64 Linux container (mk/checks.txt)')
 
 # critical sections: Wine's code in both builds; the x64 bodies where %gs can be set
 for kind, out in (('stock', stock_out), ('variant', patched_out)):
@@ -1028,7 +1028,7 @@ if x86 and platform.system() == 'Linux' and 'variant' in results:
         check(h is not None and h[:3] == ('ok', '0', '0'),
               'x64 bodies and Wine\'s code mixed on the same critical sections: exclusion kept, no lost wakeup (%s)' % (h,))
 else:
-    print('SKIP: not an x86_64 Linux host; the critical-section bodies are checked by encoding only')
+    print('the x64 critical-section bodies run in the x86-64 Linux container (mk/checks.txt)')
 
 # ---- 4. tools/verify-wine-ntdll-sync.py ------------------------------------------------------
 

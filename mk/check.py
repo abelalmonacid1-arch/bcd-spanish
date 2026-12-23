@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run the checks of mk/checks.txt: each "## <name>" block with bash -e from the repository root after mk/env.sh,
-in parallel. Logs go to build/logs/check/<n>.log; failures are listed at the end.
+in parallel, once mk/check-tools.sh has made what they need. Logs go to build/logs/check/<n>.log; failures are listed at the end.
 
 usage: mk/check.py [-j N] [NAME-SUBSTRING ...]   (only the checks whose name contains one of the substrings)
 """
@@ -54,6 +54,11 @@ def main():
             if not a.names or any(s.lower() in c[0].lower() for s in a.names)]
     if not todo:
         sys.exit("no check matches " + " ".join(a.names))
+    tools = os.path.join(LOGS, "tools.log")
+    with open(tools, "w") as log:
+        if subprocess.run(["bash", "-e", "-c", "source mk/env.sh && source mk/check-tools.sh"], cwd=ROOT,
+                          stdout=log, stderr=subprocess.STDOUT).returncode:
+            sys.exit(open(tools).read()[-2000:] + "\nthe checks' tools could not be made: build/logs/check/tools.log")
     failed = []
     with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
         for n, name, rc, dt in ex.map(run, todo):

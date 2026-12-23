@@ -138,39 +138,42 @@ for prof in ("vs_4_0", "ps_4_0", "vs_5_0", "ps_5_0"):
         continue
     blobs[prof] = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", mm.group(1)))
 want_type = {"vs": 1, "ps": 0}
-for prof, blob in blobs.items():
+def check_program(prof, blob, origin):
+    """The container, its signatures, its program and its constant buffer."""
+    name = "%s (%s)" % (prof, origin)
     problems, chunks = parse_dxbc(blob)
-    check("%s is a DXBC container whose sizes, chunks and checksum add up" % prof, not problems, problems)
-    check("%s has RDEF, ISGN, OSGN and its code chunk (vkd3d-shader writes SHDR for 5.0 too; Wine's d3dcompiler and DXMT take it)" % prof,
+    check("%s is a DXBC container whose sizes, chunks and checksum add up" % name, not problems, problems)
+    check("%s has RDEF, ISGN, OSGN and its code chunk (vkd3d-shader writes SHDR for 5.0 too; Wine's d3dcompiler and DXMT take it)" % name,
           all(k in chunks for k in ("RDEF", "ISGN", "OSGN")) and ("SHDR" in chunks or "SHEX" in chunks), sorted(chunks))
     code = chunks.get("SHDR") or chunks.get("SHEX") or b"\0" * 8
     version, length = struct.unpack_from("<II", code, 0)
     major, minor, ptype = (version >> 4) & 0xF, version & 0xF, version >> 16
-    check("%s is a %s_%d_%d program of %d tokens" % (prof, prof[:2], major, minor, length),
+    check("%s is a %s_%d_%d program of %d tokens" % (name, prof[:2], major, minor, length),
           (ptype, major, minor) == (want_type[prof[:2]], int(prof[3]), 0) and length * 4 == len(code), (hex(version), length, len(code)))
     if prof.startswith("vs"):
-        check("%s takes POSITION, TEXCOORD, COLOR, in the programs' input layout order" % prof,
+        check("%s takes POSITION, TEXCOORD, COLOR, in the programs' input layout order" % name,
               signature_names(chunks["ISGN"]) == ["POSITION", "TEXCOORD", "COLOR"], signature_names(chunks["ISGN"]))
-        check("%s gives SV_Position, TEXCOORD, COLOR to the pixel shader" % prof,
+        check("%s gives SV_Position, TEXCOORD, COLOR to the pixel shader" % name,
               signature_names(chunks["OSGN"]) == ["SV_POSITION", "TEXCOORD", "COLOR"], signature_names(chunks["OSGN"]))
     else:
-        check("%s reads TEXCOORD and COLOR and writes SV_Target" % prof,
+        check("%s reads TEXCOORD and COLOR and writes SV_Target" % name,
               signature_names(chunks["ISGN"]) == ["SV_POSITION", "TEXCOORD", "COLOR"] and signature_names(chunks["OSGN"]) == ["SV_TARGET"],
               (signature_names(chunks["ISGN"]), signature_names(chunks["OSGN"])))
     # the shader samples a texture and has one constant buffer of 64 bytes (the matrix) when it is a vertex shader
     if prof.startswith("vs"):
-        check("%s's constant buffer is the 64-byte matrix" % prof, struct.pack("<I", 64) in chunks["RDEF"])
+        check("%s's constant buffer is the 64-byte matrix" % name, struct.pack("<I", 64) in chunks["RDEF"])
+
+
+for prof, blob in blobs.items():
+    check_program(prof, blob, "cube_shaders.h")
 
 if args.recompile:
     out = Path(tempfile.mkdtemp(prefix="bcd-dxshaders-"))
-    gen = subprocess.run(["bash", str(R / "tools/gen-dx-test-shaders.sh")], env=dict(os.environ, OUT=str(out)), capture_output=True, text=True)
+    gen = subprocess.run(["bash", str(R / "tools/gen-dx-test-shaders.sh")], env=dict(os.environ, OUT=str(out), HDR=str(out / "cube_shaders.h")), capture_output=True, text=True)
     check("tools/gen-dx-test-shaders.sh runs", gen.returncode == 0, gen.stdout + gen.stderr)
     if gen.returncode == 0:
-        for prof, blob in blobs.items():
-            fresh = (out / ("cube_%s.dxbc" % prof)).read_bytes()
-            # the compiler's version number is in the container: compare apart from the checksum and that string
-            check("compiling cube.hlsl again gives %s as it is in the header" % prof,
-                  len(fresh) == len(blob) and sum(a != b for a, b in zip(fresh, blob)) <= 17, "%d vs %d bytes" % (len(fresh), len(blob)))
+        for prof in blobs:
+            check_program(prof, (out / ("cube_%s.dxbc" % prof)).read_bytes(), "compiled now")
 else:
     note("not compiling cube.hlsl again (--recompile does, with Wine's vkd3d-shader built on this Mac)")
 

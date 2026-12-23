@@ -527,7 +527,7 @@ try:
             note("swiftc could not build checkmp4.swift; the MP4 was not decoded: " + c.stderr[-200:])
     else:
         note("not a Mac with swiftc: the MP4 was not decoded")
-    ffmpeg = os.environ.get("FFMPEG")
+    ffmpeg = os.environ.get("FFMPEG") or shutil.which("ffmpeg")
     if ffmpeg and Path(ffmpeg).exists():
         raw = tmp / "wmv.gray"
         r = sh([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(clips / "test.wmv"), "-f", "rawvideo", "-pix_fmt", "gray", str(raw)])
@@ -538,7 +538,7 @@ try:
         good = sum(1 for i, b in enumerate(bars) if abs(b - expected_bars[min(i, 29)]) <= 2 or (i > 0 and abs(b - expected_bars[min(i - 1, 29)]) <= 2))
         check("the WMV decodes (FFmpeg: asf demuxer, wmv2 decoder) to 160x96 pictures with the right progress bars", r.returncode == 0 and 30 <= n <= 32 and good >= n - 1, (r.stderr[-200:], n, bars))
     else:
-        note("FFMPEG=<an ffmpeg with the asf demuxer and wmv2> was not set: the WMV was not decoded")
+        check("an ffmpeg to decode the WMV with (FFMPEG or PATH)", False)
 
     # ---------------------------------------------------------------- 3. the builds
     toolchain = None

@@ -45,7 +45,7 @@ Notes for people and agents working on this repository: what it is, how it is ma
 ### Compatibility work
 
 - The main work is finding why a game fails and fixing Wine / FEX / DXMT / the driver layers. Changes land mostly in `app/Madeira`, `build/` (`ntdll-unix`, `win32u-unix`, `wineserver`, `wine12`, …), the forks, and `tests/`.
-- Every fix comes with a check: `tests/host/`, run by `make check` (about 630 checks in `mk/checks.txt`). A check compiles or runs production code, runs a tool, inspects a built binary, or validates shipped data. Do not write checks that only look for text in the source, project files, documents or lists, or that test a copy of the code written in the test.
+- Every fix comes with a check: `tests/host/`, run by `make check` (about 640 checks in `mk/checks.txt`). A check compiles or runs production code, runs a tool, inspects a built binary, or validates shipped data. Do not write checks that only look for text in the source, project files, documents or lists, or that test a copy of the code written in the test.
 - Per-game settings are in two lists, fetched by the app from `raw.githubusercontent.com/ssig33/bcd-games/main/recommended/` (`app/Madeira/GameRecommendationsSource.swift`, `app/Madeira/BCDCompatibilityLive.swift`). Pushing a list to `main` publishes it:
   - Recommended settings, `recommended/recommendations.json`: environment variables and switches per game, sometimes limited to a build range (`minBuild`). With every change, raise the file's `version` and the changed rule's `version`.
   - Compatibility list, `recommended/compatibility.json` (`tools/prepare-compatibility.py`, `tools/audit-compatibility-inbox.py`): user reports, reviewed. With every change, raise `revision`.
@@ -93,6 +93,7 @@ make check
 
 - Xcode (checked with 27.3), an Apple Development certificate, and the device registered in the team.
 - Homebrew, `uv` and `rustup`. The first step installs the Homebrew formulae it needs (bison, llvm, lld, llvm@22, ninja, meson, cabextract, msitools), llvm-mingw 20260421 under `toolchains/`, the Metal toolchain and Rust's iOS target; a pip cmake for FEX's mingw builds is made in `build/obj/cmake-venv`.
+- For `make check`: a running Docker on arm64 that also runs `linux/amd64` images (Colima does) and shares the repository's folder.
 - Apple's "Metal Shader Converter 4.0 beta 4.pkg" (developer.apple.com, Apple Developer Program), given as `MSC_PKG` the first time. The step checks the library against the hashes in `build/madeira-d3d12/deps.sh`.
 
 ### Steps
@@ -111,6 +112,7 @@ make check
 ### Checks
 
 - `mk/checks.txt` holds the checks, one `## <name>` block of shell commands each. `mk/check.py` runs them in parallel after `mk/env.sh` (logs in `build/logs/check/NNN.log`).
+- `mk/check-tools.sh` runs first and makes what the checks need besides the build: ffmpeg, LLVM 15 and dxc for the Mac, winedump, the Wine Mono archive, and two Docker images. `bcd-host-wine` (`tests/host/wine`) is Wine for arm64 Linux with FEX and runs x86-64 and ARM64EC Windows code (`tests/host/host_wine.py`); `bcd-host-amd64` (`tests/host/amd64`) is x86-64 Linux.
 - Some checks need the archived app (`make build` first). Tests that read sources read the submodules and the worktrees in `build/src`.
 
 ### Prebuilt seed
