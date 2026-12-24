@@ -452,16 +452,20 @@ final class JITCoordinator: ObservableObject {
         connectionProblem = nil
         status = "Checking the device connection and preparing the Developer Disk Image…"
         _ = WireGuardLoopback.shared.ensure()
-        MadeiraBuiltInJIT.send(.prepare(pairingData: pairing)) { [weak self] result in
-            guard let self else { return }
-            busy = false
-            switch result {
-            case .success(let response):
-                txmPresent = response.txmPresent
-                status = response.success ? response.message : nil
-                error = response.success ? nil : helperFailure(response.message)
-            case .failure(let failure):
-                error = failure.localizedDescription
+        RemotePairingPort.find { port in
+            var request = MadeiraJITRequest.prepare(pairingData: pairing)
+            request.rsdPort = port
+            MadeiraBuiltInJIT.send(request) { [weak self] result in
+                guard let self else { return }
+                busy = false
+                switch result {
+                case .success(let response):
+                    txmPresent = response.txmPresent
+                    status = response.success ? response.message : nil
+                    error = response.success ? nil : helperFailure(response.message)
+                case .failure(let failure):
+                    error = failure.localizedDescription
+                }
             }
         }
     }
@@ -491,6 +495,15 @@ final class JITCoordinator: ObservableObject {
         error = nil
         connectionProblem = nil
         status = "BCD's JIT helper is starting…"
+        // Before the WireGuard hand-off: the search connects through the loopback.
+        RemotePairingPort.find { [weak self] port in
+            self?.attachBuiltIn(pairing: pairing, script: script, rsdPort: port,
+                                loopbackAnswered: loopbackAnswered, completion: completion)
+        }
+    }
+
+    private func attachBuiltIn(pairing: Data, script: Data, rsdPort: UInt16?, loopbackAnswered: Bool?,
+                               completion: @escaping (Result<Void, Error>) -> Void) {
         var readinessTimer: Timer?
         var readinessFinished = false
         var enableRequest = MadeiraJITRequest.enable(targetPID: getpid(), pairingData: pairing,
@@ -499,6 +512,7 @@ final class JITCoordinator: ObservableObject {
         // socket to the helper only when spawning a fresh helper (not when joining an active Enable).
         let handedOffWG = !MadeiraBuiltInJIT.willJoinEnable ? WireGuardLoopback.shared.handOff() : nil
         enableRequest.wgPeer = handedOffWG
+        enableRequest.rsdPort = rsdPort
         MadeiraBuiltInJIT.send(
             enableRequest,
             started: { [weak self] in

@@ -14,6 +14,7 @@
 // both back. Log tags: [jit-loopback], [jit-shortcut].
 
 import Darwin
+import dnssd
 import Foundation
 import Network
 import UIKit
@@ -50,7 +51,7 @@ enum LoopbackProbe {
         var isLocalDevVPN: Bool { isVPN && address.hasPrefix("10.7.") }
     }
 
-    private static func target() -> sockaddr_in? {
+    private static func target(port: UInt16 = port) -> sockaddr_in? {
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
@@ -102,7 +103,7 @@ enum LoopbackProbe {
 
     /// Blocks for at most `timeout`; use `check(timeout:completion:)` from the main thread.
     /// `requireVPN` is false only for host tests, whose listeners are on lo0.
-    static func check(timeout: TimeInterval = 0.4, requireVPN: Bool = true) -> Result {
+    static func check(timeout: TimeInterval = 0.4, requireVPN: Bool = true, port: UInt16 = port) -> Result {
         let start = CFAbsoluteTimeGetCurrent()
         func done(_ ok: Bool, _ detail: String) -> Result {
             Result(reachable: ok, milliseconds: (CFAbsoluteTimeGetCurrent() - start) * 1000, detail: detail)
@@ -112,7 +113,7 @@ enum LoopbackProbe {
         if requireVPN, !route.isLocalDevVPN {
             return done(false, "routed via \(route.interface) \(route.address): unexpected local tunnel route")
         }
-        guard var addr = target() else { return done(false, "bad address") }
+        guard var addr = target(port: port) else { return done(false, "bad address") }
         let fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
         guard fd >= 0 else { return done(false, "socket: \(String(cString: strerror(errno)))") }
         defer { close(fd) }
@@ -746,5 +747,96 @@ private final class WireGuardRelayControl: @unchecked Sendable {
             return l
         }
         if lfd >= 0 { Darwin.close(lfd) }
+    }
+}
+
+/// The port this device's remotepairingdeviced listens on, for Built-in StikJIT. iOS gives
+/// the daemon a port when it starts, often but not always 49152 (StikJIT's default), and
+/// the daemon advertises it as `_remotepairing._tcp`. Other devices on the network
+/// advertise the same service, so a port counts only when it answers at 10.7.0.1, which is
+/// this device. Log tag: [jit-port].
+enum RemotePairingPort {
+    /// Calls back with nil when no advertised port answers within `timeout`.
+    static func find(timeout: TimeInterval = 2, completion: @escaping @MainActor (UInt16?) -> Void) {
+        let start = CFAbsoluteTimeGetCurrent()
+        RemotePairingSearch { port, detail in
+            let milliseconds = (CFAbsoluteTimeGetCurrent() - start) * 1000
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    LogStore.shared.log(String(format: "[jit-port] %@ in %.0f ms (%@)",
+                                               port.map { "found \($0)" } ?? "not found, using the default",
+                                               milliseconds, detail))
+                    completion(port)
+                }
+            }
+        }.start(timeout: timeout)
+    }
+}
+
+/// One search. Everything after `start` runs on `queue`; it keeps itself alive until it ends.
+private final class RemotePairingSearch: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "madeira.jit-port")
+    private let completion: (UInt16?, String) -> Void
+    private var refs: [DNSServiceRef] = []
+    private var refused: [UInt16] = []
+    private var alive: RemotePairingSearch?
+
+    init(completion: @escaping (UInt16?, String) -> Void) { self.completion = completion }
+
+    func start(timeout: TimeInterval) {
+        alive = self
+        queue.async { self.browse() }
+        queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+            guard let self else { return }
+            finish(nil, "timed out, advertised but not answering here: \(refused)")
+        }
+    }
+
+    private var context: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
+
+    private func browse() {
+        var ref: DNSServiceRef?
+        let error = DNSServiceBrowse(&ref, 0, 0, "_remotepairing._tcp", "local.", { _, flags, interface, error, name, type, domain, context in
+            guard let context else { return }
+            let search = Unmanaged<RemotePairingSearch>.fromOpaque(context).takeUnretainedValue()
+            guard error == DNSServiceErrorType(kDNSServiceErr_NoError) else {
+                search.finish(nil, "browse error \(error)")
+                return
+            }
+            guard flags & DNSServiceFlags(kDNSServiceFlagsAdd) != 0, let name, let type, let domain else { return }
+            search.resolve(interface, name, type, domain)
+        }, context)
+        guard error == DNSServiceErrorType(kDNSServiceErr_NoError), let ref else {
+            finish(nil, "browse error \(error)")
+            return
+        }
+        refs.append(ref)
+        DNSServiceSetDispatchQueue(ref, queue)
+    }
+
+    private func resolve(_ interface: UInt32, _ name: UnsafePointer<CChar>, _ type: UnsafePointer<CChar>, _ domain: UnsafePointer<CChar>) {
+        guard alive != nil else { return }
+        var ref: DNSServiceRef?
+        let error = DNSServiceResolve(&ref, 0, interface, name, type, domain, { _, _, _, error, _, _, port, _, _, context in
+            guard error == DNSServiceErrorType(kDNSServiceErr_NoError), let context else { return }
+            Unmanaged<RemotePairingSearch>.fromOpaque(context).takeUnretainedValue().check(UInt16(bigEndian: port))
+        }, context)
+        guard error == DNSServiceErrorType(kDNSServiceErr_NoError), let ref else { return }
+        refs.append(ref)
+        DNSServiceSetDispatchQueue(ref, queue)
+    }
+
+    private func check(_ port: UInt16) {
+        guard alive != nil, !refused.contains(port) else { return }
+        let result = LoopbackProbe.check(port: port)
+        if result.reachable { finish(port, result.detail) } else { refused.append(port) }
+    }
+
+    private func finish(_ port: UInt16?, _ detail: String) {
+        guard alive != nil else { return }
+        refs.forEach { DNSServiceRefDeallocate($0) }
+        refs = []
+        completion(port, detail)
+        alive = nil
     }
 }

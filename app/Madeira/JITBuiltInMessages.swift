@@ -32,6 +32,8 @@ struct MadeiraJITRequest: Codable, Sendable {
     var relayControlPort: UInt16? = nil
     /// Maximum lifetime in seconds for `.wgRelay` (safety cap if control socket stays open).
     var relaySeconds: Int? = nil
+    /// The port remotepairingdeviced listens on now (RemotePairingPort); nil: StikJIT's default, 49152.
+    var rsdPort: UInt16? = nil
 
     static func prepare(pairingData: Data) -> MadeiraJITRequest {
         MadeiraJITRequest(operation: .prepare, targetPID: nil,

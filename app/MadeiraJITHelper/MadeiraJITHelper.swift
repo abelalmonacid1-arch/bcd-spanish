@@ -23,6 +23,10 @@ private struct DDIPaths {
 
 private enum StikJIT {
     enum Script { case customBase64(String) }
+    struct Configuration {
+        static let `default` = Configuration()
+        var rsdPort: UInt16 = 49152
+    }
     struct DeviceSecurityState { let isTXMPresent: Bool? }
     enum PreparationStage { case unavailable }
     enum JITReadiness {
@@ -32,11 +36,11 @@ private enum StikJIT {
     }
 
     static var isTXMPresent: Bool? { nil }
-    static func prepareDevice(pairingFile: URL, paths: DDIPaths,
+    static func prepareDevice(pairingFile: URL, paths: DDIPaths, configuration: Configuration,
                               progress: (PreparationStage) -> Void) -> JITReadiness {
         .unreachable(reason: "Built-in JIT works only on a real device, not in the simulator.")
     }
-    static func enableJIT(targetPID: Int32, pairingFile: URL, ddiPaths: DDIPaths,
+    static func enableJIT(targetPID: Int32, pairingFile: URL, ddiPaths: DDIPaths, configuration: Configuration,
                           script: Script, forceScript: Bool,
                           preparationProgress: (PreparationStage) -> Void,
                           progress: (String) -> Void) throws {
@@ -45,7 +49,7 @@ private enum StikJIT {
                         "Built-in JIT works only on a real device, not in the simulator."])
     }
     static func resetCachedDDI(at paths: DDIPaths) throws {}
-    static func isDDIMounted(pairingFile: URL) throws -> Bool { false }
+    static func isDDIMounted(pairingFile: URL, configuration: Configuration) throws -> Bool { false }
 }
 #endif
 
@@ -185,14 +189,16 @@ private enum MadeiraJITWork {
             let pairingURL = root.appendingPathComponent("pairingFile-\(UUID().uuidString).plist")
             try pairingData.write(to: pairingURL, options: .atomic)
             defer { try? manager.removeItem(at: pairingURL) }
+            var configuration = StikJIT.Configuration.default
+            if let port = request.rsdPort { configuration.rsdPort = port }
 
             switch request.operation {
             case .prepare:
                 let readiness = try retryInstalledCryptex(verifyMounted: {
-                    try StikJIT.isDDIMounted(pairingFile: pairingURL)
+                    try StikJIT.isDDIMounted(pairingFile: pairingURL, configuration: configuration)
                 }) {
                     let state = StikJIT.prepareDevice(
-                        pairingFile: pairingURL, paths: paths,
+                        pairingFile: pairingURL, paths: paths, configuration: configuration,
                         progress: { NSLog("[MadeiraJIT] prepare: %@", String(describing: $0)) })
                     if case .preparationFailed(let reason) = state {
                         throw NSError(domain: "MadeiraJITHelper", code: 3,
@@ -228,6 +234,7 @@ private enum MadeiraJITWork {
                     targetPID: targetPID,
                     pairingFile: pairingURL,
                     ddiPaths: paths,
+                    configuration: configuration,
                     script: .customBase64(scriptBase64),
                     forceScript: true,
                     preparationProgress: {
