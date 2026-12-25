@@ -4,7 +4,7 @@
 # Each commit is reachable from a bcd/* branch of its repository.
 # name                         repository                             commit
 fex-xtajit64                   FEX                                    ecfb5dab22ad2f2e56386c70b7ee77d890c90767
-fex-xtajit-wow64               FEX                                    f616f12c9c8f363b0425ac3add127c3a348943a7
+fex-xtajit-wow64               FEX                                    b2f98b4d17786430b183acbeb5eb88cfe43d469f
 dxmt-base                      dxmt                                   55cecd983b1dc224a9cbd84ed4c682eb26a37ac7
 dxmt-dxgi-src                  dxmt                                   7872a5d41c874e70eb382a6cf5c7dc0473fc90da
 dxmt-d3d11-src                 dxmt                                   e10e93a52aab0973bad11739cc662c5b8aa43255

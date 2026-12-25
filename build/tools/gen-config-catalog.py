@@ -3629,8 +3629,9 @@ OVERLAY = {
                 "note": "On (default): the ARM64EC JIT records the code of every image the loader mapped before the JIT was ready "
                         "(kernel32, kernelbase, ucrtbase), so a 64-bit installer's first call into one of them runs. 0 records only "
                         "images mapped later. Read when a program starts."},
-    "env.MADEIRA_FEX_SMC_HOST_GRANULE": {"category": "x86 emulation (FEX)", "title": "Self-modifying code trap per 16 KB host page (64-bit)",
-                "kind": "bool", "default": "0", "sources": ["build/src/fex-xtajit64/Source/Windows/Common/InvalidationTracker.cpp"],
+    "env.MADEIRA_FEX_SMC_HOST_GRANULE": {"category": "x86 emulation (FEX)", "title": "Self-modifying code trap per 16 KB host page",
+                "kind": "bool", "default": "0", "sources": ["build/src/fex-xtajit64/Source/Windows/Common/InvalidationTracker.cpp",
+                                                            "build/src/fex-xtajit-wow64/Source/Windows/Common/InvalidationTracker.cpp"],
                 "note": "Default off (build 1013). 1: arms, lifts and invalidates FEX's SMC write trap per 16 KB iOS host page so a "
                         "writable 4 KB neighbour does not leave the trap off (fixes Persona 5 Royal protector c000001d). Read when a program starts."},
     "env.MADEIRA_FEX_PARK_RIP": {"category": "x86 emulation (FEX)", "title": "Park endless spin-loop threads in background (64-bit)",

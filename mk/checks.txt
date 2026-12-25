@@ -1521,6 +1521,9 @@ python3 tests/host/check-fex-ec-exit-pool.py
 ## Check fex hot smc pages
 python3 tests/host/check-fex-hot-smc-pages.py
 
+## Check FEX's write trap on 16 KB host pages
+python3 tests/host/check-fex-smc-host-granule.py
+
 ## Check fex-alias-xlate-bounds
 python3 tests/host/check-fex-alias-xlate-bounds.py
 
