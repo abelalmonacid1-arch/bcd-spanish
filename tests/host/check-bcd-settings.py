@@ -179,11 +179,14 @@ check(!U.isNewer("0.1.9", version: "0.1.10", build: "10") && U.isNewer("0.1.10",
 check(U.isNewer("v0.2", version: "0.1.570", build: "570") && !U.isNewer("v0.1", version: "0.1.570", build: "570"),
       "updates: a shorter tag compares with zeros")
 check(!U.isNewer("nightly", version: "0.1.570", build: "570"), "updates: a tag without numbers is never newer")
-func answer(_ tag: String, _ page: String = "https://github.com/thebcd69/bcd-games/releases/tag/v0.1.580") -> Data {
+func answer(_ tag: String, _ page: String = "https://github.com/abelalmonacid1-arch/bcd-spanish/releases/tag/v0.1.580") -> Data {
     Data("{\"tag_name\": \"\(tag)\", \"html_url\": \"\(page)\"}".utf8)
 }
+check(BCDUpdateChecker.endpoint.absoluteString == "https://api.github.com/repos/abelalmonacid1-arch/bcd-spanish/releases/latest",
+      "updates: checks releases in this repository")
 if case .success(let r) = U.release(from: answer("v0.1.580"), status: 200) {
-    check(r.version == "0.1.580" && r.page.host == "github.com", "updates: the release's version without its v, and its page")
+    check(r.version == "0.1.580" && r.page.absoluteString == "https://github.com/abelalmonacid1-arch/bcd-spanish/releases/tag/v0.1.580",
+          "updates: the release's version without its v, and its page in this repository")
 } else { check(false, "updates: a release is read") }
 check(U.release(from: Data(), status: 404).failureValue == .noRelease, "updates: 404 (nothing published yet) is a quiet line")
 check(U.release(from: Data("<html>".utf8), status: 200).failureValue == .unreadable, "updates: an unreadable answer is a quiet line")

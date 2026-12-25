@@ -7,8 +7,8 @@ import Combine
 import SwiftUI
 import UIKit
 
-// Updates: whether a newer BCD has been released. BCD asks GitHub's public API which release of
-// ssig33/bcd-games is the newest (no account, no token), once per app start while "Check
+// Updates: whether a newer BCD has been released. BCD asks this repository's GitHub API which
+// release is the newest (no account, no token), once per app start while "Check
 // automatically" is on and whenever someone taps Check for updates, and compares its tag with
 // this copy's version. It never downloads anything: "Go to update" opens the release's page.
 // A failed check (offline, no release published yet, an answer it cannot read) is one quiet
@@ -22,10 +22,10 @@ enum BCDUpdateFailure: Error, Equatable {
 
     var line: String {
         switch self {
-        case .offline: return "BCD couldn't reach GitHub. Try again later."
-        case .noRelease: return "No release is published yet."
-        case .refused(let status): return "GitHub didn't answer this time (\(status))."
-        case .unreadable: return "GitHub's answer couldn't be read."
+        case .offline: return "BCD no pudo conectarse a GitHub. Inténtalo más tarde."
+        case .noRelease: return "Aún no se ha publicado ninguna versión."
+        case .refused(let status): return "GitHub no respondió esta vez (\(status))."
+        case .unreadable: return "No se pudo leer la respuesta de GitHub."
         }
     }
 }
@@ -79,7 +79,7 @@ enum BCDUpdateRules {
         return checker
     }()
     static let autoCheckKey = "bcd.updates.autoCheck"
-    static let endpoint = URL(string: "https://api.github.com/repos/ssig33/bcd-games/releases/latest")!
+    static let endpoint = URL(string: "https://api.github.com/repos/abelalmonacid1-arch/bcd-spanish/releases/latest")!
 
     @Published private(set) var state = State.idle
     /// The newest release GitHub named, once a check succeeded.
@@ -168,7 +168,7 @@ struct BCDUpdateChip: View {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.down.circle.fill").font(.system(size: 12, weight: .bold))
                         .foregroundStyle(BCDStyle.glow)
-                    Text(compact ? "Update" : "Update available").font(BCDStyle.label(12)).lineLimit(1)
+                    Text(compact ? "Actualizar" : "Actualización disponible").font(BCDStyle.label(12)).lineLimit(1)
                 }
                 .fixedSize()                       // whole, even in a crowded bar
                 .padding(.horizontal, 10).padding(.vertical, 6)
@@ -179,8 +179,8 @@ struct BCDUpdateChip: View {
             .buttonStyle(.plain)
             .layoutPriority(1)
             .bcdFocusable("shell.update", cornerRadius: 16, action: open)
-            .accessibilityLabel("Update available")
-            .accessibilityHint("Opens Settings at Updates")
+            .accessibilityLabel("Actualización disponible")
+            .accessibilityHint("Abre Ajustes en Actualizaciones")
         }
     }
 }

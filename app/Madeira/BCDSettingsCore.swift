@@ -35,7 +35,7 @@ enum BCDSettingsSection: String, CaseIterable, Identifiable {
         case .recommended: return "Recommended settings"
         case .all: return "All settings"
         case .developer: return "Developer"
-        case .updates: return "Updates"
+        case .updates: return "Actualizaciones"
         case .about: return "About"
         }
     }
@@ -59,7 +59,7 @@ enum BCDSettingsSection: String, CaseIterable, Identifiable {
         case .recommended: return "Every game BCD has a list for"
         case .all: return "Every option, searchable"
         case .developer: return "The Windows desktop, the log, a controller check"
-        case .updates: return "Whether a newer BCD is out"
+        case .updates: return "Comprueba si hay una nueva versión de BCD"
         case .about: return "Version, credits and licenses"
         }
     }
