@@ -259,9 +259,11 @@ do {
         if line == "pre-pause" { sawPre.signal() }
         if line == "post" { sawPost.signal() }
     }
+    let queue = Mirror(reflecting: tail).children.first { $0.label == "queue" }!.value as! DispatchQueue
     tail.start()
     precondition(sawPre.wait(timeout: .now() + 5.0) == .success, "timeout waiting for pre-pause")
     tail.setDisplayPaused(true)
+    queue.sync {}   // the pause is asynchronous: a read still under way would deliver lines written before it
     appendBytes(Array("hidden-1\nhidden-2\n".utf8), to: path)
     tail.setDisplayPaused(false)
     // The tail resumes on its own queue, so write until a line comes through.
