@@ -477,6 +477,12 @@ python3 tests/host/check-native-unaligned.py
 ## Check srv doorbell
 python3 tests/host/check-srv-doorbell.py
 
+## Check the doorbell's summary bitmap
+python3 tests/host/check-srv-doorbell-l1.py
+
+## Check parallel zstd decoding of Steam chunks
+python3 tests/host/check-zstd-parallel.py
+
 ## Check swap coverage
 python3 tests/host/check-swap-coverage.py
 
