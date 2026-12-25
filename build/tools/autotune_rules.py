@@ -2259,8 +2259,10 @@ RULES = [
         # attempt only cost a start. Without the line the engine says "stuck" once x64-image-nocopy is tried or set.
         # Spelunky 2's 558 MiB exe (J2YJF8) is over the bar as well; BeamNG.drive's 265 MiB DLL (PEVMEQ) and every
         # smaller image keep this rule.
+        # The split pool is on by default: a log with any "[pool-split]" line had it, and the line would change nothing.
         "imageMaxMB": 300,
         "all": [s("[jit-pool] EXHAUSTED")],
+        "none": [s("[pool-split]")],
         "reason": "The JIT pool was smaller than usual and filled up while the game loaded; a split "
                   "pool is about 880 MB.",
         "evidence": ["counter-strike-2-owner-2026-10-20 (pool-split by hand started it)",
@@ -7675,9 +7677,7 @@ RULES = [
         "all": [s("[jit-pool] EXHAUSTED (image", since_launch=True),
                 s("[jit-pool]", "wined3d.dll", "no JIT-pool copy for executable section .text", since_launch=True),
                 s("NtMapViewOfSection status=c0000017 proc=eadesktop.exe", since_launch=True)],
-        "none": [s("[game-cfg]", "pool-split=1", since_launch=True), s("[game-cfg]", "pool-split = 1", since_launch=True),
-                 s("[pool-split] the second region landed at", since_launch=True),
-                 s("[pool-split]", "second region ready", since_launch=True)],
+        "none": [s("[pool-split]", since_launch=True)],
         "reason": "The EA app ran out of space for translated code while loading Wine's graphics library. A split JIT pool may help this load. The browser's separate address-space shortage can still prevent startup.",
         "evidence": ["ea-launcher-jit-pool-exhausted-with-single-region-2026-11-29 (Send Log 1VPYX7, build 721)"],
     },

@@ -6,8 +6,7 @@
  "matched": [
   "gta-enhanced-system-vcrt-entry-invalid",
   "app-dll-shadow-vcruntime",
-  "x64-image-nocopy",
-  "pool-split-exhausted"
+  "x64-image-nocopy"
  ],
  "dialogs": [
   "Error"

@@ -214,7 +214,7 @@ enum StikJITHelper {
     /// This app run's pool exists. The debugger detaches right after the pool is
     /// made, by design, so from then on "no debugger attached" is the normal state.
     private(set) static var poolTaken = false
-    /// madeira-bcd split pool (`pool-split = 1`): the pool offsets [off, end) that
+    /// madeira-bcd split pool (`pool-split`, on by default): the pool offsets [off, end) that
     /// lie between its two debugger regions (the main thread's stack and our
     /// PROT_NONE placeholders). ContentView exports it as WINE_IOS_JIT_HOLE; ntdll
     /// never hands it out. nil for a pool of one region.
@@ -664,11 +664,10 @@ enum StikJITHelper {
         // next allocation of this size is the debugger's.
         var plugs: [(vm_address_t, vm_size_t)] = []
         // madeira-bcd split pool switch (see SPLIT POOL below); the census reads it too.
-        let splitValue = (MadeiraConfig.gameValue("pool-split") ?? MadeiraConfig.get("pool-split") ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let splitPool = PoolSplitRules.on(MadeiraConfig.gameValue("pool-split") ?? MadeiraConfig.get("pool-split"))
         // Opt-in: keep page-sized remainders in A/B instead of discarding up to
         // 16MB from each free run. The requested A+B budget and region C stay unchanged.
-        let pageFit = ["1", "on", "true", "yes"].contains(splitValue)
+        let pageFit = splitPool
             && ["1", "on", "true", "yes"].contains((MadeiraConfig.gameValue("pool-page-fit")
                 ?? MadeiraConfig.get("pool-page-fit") ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
@@ -848,7 +847,7 @@ enum StikJITHelper {
             let singleFit = largest < vm_address_t(poolSize)
                 ? poolRunSize(available: largest, wanted: vm_address_t(poolSize), pageFit: pageFit)
                 : vm_address_t(poolSize)
-            if ["1", "on", "true", "yes"].contains(splitValue) && windowHeld && !pairOff && singleFit < vm_address_t(poolSize) {
+            if splitPool && windowHeld && !pairOff && singleFit < vm_address_t(poolSize) {
                 // Where the single-region request lands: first-fit, past ml1040's plugs
                 // (holes below the placeholder, only when a hole above it fits).
                 let steered = earlyPoolBase != 0 && holes.contains { $0.base + $0.size > earlyPoolBase && $0.size >= singleFit }
@@ -1296,8 +1295,8 @@ enum StikJITHelper {
             StikJITHelper.poolLow = (rx: Int(low.base), size: Int(low.size))
         }
 
-        // madeira-bcd SPLIT POOL: `pool-split = 1` in the game's own file or in
-        // bcd.cfg. Off by default; nothing below runs without it.
+        // madeira-bcd SPLIT POOL: on by default; `pool-split = 0` in the game's own
+        // file or in bcd.cfg turns it off, and then nothing below runs.
         //
         // Executable memory can only come from the debugger and can only live in
         // the low band under the dyld shared region (0x180000000): everything from
@@ -1314,10 +1313,10 @@ enum StikJITHelper {
         // WINE_IOS_JIT_HOLE tells ntdll never to hand out the part in between.
         // Costs the second region's size in footprint (debugger-blessed pages are
         // dirty from birth) -- the total stays within the requested pool size.
-        // (splitValue is read before the hole census, which uses it for pool-pair.)
+        // (splitPool is read before the hole census, which uses it for pool-pair.)
         poolHole = nil
         poolHole2 = nil
-        if ["1", "on", "true", "yes"].contains(splitValue) {
+        if splitPool {
             if poolSize >= requestedPoolSize {
                 LogStore.shared.log("[pool-split] the pool got its full \(poolSize >> 20)MB in one region — no split needed")
             } else if let second = pairSecond ?? takeSecondRegion(above: rxAddrV + vm_address_t(poolSize), want: requestedPoolSize - poolSize, pageFit: pageFit,
@@ -2273,6 +2272,14 @@ extension StikJITHelper {
                     level: inside && bad == 0 ? .success : .error)
             }
         }
+    }
+}
+
+/// Whether the JIT pool may take a second region above the main thread's stack (tests/host/check-pool-split.py compiles it alone).
+enum PoolSplitRules {
+    /// On unless the `pool-split` line says otherwise. Every supported device gives an app about 6 GB or more, which holds the full pool.
+    static func on(_ value: String?) -> Bool {
+        !["0", "off", "false", "no"].contains((value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
 }
 

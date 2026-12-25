@@ -2447,7 +2447,7 @@ struct ContentView: View {
                 setenv("WINE_IOS_JIT_RX", String(format: "%lx", Int(bitPattern: pool.rx)), 1)
                 setenv("WINE_IOS_JIT_RW", String(format: "%lx", Int(bitPattern: pool.rw)), 1)
                 setenv("WINE_IOS_JIT_SIZE", String(format: "%lx", pool.size), 1)
-                // madeira-bcd split pool (pool-split = 1): the pool offsets between its two
+                // madeira-bcd split pool (pool-split): the pool offsets between its two
                 // debugger regions, which ntdll never hands out (StikJITHelper.poolHole).
                 if let hole = StikJITHelper.poolHole {
                     setenv("WINE_IOS_JIT_HOLE", String(format: "%lx:%lx", hole.off, hole.end), 1)

@@ -7,7 +7,6 @@
   "ea-launcher-jit-pool-exhausted-after-split-miss",
   "chromium-soft-pool-arena-collision",
   "x64-image-nocopy",
-  "pool-split-exhausted",
   "pool-split-second-region-miss"
  ],
  "dialogs": [],

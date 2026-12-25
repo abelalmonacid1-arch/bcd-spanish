@@ -8,8 +8,7 @@
   "chromium-top-window-reserve",
   "sc-pa-pools-missing",
   "rockstar-chain-pool-group",
-  "x64-image-nocopy",
-  "pool-split-exhausted"
+  "x64-image-nocopy"
  ],
  "next": [
   "env.MADEIRA_SRV_POLLOUT_GUARD = 1"

@@ -212,7 +212,7 @@ static int ios_jit_mapping_count = 0;
  * collision risk. */
 static size_t jit_pool_offset = 0;
 
-/* madeira-bcd SPLIT POOL (StikJITHelper.swift, `pool-split = 1` in bcd.cfg
+/* madeira-bcd SPLIT POOL (StikJITHelper.swift, `pool-split` in bcd.cfg
  * or in a game's own file).
  *
  * Host-executable JIT memory can only live in the low band below the dyld

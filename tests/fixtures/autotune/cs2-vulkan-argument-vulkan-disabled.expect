@@ -7,7 +7,6 @@
  "matched": [
   "cs2-vulkan-argument-with-vulkan-off",
   "x64-image-nocopy",
-  "pool-split-exhausted",
   "pool-split-second-region-miss",
   "x64-null-fault-diag"
  ],

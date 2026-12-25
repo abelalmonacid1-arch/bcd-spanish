@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Split JIT pool (pool-split = 1) and POISONED-range salvage in virtual_ios.c; no Wine runs.
+"""Split JIT pool (pool-split) and POISONED-range salvage in virtual_ios.c; no Wine runs.
 
 GTA V Enhanced on an iPhone 17 Pro Max (logs 2026-10-02 16:00 / 16:19 / 16:33): the
 low band [0x148000000, 0x180000000) is split by the main thread's stack, the pool shrank
@@ -16,10 +16,13 @@ IOS_POOL_IN_HOLE, ios_pool_tail_unreserve, ios_pool_execable_runs) and checks:
     the hole and never overlaps two live ranges, with and without a split;
   - a refused carve that jumped the hole gives its reservation back only while no later
     carve sits on top of it; unsplit it is the old fetch-and-sub;
+  - the app's switch (PoolSplitRules in app/Madeira/StikJITHelper.swift, compiled with swiftc): on without
+    a line, off with 0;
   - the executable runs of a POISONED range: the 16 KB RW pages are cut out, runs under
     64 KB and unmapped gaps are dropped, a nonsense region answer stops the walk.
 """
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -413,3 +416,22 @@ with tempfile.TemporaryDirectory() as t:
     out = subprocess.run([str(exe)], capture_output=True, text=True)
     print(out.stdout, end='')
     assert out.returncode == 0, out.stderr
+
+swift = (root / 'app/Madeira/StikJITHelper.swift').read_text()
+rules = swift[swift.index('enum PoolSplitRules {'):]
+rules = rules[:rules.index('\n}\n') + 3]
+if not shutil.which('swiftc'):
+    print('SKIP: no swiftc for the switch')
+else:
+    with tempfile.TemporaryDirectory() as t:
+        main = Path(t) / 'main.swift'
+        main.write_text('import Foundation\n' + rules + '''
+for (value, want) in [(nil, true), ("", true), ("1", true), ("on", true), ("0", false), (" Off ", false), ("false", false), ("no", false)] as [(String?, Bool)]
+where PoolSplitRules.on(value) != want {
+    print("FAIL: pool-split = \\(value ?? "(no line)")")
+    exit(1)
+}
+print("PASS: the pool splits by default; pool-split = 0 keeps one region")
+''')
+        subprocess.run(['swiftc', '-o', str(Path(t) / 'switch'), str(main)], check=True)
+        subprocess.run([str(Path(t) / 'switch')], check=True)

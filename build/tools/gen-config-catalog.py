@@ -2405,11 +2405,11 @@ OVERLAY = {
     "env.MADEIRA_PROMOTE": {"title": "Hold the display at its maximum rate"},
     # madeira-bcd: GTA V Enhanced's Social Club (StikJITHelper.swift, process_ios.c, virtual_ios.c).
     "pool-split": {"category": "Memory & JIT pool", "title": "Split JIT pool around the main thread's stack",
-                "kind": "bool", "default": "0",
-                "note": "1: when the pool would shrink below its size (pool, 896 MB by default) because the main "
+                "kind": "bool", "default": "1",
+                "note": "On (default): when the pool would shrink below its size (pool, 896 MB by default) because the main "
                         "thread's stack splits the only executable band, the free run above the stack becomes a "
                         "second debugger region and both form one pool (about 880 MB instead of 560-630 MB). Costs "
-                        "the second region's size in memory. Off by default; read at launch, the game's own file "
+                        "the second region's size in memory. 0: one region. Read at launch, the game's own file "
                         "wins."},
     # ajan27 (log round 2026-10-24, thebcd69/bcd-games#16 by le0-VV): read in StikJITHelper.takeSecondRegion; Minecraft Dungeons II's list sets it.
     "pool-split-retry": {"category": "Memory & JIT pool", "title": "Split JIT pool: ask again when the second region misses",

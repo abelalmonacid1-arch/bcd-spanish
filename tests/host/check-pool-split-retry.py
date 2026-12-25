@@ -13,8 +13,7 @@ free run below the run it wants, then asks the debugger for the region, which al
 between (another thread frees a block below), the region lands elsewhere and the pool stays one region (560-630 MB instead of
 about 880 MB). With `pool-split-retry = 1` in the game's file the landing is released and the request repeated, the lower runs
 plugged afresh, up to three attempts in all; a missing region, a failed release or a third miss end as before. Without the line
-there is one attempt: the same code, the same log lines. It is read only by this function, so only a game with pool-split on
-(and the line) can reach it.
+there is one attempt: the same code, the same log lines. It is read only by this function.
 
 This does NOT touch the first region's placement loop (the BAD POOL re-rolls: Slay the Spire 2, where the free hole starts inside the
 unheld 0x140000000 window); that is a different path.

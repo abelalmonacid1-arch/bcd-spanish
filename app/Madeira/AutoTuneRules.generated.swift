@@ -4408,6 +4408,13 @@ enum AutoTuneBuiltInRules {
    "pool-split = 1"
   ],
   "noRetry": true,
+  "none": [
+   {
+    "has": [
+     "[pool-split]"
+    ]
+   }
+  ],
   "priority": 11,
   "reason": "The JIT pool was smaller than usual and filled up while the game loaded; a split pool is about 880 MB."
  },
@@ -15986,28 +15993,7 @@ enum AutoTuneBuiltInRules {
   "none": [
    {
     "has": [
-     "[game-cfg]",
-     "pool-split=1"
-    ],
-    "sinceLaunch": true
-   },
-   {
-    "has": [
-     "[game-cfg]",
-     "pool-split = 1"
-    ],
-    "sinceLaunch": true
-   },
-   {
-    "has": [
-     "[pool-split] the second region landed at"
-    ],
-    "sinceLaunch": true
-   },
-   {
-    "has": [
-     "[pool-split]",
-     "second region ready"
+     "[pool-split]"
     ],
     "sinceLaunch": true
    }
