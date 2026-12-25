@@ -735,6 +735,40 @@ Taken on 2026-12-08 from Madeira's open pull requests and recent commits (`willf
 | `tests/host/test-audio-clock-guard.sh` | whole file | 9 | #655 TimmyTurner51 9 |
 | bcd-wine commit `45ed483b88e` on `bcd/main` | portions | 91 | #656 TimmyTurner51 (Wine `server/thread.c` hunk) 91 |
 
+Taken on 2026-12-25 from Madeira's main (read up to `f19336c`, 2026-12-24), one commit each, with the author kept and the Madeira commit named in the
+commit's log; under GPL-3.0-or-later with the Madeira Converter Exception (the lines in `build/ntdll-unix` and `build/wineserver`: LGPL-2.1-or-later, as
+those Wine files):
+
+- `c84938a` (Guillaume Demay): the NSI table cache holds 32 tables.
+- `3293081` (Guillaume Demay): wineserver skips idle doorbell words by a summary bitmap.
+- `d6bd326` (Guillaume Demay): zstd chunks are decompressed in parallel per thread.
+- `8d3dbe8` (Guillaume Demay): LogTail scans lines linearly and reuses its read buffer; the check is adapted to this fork's hidden lines.
+- `0a2e6ed` (#516, 125hz), two parts: the x18 trampolines start on the page after a shifted image, and FEX's allocator lock sleeps (`willfaust/rpmalloc`
+  `7e2bc6c`). The checks are this fork's.
+- `eb0da2e` (#517, 125hz), two parts: FEX records the images loaded before its trackers exist (`willfaust/FEX` `c306f03`), and a 64-bit image based between
+  4 GB and the start of the address space runs through a window (`willfaust/FEX` `9ca5b08`). The checks are this fork's.
+
+Counted as above (lines added):
+
+| File | Taken | Lines | Source, author, lines |
+|---|---|---|---|
+| `app/Madeira/LogTail.swift` | portions | 11 | `8d3dbe8` Guillaume Demay 11 |
+| `app/Madeira/SwiftSteam/zstd_edu.c` | portions | 7 | `d6bd326` Guillaume Demay 7 |
+| `build/ntdll-unix/nsi_network_ios.c` | portions | 2 | `c84938a` Guillaume Demay 2 |
+| `build/ntdll-unix/signal_arm64_ios.c` | portions | 30 | `eb0da2e` (#517) 125hz 30 |
+| `build/ntdll-unix/virtual_ios.c` | portions | 35 | `eb0da2e` (#517) 125hz 24, `0a2e6ed` (#516) 125hz 11 |
+| `build/wineserver/fd_ios.c` | portions | 21 | `3293081` Guillaume Demay 21 |
+| `tests/host/check-log-tail.py` | portions | 210 | `8d3dbe8` Guillaume Demay 210 |
+| `tests/host/check-nsi-network.py` | portions | 42 | `c84938a` Guillaume Demay 42 |
+| `tests/host/check-srv-doorbell-l1.py` | whole file | 287 | `3293081` Guillaume Demay 287 |
+| `tests/host/check-zstd-parallel.py` | whole file | 488 | `d6bd326` Guillaume Demay 488 |
+| bcd-fex commits `69d6e6f10f` and `a606720903` on `bcd/xtajit64` | portions | 35 | willfaust/FEX `c306f03` 125hz 19, `9ca5b08` 125hz 16 |
+| rpmalloc commits `8802ff5f51` (`bcd/xtajit64`) and `13b6dd10d0` (`bcd/xtajit-wow64`) | portions | 72 | willfaust/rpmalloc `7e2bc6c` 125hz 72 |
+
+Two changes follow Madeira's with this fork's own code (no identical lines): `b0742a7` (#518, ft7t8drgwf-wq), the write trap on self-modifying code per 16 KB
+host page, for 32-bit programs, is bcd-fex commit `b2f98b4d17` on `bcd/xtajit-wow64`, the code of Ascension1634 (thebcd69/bcd-games pull request #95); and
+`5eda916` (#515, 125hz), Epic games started by a process named `EpicGamesLauncher.exe`, runs BCD Host under that name.
+
 Vulkan for 32-bit programs (2026-11-14, build 660) is BCD's own work on that route and on Wine's own WoW64 Vulkan path; Madeira has no 32-bit
 Vulkan and no Madeira code was taken for it. bcd-wine commit `45ed483b88e` on `bcd/main` changes Wine's `dlls/winevulkan` (the generator `make_vulkan`, the
 generated `vulkan_thunks.c`, `vulkan.c`, `vulkan_private.h`) and `dlls/win32u/vulkan.c` in the checked-out tree at build time: the text it writes and

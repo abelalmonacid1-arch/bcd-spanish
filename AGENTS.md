@@ -6,7 +6,7 @@ Notes for people and agents working on this repository: what it is, how it is ma
 
 - A fork of BCD, which was published at `thebcd69/bcd-games` (now deleted). BCD is itself a fork of Madeira (https://github.com/willfaust/Madeira, by Will Faust and contributors), which is still public.
 - BCD runs Windows games on iPhone and iPad: Wine, FEX-Emu (x86 emulation on ARM64EC), DXMT and KosmicKrisp / MoltenVK (Direct3D and Vulkan on Metal), and a headless Steam client (BCD Dock).
-- The last BCD release merged here is 0.1.1023 (2026-12-19). Its Madeira base is Madeira commit 279fd0f8 (2026-10-15); later Madeira changes are not merged.
+- The last BCD release merged here is 0.1.1023 (2026-12-19). Its Madeira base is Madeira commit 279fd0f8 (2026-10-15); later Madeira changes are ported one by one (see "Following Madeira").
 - The submodules are BCD's forks, re-hosted from local clones after the originals were deleted:
 
 | Path | Upstream project | Repository | Branch pinned by `main` |
@@ -56,6 +56,34 @@ Upstream was last read up to `f9bff57` (2026-12-14, after v0.81). Taken from it:
 - 64-bit Direct3D 10/11 games run the seed's DLLs, so a fix in `src/d3d11` or `src/dxmt` reaches them only with `env.MADEIRA_DXMT_FRESH = 1` (or `env.MADEIRA_D3D11_SRC = 1`).
 - Upstream is LGPL-2.1-or-later after v0.80: record what was taken in `dxmt/LICENSE-MADEIRA.md`.
 - Push the fork's branches before this repository, or the pins cannot be fetched.
+
+### Following Madeira
+
+Upstream (`willfaust/Madeira`) was last read up to `f19336c` (2026-12-24, 0.3.6). BCD had ported v0.2.0 (`5fda6a0`) and later pull requests by hand; `THIRD-PARTY-NOTICES.md` ("Code from Madeira after BCD's fork") records everything taken.
+
+- Pick changes; do not merge. Both sides changed the same files, upstream's Wine is 11.x (ours is 12.0-rc2), and since 0.3.0 upstream publishes large squashed commits, so one commit often holds several unrelated changes: take the part that is wanted.
+- Compare the code before porting. A change can already be here under another commit, in a fork's branch or as BCD's own version, and a patch that applies cleanly does not show that it is missing.
+- Import one change at a time, one commit each. The message says what the change does and names the Madeira commit with its full hash:
+  - upstream's code: keep the author and add `(cherry picked from commit <hash> of willfaust/Madeira)`; when only a part was taken, say which;
+  - our own code for the same purpose: our author, and say which commit it follows.
+- Changes to FEX-Emu, rpmalloc, DXMT or Wine come from Madeira's forks (`willfaust/*`, now `camhoc/*`). Commit them on every fork branch that builds the file, move the pins, and name the fork's commit too. FEX has two: `bcd/xtajit64` (64-bit) and `bcd/xtajit-wow64` (32-bit). Push the forks before this repository.
+- When a change spans ntdll and FEX, import both halves in one commit.
+- Many of upstream's checks only look for text in the source; write one that compiles or runs the code instead, and register it in `mk/checks.txt`.
+- Give switches read only in a variant branch an entry in `build/tools/gen-config-catalog.py`.
+- Record what was taken in `THIRD-PARTY-NOTICES.md` and copy it to `app/Madeira/legal/THIRD-PARTY-NOTICES.md`.
+
+Decided on so far, up to `f19336c`:
+
+| Madeira commit | Decision |
+| --- | --- |
+| `c84938a`, `3293081`, `d6bd326`, `8d3dbe8` | taken |
+| `0a2e6ed` | taken: x18 trampoline placement, FEX's allocator lock; on hold: the swap policy and keeping the 32-bit window |
+| `eb0da2e` | taken: images loaded before FEX's trackers, images based just above 4 GB |
+| `b0742a7` | taken for 32-bit programs with this fork's own code (`MADEIRA_FEX_SMC_HOST_GRANULE`, off by default); the rest was here |
+| `5eda916` | taken: `EpicGamesLauncher.exe` as an Epic game's parent, through BCD Host (`MADEIRA_EPIC_LAUNCHER_PARENT`, on by default) |
+| `da5e45d`, `f80b1a6`, `401a927`, `10df6a1`, `1e3d800`, `d2548fe`, `d0cd68c` | not needed: what matters here is present |
+| `8b52c18` | not needed: the failure cannot occur here |
+| `bf21695` | not taken: not worth its cost |
 
 ### Compatibility work
 
