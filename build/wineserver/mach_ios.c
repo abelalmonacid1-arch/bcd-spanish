@@ -1031,6 +1031,14 @@ static int ios_ctx_fp_enabled(void)
     return enabled;
 }
 
+static int ios_ctx_frame_enabled(void)
+{
+    /* On by default: a thread parked inside a syscall reports its saved syscall frame, the program's own registers and stack.
+     * MADEIRA_CTX_FRAME=0: it reports the host code it is executing. */
+    const char *e = getenv( "MADEIRA_CTX_FRAME" );
+    return !(e && e[0] == '0');
+}
+
 int ios_fill_thread_context( struct thread *thread,
                              struct context_data *native,
                              struct context_data *wow )
@@ -1048,18 +1056,11 @@ int ios_fill_thread_context( struct thread *thread,
      * it for ever, with the server stopped (Requiem froze in 3 of 3 sessions, Counter-Strike Nexon too: the [main-stall]
      * dumps show the server thread in getenv under this function and the halted thread inside libc). The values are the
      * same ones, read a few microseconds earlier; the lines are the same ones, printed a few microseconds later. */
-    static int ctx_frame_env = -1;
-    int ctx_fp, keep_hold, n_frame_line = 0;
+    int ctx_frame, ctx_fp, keep_hold, n_frame_line = 0;
     uint64_t frame_line[5] = { 0 };   /* mach_pc, sp, frame, frame_pc, frame_sp of the [ctx-frame] line */
 
     if (thread->unix_pid == -1 || thread->unix_tid == (unsigned int)-1) return 0;
-    if (ctx_frame_env < 0)
-    {
-        /* MADEIRA_CTX_FRAME=1: a thread parked inside a syscall reports its saved syscall frame (ml716, below; opt-in while
-         * unproven). Read once. */
-        const char *e = getenv( "MADEIRA_CTX_FRAME" );
-        ctx_frame_env = (e && e[0] == '1') ? 1 : 0;
-    }
+    ctx_frame = ios_ctx_frame_enabled();
     ctx_fp = ios_ctx_fp_enabled();
     keep_hold = ios_pending_persistent_hold == thread && ios_real_suspend_enabled() && rs_flag_ok( thread, "capture" );
     if (mach_port_extract_right( mach_task_self(), thread->unix_tid,
@@ -1111,7 +1112,7 @@ int ios_fill_thread_context( struct thread *thread,
 
     /* Inside a syscall the live vector registers belong to Unix code, which may have
      * clobbered them; the dispatcher saved the guest's at entry. Same validation as the
-     * ml716 frame substitution below, but not behind its opt-in: only FP is replaced.
+     * ml716 frame substitution below, but not behind its switch: only FP is replaced.
      * A Unix call saves only q8-q15 in that frame, so inside one, q0-q7 are the values of
      * the thread's last syscall. */
     if (have_native && thread->teb && (native->flags & SERVER_CTX_FLOATING_POINT))
@@ -1155,11 +1156,11 @@ int ios_fill_thread_context( struct thread *thread,
      * RtlIsEcCode() is deliberately not called here: that is a PE-side export and this is
      * native Unix code (ml613). The frame PC is classified later, in the EC wrapper.
      *
-     * Opt-in via MADEIRA_CTX_FRAME=1 while it is unproven. Every validation failure falls
-     * through to the old behaviour rather than inventing state. */
+     * MADEIRA_CTX_FRAME=0 turns it off. Every validation failure falls through to the
+     * registers read above rather than inventing state. */
     if (have_native)
     {
-        if (ctx_frame_env && thread->teb)
+        if (ctx_frame && thread->teb)
         {
             uint64_t frame = 0, kstack = 0;
             uint64_t sp = native->ctl.arm64_regs.sp;

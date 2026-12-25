@@ -11812,6 +11812,11 @@ enum AutoTuneBuiltInRules {
     "has": [
      "[madeira-env] game MADEIRA_CTX_FRAME=1"
     ]
+   },
+   {
+    "has": [
+     "[ctx-frame] ml716"
+    ]
    }
   ],
   "outcomes": [

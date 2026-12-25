@@ -1456,6 +1456,9 @@ python3 tests/host/check-ptr-map.py
 ## Check vector registers in thread contexts
 python3 tests/host/check-ctx-fp.py
 
+## Check the saved syscall frame in thread contexts
+python3 tests/host/check-ctx-frame.py
+
 ## Check Windows Vulkan
 python3 tests/host/check-vulkan-surface.py
 python3 tests/host/check-vk-surface-query.py

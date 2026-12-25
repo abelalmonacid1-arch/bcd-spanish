@@ -2084,11 +2084,10 @@ struct ContentView: View {
                 }
             }
 
-            // ml716: syscall-frame context A/B. bcd.cfg ctx-frame = 1
-            // makes ios_fill_thread_context() report a thread parked inside a syscall
-            // using its saved Wine syscall frame (TEB+0x378) instead of the Mach-O
-            // registers it happens to be executing. Off by default; native code reads
-            // only the environment variable.
+            // ml716: syscall-frame context. ios_fill_thread_context() reports a thread
+            // parked inside a syscall using its saved Wine syscall frame (TEB+0x378), not
+            // the Mach-O registers it happens to be executing. bcd.cfg ctx-frame = 0 turns
+            // that off; native code reads only the environment variable.
             if let txt = MadeiraConfig.get("ctx-frame") {
                 let v = txt.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !v.isEmpty {

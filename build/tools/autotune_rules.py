@@ -5675,7 +5675,8 @@ RULES = [
         # strong, the switch is old and untested. The crash itself is the signal ("[badrip]" is printed only by the failure path); the burst lines say the
         # game stopped threads and was told their Mach-O state.
         "all": [s("[badrip] rev=ajan2-tani", "is not a canonical user address"), s("[ec-getctx] ml715", "is_ec=0", count=3)],
-        "none": [s("[madeira-env] game MADEIRA_CTX_FRAME=1")],
+        # On by default: a log with a "[ctx-frame] ml716" line had it, and the line would change nothing.
+        "none": [s("[madeira-env] game MADEIRA_CTX_FRAME=1"), s("[ctx-frame] ml716")],
         "outcomes": ["crashed"],
         "reason": "The game's memory manager stopped its threads and was handed their system state instead of their registers and stack, then the "
                   "game used an object it had freed; the line makes BCD report a stopped thread by its saved call frame.",
