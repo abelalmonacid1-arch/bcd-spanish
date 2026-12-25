@@ -213,60 +213,12 @@ enum BCDSessionCommand: Equatable {
 /// The whole layer, in the window above the game. It ignores the safe area and keeps its parts
 /// inside it itself, so the frames it reports are the window's.
 struct BCDSessionLayer: View {
-    @ObservedObject var hud: BCDSessionHUDModel
+    let hud: BCDSessionHUDModel
     let actions: BCDSessionHUDActions
-    /// Where the menu button is (its own report) and on which screen size, so the session line keeps clear of it
-    /// (BCDSessionLinePlace); a frame from before a turn of the device counts for nothing.
-    @State private var menuButton = (frame: CGRect.zero, viewport: CGSize.zero)
 
     var body: some View {
         GeometryReader { geo in
-            let insets = BCDSessionLayer.insets(geo)
-            ZStack(alignment: .topLeading) {
-                if let starting = hud.starting {
-                    BCDStartingScreen(feed: starting, insets: insets) { actions.starting($0) }
-                        .transition(.opacity)
-                }
-                if hud.starting == nil, let log = hud.log {
-                    BCDLogStrip(feed: log)
-                        .frame(maxWidth: 560).frame(height: 150)
-                        .padding(.top, insets.top + 64).padding(.leading, insets.leading + 14)
-                        .allowsHitTesting(false)
-                }
-                if hud.starting == nil, let performance = hud.performance {
-                    // Where nothing of the game is in the way (BCDHUDPlacement); it takes touches only while the player moves it.
-                    BCDHUDHost(feed: performance, viewport: geo.size, insets: insets, report: { actions.overlayFrame($0) })
-                }
-                if !hud.message.isEmpty {
-                    let place = BCDSessionLinePlace.of(viewport: geo.size, top: insets.top + 12,
-                                                       button: menuButton.viewport == geo.size ? menuButton.frame : .zero)
-                    Text(hud.message)
-                        .font(BCDStyle.label(13)).foregroundStyle(BCDStyle.text)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 16).padding(.vertical, 9)
-                        .background(BCDSessionStyle.panel.opacity(0.92), in: Capsule())
-                        .overlay(Capsule().strokeBorder(BCDStyle.stroke, lineWidth: 1))
-                        .frame(maxWidth: place.width)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, place.top)
-                        .allowsHitTesting(false)
-                }
-                if hud.starting == nil && hud.showsMenuButton {
-                    // The top right corner, at the screen's own edge (owner, 2026-10-19: it sat on the
-                    // touch controls' RT). See BCDDraggable's `edge`.
-                    BCDDraggable(key: "bcdMenuButton", start: CGPoint(x: 1, y: 0), viewport: geo.size,
-                                 insets: insets, edge: true, report: { menuButton = ($0, geo.size); actions.menuButtonFrame($0) }) { dragging in
-                        BCDMenuButton(dragging: dragging) { actions.openMenu() }
-                    }
-                }
-                if let menu = hud.menu {
-                    BCDInGameMenu(model: menu, insets: insets)
-                        .transition(.opacity)
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-            .animation(.easeOut(duration: 0.18), value: hud.menu == nil)
-            .animation(.easeOut(duration: 0.2), value: hud.starting == nil)
+            BCDSessionLayerContent(hud: hud, actions: actions, size: geo.size, insets: BCDSessionLayer.insets(geo))
         }
         .ignoresSafeArea()
         .foregroundStyle(BCDStyle.text)
@@ -274,6 +226,66 @@ struct BCDSessionLayer: View {
     }
 
     static func insets(_ geo: GeometryProxy) -> EdgeInsets { BCDSessionInsets.of(geo) }
+}
+
+/// What the layer shows, in the layer's size. It follows the model itself: over a running game the layer was not evaluated
+/// again when the model changed (the menu did not open), while a view inside it that follows the model was.
+struct BCDSessionLayerContent: View {
+    @ObservedObject var hud: BCDSessionHUDModel
+    let actions: BCDSessionHUDActions
+    let size: CGSize
+    let insets: EdgeInsets
+    /// Where the menu button is (its own report) and on which screen size, so the session line keeps clear of it
+    /// (BCDSessionLinePlace); a frame from before a turn of the device counts for nothing.
+    @State private var menuButton = (frame: CGRect.zero, viewport: CGSize.zero)
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let starting = hud.starting {
+                BCDStartingScreen(feed: starting, insets: insets) { actions.starting($0) }
+                    .transition(.opacity)
+            }
+            if hud.starting == nil, let log = hud.log {
+                BCDLogStrip(feed: log)
+                    .frame(maxWidth: 560).frame(height: 150)
+                    .padding(.top, insets.top + 64).padding(.leading, insets.leading + 14)
+                    .allowsHitTesting(false)
+            }
+            if hud.starting == nil, let performance = hud.performance {
+                // Where nothing of the game is in the way (BCDHUDPlacement); it takes touches only while the player moves it.
+                BCDHUDHost(feed: performance, viewport: size, insets: insets, report: { actions.overlayFrame($0) })
+            }
+            if !hud.message.isEmpty {
+                let place = BCDSessionLinePlace.of(viewport: size, top: insets.top + 12,
+                                                   button: menuButton.viewport == size ? menuButton.frame : .zero)
+                Text(hud.message)
+                    .font(BCDStyle.label(13)).foregroundStyle(BCDStyle.text)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16).padding(.vertical, 9)
+                    .background(BCDSessionStyle.panel.opacity(0.92), in: Capsule())
+                    .overlay(Capsule().strokeBorder(BCDStyle.stroke, lineWidth: 1))
+                    .frame(maxWidth: place.width)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, place.top)
+                    .allowsHitTesting(false)
+            }
+            if hud.starting == nil && hud.showsMenuButton {
+                // The top right corner, at the screen's own edge (owner, 2026-10-19: it sat on the
+                // touch controls' RT). See BCDDraggable's `edge`.
+                BCDDraggable(key: "bcdMenuButton", start: CGPoint(x: 1, y: 0), viewport: size,
+                             insets: insets, edge: true, report: { menuButton = ($0, size); actions.menuButtonFrame($0) }) { dragging in
+                    BCDMenuButton(dragging: dragging) { actions.openMenu() }
+                }
+            }
+            if let menu = hud.menu {
+                BCDInGameMenu(model: menu, insets: insets)
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .animation(.easeOut(duration: 0.18), value: hud.menu == nil)
+        .animation(.easeOut(duration: 0.2), value: hud.starting == nil)
+    }
 }
 
 /// Where the session line sits: centred at the top, at most 520 pt wide and 20 pt in from each side, as it always was. When the
