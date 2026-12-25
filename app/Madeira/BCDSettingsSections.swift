@@ -1767,12 +1767,12 @@ struct BCDUpdatesSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 12) {
-                BCDEyebrow(text: "This copy")
+                BCDEyebrow(text: "Esta versión")
                 Text("BCD \(checker.version) (\(checker.build))").font(BCDStyle.heading(layout == .pad ? 24 : 20)).monospacedDigit()
                 status
                 if checker.state == .updateAvailable, let latest = checker.latest {
                     Button { checker.openReleasePage() } label: {
-                        Label("Go to update", systemImage: "arrow.up.forward.app")
+                        Label("Ver actualización", systemImage: "arrow.up.forward.app")
                     }
                     .buttonStyle(BCDPrimaryButtonStyle())
                     .frame(maxWidth: 360)
@@ -1782,12 +1782,12 @@ struct BCDUpdatesSettings: View {
                 }
             }
             .bcdCard(padding: 18)
-            BCDSettingsGroup(footer: "BCD asks GitHub which release is the newest. It never downloads or installs anything by itself: an update is yours to install.") {
+            BCDSettingsGroup(footer: "BCD consulta en GitHub cuál es la versión más reciente. No descarga ni instala nada por su cuenta: tú decides si actualizar.") {
                 BCDSettingsActionRow(id: BCDSettingsID.control(.updates, "check"),
-                                     title: checker.state == .checking ? "Checking…" : "Check for updates",
+                                     title: checker.state == .checking ? "Comprobando…" : "Buscar actualizaciones",
                                      symbol: "arrow.clockwise", enabled: checker.state != .checking) { checker.checkNow() }
-                BCDSettingsToggleRow(id: BCDSettingsID.control(.updates, "auto"), title: "Check automatically",
-                                     note: "Once each time BCD starts. When a newer BCD is out, the home screen says so.",
+                BCDSettingsToggleRow(id: BCDSettingsID.control(.updates, "auto"), title: "Buscar automáticamente",
+                                     note: "Una vez cada vez que se inicia BCD. Si hay una versión más reciente, aparecerá un aviso en la pantalla de inicio.",
                                      isOn: checker.autoCheck) { checker.autoCheck = $0 }
             }
         }
@@ -1796,14 +1796,14 @@ struct BCDUpdatesSettings: View {
     @ViewBuilder private var status: some View {
         switch checker.state {
         case .idle:
-            Text("Not checked yet.").font(BCDStyle.body(15)).foregroundStyle(BCDStyle.textSoft)
+            Text("Todavía no se ha comprobado.").font(BCDStyle.body(15)).foregroundStyle(BCDStyle.textSoft)
         case .checking:
-            Text("Checking…").font(BCDStyle.body(15)).foregroundStyle(BCDStyle.lavender)
+            Text("Comprobando…").font(BCDStyle.body(15)).foregroundStyle(BCDStyle.lavender)
         case .upToDate:
-            Label("You have the newest BCD.", systemImage: "checkmark.circle.fill")
+            Label("Tienes la versión más reciente de BCD.", systemImage: "checkmark.circle.fill")
                 .font(BCDStyle.label(15)).foregroundStyle(BCDStyle.mint)
         case .updateAvailable:
-            Label("BCD \(checker.latest?.version ?? "") is out.", systemImage: "sparkles")
+            Label("Ya está disponible BCD \(checker.latest?.version ?? "").", systemImage: "sparkles")
                 .font(BCDStyle.label(16)).foregroundStyle(BCDStyle.text)
         case .failed(let line):
             Text(line).font(BCDStyle.body(14)).foregroundStyle(BCDStyle.textSoft)
