@@ -1,7 +1,7 @@
 {
   "format": 1,
-  "version": 103,
-  "generated": "2026-12-23",
+  "version": 104,
+  "generated": "2026-12-25",
   "rules": [
     {
       "id": "turing-complete",
@@ -8513,20 +8513,24 @@
     {
       "id": "brotato",
       "title": "Brotato",
-      "version": 1,
+      "version": 2,
       "match": {"steamFolders": ["brotato"], "programs": [{"name": "brotato.exe"}]},
       "config": [
         "# BCD's recommended settings for Brotato.",
         "# Reset to Recommended, at the bottom of the game's settings, brings them back.",
         "env.MADEIRA_EC_HOOK_TRACE = 0",
         {"line": "env.MADEIRA_PAD_EARLY_SLOT = 1", "minBuild": 630},
-        {"line": "gl-backend = zink", "minBuild": 632}
+        {"line": "gl-backend = zink", "minBuild": 632},
+        {"line": "env.MADEIRA_CTX_FRAME = 1", "minBuild": 598}
       ],
       "notes": [
         "Brotato (Godot, OpenGL), Send Log 0ZZP44 (build 633): the game reads its controllers once at its start (the pad connects 17-46 s after the game's",
         "input initialisation, when the touch pad is shown or a pad is paired), so it never sees one. env.MADEIRA_PAD_EARLY_SLOT = 1 (build 630) connects",
         "player 1 from the session start. gl-backend = zink is the OpenGL line auto-tune gives such games after a failed first start. Not tried on a device",
-        "yet. Round 2026-11-11, agents T1 S8, D S26."
+        "yet. Round 2026-11-11, agents T1 S8, D S26.",
+        "Version 2 (2026-12-25, build 1023, iPhone19,4): Quit froze the game: Mono's collector tried again and again to stop its finalizer thread, whose",
+        "context (NtGetContextThread) was the host's stack (is_ec=0). With env.MADEIRA_CTX_FRAME = 1 the answer is the thread's saved call frame (is_ec=1)",
+        "and the game ended with status 0 after a 7-minute session."
       ]
     },
     {
