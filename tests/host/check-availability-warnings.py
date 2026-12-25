@@ -39,7 +39,7 @@ if sys.platform == "darwin" and shutil.which("xcrun"):
         c = subprocess.run(["xcrun", "-sdk", "iphoneos", "clang", "-arch", "arm64", "-miphoneos-version-min=17.0", "-c", str(src),
                             "-o", str(Path(t, "p.o"))], capture_output=True, text=True)
         Path(t, "p.err").write_text(c.stderr)
-        r = subprocess.run([sys.executable, str(R / "tools/check-availability-warnings.py"), "--min", "18.0", t], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(R / "tools/check-availability-warnings.py"), "--min", "26.0", t], capture_output=True, text=True)
         if "pipe2" not in c.stderr:
             print("skip this SDK does not mark pipe2 as newer than iOS 17 (an SDK before iOS 27)")
         else:

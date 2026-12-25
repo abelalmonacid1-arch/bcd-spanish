@@ -20,7 +20,7 @@ private struct BCDGlassSurface<S: Shape, Flat: View>: ViewModifier {
     @Environment(\.isEnabled) private var enabled
 
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), !reduceTransparency, contrast != .increased,
+        if !reduceTransparency, contrast != .increased,
            !arcadeOnly || BCDInterfaceDesign.isEdition {
             content.glassEffect(.regular.tint(tint).interactive(interactive && enabled), in: shape)
                 .background {
@@ -56,7 +56,7 @@ extension View {
     }
 
     @ViewBuilder func bcdArcadeGlassGroup() -> some View {
-        if #available(iOS 26.0, *), BCDInterfaceDesign.isEdition {
+        if BCDInterfaceDesign.isEdition {
             GlassEffectContainer(spacing: 0) { self }
         } else { self }
     }
@@ -157,7 +157,7 @@ struct BCDArcadeReadingSurface: View {
 
     var body: some View {
         let shape = BCDEdition.controlShape
-        if #available(iOS 26, *), !reduceTransparency, contrast != .increased {
+        if !reduceTransparency, contrast != .increased {
             shape.fill(.thinMaterial)
                 .overlay(shape.fill(LinearGradient(colors: [
                     BCDStyle.surfaceRaised.opacity(0.88), BCDStyle.surface.opacity(0.66),

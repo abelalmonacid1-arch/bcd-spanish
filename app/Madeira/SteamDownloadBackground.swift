@@ -12,7 +12,7 @@ import UserNotifications
 // Steam downloads keep going when Madeira leaves the foreground
 // (docs/STEAM_LIBRARY.md, "Downloads in the background").
 //
-// iOS 26 and later: a BGContinuedProcessingTask, submitted when a download
+// A BGContinuedProcessingTask, submitted when a download
 // starts, lets Madeira keep running in the background for the whole queue; iOS
 // shows its own progress UI for it (title, game, percentage, a cancel control),
 // fed from the downloader's byte counts. Its identifier is
@@ -35,14 +35,14 @@ import UserNotifications
 // Log tag: [bg-download] (counts and states only).
 @MainActor final class SteamDownloadBackground {
     static let shared = SteamDownloadBackground()
-    /// On iOS 26 and later, Steam downloads continue in the background as a continued-processing task that iOS shows with its progress. 0: only the short grace period, then a clean pause until Madeira is active again.
+    /// Steam downloads continue in the background as a continued-processing task that iOS shows with its progress. 0: only the short grace period, then a clean pause until Madeira is active again.
     static var continuedEnabled: Bool { SteamSignIn.flag("MADEIRA_BACKGROUND_DOWNLOADS", default: true) }
     /// Local notifications when a Steam download finishes, fails or pauses while Madeira is in the background (permission asked at the first download). 0: none, and no permission request.
     static var notificationsEnabled: Bool { SteamSignIn.flag("MADEIRA_DOWNLOAD_NOTIFICATIONS", default: true) }
 
     private weak var library: SteamOwnedLibrary?
     private var graceTask: BackgroundRun.Token?   // BackgroundRun.swift
-    private var continued: AnyObject?            // BGContinuedProcessingTask (iOS 26+)
+    private var continued: BGContinuedProcessingTask?
     private var continuedPending = false
     private var registered: String?
     private var observing = false
@@ -93,8 +93,8 @@ import UserNotifications
         currentName = name
         latestProgress = nil
         requestNotificationPermission()
-        if #available(iOS 26.0, *), Self.continuedEnabled { submitContinued() }
-        if #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask {
+        if Self.continuedEnabled { submitContinued() }
+        if let task = continued {
             task.updateTitle("Downloading \(name)", subtitle: "From Steam, in BCD")
             task.progress.completedUnitCount = 0
             task.progress.totalUnitCount = 1
@@ -104,7 +104,7 @@ import UserNotifications
 
     func progress(_ progress: SteamDownloadProgress) {
         latestProgress = progress
-        if #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask {
+        if let task = continued {
             let total = Int64(clamping: max(progress.totalBytes, 1))
             if task.progress.totalUnitCount != total { task.progress.totalUnitCount = total }
             task.progress.completedUnitCount = Int64(clamping: min(progress.doneBytes, progress.totalBytes))
@@ -127,9 +127,8 @@ import UserNotifications
         endGrace()
     }
 
-    // MARK: iOS 26 continued processing
+    // MARK: Continued processing
 
-    @available(iOS 26.0, *)
     private func submitContinued() {
         guard continued == nil, !continuedPending, let identifier = taskIdentifier else { return }
         if registered != identifier {
@@ -152,7 +151,6 @@ import UserNotifications
         }
     }
 
-    @available(iOS 26.0, *)
     private func attach(_ task: BGContinuedProcessingTask) {
         guard continuedPending, continued == nil else {
             task.setTaskCompleted(success: false)
@@ -181,12 +179,12 @@ import UserNotifications
     }
 
     private func finishContinued(success: Bool) {
-        if #available(iOS 26.0, *), continuedPending, let registered {
+        if continuedPending, let registered {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: registered)
         }
         continuedPending = false
         latestProgress = nil
-        if #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask {
+        if let task = continued {
             task.expirationHandler = nil
             task.setTaskCompleted(success: success)
             log("continued-processing completed success=\(success ? 1 : 0)")
@@ -194,7 +192,7 @@ import UserNotifications
         continued = nil
     }
 
-    // MARK: Short grace period (all iOS versions)
+    // MARK: Short grace period
 
     private func beginGrace() {
         guard graceTask == nil, continued == nil, library?.hasActiveDownload == true else { return }

@@ -16,13 +16,9 @@
 #    inside Function_8000_0002h before its first frame (log 2026-09-30 11:57).
 #  - patch-fex-ios-teb-tsd.py: the WinAPI shims' GetCurrentTEB() read x18,
 #    which is 0 on some iOS threads (32-bit Crysis, TlsGetValue, log 12:25).
-#  - patch-fex-ios-wow-threads-ctor.py: the failure-path safety net of the 32-bit start on
-#    iOS 18 (builds 573/574: every 32-bit program died in BTCpuThreadInit on the module's
-#    all-zero global thread map). The cause is fixed in build/ntdll-unix/virtual_ios.c
-#    ([wow-cpu-pool], build 576: the module's constructors ran in its executable PE view, the
-#    exports in its pool copy); this overlay only constructs the map when it still finds it
-#    zero and logs [wow64-ctor] lines with its state, so the next iOS 18 log shows which of
-#    the two happened. A map the static initialiser touched is never touched.
+#  - patch-fex-ios-wow-threads-ctor.py: the failure-path safety net of the 32-bit start: it
+#    constructs the module's global thread map when it still finds it zero and logs [wow64-ctor]
+#    lines with its state. A map the static initialiser touched is never touched.
 #  - patch-fex-ios-op82-alias.py (round 624): SecondaryALUOp had no case for 0x82, the 32-bit-only
 #    alias of 0x80 (ADD/OR/AND/SUB/XOR r/m8, imm8): "Unknown ALU Op: 0x10..0x16" and c000001d in
 #    Ubisoft's protection code (Ubisoft Connect, South Park, Assassin's Creed 2). Optional like the

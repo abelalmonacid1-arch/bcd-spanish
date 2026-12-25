@@ -27,7 +27,7 @@ enum BCDVTInterp {
 
     static let title = "Apple frame interpolation (experimental)"
     static let choices = [("", "Off"), ("1", "One frame between two"), ("3", "Up to three")]
-    static let note = "An experiment. iOS's own video frame interpolation makes one or three pictures between every two frames the game draws, from the two pictures alone: it needs no help from the game and nothing but iOS 26. Whether this device takes the game's resolution, and how long a pair takes, is what the test in Settings (Graphics, Experimental) finds out; try a small resolution first. It switches on Live upscaling and frame generation for this game, turns MetalFX frame generation off, and a frame-rate limit then holds the game's own frames with the extra ones on top. Extra frames add a little delay. A Vulkan game on KosmicKrisp (vulkan = kosmickrisp) gets the frames from the driver itself, without Live upscaling. With Lossless Scaling frame generation on, in any game, Lossless Scaling makes the frames and this stays off."
+    static let note = "An experiment. iOS's own video frame interpolation makes one or three pictures between every two frames the game draws, from the two pictures alone: it needs no help from the game. Whether this device takes the game's resolution, and how long a pair takes, is what the test in Settings (Graphics, Experimental) finds out; try a small resolution first. It switches on Live upscaling and frame generation for this game, turns MetalFX frame generation off, and a frame-rate limit then holds the game's own frames with the extra ones on top. Extra frames add a little delay. A Vulkan game on KosmicKrisp (vulkan = kosmickrisp) gets the frames from the driver itself, without Live upscaling. With Lossless Scaling frame generation on, in any game, Lossless Scaling makes the frames and this stays off."
 
     /// The line's value as a number of pictures: 1, 3, or 0 for anything else.
     static func frames(_ value: String?) -> Int {
@@ -38,7 +38,7 @@ enum BCDVTInterp {
         }
     }
 
-    /// What a session start does with the line. `ios26`: the system has the processor. `lossless`: Lossless Scaling runs in this
+    /// What a session start does with the line. `lossless`: Lossless Scaling runs in this
     /// session (one frame generator at a time). `presentFX`: the live present path is on for this game.
     enum Start: Equatable {
         case off
@@ -59,10 +59,9 @@ enum BCDVTInterp {
     /// `kosmickrisp`: the game's own line says `vulkan = kosmickrisp` (build 703): KosmicKrisp's present makes the pictures itself
     /// (build/mesa-ios/playport-patches/0036), so it needs no live present path. `lossless`: Lossless Scaling's frames are made in this
     /// session (for such a game by the same driver since build 706, when its shaders could be translated): no pictures then.
-    static func start(line: String?, ios26: Bool, lossless: Bool, presentFX: Bool, kosmickrisp: Bool = false) -> Start {
+    static func start(line: String?, lossless: Bool, presentFX: Bool, kosmickrisp: Bool = false) -> Start {
         let n = frames(line)
         guard n > 0 else { return .off }
-        guard ios26 else { return .refused("it needs iOS 26") }
         guard !lossless else { return .refused("Lossless Scaling frame generation runs in this session") }
         guard presentFX || kosmickrisp else { return .refused("Live upscaling and frame generation (\(presentKey) = 1) is off for it") }
         return .on(n)
@@ -143,10 +142,9 @@ enum BCDVTInterp {
         var text = ""
 
         static let title = "Test Apple frame interpolation on this device"
-        static let detail = "Finds out what iOS's frame interpolation does here, without a game: which picture sizes it takes, how long one pair of frames takes, and whether its result is right. It takes up to a minute and needs iOS 26. The result is also in the log, under [vt-interp] probe."
+        static let detail = "Finds out what iOS's frame interpolation does here, without a game: which picture sizes it takes, how long one pair of frames takes, and whether its result is right. It takes up to a minute. The result is also in the log, under [vt-interp] probe."
         /// What the log's lines start with.
         static let logPrefix = "[vt-interp] probe: "
-        static let needsIOS26 = "This needs iOS 26 or later."
         static let whileGameRuns = "Not while a game is running: the test would take its memory and its GPU time."
 
         var value: String { running ? "Running" : text.isEmpty ? "Not run" : "Done" }

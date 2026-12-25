@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright 2026 thebcd69 (BCD)
 # BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
-"""DXMT's winemetal for iOS 18 and later systems (iOS 18 audit, 2026-10-18).
+"""DXMT's winemetal and Metal's private shader-cache calls.
 
 Metal's private shader-cache path calls (MTLSetShaderCachePath / MTLGetShaderCachePath, cache.c) are
 weak imports, so a system without them still starts the app (metal.md section 1.3); a missing one
@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as t:
     else:
         def imports(name):
             o = t / f"{name}.o"
-            b = subprocess.run(["xcrun", "-sdk", "iphoneos", "clang", "-target", "arm64-apple-ios18.0", "-isysroot", sdk,
+            b = subprocess.run(["xcrun", "-sdk", "iphoneos", "clang", "-target", "arm64-apple-ios27.0", "-isysroot", sdk,
                                 "-fblocks", "-O2", "-x", "objective-c", "-I", str(dxmt / "include"), "-I", str(dxmt / "libs"),
                                 "-I", str(dxmt / "src/winemetal"), "-c", str(dxmt / "src/winemetal/unix/cache.c"),
                                 "-o", str(o)], capture_output=True, text=True)
@@ -44,9 +44,9 @@ with tempfile.TemporaryDirectory() as t:
                 return None
             return subprocess.run(["xcrun", "nm", "-m", str(o)], capture_output=True, text=True).stdout
         after = imports("cache")
-        check("cache.c compiles for iOS 18 and imports both calls weak",
+        check("cache.c compiles for iOS 27 and imports both calls weak",
               after is not None and "weak external _MTLSetShaderCachePath" in after
               and "weak external _MTLGetShaderCachePath" in after)
 
-print("PASS: winemetal for iOS 18" if ok else "FAILED: winemetal for iOS 18")
+print("PASS: winemetal's shader-cache calls" if ok else "FAILED: winemetal's shader-cache calls")
 sys.exit(0 if ok else 1)

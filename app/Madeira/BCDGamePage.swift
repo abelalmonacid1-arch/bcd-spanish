@@ -137,7 +137,7 @@ enum BCDVulkanOptions {
         if kosmic { choices.append(BCDGameChoice(value: "kosmickrisp", label: "KosmicKrisp")) }
         let originalNote = "For a game that needs Vulkan, 64-bit (Detroit: Become Human) or 32-bit: Wine's Vulkan on Metal, drawn into the game's window. "
             + "MoltenVK is the one to try first. MoltenVK (patched) is MoltenVK with later fixes and the changes made for Enshrouded; it is "
-            + "less tried, and OpenGL through Zink in the same game uses it too. KosmicKrisp is Mesa's newer driver (iOS 26): it has "
+            + "less tried, and OpenGL through Zink in the same game uses it too. KosmicKrisp is Mesa's newer driver: it has "
             + "geometry shaders and transform feedback, which MoltenVK lacks, and is less tried. Off, the game finds no Vulkan driver, "
             + "as before. Takes effect at the game's next start."
         var note = originalNote
@@ -1082,19 +1082,9 @@ struct BCDGamePagePlan: Equatable {
             // Before the Cloud note: only two notes show, and on an install without the increased memory
             // limit most failures come from it (2026-10-20: 54 of 257 logs, none of the large games played).
             // Only the increased memory limit is named (owner, 2026-10-22): the address map follows that entitlement
-            // and the iOS version (iOS 18/26: 17 -> 63 GB, iOS 27: 454 -> 512 GB); extended virtual addressing changed
-            // it on no iOS version in the logs (126 logs on iOS 27, 6 on iOS 18.3/26.6.1), so a missing VA+ gets no note.
+            // (454 -> 512 GB); extended virtual addressing changed it in none of 126 logs, so a missing VA+ gets no note.
             if let limit = system.memoryLimitBytes, !system.increasedMemoryLimit {
                 notes.append(Note(text: "iOS gives BCD only \(BCDFormat.bytes(limit)) here: this install lacks the increased memory limit, so large games close early. Add it with GetMoreRam, or sign BCD with a paid developer account.", warning: true))
-            } else if let limit = system.memoryLimitBytes, limit <= Self.tinyLimitBytes, game.size == nil || (game.size ?? 0) >= Self.largeGameBytes {
-                // Round 630 (agent U S9; SCP: Secret Laboratory 1CKN4G, The Alto Collection 2BQN2G and JD41AM): a 4 GB iPhone (11/12/13
-                // class) lets apps use about 2.3 GB even with the increased limit. A game started from its own folder has no size, so the
-                // note below never showed for it; on these devices it shows for such an entry too. Before Play, once; text only.
-                notes.append(Note(text: "iOS lets apps use about \(BCDFormat.bytes(limit)) on this device, which is little for most PC games. If iOS closes this one, BCD tries a swap file next (it needs about 3 GB of free storage); the lowest graphics settings in the game help most.", warning: false))
-            } else if let limit = system.memoryLimitBytes, limit <= Self.smallLimitBytes, (game.size ?? 0) >= Self.largeGameBytes {
-                // Round 625 (owner's item 19, agent D3 S5; Sekiro XJ8YM3/ZJYGS9, Cloudpunk F88RB4): even with the increased limit, a 6 GB iPhone
-                // lets apps use 4095 MB, and a large game may need more. Before Play, once on the page; text only.
-                notes.append(Note(text: "iOS lets apps use about \(BCDFormat.bytes(limit)) on this device, and large games can need more. If iOS closes this one, BCD tries a swap file next; it needs about 3 GB of free storage.", warning: false))
             }
             if case .differ(let count)? = details.cloud {
                 notes.append(Note(text: "\(details.cloudNames.cloud) and this device disagree on \(BCDGameText.saves(count)). Pick the copies to keep in Options.", warning: true))
@@ -1109,12 +1099,6 @@ struct BCDGamePagePlan: Equatable {
         }
         self.notes = Array(notes.prefix(2))
     }
-
-    /// Round 625 (owner's item 19): the device class whose apps get about 4 GB (4.5 GiB or less) and a game that large (8 GiB or more).
-    static let smallLimitBytes: Int64 = 9 << 29
-    static let largeGameBytes: Int64 = 8 << 30
-    /// Round 630 (agent U S9): the device class whose apps get about 2.3 GB (2,700 MiB or less: iPhone 11, 12 and 13 with the increased limit).
-    static let tinyLimitBytes: Int64 = 2_700 << 20
 
     private static func progress(_ state: BCDGameState, _ download: BCDDownload?) -> Progress {
         var fraction = download?.fraction ?? 0

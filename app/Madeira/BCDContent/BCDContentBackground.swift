@@ -9,13 +9,13 @@ import UserNotifications
 /// The stores' downloads keep going when BCD leaves the foreground, as Steam's do (owner,
 /// 2026-10-18; docs/YOL-HARITASI-OZELLIKLER.md §C).
 ///
-/// - iOS 26 and later: a continued-processing task, asked for when a job starts, keeps BCD running
+/// - A continued-processing task, asked for when a job starts, keeps BCD running
 ///   for the whole queue; iOS shows its title ("Downloading <game>", "From GOG, in BCD"), the
 ///   percentage and a stop control. Its identifier is "<bundle id>.download.stores", permitted by
 ///   Info.plist's "$(PRODUCT_BUNDLE_IDENTIFIER).download.*" entry; Steam keeps its own
 ///   ".download.queue" (SteamDownloadBackground), and the queue never runs beside a Steam download,
 ///   so the two never run at once.
-/// - Earlier iOS, or when iOS refuses: the short background grace period (or, with Settings > Memory & performance >
+/// - When iOS refuses: the short background grace period (or, with Settings > Memory & performance >
 ///   In the background > Downloads on, BCD keeps itself running for that long: BackgroundRun.swift), then a clean pause
 ///   (the journal keeps every finished chunk) until BCD is active again.
 /// - Notifications when a download finishes, fails or pauses while BCD is in the background.
@@ -28,7 +28,7 @@ import UserNotifications
 
     private weak var queue: BCDContentQueue?
     private var grace: BackgroundRun.Token?   // BackgroundRun.swift (madeira-bcd: it was an iOS background task of its own)
-    private var task: AnyObject?          // BGContinuedProcessingTask (iOS 26+)
+    private var task: BGContinuedProcessingTask?
     private var waitingForTask = false
     private var registeredIdentifier: String?
     private var askedPermission = false
@@ -76,15 +76,13 @@ import UserNotifications
         title = "Downloading \(game)"
         subtitle = "From \(store), in BCD"
         askPermission()
-        if #available(iOS 26.0, *) {
-            if SteamDownloadBackground.continuedEnabled { submit() }
-            (task as? BGContinuedProcessingTask)?.updateTitle(title, subtitle: subtitle)
-        }
+        if SteamDownloadBackground.continuedEnabled { submit() }
+        task?.updateTitle(title, subtitle: subtitle)
         if inBackground { beginGrace() }
     }
 
     func progress(_ progress: BCDContentProgress) {
-        guard #available(iOS 26.0, *), let task = task as? BGContinuedProcessingTask else { return }
+        guard let task else { return }
         let total = max(progress.totalBytes, 1)
         if task.progress.totalUnitCount != total { task.progress.totalUnitCount = total }
         task.progress.completedUnitCount = min(progress.doneBytes, total)
@@ -103,9 +101,8 @@ import UserNotifications
         endGrace()
     }
 
-    // MARK: Continued processing (iOS 26+)
+    // MARK: Continued processing
 
-    @available(iOS 26.0, *)
     private func submit() {
         guard task == nil, !waitingForTask, let identifier else { return }
         if registeredIdentifier != identifier {
@@ -127,7 +124,6 @@ import UserNotifications
         }
     }
 
-    @available(iOS 26.0, *)
     private func began(_ given: BGContinuedProcessingTask) {
         waitingForTask = false
         task = given
@@ -146,14 +142,14 @@ import UserNotifications
     }
 
     private func complete(success: Bool) {
-        if #available(iOS 26.0, *), let running = task as? BGContinuedProcessingTask {
+        if let running = task {
             running.setTaskCompleted(success: success)
             log("continued-processing completed success=\(success ? 1 : 0)")
         }
         task = nil
     }
 
-    // MARK: Grace period (every iOS)
+    // MARK: Grace period
 
     private func beginGrace() {
         guard grace == nil, task == nil, queueBusy else { return }

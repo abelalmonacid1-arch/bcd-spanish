@@ -63,12 +63,12 @@ with tempfile.TemporaryDirectory() as tmpd:
     if sdk:
         def ios_obj(define):
             out = tmp / f"ja-{define}.o"
-            r = subprocess.run(["xcrun", "clang", "-target", "arm64-apple-ios18.0", "-isysroot", sdk, "-Wall", "-Wextra",
+            r = subprocess.run(["xcrun", "clang", "-target", "arm64-apple-ios27.0", "-isysroot", sdk, "-Wall", "-Wextra",
                                 "-Wno-unused-function", "-Werror", "-c", str(app / "JITAllocator.c"), "-o", str(out)]
                                + ([f"-DBCD_POOL_BSS_MB={define}"] if define is not None else []), capture_output=True, text=True)
             return r, out
         r, o = ios_obj(None)
-        check("the default JITAllocator.c compiles for arm64-apple-ios18.0 (-Wall -Wextra -Werror)", r.returncode == 0, r.stderr[-2000:])
+        check("the default JITAllocator.c compiles for arm64-apple-ios27.0 (-Wall -Wextra -Werror)", r.returncode == 0, r.stderr[-2000:])
         if r.returncode == 0:
             lc = subprocess.run(["otool", "-l", str(o)], capture_output=True, text=True).stdout
             sym = subprocess.run(["nm", str(o)], capture_output=True, text=True).stdout
@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as tmpd:
 
         def ios_link(obj, name):
             exe = tmp / name
-            r = subprocess.run(["xcrun", "clang", "-target", "arm64-apple-ios18.0", "-isysroot", sdk, str(stub), str(obj),
+            r = subprocess.run(["xcrun", "clang", "-target", "arm64-apple-ios27.0", "-isysroot", sdk, str(stub), str(obj),
                                 "-framework", "CoreFoundation", "-o", str(exe)], capture_output=True, text=True)
             if r.returncode:
                 return None, r.stderr

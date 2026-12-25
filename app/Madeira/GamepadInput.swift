@@ -568,7 +568,7 @@ final class GamepadInput: @unchecked Sendable {
     }
 }
 
-/// iOS 18 otherwise routes stick input into UIKit/SwiftUI focus navigation.
+/// iOS otherwise routes stick input into UIKit/SwiftUI focus navigation.
 // Modified 2026-11-04: claim on the window without wrapping native bars in a
 // safe-area-sized SwiftUI interaction view. That wrapper drew the Duo bars
 // outside its hit-test bounds, so their buttons appeared but could not be tapped.
@@ -576,7 +576,7 @@ struct ClaimGamepadEvents: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if BCDDuoFeatures.active {
             content.background(GamepadWindowClaimProbe())
-        } else if #available(iOS 18.0, *), GamepadInput.enabled {
+        } else if GamepadInput.enabled {
             content.handlesGameControllerEvents(matching: .gamepad)
         } else {
             content
@@ -605,11 +605,9 @@ private final class GamepadWindowClaimView: UIView {
 enum GamepadEventClaim {
     @MainActor static func install(on view: UIView) {
         guard GamepadInput.enabled else { return }
-        if #available(iOS 18.0, *) {
-            guard !view.interactions.contains(where: { $0 is GCEventInteraction }) else { return }
-            let interaction = GCEventInteraction()
-            interaction.handledEventTypes = .gamepad
-            view.addInteraction(interaction)
-        }
+        guard !view.interactions.contains(where: { $0 is GCEventInteraction }) else { return }
+        let interaction = GCEventInteraction()
+        interaction.handledEventTypes = .gamepad
+        view.addInteraction(interaction)
     }
 }

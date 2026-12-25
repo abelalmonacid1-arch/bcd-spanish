@@ -9,7 +9,7 @@ API newer than the deployment target without an availability check. The warning 
 devices: the iOS 26.4 simulator's libsystem_kernel exports pipe2, an iPadOS 26.6.2 iPad does not, and 0.1.682 crashed every game
 launch there. This turns such warnings in the build's diagnostics into an error.
 
-  check-availability-warnings.py --min 18.0 <file or dir> [...]   every *.err and *.log under each dir, and each file given
+  check-availability-warnings.py --min 27.0 <file or dir> [...]   every *.err and *.log under each dir, and each file given
 """
 import argparse
 import re
@@ -30,7 +30,7 @@ def findings(text, minimum):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--min", required=True, help="the app's MinimumOSVersion, e.g. 18.0")
+    ap.add_argument("--min", required=True, help="the app's MinimumOSVersion, e.g. 27.0")
     ap.add_argument("paths", nargs="+")
     a = ap.parse_args()
     minimum = version(a.min)

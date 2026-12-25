@@ -16,8 +16,7 @@ enum StikJITHelper {
         case invalidRequest
         case unavailable
         case timedOut
-        /// madeira-bcd ios18-jit: a debugger attached and left without BCD's script, and this
-        /// device cannot build the pool without one (JITNoDebuggerPool).
+        /// madeira-bcd ios18-jit: a debugger attached and left without BCD's script.
         case attachedAndLeft
 
         var errorDescription: String? {
@@ -31,7 +30,7 @@ enum StikJITHelper {
             case .timedOut:
                 return "After 90 seconds, StikDebug still hadn't attached to BCD. Make sure StikDebug has a pairing file and LocalDevVPN is connected, then try again."
             case .attachedAndLeft:
-                return JITNoDebuggerPool.leftAdvice
+                return StikJITHelper.leftAdvice
             }
         }
     }
@@ -99,8 +98,7 @@ enum StikJITHelper {
     /// madeira-bcd ios18-jit: a debugger that attaches and leaves (StikDebug without BCD's
     /// script) ends the wait with what to do, not with the 90 s timeout: after 3 s of
     /// CS_DEBUGGED with no debugger attached, when CS_DEBUGGED appeared during this wait or a
-    /// debugger was seen attached in it. Where BCD builds the pool without a debugger
-    /// (JITNoDebuggerPool) `ready` is already true by then.
+    /// debugger was seen attached in it.
     @discardableResult
     static func waitForDebugger(timeout: TimeInterval = 90,
                                 completion: @escaping (Result<Void, Error>) -> Void) -> Timer {
@@ -116,17 +114,14 @@ enum StikJITHelper {
             if poll == .ready {
                 timer.invalidate()
                 if traced { debuggerAttachedAt = ProcessInfo.processInfo.systemUptime }   // round 630 (G3 S1): the attach's age at the pool request
-                LogStore.shared.log(traced || !JITNoDebuggerPool.usable ? "JIT enabled and debugger attached."
-                                    : "JIT enabled: CS_DEBUGGED is set and BCD builds its JIT memory without a debugger "
-                                      + "(\(JITNoDebuggerPool.current.reason)).", level: .success)
+                LogStore.shared.log("JIT enabled and debugger attached.", level: .success)
                 completion(.success(()))
                 return
             }
             leftSince = poll == .attachedAndLeft ? (leftSince ?? Date()) : nil
             if let since = leftSince, Date().timeIntervalSince(since) >= 3 {
                 timer.invalidate()
-                LogStore.shared.log("[jit-debugger] a debugger attached and left without BCD's script, and this device "
-                    + "cannot build the JIT memory without one (\(JITNoDebuggerPool.current.reason)). "
+                LogStore.shared.log("[jit-debugger] a debugger attached and left without BCD's script. "
                     + RequestError.attachedAndLeft.localizedDescription, level: .error)
                 completion(.failure(RequestError.attachedAndLeft))
             } else if Date().timeIntervalSinceReferenceDate >= deadline.timeIntervalSinceReferenceDate {
@@ -142,7 +137,7 @@ enum StikJITHelper {
         return timer
     }
 
-    /// One poll of waitForDebugger (pure; tests/host/check-jit-no-debugger.py). XNU sets
+    /// One poll of waitForDebugger (pure; tests/host/check-jit-readiness.py). XNU sets
     /// P_TRACED at ptrace attach before cs_allow_invalid sets CS_DEBUGGED and clears it at
     /// detach, so CS_DEBUGGED without P_TRACED means a debugger has left. It counts only when
     /// CS_DEBUGGED appeared during this wait or a debugger was seen attached in it: a flag from
@@ -175,10 +170,14 @@ enum StikJITHelper {
     /// the line was there and the window stayed 128 MB), so the session is never held back. Text only: the library
     /// says so when the game ends with that status (LibraryModel.exitReport).
     private(set) static var exeWindowWidenFailedMB: Int?
-    /// JIT is on (CS_DEBUGGED) but nothing can make the pool: what to do on this device
-    /// (madeira-bcd ios18-jit: StikDebug's Always Run Scripts where it treats the device as
-    /// non-TXM, Built-in on iOS 26 TXM devices; iOS 27 keeps the text it had).
-    static var noDebuggerMessage: String { JITNoDebuggerPool.flaggedAdvice }
+    /// JIT is on (CS_DEBUGGED) but no debugger is attached to make the pool: what to do.
+    static let noDebuggerMessage = "JIT is on, but StikDebug isn't attached to BCD, so BCD can't set up the JIT memory. "
+        + "That happens when JIT is turned on from StikDebug's app list. Use Enable JIT in BCD instead: StikDebug "
+        + "then attaches with BCD's script and brings you back, ready for the game."
+    /// Enable JIT saw a debugger attach and leave without BCD's script.
+    static let leftAdvice = "The debugger attached to BCD and left again without running BCD's JIT script, so BCD can't set up its JIT "
+        + "memory. In StikDebug, turn on Settings › Always Run Scripts, then tap Enable JIT again."
+        + " Built-in JIT works as well: it always runs BCD's script."
     /// The same after a pool request found no debugger: BCD runs one Wine session per app
     /// run, so this run cannot start the game any more (ContentView.wineSequenceStarted).
     static var poolNoDebuggerMessage: String {
@@ -215,15 +214,6 @@ enum StikJITHelper {
     /// This app run's pool exists. The debugger detaches right after the pool is
     /// made, by design, so from then on "no debugger attached" is the normal state.
     private(set) static var poolTaken = false
-    /// madeira-bcd ios18-jit: this run's pool was built without a debugger (JITNoDebuggerPool);
-    /// there is no debugger to detach.
-    private(set) static var poolWithoutDebugger = false
-    /// The pool request in progress builds its regions without a debugger.
-    private static var noDebugger = false
-    /// The debugger-less regions of that request: RX base -> memory entry (for the RW alias),
-    /// released when allocatePool returns (the views keep the memory).
-    private static var noDebuggerEntries: [vm_address_t: (entry: mach_port_t, size: vm_size_t)] = [:]
-
     /// madeira-bcd split pool (`pool-split = 1`): the pool offsets [off, end) that
     /// lie between its two debugger regions (the main thread's stack and our
     /// PROT_NONE placeholders). ContentView exports it as WINE_IOS_JIT_HOLE; ntdll
@@ -325,17 +315,15 @@ enum StikJITHelper {
     /// b0ab3a3 had made true whenever CS_DEBUGGED is set, so `ready` was CS_DEBUGGED alone and
     /// the attach-and-leave state started launches that died on the pool request
     /// (docs/research/ios18-2026-10-18/runtime.md §2.3). The badge keeps isDebuggerAttached();
-    /// poolTaken keeps JIT on after the early detach, b0ab3a3's case. Also ready where BCD
-    /// builds the pool without a debugger (JITNoDebuggerPool: iOS 18, iOS 26 without TXM).
+    /// poolTaken keeps JIT on after the early detach, b0ab3a3's case.
     static var ready: Bool {
         guard SigningStatus.current.debugged else { return false }
-        return readiness(attachCheck: attachCheck, poolTaken: poolTaken, traced: isDebuggerTraced(),
-                         noDebuggerPool: JITNoDebuggerPool.usable)
+        return readiness(attachCheck: attachCheck, poolTaken: poolTaken, traced: isDebuggerTraced())
     }
 
-    /// `ready` with CS_DEBUGGED set (pure; tests/host/check-jit-no-debugger.py).
-    static func readiness(attachCheck: Bool, poolTaken: Bool, traced: Bool, noDebuggerPool: Bool) -> Bool {
-        !attachCheck || poolTaken || traced || noDebuggerPool
+    /// `ready` with CS_DEBUGGED set (pure; tests/host/check-jit-readiness.py).
+    static func readiness(attachCheck: Bool, poolTaken: Bool, traced: Bool) -> Bool {
+        !attachCheck || poolTaken || traced
     }
 
     /// CS_DEBUGGED is set but nothing can answer a pool request: JIT has to be
@@ -443,10 +431,8 @@ enum StikJITHelper {
         let exeWindowAuto = exeWindowAutoMB      // madeira-bcd exe-window-auto: this request's, then cleared (it never reaches another game)
         exeWindowAutoMB = 0
         // madeira-bcd ios18-jit (2026-10-18): P_TRACED, not CS_DEBUGGED, says whether anything
-        // can answer the pool request's BRK. With no debugger attached the pool is built without
-        // one where TXM does not police code (JITNoDebuggerPool, after its one-page self-test);
-        // elsewhere the request still goes to the debugger protocol, and the trap fallback below
-        // turns an unanswered one into a clean refusal.
+        // can answer the pool request's BRK. With no debugger attached the request still goes to
+        // the debugger protocol, and the trap fallback below turns an unanswered one into a clean refusal.
         let debuggerAttached = isDebuggerTraced()
         taggedPool = (MadeiraConfig.gameValue("pool-tagged") ?? MadeiraConfig.get("pool-tagged")) == "1"
         if taggedPool && !debuggerAttached {
@@ -454,9 +440,7 @@ enum StikJITHelper {
             return nil
         }
         if taggedPool { LogStore.shared.log("[pool-tagged] normally charged backing; placement and requested sizes unchanged") }
-        noDebugger = !debuggerAttached && SigningStatus.current.debugged && JITNoDebuggerPool.takeForPool()
-        defer { releaseNoDebuggerEntries() }
-        LogStore.shared.log("Allocating \(poolSize / 1024 / 1024)MB JIT pool " + (noDebugger ? "without a debugger..." : "via debugger..."))
+        LogStore.shared.log("Allocating \(poolSize / 1024 / 1024)MB JIT pool via debugger...")
         if debuggerAttached { LogStore.shared.log("[jit-pool] path: debugger (attached at the pool request; it makes every region)") }
         // madeira-bcd Social Club layout 2: take the [0x7000000000, +4 GB) hold
         // FIRST. Taken at alias time it lost the race on build 348 (GTA log
@@ -480,7 +464,7 @@ enum StikJITHelper {
         // whether a debugger is attached now. The handler cannot take a BRK away
         // from an attached debugger, which sees the exception first, so a wrong
         // reading costs nothing.
-        if !debuggerAttached && !noDebugger && MadeiraConfig.flag("MADEIRA_JIT_TRAP_FALLBACK") {
+        if !debuggerAttached && MadeiraConfig.flag("MADEIRA_JIT_TRAP_FALLBACK") {
             jit_arm_trap_fallback()
             LogStore.shared.log("[jit-debugger] no debugger is attached although CS_DEBUGGED is set: "
                 + "an unanswered pool request now fails the launch instead of crashing the app", level: .error)
@@ -1013,8 +997,7 @@ enum StikJITHelper {
         var attemptSize = poolSize
         for attempt in 0..<3 {
             guard let p = requestRegion(attemptSize, attempt: attempt, region: "A"), p != UnsafeMutableRawPointer(bitPattern: 0) else {
-                LogStore.shared.log(noDebugger ? "BCD could not map \(poolSize >> 20)MB of JIT memory without a debugger (attempt \(attempt))"
-                                               : "Debugger failed to allocate RX memory (attempt \(attempt))", level: .error)
+                LogStore.shared.log("Debugger failed to allocate RX memory (attempt \(attempt))", level: .error)
                 requestUnanswered = true
                 break
             }
@@ -1127,13 +1110,6 @@ enum StikJITHelper {
             // BCD up with the reason (ContentView shows it). The old BAD POOL path called exit(0)
             // 10 s later, far from the tap that caused it, so it read as a random crash, and it
             // was also where an unanswered request ended while CS_DEBUGGED stood in for "attached".
-            if noDebugger {
-                poolFailure = "BCD couldn't map its JIT memory. Quit BCD (swipe it away in the app switcher), open it "
-                    + "again, and start the game first."
-                LogStore.shared.log("[jit-pool] the pool could not be built without a debugger (see the [jit-nodebug] and "
-                    + "BAD POOL lines above): the game is not started", level: .error)
-                return nil
-            }
             if requestUnanswered && !isDebuggerTraced() {
                 // Nothing answered the BRK: there is no pool and no placement to
                 // re-roll, so the app stays up and says what to do.
@@ -1386,7 +1362,6 @@ enum StikJITHelper {
                         lowReady(rwLow, low, rw)
                         LogStore.shared.log(poolReadyText, level: .success)
                         poolTaken = true
-                        poolWithoutDebugger = noDebugger
                         guard taggedPool || floorAliasChecked(floorOff, rx: rxPtr, rw: rwPtr, size: span) else { return nil }   // madeira-bcd pool-floor
                         taggedPublished = true
                         return (rx: rxPtr, rw: rwPtr, size: span)
@@ -1445,7 +1420,6 @@ enum StikJITHelper {
                     }
                     LogStore.shared.log(poolReadyText, level: .success)
                     poolTaken = true
-                    poolWithoutDebugger = noDebugger
                     guard taggedPool || floorAliasChecked(floorOff, rx: rxPtr, rw: rwPtr, size: span) else { return nil }   // madeira-bcd pool-floor
                     taggedPublished = true
                     return (rx: rxPtr, rw: rwPtr, size: span)
@@ -1479,7 +1453,6 @@ enum StikJITHelper {
                 lowReady(rwLow, low, rw)
                 LogStore.shared.log(poolReadyText, level: .success)
                 poolTaken = true
-                poolWithoutDebugger = noDebugger
                 guard taggedPool || floorAliasChecked(floorOff, rx: rxPtr, rw: rwPtr, size: poolSize) else { return nil }   // madeira-bcd pool-floor
                 taggedPublished = true
                 return (rx: rxPtr, rw: rwPtr, size: poolSize)
@@ -1497,8 +1470,6 @@ enum StikJITHelper {
         // Layout 2 maps the alias FIXED: an ANYWHERE hint at 0x7900000000 is not
         // honoured (build 338, 2026-10-02 19:33: it landed at 0x7100000000).
         let rwFixed = rwAddr == scLayout2Alias
-        // madeira-bcd ios18-jit: remapRW is this vm_remap for a debugger's region (copy = false,
-        // VM_INHERIT_NONE); a debugger-less region maps its memory entry a second time instead.
         var kr1 = remapRW(&rwAddr, vm_size_t(poolSize), rwFixed ? 0 /* VM_FLAGS_FIXED */ : VM_FLAGS_ANYWHERE,
                           rx: vm_address_t(bitPattern: rxPtr), &curProt, &maxProt)
         if rwFixed && kr1 != KERN_SUCCESS {
@@ -1591,7 +1562,6 @@ enum StikJITHelper {
 
         LogStore.shared.log(poolReadyText, level: .success)
         poolTaken = true
-        poolWithoutDebugger = noDebugger
 
         guard taggedPool || floorAliasChecked(floorOff, rx: rxPtr, rw: rwPtr, size: poolSize) else { return nil }   // madeira-bcd pool-floor
         taggedPublished = true
@@ -2066,11 +2036,9 @@ enum StikJITHelper {
         return rw
     }
 
-    // MARK: madeira-bcd ios18-jit (2026-10-18): the debugger-less pool's plumbing
+    // MARK: The pool request's plumbing
 
-    private static var poolReadyText: String {
-        noDebugger ? "JIT pool ready (built without a debugger)." : "JIT pool ready (debugger still attached)."
-    }
+    private static let poolReadyText = "JIT pool ready (debugger still attached)."
 
     // Final successful alias topology only. No layout fallback after this point.
     private static func prepareTaggedPool(_ regions: [(rx: vm_address_t, size: vm_address_t)], aliasBase: vm_address_t) -> Bool {
@@ -2129,54 +2097,33 @@ enum StikJITHelper {
     }
 
     /// One RX region of `size` bytes where the kernel's first fit puts it: the debugger's
-    /// `_M` (BRK #0xf00d, x16 = 1, answered by madeira-jit.js), or for the debugger-less pool
-    /// a memory entry BCD maps RX itself (jit_nodebug_region), so the census and its plugs
-    /// steer both the same way. nil when neither gave one.
+    /// `_M` (BRK #0xf00d, x16 = 1, answered by madeira-jit.js). nil when it gave none.
     private static func requestRegion(_ size: Int, attempt: Int? = nil, region: String, site: Int = #line) -> UnsafeMutableRawPointer? {
         guard !taggedRestartRequired && (!taggedPool || poolFailure == nil) else { return nil }
-        guard noDebugger else {
-            // madeira-bcd (round 624, agent R S2): the process stops inside this BRK until the debugger answers and may be killed there;
-            // the record is on disk first (BCDBrkTrail, BCDSessionRecorderLive.swift). `site` is the caller's line (#line as a default).
-            let watch = StikJITHelper.requestWatchBegin(region: region, size: size, attempt: attempt)   // night round 2026-11-11 (M7): a line before, one after, a 30 s note
-            defer { StikJITHelper.requestWatchEnd(watch) }
-            BCDBrkTrail.begin(site: site, size: size, attempt: attempt, region: region)
-            defer { BCDBrkTrail.end() }
-            if taggedPool {
-                var cleanup: Int32 = 0
-                let result = jit_tagged_region(size, &cleanup)
-                if cleanup != 0 {
-                    taggedRestartRequired = true
-                    poolFailure = "BCD couldn't clean up tagged JIT memory (error \(cleanup)). Quit BCD before trying again."
-                    return nil
-                }
-                return result
+        // madeira-bcd (round 624, agent R S2): the process stops inside this BRK until the debugger answers and may be killed there;
+        // the record is on disk first (BCDBrkTrail, BCDSessionRecorderLive.swift). `site` is the caller's line (#line as a default).
+        let watch = StikJITHelper.requestWatchBegin(region: region, size: size, attempt: attempt)   // night round 2026-11-11 (M7): a line before, one after, a 30 s note
+        defer { StikJITHelper.requestWatchEnd(watch) }
+        BCDBrkTrail.begin(site: site, size: size, attempt: attempt, region: region)
+        defer { BCDBrkTrail.end() }
+        if taggedPool {
+            var cleanup: Int32 = 0
+            let result = jit_tagged_region(size, &cleanup)
+            if cleanup != 0 {
+                taggedRestartRequired = true
+                poolFailure = "BCD couldn't clean up tagged JIT memory (error \(cleanup)). Quit BCD before trying again."
+                return nil
             }
-            return jit26_prepare_region(nil, size)
+            return result
         }
-        var entry: mach_port_t = 0
-        guard let p = jit_nodebug_region(size, &entry) else { return nil }
-        let base = vm_address_t(bitPattern: p)
-        if let old = noDebuggerEntries[base] { jit_nodebug_release(old.entry) }   // a region given back at this base
-        noDebuggerEntries[base] = (entry: entry, size: vm_size_t(size))
-        return p
+        return jit26_prepare_region(nil, size)
     }
 
-    /// The RW alias of the pool region at `rx`: vm_remap of the debugger's region, exactly
-    /// as before; a debugger-less region maps its memory entry a second time instead (no
-    /// vm_remap of unsigned RX pages).
+    /// The RW alias of the pool region at `rx`: vm_remap of the debugger's region.
     private static func remapRW(_ address: inout vm_address_t, _ size: vm_size_t, _ flags: Int32, rx: vm_address_t,
                                 _ cur: inout vm_prot_t, _ max: inout vm_prot_t) -> kern_return_t {
         if taggedPool && poolFailure != nil { return KERN_FAILURE }
-        if let region = noDebuggerEntries[rx] {
-            return jit_nodebug_map_alias(region.entry, &address, Int(min(size, region.size)), flags)
-        }
         return vm_remap(mach_task_self_, &address, size, 0, flags, mach_task_self_, rx, 0, &cur, &max, VM_INHERIT_NONE)
-    }
-
-    /// allocatePool's end: the entries' ports go; the views keep their memory.
-    private static func releaseNoDebuggerEntries() {
-        for region in noDebuggerEntries.values { jit_nodebug_release(region.entry) }
-        noDebuggerEntries.removeAll()
     }
 
     /// The SIGTRAP fallback at start-up (ContentView.onAppear): also when CS_DEBUGGED is set
@@ -2186,44 +2133,15 @@ enum StikJITHelper {
         jit_install_trap_handler(MadeiraConfig.flag("MADEIRA_JIT_TRAP_FALLBACK"))
     }
 
-    /// The pool size (MB) for a measured memory limit (pure; tests/host/check-jit-no-debugger.py):
-    /// `standard` (896, the size every working game ran with) from a 6 GB limit, then 640 from
-    /// 4 GB, 512 from 3 GB, and 384 below that (ml668's direct-game size). A debugger's pool is
-    /// dirty from birth, so its size is what it costs against the limit.
-    static func poolMB(forLimitMB limit: Int, standard: Int) -> Int {
-        if limit >= 6144 { return standard }
-        if limit >= 4096 { return min(standard, 640) }
-        if limit >= 3072 { return min(standard, 512) }
-        return min(standard, 384)
-    }
-
-    /// This launch's pool size before bcd.cfg `pool` (which still wins): `standard`, or with
-    /// env.MADEIRA_POOL_FROM_LIMIT = 1 poolMB(forLimitMB:) for the limit measured now
-    /// (phys_footprint + os_proc_available_memory).
-    static func launchPoolMB(standard: Int) -> Int {
-        // Sizes the JIT pool from the memory limit measured at launch (896 MB from 6 GB, 640 from 4 GB, 512 from 3 GB, else 384) instead of the same size on every device; bcd.cfg pool still wins. Off by default.
-        guard MadeiraConfig.flag("MADEIRA_POOL_FROM_LIMIT", fallback: false) else { return standard }
-        let limitMB = Int((jit_phys_footprint() + jit_available_memory()) >> 20)
-        let mb = poolMB(forLimitMB: limitMB, standard: standard)
-        LogStore.shared.log("[pool-size] env.MADEIRA_POOL_FROM_LIMIT: memory limit \(limitMB)MB -> \(mb)MB JIT pool "
-            + "(\(standard)MB otherwise)")
-        if limitMB < 3072 {
-            LogStore.shared.log("[pool-size] the memory limit is under 3 GB: large games are likely to run out of memory "
-                + "on this device", level: .error)
-        }
-        return mb
-    }
-
     /// Detach the debugger. Call this after Wine is done loading PE DLLs.
     /// madeira-bcd ios18-jit: only when one is attached (P_TRACED). The request is a BRK only
-    /// a debugger answers; with none (it left, or this run's pool was built without one) there
+    /// a debugger answers; with none (it left) there
     /// is nothing to detach, and the BRK could only be skipped by a handler or end the app.
     /// MADEIRA_DETACHED is set either way.
     static func detachDebugger() {
         guard isDebuggerTraced() else {
             setenv("MADEIRA_DETACHED", "1", 1)
-            LogStore.shared.log("Debugger detach skipped: no debugger is attached"
-                + (poolWithoutDebugger ? " (this run's JIT pool was built without one)." : "."))
+            LogStore.shared.log("Debugger detach skipped: no debugger is attached.")
             return
         }
         LogStore.shared.log("Detaching debugger...")
@@ -2242,8 +2160,8 @@ enum StikJITHelper {
 /// A build made with BCD_POOL_BSS_MB carries a zero-fill segment that the kernel maps with the image,
 /// before any start-up mapping can take the pool's range. Unless bcd.cfg says pool-bss = 0 it stays held
 /// until the pool request. A game with pool-bss = 1 (its own file wins) then gets its pool at the
-/// reservation's start: the slice is released right before the first-fit request (the debugger's _M or
-/// the debugger-less pool's memory entry, both through requestRegion), and afterwards everything but the
+/// reservation's start: the slice is released right before the first-fit request (the debugger's _M,
+/// through requestRegion), and afterwards everything but the
 /// executable window goes back. Any other game gets everything but the window back first and its pool
 /// placed as before. The default build has no reservation: there this only says so when pool-bss is set.
 ///
@@ -2355,159 +2273,6 @@ extension StikJITHelper {
                     level: inside && bad == 0 ? .success : .error)
             }
         }
-    }
-}
-
-/// madeira-bcd ios18-jit (2026-10-18): BCD's JIT memory without a debugger, where TXM does
-/// not police code (docs/research/ios18-2026-10-18/runtime.md §2.5.3; JITAllocator.c, "JIT
-/// MEMORY WITHOUT A DEBUGGER").
-///
-/// A debugger that attaches and leaves sets CS_DEBUGGED for good. On iOS 18, and on iOS 26 on
-/// a device without TXM, that flag alone lets BCD map its own executable memory, so the pool
-/// needs no debugger there. That state used to be a dead end: the pool request's BRK had
-/// nobody to answer it, so BCD quit itself 10 s later or crashed. On a TXM device (iOS 26
-/// with TXM, every iOS 27 device) nothing here runs and the pool comes from the debugger as
-/// before. The decision is pure (`gate`) so the host check can walk its table.
-enum JITNoDebuggerPool {
-    /// Where this device stands, before the setting and the self-test.
-    enum Gate: Equatable {
-        case allowed(String)
-        case refused(String)
-        var allowed: Bool { if case .allowed = self { return true }; return false }
-        var reason: String { switch self { case .allowed(let r), .refused(let r): return r } }
-    }
-
-    /// StikDebug's own rule for running a script (StikDebug 3.1.15, ProcessInfo+TXM.swift's
-    /// hasTXM without its manual override): iOS 27, every device but iPad8,11 and iPad8,12;
-    /// iOS 26, an iPhone from 14,2 and an iPad from 14,5, read as a decimal ("iPad14,10" is
-    /// 14.1); before 26, never. Where it says no, StikDebug attaches and leaves without BCD's
-    /// script unless its Always Run Scripts is on.
-    static func stikDebugRunsScript(osMajor: Int, machine: String) -> Bool {
-        if osMajor >= 27 { return machine != "iPad8,11" && machine != "iPad8,12" }
-        guard osMajor >= 26, let version = modelVersion(machine) else { return false }
-        return machine.hasPrefix("iPad") ? version >= 14.5 : version >= 14.2
-    }
-
-    /// StikDebug's deviceVersion: "iPhone14,2" -> 14.2, "iPad14,10" -> 14.1; nil for anything else.
-    static func modelVersion(_ machine: String) -> Double? {
-        for prefix in ["iPhone", "iPad"] where machine.hasPrefix(prefix) {
-            let parts = machine.dropFirst(prefix.count).split(separator: ",", omittingEmptySubsequences: false)
-            guard parts.count == 2, let major = Int(parts[0]), let minor = Int(parts[1]), major >= 0, minor >= 0 else { return nil }
-            var divisor = 1.0
-            for _ in String(minor) { divisor *= 10 }
-            return Double(major) + Double(minor) / divisor
-        }
-        return nil
-    }
-
-    /// The decision for one device. `deviceTreeTXM` is jit_txm_in_device_tree() (1 listed,
-    /// 0 not listed, -1 unknown), asked on iOS 26 only. iOS 26 needs both StikDebug's model
-    /// rule and the device tree (when it answers) to say "no TXM": there, executing a page TXM
-    /// never blessed can end the process.
-    static func gate(osMajor: Int, machine: String, onMac: Bool, simulator: Bool, deviceTreeTXM: Int) -> Gate {
-        if simulator { return .refused("the simulator") }
-        if onMac { return .refused("an iPhone or iPad app running on a Mac") }
-        if osMajor >= 27 { return .refused("iOS \(osMajor): every device is a TXM device") }
-        if osMajor >= 26 {
-            if stikDebugRunsScript(osMajor: osMajor, machine: machine) { return .refused("iOS 26 on \(machine), a TXM device") }
-            if deviceTreeTXM == 1 { return .refused("iOS 26 on \(machine): its device tree lists TXM") }
-            return .allowed("iOS 26 on \(machine), no TXM (StikDebug's model rule; device tree "
-                + (deviceTreeTXM == 0 ? "agrees)" : "unknown)"))
-        }
-        return .allowed("iOS \(osMajor): TXM restricts JIT memory only from iOS 26")
-    }
-
-    static let osMajor = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-
-    static let machine: String = {
-        var info = utsname()
-        uname(&info)
-        return withUnsafePointer(to: &info.machine) {
-            $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
-        }
-    }()
-
-    /// This device's gate, once per app run (the device tree is read on iOS 26 only, never on 27).
-    static let current: Gate = {
-#if targetEnvironment(simulator)
-        let simulator = true
-#else
-        let simulator = false
-#endif
-        let onMac = ProcessInfo.processInfo.isiOSAppOnMac
-        let tree = osMajor == 26 && !simulator && !onMac ? Int(jit_txm_in_device_tree()) : -1
-        return gate(osMajor: osMajor, machine: machine, onMac: onMac, simulator: simulator, deviceTreeTXM: tree)
-    }()
-
-    // Builds the JIT pool without a debugger after one attached and left, where TXM does not police code (iOS 18; iOS 26 without TXM), after a one-page self-test; 0: only a debugger makes the pool, as before. Read at start-up and at each launch.
-    static let settingAtStart = MadeiraConfig.flag("MADEIRA_JIT_NO_DEBUGGER_POOL")
-
-    /// The self-test's verdict in this app run; nil until a pool request ran it.
-    private(set) static var selfTest: Bool?
-
-    /// `ready` may count on it: allowed here, switched on, and no failed self-test.
-    static var usable: Bool { current.allowed && settingAtStart && selfTest != false }
-
-    /// The [jit-nodebug] start-up line.
-    static var startupLine: String {
-        "debugger-less JIT pool: " + (current.allowed ? "allowed" : "not here") + " (\(current.reason)); "
-            + "env.MADEIRA_JIT_NO_DEBUGGER_POOL=\(settingAtStart ? 1 : 0)"
-    }
-
-    /// The pool request with CS_DEBUGGED set and no debugger attached: true to build the pool
-    /// without one. Reads the setting again, runs the self-test once per app run, and logs the
-    /// path taken.
-    static func takeForPool() -> Bool {
-        guard case .allowed(let why) = current else {
-            LogStore.shared.log("[jit-pool] path: none -- no debugger is attached and the pool cannot be built without "
-                + "one here (\(current.reason)); the request stays the debugger's and fails cleanly", level: .error)
-            return false
-        }
-        guard MadeiraConfig.flag("MADEIRA_JIT_NO_DEBUGGER_POOL") else {
-            LogStore.shared.log("[jit-pool] path: none -- no debugger is attached and env.MADEIRA_JIT_NO_DEBUGGER_POOL = 0 "
-                + "(\(why))", level: .error)
-            return false
-        }
-        if selfTest == nil {
-            var detail = [CChar](repeating: 0, count: 192)
-            selfTest = jit_nodebug_selftest(&detail, detail.count)
-        }
-        guard selfTest == true else {
-            LogStore.shared.log("[jit-pool] path: none -- the self-test of a page mapped without a debugger failed (\(why)); "
-                + "see [jit-nodebug] self-test above", level: .error)
-            return false
-        }
-        LogStore.shared.log("[jit-pool] path: no debugger -- CS_DEBUGGED is set, none is attached, \(why); "
-            + "the self-test ran a page mapped the pool's way", level: .success)
-        return true
-    }
-
-    /// JIT is on (CS_DEBUGGED), no debugger is attached, and this device cannot build the pool
-    /// without one: what to do (StikJITHelper.noDebuggerMessage). iOS 27 keeps the text it had.
-    static var flaggedAdvice: String { flaggedAdvice(osMajor: osMajor, machine: machine) }
-
-    /// Enable JIT saw a debugger attach and leave without BCD's script.
-    static var leftAdvice: String { leftAdvice(osMajor: osMajor) }
-
-    private static let builtInAdvice = " Built-in JIT works as well: it always runs BCD's script."
-
-    /// flaggedAdvice for one device (pure; tests/host/check-jit-no-debugger.py).
-    static func flaggedAdvice(osMajor: Int, machine: String) -> String {
-        let appList = "JIT is on, but StikDebug isn't attached to BCD, so BCD can't set up the JIT memory. "
-            + "That happens when JIT is turned on from StikDebug's app list. Use Enable JIT in BCD instead: StikDebug "
-            + "then attaches with BCD's script and brings you back, ready for the game."
-        if osMajor >= 27 { return appList }
-        if stikDebugRunsScript(osMajor: osMajor, machine: machine) { return appList + builtInAdvice }
-        return "JIT is on, but StikDebug isn't attached to BCD, and BCD can't set up its JIT memory without it on this "
-            + "device. StikDebug ran without BCD's script: on this iOS version it runs scripts only with Settings › Always "
-            + "Run Scripts turned on. Turn that on in StikDebug, then use Enable JIT in BCD." + (osMajor >= 26 ? builtInAdvice : "")
-    }
-
-    /// leftAdvice for one iOS version (pure).
-    static func leftAdvice(osMajor: Int) -> String {
-        "The debugger attached to BCD and left again without running BCD's JIT script, so BCD can't set up its JIT "
-            + "memory. In StikDebug, turn on Settings › Always Run Scripts, then tap Enable JIT again."
-            + (osMajor >= 26 ? builtInAdvice : "")
     }
 }
 

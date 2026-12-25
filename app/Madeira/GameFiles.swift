@@ -3,8 +3,7 @@
 //  Madeira
 //
 //  What the games in drive_c look like from outside: a title and its executables
-//  (LibraryGame, for BCDLibraryImport), a program's CPU architecture (PEInfo, for
-//  DeviceCapability) and a game's chosen cover picture (CoverStore, for BCDSessionLive,
+//  (LibraryGame, for BCDLibraryImport), a program's CPU architecture (PEInfo) and a game's chosen cover picture (CoverStore, for BCDSessionLive,
 //  GameProfiles and GameRecommendationsApply). Wave 3 (2026-10-19): this fork's earlier home
 //  screen, which these types came from, is gone; BCD's interface is the only one.
 //

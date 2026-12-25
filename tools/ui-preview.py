@@ -157,7 +157,7 @@ def simulators():
             # Prefer the newer runtime when a name exists twice (e.g. iPad mini).
             if d["name"] not in out or version > out[d["name"]][1]:
                 out[d["name"]] = (d["udid"], version, d["state"])
-            # "iPad mini (A17 Pro)@18.1" names one runtime (the iOS 26 iPad shows the app in a window).
+            # "iPad mini (A17 Pro)@27.0" names one runtime (an iPad shows the app in a window).
             out[f"{d['name']}@{version}"] = (d["udid"], version, d["state"])
     return out
 
@@ -194,7 +194,7 @@ def _build(out):
     sdk = run(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"]).strip()
     arch = "arm64" if os.uname().machine == "arm64" else "x86_64"
     sources = sorted(p for p in APP.glob("BCD*.swift") if p.name not in ENGINE_BOUND) + sorted(PREVIEW.glob("*.swift"))
-    run(["xcrun", "swiftc", "-target", f"{arch}-apple-ios18.0-simulator", "-sdk", sdk, "-parse-as-library",
+    run(["xcrun", "swiftc", "-target", f"{arch}-apple-ios27.0-simulator", "-sdk", sdk, "-parse-as-library",
          "-module-name", "BCDPreview", "-Onone", "-D", "BCD_PREVIEW", "-o", str(app / "BCDPreview")] + [str(s) for s in sources])
     assets = out / "Assets.xcassets"
     shutil.rmtree(assets, ignore_errors=True)
@@ -205,12 +205,12 @@ def _build(out):
         shutil.copytree(artwork, assets / artwork.name)
     shutil.copytree(APP / "Assets.xcassets" / "AppIcon.appiconset", assets / "AppIcon.appiconset")
     run(["xcrun", "actool", str(assets), "--compile", str(app), "--platform", "iphonesimulator",
-         "--minimum-deployment-target", "18.0", "--app-icon", "AppIcon",
+         "--minimum-deployment-target", "27.0", "--app-icon", "AppIcon",
          "--output-partial-info-plist", str(out / "assets-info.plist"), "--target-device", "iphone", "--target-device", "ipad"])
     info = {
         "CFBundleIdentifier": BUNDLE_ID, "CFBundleExecutable": "BCDPreview", "CFBundleName": "BCD Preview",
         "CFBundleDisplayName": "BCD Preview", "CFBundlePackageType": "APPL", "CFBundleVersion": "1",
-        "CFBundleShortVersionString": "1.0", "MinimumOSVersion": "18.0", "UIDeviceFamily": [1, 2],
+        "CFBundleShortVersionString": "1.0", "MinimumOSVersion": "27.0", "UIDeviceFamily": [1, 2],
         "CFBundleSupportedPlatforms": ["iPhoneSimulator"], "UILaunchScreen": {},
         # An iPad turns an app that can share the screen only when the user turns the device:
         # the preview app takes the whole screen so -BCDOrientation can turn it.

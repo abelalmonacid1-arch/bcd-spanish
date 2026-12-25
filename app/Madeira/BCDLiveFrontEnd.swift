@@ -282,9 +282,9 @@ struct BCDLiveFrontEnd: View {
             var actions: [BCDMenuItem] = []
             if let problem = jitProblem {
                 if problem == .pairing {
-                    actions.append(item("pair", OnDevicePairing.isSupported ? "Pair Again" : "Open JIT Setup") {
+                    actions.append(item("pair", "Pair Again") {
                         dismiss()
-                        if OnDevicePairing.isSupported { OnDevicePairing.shared.start() }
+                        OnDevicePairing.shared.start()
                         jit.showSetup = true
                     })
                 }

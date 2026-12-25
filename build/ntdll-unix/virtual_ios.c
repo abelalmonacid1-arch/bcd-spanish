@@ -9152,7 +9152,6 @@ struct file_view
                                   * known); kept through splits. Read only by ios_sc_tbl_reap. */
 };
 #define IOS_VIEW_QUARANTINED 0x4   /* a dead thread's stack held by the stack quarantine */
-#define IOS_VIEW_WOW_CPU     0x8   /* madeira-bcd [wow-cpu-pool]: the WoW64 CPU module (xtajit.dll) */
 #define IOS_VIEW_ZERO_FILE 0x40 /* eligible private zero backing; partial tail may remain anonymous */
 
 /* per-page protection flags */
@@ -21696,130 +21695,6 @@ static int ios_guest_anon_rwx_is_host_data( const void *base, size_t size )
 }
 
 
-/* madeira-bcd ios18-jit (2026-10-18): executable code from the JIT pool only, as on a TXM
- * device (docs/research/ios18-2026-10-18/runtime.md §3.4). mprotect_exec tries a plain
- * mprotect(PROT_EXEC) first, at two places: DEP-off pages (force_exec_prot) and every exec
- * request before the pool copy. On a TXM device (iOS 26 with TXM, iOS 27) EXEC is never
- * granted there, so the pool path is the only one any working game has run. Where TXM does
- * not police code (iOS 18; iOS 26 without TXM) a debugged process can get EXEC in place:
- * PE images would then run without their pool copy (x64 guest RIPs are pool-copy aliases,
- * ml457/ml68) and a W+X request comes back RX reported as success (ml999). Read once. */
-static int ios_no_plain_exec( void )
-{
-    static int cached = -1;
-    if (cached < 0)
-    {
-        /* 1: never ask mprotect for PROT_EXEC; every executable request takes the JIT-pool path, as on a TXM device. For iOS 18 and iOS 26 devices without TXM, where it would succeed in place. Default off: as before. */
-        const char *v = getenv( "MADEIRA_NO_PLAIN_EXEC" );
-        cached = v && *v && strcmp( v, "0" ) ? 1 : 0;
-        if (cached && !ios_in_mach_exc)       /* ml374: see ios_in_mach_exc */
-            dprintf( 2, "[no-plain-exec] MADEIRA_NO_PLAIN_EXEC=%s: executable code comes from the JIT pool only\n", v );
-    }
-    return cached;
-}
-
-#ifdef WINE_IOS
-/* madeira-bcd [wow-cpu-pool] (2026-10-21, build 576): THE WOW64 CPU MODULE RUNS FROM ITS POOL COPY ONLY.
- *
- * THE SYMPTOM. Every 32-bit program died at its start on iOS 18, 16 logs of 16 (builds 573/574; none of the 44 on iOS 27):
- * BTCpuThreadInit's `Threads.emplace` (FEX Source/Windows/WOW64/Module.cpp, a global std::unordered_map) threw
- * overflow_error("__next_prime overflow") -- the map was all zero, max_load_factor 0, as if its constructor never ran -- and
- * the throw itself died on a NULL TEB[0x58] (libwow64fex.dll+0x1b2a48, `__cxa_get_globals`). docs: ajan4-ios18wow.md.
- *
- * THE CAUSE. The constructor DID run -- on the other copy of the module. xtajit.dll has two copies here:
- *   - the pool copy. The first protection request of the section loop in map_image_into_view is the 16 KB host page that
- *     holds the headers and the start of .text; the later pages still carry the view's default RWX, so the request is a
- *     plain mprotect(rwx), which the kernel refuses, and mprotect_exec takes the pool path and copies the whole image,
- *     .data and .bss included, before the entry point has run. wow64.dll resolves BTCpuProcessInit/BTCpuThreadInit and
- *     calls them through jit_pool_code_ptr (wine/dlls/wow64/syscall.c, XLATE_PTR), so they run in this copy;
- *   - the PE view. The next request is .text as plain r-x. On a kernel where TXM does not police code (iOS 18; iOS 26 without
- *     TXM) the "try normal mprotect first" fast path below SUCCEEDS and the view stays executable. The loader then calls the
- *     entry point and the TLS callbacks at the PE address; on a TXM kernel that fetch faults and signal_arm64_ios.c redirects
- *     it into the pool copy, here it simply runs in place. DllMainCRTStartup, _CRT_INIT, `__main` and every global
- *     constructor of the module initialise the PE VIEW's .data/.bss. BTCpu* never reads them.
- * Proof in the log of every iOS 18 run: `[x18-emul3] #N pc=<xtajit base>+0x10a8 insn=f9400657` = `ldr x23,[x18,#8]` in
- * _CRT_INIT, executed at the PE address (the pool copy's x18 uses are patched, the view's are not), and no such line in any
- * iOS 27 log.
- *
- * THE FIX. When an exec request over this module's view is granted IN PLACE although a pool copy of the view exists, take
- * EXEC back and let the request fall through to the pool path, as on a TXM device: the entry point, the TLS callbacks and the
- * constructors then run in the pool copy, the one BTCpu* uses. Nothing changes where EXEC is not granted (TXM: iOS 26/27), where
- * the module has no pool copy (it then runs in place only, consistently), and for every other image: the "marked" test is the
- * view's file name (xtajit.dll, a native ARM64 PE), set once in map_image_into_view. MADEIRA_WOW_CPU_POOL_ONLY=0 restores the
- * previous behaviour. Other modules that got EXEC in place next to a pool copy are only reported ([exec-split], 16 lines). */
-static int ios_wow_cpu_pool_only_enabled( void )
-{
-    static int cached = -1;
-    if (cached < 0)
-    {
-        /* Default on. 0: the WoW64 CPU module (xtajit.dll) may keep the executable PE view the kernel grants it on iOS 18 and on iOS 26 without TXM, next to its pool copy, as before build 576. Logged as [wow-cpu-pool] and [exec-split]. Read once per session. */
-        const char *v = getenv( "MADEIRA_WOW_CPU_POOL_ONLY" );
-        cached = (v && v[0] == '0' && !v[1]) ? 0 : 1;
-    }
-    return cached;
-}
-
-/* TRUE when the NT name ends in `\<base>` (case-insensitive, ASCII); `base` is lower case. */
-static int ios_nt_name_has_basename( const UNICODE_STRING *name, const char *base )
-{
-    size_t n = name && name->Buffer ? name->Length / sizeof(WCHAR) : 0, bl = strlen( base ), i;
-
-    if (n < bl) return 0;
-    if (n > bl && name->Buffer[n - bl - 1] != '\\' && name->Buffer[n - bl - 1] != '/') return 0;
-    for (i = 0; i < bl; i++)
-    {
-        WCHAR c = name->Buffer[n - bl + i];
-        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        if (c != (WCHAR)(unsigned char)base[i]) return 0;
-    }
-    return 1;
-}
-
-/* Called by map_image_into_view before the section protections: marks the view of the WoW64 CPU module. */
-static void ios_wow_cpu_mark_view( struct file_view *view, const UNICODE_STRING *nt_name, const IMAGE_NT_HEADERS *nt )
-{
-    static unsigned marked;
-
-    if (!ios_wow_cpu_pool_only_enabled()) return;
-    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_ARM64 || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return;
-    if (!ios_nt_name_has_basename( nt_name, "xtajit.dll" )) return;
-    view->ios_flags |= IOS_VIEW_WOW_CPU;
-    if (marked++ < 4)
-        dprintf( 2, "[wow-cpu-pool] xtajit.dll view %p+0x%lx marked: if the kernel grants it EXEC in place next to its pool "
-                    "copy, EXEC is taken back so that its entry point and constructors run in the pool copy "
-                    "(MADEIRA_WOW_CPU_POOL_ONLY=0 keeps the old behaviour)\n", view->base, (unsigned long)view->size );
-}
-
-/* mprotect_exec's plain fast path just got EXEC on [base, base+size). Returns 1 when that must be taken back (the view is the
- * WoW64 CPU module's and its pool copy exists). For any image with a pool copy it reports the combination, 16 lines at most:
- * such a module runs its entry point in place while its exports are called in the pool copy, two sets of globals. */
-static int ios_exec_in_place_split( const void *base, size_t size, int unix_prot )
-{
-    struct file_view *view;
-    struct ios_jit_mapping *m = NULL;
-    int i, cpu;
-    static unsigned noted, cpu_noted;
-
-    if (ios_in_mach_exc) return 0;              /* ml374: no view lookup from the exception thread */
-    if (!(view = find_view( base, 0 )) || !(view->protect & SEC_IMAGE)) return 0;
-    cpu = (view->ios_flags & IOS_VIEW_WOW_CPU) && ios_wow_cpu_pool_only_enabled();
-    if (!cpu && noted >= 16) return 0;          /* the report is spent; only the CPU module still needs the answer */
-    for (i = 0; i < ios_jit_mapping_count; i++)
-    {
-        if (ios_jit_mappings[i].pe_base != view->base || !ios_jit_mappings[i].jit_base || ios_jit_mappings[i].unmapped) continue;
-        m = &ios_jit_mappings[i];
-        break;
-    }
-    if (!m) return 0;                           /* no pool copy: the module runs in place only, one set of globals */
-    if (cpu ? cpu_noted++ < 4 : noted++ < 16)
-        dprintf( 2, "[exec-split] %s %p+0x%lx prot=%c%c%c: EXEC was granted in place although the pool copy %p exists%s\n",
-                 ios_pe_module_name( view->base, view->size ), base, (unsigned long)size,
-                 (unix_prot & PROT_READ) ? 'r' : '-', (unix_prot & PROT_WRITE) ? 'w' : '-', (unix_prot & PROT_EXEC) ? 'x' : '-',
-                 m->jit_base, cpu ? " -- taken back, the pool copy runs it [wow-cpu-pool]" : " (reported only)" );
-    return cpu;
-}
-#endif /* WINE_IOS */
-
 /* madeira-bcd, ported from thebcd69/bcd-games#4 by mckenna654 (modified 2026-10-24): env.MADEIRA_SHARED_SECTION_EXEC = 1 (OPT-IN).
  *
  * A pagefile-backed section view in an x64 process keeps its shared backing when the guest makes it executable. Diablo II:
@@ -22189,7 +22064,7 @@ static inline int mprotect_exec( void *base, size_t size, int unix_prot )
     {
         if (!ios_in_mach_exc)                   /* ml374: see ios_in_mach_exc */
             TRACE( "forcing exec permission on %p-%p\n", base, (char *)base + size - 1 );
-        if (!ios_no_plain_exec() && !mprotect( base, size, unix_prot | PROT_EXEC )) return 0;   /* madeira-bcd ios18-jit */
+        if (!mprotect( base, size, unix_prot | PROT_EXEC )) return 0;
         /* exec + write may legitimately fail, in that case fall back to write only */
 #ifdef WINE_IOS
         /* iOS TXM refuses PROT_EXEC outside the JIT pool, so force_exec_prot (DEP
@@ -22588,9 +22463,8 @@ static inline int mprotect_exec( void *base, size_t size, int unix_prot )
          * mprotect with PROT_EXEC may *appear* to succeed (return 0) without
          * actually granting EXEC — pages stay RW only. Verify by querying the
          * actual page protection via Mach vm_region_64; only return early if
-         * EXEC was truly granted. madeira-bcd ios18-jit: not with MADEIRA_NO_PLAIN_EXEC=1
-         * (ios_no_plain_exec), which leaves every exec request to the pool path below. */
-        if (!ios_no_plain_exec() && !mprotect( base, size, unix_prot ))
+         * EXEC was truly granted. */
+        if (!mprotect( base, size, unix_prot ))
         {
             mach_vm_address_t addr = (mach_vm_address_t)base;
             mach_vm_size_t reg_size = 0;
@@ -22601,20 +22475,7 @@ static inline int mprotect_exec( void *base, size_t size, int unix_prot )
                                                VM_REGION_BASIC_INFO_64,
                                                (vm_region_info_t)&info,
                                                &info_cnt, &obj_name);
-            int exec_taken_back = 0;
-            if (qkr == KERN_SUCCESS && (info.protection & VM_PROT_EXECUTE) &&
-                ios_exec_in_place_split( base, size, unix_prot ))
-            {
-                /* madeira-bcd [wow-cpu-pool]: see ios_exec_in_place_split. EXEC on the WoW64 CPU module's PE view,
-                 * with a pool copy beside it, is the split-brain that killed every 32-bit start on iOS 18. Take it back
-                 * and go on to the pool path below, exactly as where the kernel never grants EXEC. */
-                if (!mprotect( base, size, unix_prot & ~PROT_EXEC ))
-                    exec_taken_back = 1;
-                else
-                    dprintf( 2, "[wow-cpu-pool] could not take EXEC back from %p+0x%lx (errno %d): the module keeps its "
-                                "executable PE view\n", base, (unsigned long)size, errno );
-            }
-            if (!exec_taken_back && qkr == KERN_SUCCESS && (info.protection & VM_PROT_EXECUTE))
+            if (qkr == KERN_SUCCESS && (info.protection & VM_PROT_EXECUTE))
             {
                 /* ml999: the EXEC check alone is not the whole postcondition.
                  * Astra's rdr67 review: this fast path returns success as soon as
@@ -30921,10 +30782,6 @@ static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRIN
 
     /* set the image protections */
 
-#ifdef WINE_IOS
-    /* madeira-bcd [wow-cpu-pool]: before the first protection request, see ios_exec_in_place_split. */
-    ios_wow_cpu_mark_view( view, nt_name, nt );
-#endif
     set_vprot( view, ptr, ROUND_SIZE( 0, header_size, align_mask ), VPROT_COMMITTED | VPROT_READ );
 
 #ifdef WINE_IOS

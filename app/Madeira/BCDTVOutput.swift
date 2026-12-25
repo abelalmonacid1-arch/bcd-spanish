@@ -157,33 +157,19 @@ extension UIApplication {
     }
 }
 
-/// Hosts the iOS 27+ external non-interactive scene accessory registration behind `#available(iOS 27.0, *)`
-/// so TV mode works on iOS 27 SDK builds while keeping `Info.plist` for iOS 18–26.
+/// Hosts the external non-interactive scene accessory registration of TV mode.
 struct BCDTVAccessoryBridge: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> UIViewController {
-        if #available(iOS 27.0, *) {
-            return BCDTVAccessoryController()
-        }
-        let vc = UIViewController()
-        vc.view.isHidden = true
-        vc.view.isUserInteractionEnabled = false
-        return vc
-    }
+    func makeUIViewController(context: Context) -> UIViewController { BCDTVAccessoryController() }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
-        if #available(iOS 27.0, *), let controller = uiViewController as? BCDTVAccessoryController {
-            controller.syncAccessoryState()
-        }
+        (uiViewController as? BCDTVAccessoryController)?.syncAccessoryState()
     }
 
     static func dismantleUIViewController(_ uiViewController: UIViewController, coordinator: ()) {
-        if #available(iOS 27.0, *), let controller = uiViewController as? BCDTVAccessoryController {
-            controller.teardown()
-        }
+        (uiViewController as? BCDTVAccessoryController)?.teardown()
     }
 }
 
-@available(iOS 27.0, *)
 private final class BCDTVAccessoryController: UIViewController {
     private var registration: UISceneAccessoryRegistration?
     private var loggedMirrorForAvailable = false

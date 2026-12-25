@@ -172,14 +172,11 @@ enum LoopbackProbe {
 ///
 /// THE TWO MUST BE THE SAME SHORTCUT: change it, then share a new iCloud link and export
 /// a new file (Share › Options › Anyone › Save to Files), and replace both here. The
-/// file's signing certificate expires on 26 Oct 2027. iOS 27 and later only: it keeps the
-/// previous VPN with Store Content, which iOS 26 lacks.
+/// file's signing certificate expires on 26 Oct 2027. It keeps the
+/// previous VPN with Store Content.
 enum JITShortcutFile {
     static let iCloudLink = URL(string: "https://www.icloud.com/shortcuts/0cd955d14dd240e3aa3fed5fa9248a37")!
     static var url: URL? { Bundle.main.url(forResource: "Madeira JIT", withExtension: "shortcut") }
-    static var supported: Bool {
-        ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0))
-    }
 }
 
 /// The user's "Madeira JIT" shortcut (docs/JIT.md has its steps). Input "start",
@@ -216,7 +213,7 @@ enum JITShortcutFile {
     }
 
     var canStart: Bool {
-        enabled && JITShortcutFile.supported && getenv("LC_HOME_PATH") == nil && LocalDevVPN.isInstalled
+        enabled && getenv("LC_HOME_PATH") == nil && LocalDevVPN.isInstalled
     }
 
     enum Outcome { case done(String), failed(String) }

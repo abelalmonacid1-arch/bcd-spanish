@@ -49,9 +49,6 @@ enum MadeiraBuiltInJIT {
 #if targetEnvironment(simulator)
         return "Built-in JIT works only on a real device, not in the simulator."
 #else
-        guard #available(iOS 26.0, *) else {
-            return "iOS 26 or later is needed for Built-in JIT."
-        }
         // Inside LiveContainer only through its Helper Process Support, proven by LiveContainerHelper (below).
         if getenv("LC_HOME_PATH") != nil, LiveContainerHelper.state != .ready {
             return BCDJITRules.lcHelperText(LiveContainerHelper.state)

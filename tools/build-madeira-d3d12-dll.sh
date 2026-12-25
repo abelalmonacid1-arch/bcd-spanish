@@ -74,10 +74,8 @@ KDEF=""
 # compiled again without them, so the other kernels never depend on them. The
 # typed-view-align texture-buffer probe goes first the same way, and before it
 # the fi-nan-clean kernel (and once more at the end, with everything else off).
-MAD_KERNELS_FLAGS=""   # the -D flags of the compile that built (the iOS 18 copy below uses them too)
 mad_kernels_metal() {
-    xcrun -sdk iphoneos metal -std=metal3.0 "$@" -o "$OUT/mad_kernels.metallib" "$SRC/mad_kernels.metal" 2> "$OUT/mad_kernels.err" &&
-        MAD_KERNELS_FLAGS="$*"
+    xcrun -sdk iphoneos metal -std=metal3.0 --target=air64-apple-ios27.0 "$@" -o "$OUT/mad_kernels.metallib" "$SRC/mad_kernels.metal" 2> "$OUT/mad_kernels.err"
 }
 if command -v xcrun > /dev/null 2>&1 &&
    { mad_kernels_metal ||
@@ -99,19 +97,6 @@ if command -v xcrun > /dev/null 2>&1 &&
     (cd "$OUT" && xxd -i mad_kernels.metallib > mad_kernels_metallib.h)
     KDEF="-DMAD_HAVE_KERNELS"
     echo "  $(wc -c < "$OUT/mad_kernels.metallib" | tr -d ' ') bytes"
-    # madeira-bcd (2026-10-18): the same kernels for iOS 18. The library above takes
-    # the SDK's own target (iOS 26.2: AIR 2.8), which iOS 18's loader refuses (it reads
-    # AIR 2.7 at most); this copy is AIR 2.7. madeira_d3d12.c loads it only when the
-    # first is refused, so iOS 26 and later load exactly what they did.
-    if xcrun -sdk iphoneos metal -std=metal3.0 --target=air64-apple-ios18.0 $MAD_KERNELS_FLAGS \
-           -o "$OUT/mad_kernels_ios18.metallib" "$SRC/mad_kernels.metal" 2> "$OUT/mad_kernels_ios18.err"; then
-        (cd "$OUT" && xxd -i mad_kernels_ios18.metallib > mad_kernels_ios18_metallib.h)
-        KDEF="$KDEF -DMAD_HAVE_KERNELS_IOS18"
-        echo "  iOS 18 copy: $(wc -c < "$OUT/mad_kernels_ios18.metallib" | tr -d ' ') bytes${MAD_KERNELS_FLAGS:+ ($MAD_KERNELS_FLAGS)}"
-    else
-        echo "::warning::helper kernels: the iOS 18 copy did not build -- iOS 18 runs without the helper kernels, as before"
-        head -20 "$OUT/mad_kernels_ios18.err"
-    fi
 else
     echo "::warning::helper kernels did not build -- indirect tessellation draws stay skipped"
     cat "$OUT/mad_kernels.err" 2> /dev/null | head -20 || true

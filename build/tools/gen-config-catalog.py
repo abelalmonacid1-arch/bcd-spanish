@@ -77,7 +77,7 @@ OVERLAY = {
     "background-download": {"category": "App & front end", "title": "Keep downloads running in the background (minutes)",
                 "kind": "int", "default": "0", "sources": ["app/Madeira/BackgroundRun.swift"],
                 "note": "Minutes a Steam, Epic, GOG, EA or itch.io download keeps going after you switch apps or lock "
-                        "the screen, when iOS would otherwise stop it (before iOS 26, or when iOS refuses the system "
+                        "the screen, when iOS would otherwise stop it (when iOS refuses the system "
                         "download task). Then it pauses cleanly and continues when BCD is active again. 0: only iOS's "
                         "short grace period, as before."},
     "background-sound": {"category": "App & front end", "title": "Game sound in the background",
@@ -270,16 +270,6 @@ OVERLAY = {
                         "(Metal Gear Solid 4's 578 MB program against a 560 MB pool; Slay the Spire 2's 853 MB), runs from the "
                         "loaded image as env.MADEIRA_X64_IMAGE_NOCOPY = 1 would run it, instead of failing to start. Every image "
                         "an empty pool could hold keeps its copy. 0: such a program fails to start, as before.",
-                "sources": ["build/ntdll-unix/virtual_ios.c"]},
-    "env.MADEIRA_WOW_CPU_POOL_ONLY": {"category": "Memory & JIT pool", "title": "32-bit emulator module runs from its JIT-pool copy only",
-                "kind": "bool", "default": "1",
-                "note": "On by default. Where the kernel lets BCD make an image executable in place (iOS 18; iOS 26 "
-                        "without TXM), the 32-bit emulator module (xtajit.dll) kept an executable PE view next to its "
-                        "JIT-pool copy: its start-up code and C++ constructors ran in the view while the emulator "
-                        "was called in the copy, whose globals were still zero (every 32-bit program stopped before "
-                        "its first instruction, builds 573 and 574). 1: EXEC is taken back from that view when its "
-                        "pool copy exists, so both use the copy, as on iOS 27. 0 restores the previous behaviour. "
-                        "Logged as [wow-cpu-pool] and [exec-split]. Read once per session.",
                 "sources": ["build/ntdll-unix/virtual_ios.c"]},
     "env.MADEIRA_FIXED_BASE_GUARD": {"category": "Memory & JIT pool", "title": "Keep 0x140000000 for a fixed-base game",
                 "kind": "bool", "default": "0",
@@ -1337,7 +1327,7 @@ OVERLAY = {
                 "title": "Apple frame interpolation (experimental)",
                 "sources": ["app/Madeira/BCDVTInterpLive.swift"],
                 "choices": [("", "Off"), ("1", "One frame between two"), ("3", "Up to three")],
-                "note": "Default off. An experiment, iOS 26 and later, Direct3D 9 to 12: 1 or 3 makes iOS's own video frame interpolation "
+                "note": "Default off. An experiment, Direct3D 9 to 12: 1 or 3 makes iOS's own video frame interpolation "
                         "(VideoToolbox) add that many pictures between every two frames the game draws, from the two pictures alone. "
                         "Only a game's own line counts, and the game also needs env.MADEIRA_PRESENT_FX = 1 (the game's page sets both); "
                         "with Lossless Scaling frame generation in the session it stays off. The session then runs with "
@@ -1413,7 +1403,7 @@ OVERLAY = {
                         "counts as a stall only above 160 ms (env.MADEIRA_FRAMEGEN_STALL_MS), so games at 10 to 15 FPS are served. "
                         "The screen is held at its top rate while frames are generated. Off: frame generation is as before and is "
                         "read when the game starts. A game's own page has the switch (Display); Settings has it for every game. "
-                        "Needs iOS 26; read at session start."},
+                        "Read at session start."},
     "env.MADEIRA_PFX_UPSCALE": {"category": "Direct3D 9/10/11 (DXMT)", "kind": "text", "default": "",
                 "title": "", "sources": ["dxmt/src/winemetal/unix/winemetal_unix.c", "app/Madeira/BCDPerfTraceCore.swift", "app/Madeira/BCDPresentFX.swift"],
                 "note": "Set by the app when a session with env.MADEIRA_PRESENT_FX = 1 starts: the game's metalfx-upscale choice for the "
@@ -1563,10 +1553,10 @@ OVERLAY = {
     # Read by winemetal (the DXGI budget) and, for the opt-in D3DKMT adapter, by
     # build/win32u-unix/d3dkmt_ios.c; keep the DXMT category and note.
     "vram-mb": {"title": "Video memory budget (MB)", "category": "Direct3D 9/10/11 (DXMT)",
-                "note": "ml1095: bcd.cfg vram-mb = N. The video memory the game is told about; on a phone with 4 GB leave it at its default."},
+                "note": "ml1095: bcd.cfg vram-mb = N. The video memory the game is told about; leave it at its default unless a game needs more."},
     "pool": { "category": "Memory & JIT pool","title": "JIT pool size (MB)",
                 "note": "The JIT pool size in MB (256 to 1152) for every launch; wins over the size the launch would pick. With pool-above-window = 1 a pool line in the game's own file counts too and wins. "
-                        "On a phone with 4 GB (a memory limit of about 2.3 GB) keep it at 640 or less: the JIT pool counts against the memory limit."},
+                        "The JIT pool counts against the memory limit."},
     "pool-above-window": {"category": "Memory & JIT pool", "title": "Pool above a widened executable window", "kind": "bool", "default": "0",
                 "note": "Default off. 1, in the game's own file: (a) a pool line in the game's file sets its pool size, to fit a free run above its executable window; "
                         "(b) with pool-split, the pool takes two runs above the window when together they are larger than the single run it would get, also when that run lies above the window "
@@ -1953,7 +1943,7 @@ OVERLAY = {
     "vulkan": {"category": "Graphics", "title": "Vulkan for this game", "kind": "choice", "default": "",
                "choices": [("", "Off (no Vulkan driver, as always)"), ("moltenvk", "Vulkan on Metal (MoltenVK)"),
                            ("moltenvk-patched", "Vulkan on Metal (patched MoltenVK; build 669)"),
-                           ("kosmickrisp", "Vulkan on Metal 4 (Mesa KosmicKrisp; iOS 26)")],
+                           ("kosmickrisp", "Vulkan on Metal 4 (Mesa KosmicKrisp)")],
                "sources": ["app/Madeira/WineProcessBridge.m", "build/win32u-unix/vulkan_ios.c", "FEX/ThunkLibs/libGL/glcorearb.h"],
                "note": "Off (default): a game that asks for Vulkan finds no driver, as always. moltenvk: the game's programs get Vulkan through "
                        "Wine's winevulkan on MoltenVK (the gl folder's libMoltenVK.dylib), drawn into the game's window. Experimental. The word "
@@ -1962,8 +1952,8 @@ OVERLAY = {
                        "address space, so a game that maps a lot of graphics memory has less room left. From the next start; the log says "
                        "\"vulkan=moltenvk: Vulkan is on for this session\" (and \"Vulkan for 32-bit programs is on\") and the [winios-vk], "
                        "[vk-surface] and [vk-layer] lines follow. kosmickrisp: the same on Mesa's KosmicKrisp (the gl folder's "
-                       "libvulkan_kosmickrisp.dylib), which has geometry shaders and transform feedback and is less tried; it needs iOS 26 "
-                       "and a GPU of the Metal 4 family, and a build that bundles it. Where it cannot run, Vulkan stays off and the log "
+                       "libvulkan_kosmickrisp.dylib), which has geometry shaders and transform feedback and is less tried; it needs "
+                       "a GPU of the Metal 4 family, and a build that bundles it. Where it cannot run, Vulkan stays off and the log "
                        "says why (MoltenVK is not taken instead). A recommended list may choose moltenvk, or kosmickrisp for a game MoltenVK cannot run (Enshrouded, build 668). "
                        "moltenvk-patched (from build 669): the same on a second, patched MoltenVK (the gl folder's libMoltenVK_patched.dylib: v1.4.2 plus later "
                        "MoltenVK fixes and the tessellation, barrier and indirect-draw changes made for Enshrouded; less tried than moltenvk). Nothing else loads it; "
@@ -2253,14 +2243,6 @@ OVERLAY = {
                         "(default): both claimed on every GPU, as before; on Apple9 and later the answers are the same "
                         "either way.",
                 "sources": ["madeira-d3d12/src/pe/madeira_d3d12.c"]},
-    "env.MADEIRA_DEVICE_GATE": {"category": "App & front end", "title": "Refuse games this device cannot run",
-                "kind": "bool", "default": "1",
-                "note": "On (default): on a GPU with Tier 1 argument buffers (A12 and older: iPhone XS, XS Max, XR, "
-                        "the A12 iPads, iPad 7th generation) a game is refused with a message, and so is a 64-bit "
-                        "program on a CPU without LSE atomics or LDAPR (A10); the Desktop still starts. A13 and later "
-                        "pass, A13 with a one-time notice (no geometry shaders or tessellation). 0: start them "
-                        "anyway; Direct3D then crashes or draws garbage on such a GPU.",
-                "sources": ["app/Madeira/DeviceCapability.swift"]},
     # Build 663: the 64-bit kernel32's tick count without a fault per call (tools/patch-wine-kernel32-usd-direct.py).
     "env.MADEIRA_AUX_IAT_HEAL": {"category": "Wine core (ntdll)", "title": "Direct calls between 64-bit Windows libraries",
                 "kind": "bool", "default": "1",
@@ -2289,7 +2271,7 @@ OVERLAY = {
                 "kind": "bool", "default": "1",
                 "note": "On (default, build 663): with the JIT method on Automatic and StikDebug installed, BCD still enables JIT with "
                         "its own helper once this device is paired with BCD (paired here or a pairing file imported) and the helper "
-                        "runs here (iOS 26 or later). If the device refuses that pairing, the same attempt goes on with StikDebug. "
+                        "runs here. If the device refuses that pairing, the same attempt goes on with StikDebug. "
                         "0: StikDebug whenever it is installed, as before build 663. A method chosen by hand is never changed.",
                 "sources": ["app/Madeira/JITSetup.swift"]},
     # 2026-12-14 (build 1011): opt-in WireGuard loopback responder for Built-in StikJIT after LocalDevVPN left the App Store.

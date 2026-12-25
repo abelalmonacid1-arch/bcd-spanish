@@ -85,28 +85,6 @@ uint64_t jit_available_memory(void);
 // With jit_available_memory() it gives the memory limit measured at launch.
 uint64_t jit_phys_footprint(void);
 
-// madeira-bcd ios18-jit (2026-10-18): JIT memory without a debugger, for where TXM
-// does not police code (iOS 18; iOS 26 without TXM) and CS_DEBUGGED is set
-// (StikJITHelper.swift, JITNoDebuggerPool, decides; never on a TXM device).
-//
-// One page made the way the pool's regions are made, written through its RW view
-// and executed through its RX view (returns 42). A fault ends the test, not the
-// app. `detail` says what happened. Logged as [jit-nodebug] self-test.
-bool jit_nodebug_selftest(char *detail, size_t detail_len);
-// A pool region of `size` bytes: a named memory entry (max RWX, NO_FOOTPRINT),
-// mapped RX where the kernel's first fit puts it, as the debugger's _M request
-// would. Returns the RX base and the entry in `entry_out` (for the RW alias and
-// then jit_nodebug_release), or NULL.
-void *jit_nodebug_region(size_t size, unsigned int *entry_out);
-// The RW alias of such a region: the entry mapped again, read-write (max RWX), at
-// `*address` with vm_map `flags` (ANYWHERE with a hint, FIXED, FIXED|OVERWRITE),
-// in place of vm_remap. Returns the kern_return_t; `*address` gets the base.
-int jit_nodebug_map_alias(unsigned int entry, uintptr_t *address, size_t size, int flags);
-// Drops the entry's port once its views are mapped (or its region was given back).
-void jit_nodebug_release(unsigned int entry);
-// Whether the device tree lists TXM (StikJIT's test): 1 yes, 0 no, -1 unknown.
-int jit_txm_in_device_tree(void);
-
 // iOS 26 BRK-based protocol: Ask attached debugger (StikDebug) to
 // prepare a memory region for JIT execution.
 // Returns the prepared address (may differ from input on allocation).

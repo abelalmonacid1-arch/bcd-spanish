@@ -22,27 +22,24 @@ enum Checks {
 
         // what a session start does
         check("no line: nothing, and no line in the log",
-              BCDVTInterp.start(line: nil, ios26: true, lossless: false, presentFX: true) == .off && BCDVTInterp.Start.off.log == nil
-              && BCDVTInterp.start(line: "0", ios26: false, lossless: true, presentFX: false) == .off)
-        check("the line with everything it needs: on, with the number", BCDVTInterp.start(line: "3", ios26: true, lossless: false, presentFX: true) == .on(3)
+              BCDVTInterp.start(line: nil, lossless: false, presentFX: true) == .off && BCDVTInterp.Start.off.log == nil
+              && BCDVTInterp.start(line: "0", lossless: true, presentFX: false) == .off)
+        check("the line with everything it needs: on, with the number", BCDVTInterp.start(line: "3", lossless: false, presentFX: true) == .on(3)
               && BCDVTInterp.Start.on(3).log?.contains("MADEIRA_VT_INTERP=3") == true && BCDVTInterp.Start.on(1).log?.contains("up to 1 picture between") == true)
-        check("below iOS 26 it is refused, and the log says why",
-              BCDVTInterp.start(line: "1", ios26: false, lossless: false, presentFX: true).log?.contains("needs iOS 26") == true)
         check("with Lossless Scaling in the session it is refused (one frame generator at a time)",
-              BCDVTInterp.start(line: "1", ios26: true, lossless: true, presentFX: true).log?.contains("Lossless Scaling frame generation runs") == true)
+              BCDVTInterp.start(line: "1", lossless: true, presentFX: true).log?.contains("Lossless Scaling frame generation runs") == true)
         check("without the live present path it is refused, naming the switch",
-              BCDVTInterp.start(line: "1", ios26: true, lossless: false, presentFX: false).log?.contains("env.MADEIRA_PRESENT_FX = 1") == true)
+              BCDVTInterp.start(line: "1", lossless: false, presentFX: false).log?.contains("env.MADEIRA_PRESENT_FX = 1") == true)
         // build 703: a Vulkan game on KosmicKrisp gets the pictures from the driver (playport patch 0036)
         check("a KosmicKrisp game: on without the live present path",
-              BCDVTInterp.start(line: "1", ios26: true, lossless: false, presentFX: false, kosmickrisp: true) == .on(1)
-              && BCDVTInterp.start(line: "3", ios26: true, lossless: false, presentFX: false, kosmickrisp: true) == .on(3))
+              BCDVTInterp.start(line: "1", lossless: false, presentFX: false, kosmickrisp: true) == .on(1)
+              && BCDVTInterp.start(line: "3", lossless: false, presentFX: false, kosmickrisp: true) == .on(3))
         // build 706: the driver makes Lossless Scaling's frames for such a game too; one generator a session
         check("a KosmicKrisp game whose session got Lossless Scaling: no pictures (its variable is the driver's own)",
-              BCDVTInterp.start(line: "1", ios26: true, lossless: true, presentFX: false, kosmickrisp: true).log?.contains("Lossless Scaling") == true
+              BCDVTInterp.start(line: "1", lossless: true, presentFX: false, kosmickrisp: true).log?.contains("Lossless Scaling") == true
               && BCDVTInterp.losslessKosmicKrispVariable == "MADEIRA_LSFG_HOST_CTL" && BCDVTInterp.losslessVariable == "MADEIRA_LSFG_CTL")
-        check("a KosmicKrisp game: still nothing without the line, and still refused below iOS 26",
-              BCDVTInterp.start(line: nil, ios26: true, lossless: false, presentFX: false, kosmickrisp: true) == .off
-              && BCDVTInterp.start(line: "1", ios26: false, lossless: false, presentFX: false, kosmickrisp: true).log?.contains("needs iOS 26") == true)
+        check("a KosmicKrisp game: still nothing without the line",
+              BCDVTInterp.start(line: nil, lossless: false, presentFX: false, kosmickrisp: true) == .off)
         check("the driver's line words: vulkan = kosmickrisp", BCDVTInterp.vulkanKey == "vulkan" && BCDVTInterp.kosmickrispValue == "kosmickrisp")
 
         // the engine's status in words

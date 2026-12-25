@@ -752,16 +752,10 @@ private struct BCDDuoFrontEnd: View {
                 }
                 // 2026-11-20 (the iPhone Duo simulator): in the system's glass the chip's white words sat on a pale lavender
                 // capsule and could hardly be read; without the shared glass the chip is the one Home's own bar shows.
-                if #available(iOS 26.0, *) {
-                    ToolbarItem(placement: .primaryAction) {
-                        BCDUpdateChip { settingsSection = .updates; settingsRequest += 1; select(.settings) }
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .primaryAction) {
-                        BCDUpdateChip { settingsSection = .updates; settingsRequest += 1; select(.settings) }
-                    }
+                ToolbarItem(placement: .primaryAction) {
+                    BCDUpdateChip { settingsSection = .updates; settingsRequest += 1; select(.settings) }
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
         }
         }

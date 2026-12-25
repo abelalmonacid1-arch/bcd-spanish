@@ -108,8 +108,9 @@ exit 0
                     '\nif [ "${KDEF:-}${EXTRA[*]:-}" = "" ]; then echo NO-KERNELS; fi\n'
                     'echo "KDEF=${KDEF:-} EXTRA=${EXTRA[*]:-}"\n')
             r = subprocess.run(["bash", "-c", prog], env=env, capture_output=True, text=True, cwd=w)
-            first = [l for l in log.read_text().splitlines() if "--target=air64-apple-ios18.0" not in l]
-            ok = r.returncode == rc
+            first = log.read_text().splitlines()
+            # every compile names the app's oldest iOS: without a target the metallib takes the SDK's own and an older system refuses it
+            ok = r.returncode == rc and all("--target=air64-apple-ios27.0" in l for l in first)
             if rc == 0 and want == "flags=":
                 ok &= "MAD_HAVE_KERNELS" in r.stdout and len(first) == 1 and "-DMAD_NO" not in first[0]
             elif rc == 0 and want == "NO-KERNELS":

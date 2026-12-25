@@ -278,7 +278,7 @@ final class BCDAimStick: @unchecked Sendable {
     /// The Pencil hovering reports how far it is above the glass; a mouse pointer reports none (the older code has that).
     @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
         guard settings.isOn, let view = installedOn, recognizer.state == .began || recognizer.state == .changed else { return }
-        guard #available(iOS 16.1, *), recognizer.zOffset > 0 else { return }
+        guard recognizer.zOffset > 0 else { return }
         let (x, y) = view.mapPoint(recognizer.location(in: view))
         post(pointer.hovered(x: x, y: y))
     }

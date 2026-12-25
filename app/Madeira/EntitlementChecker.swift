@@ -190,7 +190,6 @@ enum DeviceDiagnostics {
             log.log("[device] this copy is signed without get-task-allow: no debugger can attach to it, so JIT cannot be "
                 + "enabled. Reinstall BCD with a development certificate.", level: .error)
         }
-        log.log("[jit-nodebug] \(JITNoDebuggerPool.startupLine)")
         if StikJITHelper.flaggedWithoutDebugger {
             log.log("[jit-debugger] CS_DEBUGGED is set but no debugger is attached at start-up: JIT was enabled "
                 + "outside BCD (StikDebug's app list attaches and leaves). Enable JIT in BCD before playing.",

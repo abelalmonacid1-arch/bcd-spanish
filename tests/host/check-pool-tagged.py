@@ -21,7 +21,7 @@ for line in s.splitlines():
 
 rollback=s[s.index('        var rxPtrOpt:'):s.index('        var requestUnanswered = false')]
 pair=s[s.index('        var pairSecond:'):s.index('        guard let rxPtr = rxPtrOpt else')]
-mode=s[s.index('        taggedPool = (MadeiraConfig.gameValue'):s.index('        noDebugger = !debuggerAttached')]
+mode=s[s.index('        taggedPool = (MadeiraConfig.gameValue'):s.index('        LogStore.shared.log("Allocating ')]
 fixture=r'''
 import Foundation
 typealias vm_address_t=UInt;typealias vm_size_t=UInt;typealias vm_prot_t=Int32;typealias kern_return_t=Int32;typealias mach_port_t=UInt32
@@ -32,17 +32,14 @@ struct MadeiraConfig {static var game:String?,global:String?;static func gameVal
 struct BCDBrkTrail {static func begin(site:Int,size:Int,attempt:Int?,region:String){F.trail+=1};static func end(){F.trail-=1}}
 struct F {
  static var prepared:[(UInt,UInt,Int)]=[], events:[String]=[]
- static var owned:[UInt:UInt]=[:], next:UInt=0x148000000, legacy=0,tagged=0,nodebug=0,nf=0,remaps=0,coherence=0,trail=0,fail="",releases:[UInt]=[]
- static func reset(_ mode:String=""){owned=[:];prepared=[];events=[];H.taggedRestartRequired=false;next=0x148000000;legacy=0;tagged=0;nodebug=0;nf=0;remaps=0;coherence=0;trail=0;fail=mode;releases=[];H.poolFailure=nil;H.noDebugger=false;H.taggedPool=false;H.poolMid=nil;H.noDebuggerEntries=[:]}
+ static var owned:[UInt:UInt]=[:], next:UInt=0x148000000, legacy=0,tagged=0,nf=0,remaps=0,coherence=0,trail=0,fail="",releases:[UInt]=[]
+ static func reset(_ mode:String=""){owned=[:];prepared=[];events=[];H.taggedRestartRequired=false;next=0x148000000;legacy=0;tagged=0;nf=0;remaps=0;coherence=0;trail=0;fail=mode;releases=[];H.poolFailure=nil;H.taggedPool=false;H.poolMid=nil}
  static func allocate(_ size:Int)->UnsafeMutableRawPointer{let a=next;next+=UInt(size)+0x10000;precondition(owned[a]==nil);owned[a]=UInt(size);return UnsafeMutableRawPointer(bitPattern:a)!}
  static func contains(_ a:UInt,_ n:UInt)->Bool{owned.contains{$0.key<=a && a-$0.key<=$0.value && n<=$0.value-(a-$0.key)}}
 }
 func jit26_prepare_region(_ p:UnsafeMutableRawPointer?,_ size:Int)->UnsafeMutableRawPointer?{precondition(p==nil&&F.trail==1);F.legacy+=1;return F.allocate(size)}
 func jit_tagged_region(_ size:Int,_ error:UnsafeMutablePointer<Int32>)->UnsafeMutableRawPointer?{precondition(F.trail==1);F.tagged+=1;if F.fail=="fatal"{error.pointee=5;return nil};if F.fail=="unavailable"{return nil};return F.allocate(size)}
 func jit_tagged_prepare_owned_region(_ rx:UnsafeMutableRawPointer,_ rw:UnsafeMutableRawPointer,_ size:Int)->Bool{precondition(F.trail==1&&F.contains(UInt(bitPattern:rx),UInt(size))&&F.contains(UInt(bitPattern:rw),UInt(size))&&F.remaps>0&&F.coherence==0);F.prepared.append((UInt(bitPattern:rx),UInt(bitPattern:rw),size));F.events.append("prepare");return F.fail != "prepare\(F.prepared.count)"}
-func jit_nodebug_region(_ size:Int,_ entry:UnsafeMutablePointer<UInt32>)->UnsafeMutableRawPointer?{F.nodebug+=1;entry.pointee=99;return F.allocate(size)}
-func jit_nodebug_release(_ entry:UInt32){}
-func jit_nodebug_map_alias(_ entry:UInt32,_ a:UnsafeMutablePointer<UInt>,_ size:Int,_ flags:Int32)->Int32{preconditionFailure("tagged must never choose entry alias")}
 func jit_make_region_no_footprint(_ p:UnsafeMutableRawPointer,_ size:Int,_ label:UnsafePointer<CChar>)->Bool{F.nf+=1;return true}
 @discardableResult func vm_deallocate(_ task:UInt32,_ a:UInt,_ n:UInt)->Int32{precondition(F.owned[a]==n,"foreign or duplicate release");F.releases.append(a);if F.fail=="release"||(F.fail=="remapRelease"&&a==0x7000000000){return 5};F.owned.removeValue(forKey:a);return 0}
 func vm_allocate(_ task:UInt32,_ a:UnsafeMutablePointer<UInt>,_ n:UInt,_ flags:Int32)->Int32{if F.fail=="reserve"{return 3};if flags==1{a.pointee=0x7000000000};precondition(F.owned[a.pointee]==nil);F.owned[a.pointee]=n;return 0}
@@ -52,9 +49,8 @@ func vm_remap(_ task:UInt32,_ a:UnsafeMutablePointer<UInt>,_ n:UInt,_ mask:UInt,
 func vm_protect(_ task:vm_map_t,_ a:vm_address_t,_ n:vm_size_t,_ maximum:boolean_t,_ prot:vm_prot_t)->kern_return_t{precondition(F.contains(a,n));if F.fail=="protect"||(F.fail=="hole"&&prot==0){return 5};return 0}
 func bcd_pool_rw_rx_selftest(_ rx:UnsafeRawPointer,_ rw:UnsafeMutableRawPointer,_ size:UInt,_ detail:UnsafeMutablePointer<CChar>,_ count:UInt)->Int32{F.coherence+=1;F.events.append("coherence");precondition(F.contains(UInt(bitPattern:rx),size)&&F.contains(UInt(bitPattern:rw),size));detail.pointee=0;return F.fail=="coherence" ? 0:1}
 struct H {
- static var taggedPool=false,taggedRestartRequired=false,noDebugger=false,poolTaken=false
+ static var taggedPool=false,taggedRestartRequired=false,poolTaken=false
  static var poolFailure:String?,poolMid:(base:UInt,size:UInt)?,poolLow:(rx:Int,size:Int)?
- static var noDebuggerEntries:[UInt:(entry:UInt32,size:UInt)]=[:]
  static let scLayout2Alias:UInt=0x7900000000
  static func requestWatchBegin(region:String,size:Int,attempt:Int?)->Int{0};static func requestWatchEnd(_ value:Int){}
  static func rwAliasHint()->UInt{0x7000000000};static func rwAliasDrop(_ kr:Int32){};static func rwAliasKeep(_ a:UInt)->Bool{true}
@@ -144,7 +140,7 @@ struct H {
   for text in [nil,"0","true","01","1 "] as [String?]{F.reset();MadeiraConfig.game=text;MadeiraConfig.global=nil;precondition(modeTest(true)==false)}
   F.reset();MadeiraConfig.game="1";precondition(modeTest(false)==nil&&poolFailure != nil&&F.owned.isEmpty)
   F.reset();MadeiraConfig.game=nil;MadeiraConfig.global="1";precondition(modeTest(true)==true);MadeiraConfig.game="0";precondition(modeTest(true)==false)
-  for enabled in [false,true]{F.reset();taggedPool=enabled;for role in ["A","A-single","B","B-mid","C"]{let p=requestRegion(65536,attempt:1,region:role)!;precondition(noDebuggerEntries.isEmpty);_ = releasePoolMapping(UInt(bitPattern:p),65536)};precondition(F.tagged==(enabled ? 5:0)&&F.legacy==(enabled ? 0:5)&&F.trail==0);for _ in 0..<9{precondition(poolExemption(UnsafeMutableRawPointer(bitPattern:1)!,16384,"label"))};precondition(F.nf==(enabled ? 0:9))}
+  for enabled in [false,true]{F.reset();taggedPool=enabled;for role in ["A","A-single","B","B-mid","C"]{let p=requestRegion(65536,attempt:1,region:role)!;_ = releasePoolMapping(UInt(bitPattern:p),65536)};precondition(F.tagged==(enabled ? 5:0)&&F.legacy==(enabled ? 0:5)&&F.trail==0);for _ in 0..<9{precondition(poolExemption(UnsafeMutableRawPointer(bitPattern:1)!,16384,"label"))};precondition(F.nf==(enabled ? 0:9))}
   F.reset("fatal");taggedPool=true;precondition(requestRegion(65536,region:"B")==nil&&poolFailure != nil);precondition(requestRegion(32768,region:"A-single")==nil&&F.tagged==1&&F.trail==0)
   F.reset("unavailable");taggedPool=true;precondition(requestRegion(65536,region:"B")==nil&&poolFailure==nil);precondition(requestRegion(32768,region:"A-single")==nil&&F.tagged==2)
   for enabled in [false,true]{F.reset();taggedPool=enabled;rollback(false);precondition(F.owned.count==(enabled ? 0:5));F.reset();taggedPool=enabled;rollback(true);precondition(F.owned.count==5)}

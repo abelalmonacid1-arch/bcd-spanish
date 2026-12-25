@@ -691,8 +691,6 @@ enum MadeiraDock {
     /// launch worker, so only that launch sees it.
     nonisolated(unsafe) private static var launchRequest: (dock: Bool, compact: Bool) = (false, false)
     static func requestLaunch(compactPool: Bool) { launchRequest = (true, compactPool) }
-    /// madeira-bcd: a Dock launch is asked for and not yet taken (DeviceCapability's gate reads it).
-    static var launchPending: Bool { launchRequest.dock }
     static func takeLaunchRequest() -> (dock: Bool, compact: Bool) {
         defer { launchRequest = (false, false) }
         return launchRequest

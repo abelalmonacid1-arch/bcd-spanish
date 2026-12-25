@@ -31,16 +31,16 @@ from pathlib import Path
 
 KNOWN = {
     "__availability_version_check": "the compiler's own availability check (__builtin_available)",
-    "_os_sync_wait_on_address": "iOS 17.4; the app needs iOS 18",
-    "_os_sync_wait_on_address_with_timeout": "iOS 17.4; the app needs iOS 18",
-    "_os_sync_wake_by_address_all": "iOS 17.4; the app needs iOS 18",
-    "_os_sync_wake_by_address_any": "iOS 17.4; the app needs iOS 18",
+    "_os_sync_wait_on_address": "iOS 17.4; the app needs iOS 27",
+    "_os_sync_wait_on_address_with_timeout": "iOS 17.4; the app needs iOS 27",
+    "_os_sync_wake_by_address_all": "iOS 17.4; the app needs iOS 27",
+    "_os_sync_wake_by_address_any": "iOS 17.4; the app needs iOS 27",
     "_pthread_mutexattr_init": "always present; Mesa declares its pthread use weak",
     "_pthread_mutexattr_settype": "always present; Mesa declares its pthread use weak",
     "_pthread_mutexattr_destroy": "always present; Mesa declares its pthread use weak",
 }
 KNOWN_BACKDEPLOY = {
-    "_$sScg4next9isolationxSgScA_pSgYi_tYaKFTwb": "ThrowingTaskGroup.next(isolation:), asks for iOS 18; the app needs iOS 18",
+    "_$sScg4next9isolationxSgScA_pSgYi_tYaKFTwb": "ThrowingTaskGroup.next(isolation:), asks for iOS 18; the app needs iOS 27",
 }
 LIBS = ("libSystem", "libc++", "libobjc")
 LINE = re.compile(r"^\s*(?:0x[0-9A-Fa-f]+\s+)?(\S+)\s+\[weak-import\]\s+\(from ([^)]+)\)")

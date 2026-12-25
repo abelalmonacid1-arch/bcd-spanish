@@ -1008,22 +1008,22 @@ RULES = [
     {
         "id": "device-gpu-tier1",
         "lines": [],
-        "fixedIn": 572,
+        "noFix": True,
         "priority": 2,
         # A GPU with Tier 1 argument buffers (A12 and older: iPhone XS, XS Max, XR, the A12 iPads,
         # the A10 iPads) cannot run DXMT or the D3D12 runtime, which write GPU addresses straight
         # into argument buffers: games drew garbage, faulted the GPU or were ended; the A10 also
-        # stops every 64-bit program (no LSE atomics, no LDAPR). No line helps. From build 572 BCD
-        # refuses such a launch with a message (app/Madeira/DeviceCapability.swift) and logs the
+        # stops every 64-bit program (no LSE atomics, no LDAPR). No line helps, and such
+        # a device is not supported. app/Madeira/DeviceCapability.swift logs the
         # tier ("[device] gpu=... argument-buffers=tier1"). iOS 18 audit, gameplay.md section 1.1.
         "all": [s("[device] model=")],
         "any": [s("[device] model=iPhone11,"), s("[device] model=iPad7,"), s("[device] model=iPad8,"),
                 s("[device] model=iPad11,"), s("[device] gpu=", "argument-buffers=tier1")],
-        # Round 630 (agent A2 S1): a program started inside the Desktop is not refused by the library's check, and its failure need not be
+        # Round 630 (agent A2 S1): the failure of a program started inside the Desktop need not be
         # the graphics chip's (JB8XTY, an iPhone XS, build 626: the OpenAL runtime installer, a corrupted code page).
         "none": [s("[bcd-ui] play desktop")],
-        "reason": "This graphics chip lacks Metal's Tier 2 argument buffers. Direct3D games may fail or display incorrectly, so BCD checks "
-                  "graphics support before launching from the library.",
+        "reason": "This graphics chip lacks Metal's Tier 2 argument buffers. Direct3D games may fail or display incorrectly, and "
+                  "BCD does not support this device.",
         "evidence": ["synthetic-device-gpu-tier1",
                      "docs/research/ios18-2026-10-18/gameplay.md section 1.1 (Metal feature set tables: "
                      "argument buffers tier 2 = Apple6, A13)"],

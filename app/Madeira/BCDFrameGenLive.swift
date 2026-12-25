@@ -15,7 +15,7 @@ import os
 
     /// This session can switch frame generation while the game runs.
     nonisolated static var live: Bool {
-        guard #available(iOS 26.0, *), let v = getenv("MADEIRA_PRESENT_FX") else { return false }
+        guard let v = getenv("MADEIRA_PRESENT_FX") else { return false }
         return String(cString: v) == "1"
     }
 

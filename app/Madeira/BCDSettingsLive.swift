@@ -352,8 +352,7 @@ private enum BCDLiveKey {
     // madeira-bcd: the device test of Apple frame interpolation (BCDVTInterpLive.swift). No game may run meanwhile.
     @Published private(set) var vtProbe = BCDVTInterp.Probe()
     var vtProbeBlocked: String? {
-        guard #available(iOS 26.0, *) else { return BCDVTInterp.Probe.needsIOS26 }
-        return wine_process_is_running() != 0 || LibraryModel.shared.current != nil ? BCDVTInterp.Probe.whileGameRuns : nil
+        wine_process_is_running() != 0 || LibraryModel.shared.current != nil ? BCDVTInterp.Probe.whileGameRuns : nil
     }
     func vtProbeRun() {
         guard !vtProbe.running, vtProbeBlocked == nil else { return }

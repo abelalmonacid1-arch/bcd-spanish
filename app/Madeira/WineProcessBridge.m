@@ -571,7 +571,7 @@ static void bcd_gl_session_setup(NSString *bundlePath)
  *                log says so, the plain MoltenVK is never taken instead. Zink gets this library too in such a session (build/win32u-unix/opengl_ios.c),
  *                because two MoltenVKs in one process define the same Objective-C classes. Nothing but this word ever loads it.
  *   kosmickrisp  the same on gl/libvulkan_kosmickrisp.dylib (Mesa's KosmicKrisp, build/mesa-ios/build-kosmickrisp-bcd.sh), when the build
- *                bundles it and the device can run it: the library is written against Metal 4, so it needs iOS 26 and a GPU of the
+ *                bundles it and the device can run it: the library is written against Metal 4, so it needs a GPU of the
  *                Metal 4 family (bcd_kosmickrisp_usable). Otherwise Vulkan stays off and the log says why; MoltenVK is never taken instead.
  *                Its shader cache goes to Library/Caches/KosmicKrisp for the session (MESA_SHADER_CACHE_DIR, when nothing else set one).
  * Only these three words count. Unset, empty, "off" or anything else: Vulkan stays off, MADEIRA_VULKAN_LIBRARY is not exported, the prefix
@@ -580,17 +580,14 @@ static void bcd_gl_session_setup(NSString *bundlePath)
  * names the library and system32 and sysx64 (both in every session since build 660) get links to the bundle's vulkan/arm64ec-windows/winevulkan.dll and
  * vulkan-1.dll, over the stand-in; the next session's farm pass restores the stand-in, and winevulkan.dll's link, which no farm holds, is
  * removed here when the key is gone. 32-bit programs (build 660): bcd_vulkan32_session_links below. */
-/* madeira-bcd (KosmicKrisp): can this device load gl/libvulkan_kosmickrisp.dylib? The library's minimum is iOS 26.0 (it uses the Metal 4
- * queue, compiler and argument tables; dyld refuses it on an older iOS) and its device search takes only a GPU of the Metal 4 family
+/* madeira-bcd (KosmicKrisp): can this device load gl/libvulkan_kosmickrisp.dylib? The library uses the Metal 4
+ * queue, compiler and argument tables, and its device search takes only a GPU of the Metal 4 family
  * (Mesa src/kosmickrisp/bridge/mtl_device.m). NULL: yes; else the reason, for the log. */
 static const char *bcd_kosmickrisp_unusable(void)
 {
-    if (@available(iOS 26.0, *)) {
-        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-        if (device && [device supportsFamily:MTLGPUFamilyMetal4]) return NULL;
-        return "this device's GPU is not of the Metal 4 family";
-    }
-    return "KosmicKrisp needs iOS 26 or later";
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (device && [device supportsFamily:MTLGPUFamilyMetal4]) return NULL;
+    return "this device's GPU is not of the Metal 4 family";
 }
 
 /* madeira-bcd (2026-11-20, the owner's choice: nothing that works may break): does this device's GPU sample BC textures itself?
@@ -600,12 +597,8 @@ static bool bcd_gpu_samples_bc(void)
 {
     static int answer = -1;
     if (answer < 0) {
-        bool yes = false;
-        if (@available(iOS 16.4, *)) {
-            id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-            yes = device && device.supportsBCTextureCompression;
-        }
-        answer = yes ? 1 : 0;
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        answer = device && device.supportsBCTextureCompression ? 1 : 0;
     }
     return answer == 1;
 }

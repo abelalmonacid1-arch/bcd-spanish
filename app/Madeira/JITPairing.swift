@@ -50,10 +50,6 @@ import UserNotifications
     /// iOS refused the continued-processing task: Madeira can only wait briefly in the background.
     @Published private(set) var backgroundLimited = false
 
-    static var isSupported: Bool {
-        ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0))
-    }
-
     var isShowingPin: Bool {
         if case .pin = phase { return true }
         return false
@@ -68,7 +64,7 @@ import UserNotifications
 
     private var session: OpaquePointer?
     private var registration: DNSServiceRef?
-    private var continued: AnyObject?            // BGContinuedProcessingTask (iOS 26+)
+    private var continued: BGContinuedProcessingTask?
     private var registered: String?
     private var grace: UIBackgroundTaskIdentifier = .invalid
     private var deadline: Timer?
@@ -78,7 +74,7 @@ import UserNotifications
     private func log(_ line: String) { LogStore.shared.log("[jit-pairing] " + line) }
 
     func start() {
-        guard Self.isSupported, !active, session == nil else { return }
+        guard !active, session == nil else { return }
         var error: UnsafeMutablePointer<CChar>?
         guard let session = madeira_rppairing_new(Self.hostName, &error) else {
             fail(Self.take(error) ?? "BCD couldn't open a network port for pairing.")
@@ -132,7 +128,7 @@ import UserNotifications
         guard active else { return }
         phase = .pin(pin)
         log("code shown")
-        if #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask {
+        if let task = continued {
             task.updateTitle("Your BCD pairing code: \(pin)", subtitle: "Type it in when Settings on this \(Self.deviceKind) asks for it")
             task.progress.completedUnitCount = 1
         }
@@ -246,10 +242,9 @@ import UserNotifications
                 pairing.endGrace()
             }
         }
-        if #available(iOS 26.0, *) { submitContinued() } else { backgroundLimited = true }
+        submitContinued()
     }
 
-    @available(iOS 26.0, *)
     private func submitContinued() {
         guard let identifier = taskIdentifier else { backgroundLimited = true; return }
         if registered != identifier {
@@ -272,7 +267,6 @@ import UserNotifications
         }
     }
 
-    @available(iOS 26.0, *)
     private func attach(_ task: BGContinuedProcessingTask) {
         guard active else { task.setTaskCompleted(success: false); return }
         continued = task
@@ -291,7 +285,7 @@ import UserNotifications
     }
 
     private func endBackground(success: Bool) {
-        if #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask {
+        if let task = continued {
             task.progress.completedUnitCount = task.progress.totalUnitCount
             task.setTaskCompleted(success: success)
         }

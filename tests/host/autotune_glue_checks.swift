@@ -175,13 +175,9 @@ struct AutoTuneGlueChecks {
         } else {
             expect(false, "an offer to check the Wine Mono sentence on")
         }
-        // Night round 2026-11-11 (T3 S3, T1 S2): the memory limit in the memory-kill advice is the device's own, and a 6 GB phone is named.
-        expect(AutoTuneOffer.limitWords(peakMB: 2244, memoryPct: 95) == "2.3 GB" && AutoTuneOffer.limitWords(peakMB: 2122, memoryPct: 90) == "2.3 GB",
-               "WE9D10, 2P7QQY: a 4 GB phone (limit 2347 MB) reads 2.3 GB, not 4 GB")
-        expect(AutoTuneOffer.limitWords(peakMB: 4000, memoryPct: 98) == "4 GB" && AutoTuneOffer.limitWords(peakMB: 4096, memoryPct: 100) == "4 GB",
-               "a limit of 4 GB still reads 4 GB")
-        expect(AutoTuneOffer.limitWords(peakMB: 4000, memoryPct: nil) == "4 GB" && AutoTuneOffer.limitWords(peakMB: 4000, memoryPct: 20) == "4 GB"
-               && AutoTuneOffer.limitWords(peakMB: 0, memoryPct: 99) == "4 GB", "no usable percentage: the words it had")
+        // Night round 2026-11-11 (T3 S3, T1 S2): the memory limit in the memory-kill advice is the device's own, and a 6 GB limit is named.
+        expect(AutoTuneOffer.limitWords(peakMB: 6062, memoryPct: 99) == "6 GB" && AutoTuneOffer.limitWords(peakMB: 8097, memoryPct: 99) == "8 GB"
+               && AutoTuneOffer.limitWords(peakMB: 6554, memoryPct: 100) == "6.4 GB", "the device's limit in words")
         expect(AutoTuneOffer.sixGBClassWords(title: "Spider-Man", peakMB: 6062, memoryPct: 98, ramMB: 7500)
                 == "This device lets apps use about 6 GB, and Spider-Man needed more (its memory reached 6062 MB). A game this size needs a phone that gives apps more than 6 GB: an iPad or a 12 GB iPhone has the room.",
                "C0S8PX: a 6 GB-limit phone is named, with the way out")
@@ -190,14 +186,6 @@ struct AutoTuneGlueChecks {
                && AutoTuneOffer.sixGBClassWords(title: "G", peakMB: 6062, memoryPct: nil, ramMB: 7500) == nil
                && AutoTuneOffer.sixGBClassWords(title: "G", peakMB: 6062, memoryPct: 98, ramMB: nil) == nil,
                "a 12 GB phone (limit 8191), a 4 GB phone, an unknown percentage or an unknown RAM: no 6 GB sentence")
-        // Round 677 (agent G4 S1; Slay the Spire 2 43MMYA: 3911 MB at 95 % of a 4,095 MB limit on a 6 GB phone): the 4 GB class has its sentence.
-        expect(AutoTuneOffer.fourGBClassWords(title: "Slay the Spire 2", peakMB: 3911, memoryPct: 95, ramMB: 5700)
-                == "This device lets apps use about 4 GB, and Slay the Spire 2 needed more (its memory reached 3911 MB). A game this size needs a phone or iPad that gives apps more than 4 GB.",
-               "43MMYA: a 4 GB-limit phone is named")
-        expect(AutoTuneOffer.fourGBClassWords(title: "G", peakMB: 6062, memoryPct: 98, ramMB: 7500) == nil
-               && AutoTuneOffer.fourGBClassWords(title: "G", peakMB: 2244, memoryPct: 95, ramMB: 3800) == nil
-               && AutoTuneOffer.fourGBClassWords(title: "G", peakMB: 3911, memoryPct: nil, ramMB: 5700) == nil,
-               "a 6 GB-limit phone, a 2.3 GB-limit phone or an unknown percentage: no 4 GB sentence")
         // Round 660 (M089): a kill at 95 % of the limit or more says why, with the numbers; below that, or without them, nothing.
         expect(AutoTuneOffer.memoryKillWords(peakMB: 4091, memoryPct: 99)
                 == "iOS ended the game because it used all the memory iOS gives BCD on this device (it reached 4091 MB of about 4 GB). BCD tries other memory settings on the next start.",

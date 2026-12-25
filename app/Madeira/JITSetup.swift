@@ -612,9 +612,9 @@ enum LocalDevVPN {
                                      then dismiss: @escaping () -> Void = {}) -> some View {
     Group {
         if problem == .pairing {
-            Button(OnDevicePairing.isSupported ? "Pair Again" : "Open JIT Setup") {
+            Button("Pair Again") {
                 dismiss()
-                if OnDevicePairing.isSupported { OnDevicePairing.shared.start() }
+                OnDevicePairing.shared.start()
                 JITCoordinator.shared.showSetup = true
             }
         }

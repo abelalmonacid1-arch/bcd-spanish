@@ -24,11 +24,9 @@ private var bcdVTInterpHolds = false
     /// it, and returns a line for the log; nil, and nothing exported, for every other game.
     nonisolated static func launch() -> String? {
         unsetenv(BCDVTInterp.variable)
-        var ios26 = false
-        if #available(iOS 26.0, *) { ios26 = true }
         let presentFX = (MadeiraConfig.gameValue(BCDVTInterp.presentKey) ?? MadeiraConfig.get(BCDVTInterp.presentKey)) == "1"
         let kosmickrisp = MadeiraConfig.gameValue(BCDVTInterp.vulkanKey) == BCDVTInterp.kosmickrispValue
-        let start = BCDVTInterp.start(line: MadeiraConfig.gameValue(BCDVTInterp.key), ios26: ios26,
+        let start = BCDVTInterp.start(line: MadeiraConfig.gameValue(BCDVTInterp.key),
                                       lossless: getenv(kosmickrisp ? BCDVTInterp.losslessKosmicKrispVariable : BCDVTInterp.losslessVariable) != nil,
                                       presentFX: presentFX, kosmickrisp: kosmickrisp)
         if case .on(let frames) = start {

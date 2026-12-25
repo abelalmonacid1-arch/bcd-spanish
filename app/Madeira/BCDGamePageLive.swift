@@ -272,12 +272,11 @@ import UniformTypeIdentifiers
     }
 
     /// madeira-bcd (KosmicKrisp): gl/libvulkan_kosmickrisp.dylib is in this build and this device can load it. The library is written
-    /// against Metal 4: iOS 26 and a GPU of the Metal 4 family (WineProcessBridge.m bcd_kosmickrisp_unusable asks the same at a start).
+    /// against Metal 4: a GPU of the Metal 4 family (WineProcessBridge.m bcd_kosmickrisp_unusable asks the same at a start).
     static let kosmicKrispUsable: Bool = {
         guard let folder = Bundle.main.resourceURL?.appendingPathComponent("gl", isDirectory: true),
               FileManager.default.isReadableFile(atPath: folder.appendingPathComponent("libvulkan_kosmickrisp.dylib").path) else { return false }
-        if #available(iOS 26.0, *) { return MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) ?? false }
-        return false
+        return MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) ?? false
     }()
 
     /// madeira-bcd (patched MoltenVK, build 669): gl/libMoltenVK_patched.dylib is in this build (build/moltenvk-ios/build-patched.sh; its CI step only
@@ -358,15 +357,10 @@ import UniformTypeIdentifiers
                       [("", "None")] + BCDPostFXLive.listLUTs().map { ($0, $0) },
                       note: "Optional Adobe .cube color grading file imported in Settings › Graphics."),
         ]
-        // MetalFX frame interpolation needs iOS 26; below it the switch is not offered.
-        if #available(iOS 26.0, *) {
-            settings.append(Self.toggle("framegen", "Frame generation (experimental)", profile.get("env.MADEIRA_FRAMEGEN") == "1",
-                                        note: "MetalFX makes up a frame between every two the game draws: twice the frames, for GPU time, a little delay and some smearing at edges and the HUD. The frame-rate limit is ignored while it is on. Turn it off if the game runs below about 40 FPS without it: it waits for screen buffers and can hold such a game at 20 FPS."))
-        }
-        if #available(iOS 26.0, *) {
-            // madeira-bcd (Porthole port, item 3): Apple frame interpolation, an experiment; the game's own line `vt-interpolation` (BCDVTInterp.swift).
-            settings.append(Self.line(BCDVTInterp.key, BCDVTInterp.title, profile, BCDVTInterp.choices, note: BCDVTInterp.note))
-        }
+        settings.append(Self.toggle("framegen", "Frame generation (experimental)", profile.get("env.MADEIRA_FRAMEGEN") == "1",
+                                    note: "MetalFX makes up a frame between every two the game draws: twice the frames, for GPU time, a little delay and some smearing at edges and the HUD. The frame-rate limit is ignored while it is on. Turn it off if the game runs below about 40 FPS without it: it waits for screen buffers and can hold such a game at 20 FPS."))
+        // madeira-bcd (Porthole port, item 3): Apple frame interpolation, an experiment; the game's own line `vt-interpolation` (BCDVTInterp.swift).
+        settings.append(Self.line(BCDVTInterp.key, BCDVTInterp.title, profile, BCDVTInterp.choices, note: BCDVTInterp.note))
         return BCDGameSettingGroup(id: "display", title: "Display", symbol: "display", settings: settings,
                                    headline: entry.resolution.replacingOccurrences(of: "x", with: " × ") + " · " + fps)
     }
@@ -1145,10 +1139,8 @@ import UniformTypeIdentifiers
         var moved: [String] = []
         if entry.avx == true { LibraryPrefs.setAVX(true, for: path); moved.append("avx") }
         if entry.reportNVIDIA == true { LibraryPrefs.setNvidia(true, for: path); moved.append("nvidia") }
-        if #available(iOS 26.0, *) {
-            if entry.frameGeneration == true, file.get("env.MADEIRA_FRAMEGEN") == nil {
-                file.set("env.MADEIRA_FRAMEGEN", "1"); moved.append("framegen")
-            }
+        if entry.frameGeneration == true, file.get("env.MADEIRA_FRAMEGEN") == nil {
+            file.set("env.MADEIRA_FRAMEGEN", "1"); moved.append("framegen")
         }
         if let factor = entry.metalFXUpscale, file.get("metalfx-upscale") == nil {
             file.set("metalfx-upscale", factor == factor.rounded() ? String(Int(factor)) : String(factor))
@@ -1222,9 +1214,7 @@ import UniformTypeIdentifiers
             // madeira-bcd (KosmicKrisp): the driver choice (BCDVulkanOptions) writes the same line; anything but the three drivers takes it out.
             setLine(game, "vulkan", value == "moltenvk" || value == "moltenvk-patched" || value == "kosmickrisp" ? value : "")
         case "framegen":
-            if #available(iOS 26.0, *) {
-                setLine(game, "env.MADEIRA_FRAMEGEN", on ? "1" : "")
-            }
+            setLine(game, "env.MADEIRA_FRAMEGEN", on ? "1" : "")
         case "presentfx":
             // Off while Settings has it on for every game needs a line of its own ("0"); otherwise off is no line at all.
             setLine(game, "env.MADEIRA_PRESENT_FX", on ? "1" : (MadeiraConfig.get("env.MADEIRA_PRESENT_FX") == "1" ? "0" : ""))

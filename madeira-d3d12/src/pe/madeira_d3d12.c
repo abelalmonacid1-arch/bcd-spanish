@@ -6293,16 +6293,6 @@ static void mad_gs_draw(UINT pt, UINT vertex_size, UINT max_prims, UINT instance
 #ifdef MAD_HAVE_KERNELS
 #include "mad_kernels_metallib.h"
 #endif
-/* madeira-bcd (2026-10-18): the same kernels built for iOS 18 (AIR 2.7). The
- * library above has no target of its own, so it takes the SDK's (iOS 26.2:
- * AIR 2.8), and iOS 18's loader accepts AIR 2.7 at most: there the helper
- * kernels were "NOT available" (indirect DXIL tessellation draws skipped,
- * clear-rects and fi-nan-clean silently off; gameplay.md section 1.2). This copy
- * is tried only when that library is refused, so iOS 26 and later load exactly
- * what they loaded before. Built by tools/build-madeira-d3d12-dll.sh. */
-#ifdef MAD_HAVE_KERNELS_IOS18
-#include "mad_kernels_ios18_metallib.h"
-#endif
 #define MAD_KRING_BYTES (4u << 20)
 static int mad_kernels_ready(struct mad_device *d) {
     if (d->k_state) return d->k_state > 0;
@@ -6317,18 +6307,6 @@ static int mad_kernels_ready(struct mad_device *d) {
         if (dd) { d->k_lib = MTLDevice_newLibrary(d->mtl_device, dd, &err); NSObject_release(dd); }
         free(img);
         if (err) mad_log_nserror("helper kernels", err);
-#ifdef MAD_HAVE_KERNELS_IOS18
-        if (!d->k_lib) {   /* madeira-bcd: refused (iOS 18): the iOS 18 copy */
-            void *img18 = malloc(mad_kernels_ios18_metallib_len);
-            obj_handle_t dd18 = 0;
-            err = 0;
-            if (img18) { memcpy(img18, mad_kernels_ios18_metallib, mad_kernels_ios18_metallib_len); dd18 = DispatchData_alloc_init((uint64_t)(uintptr_t)img18, (uint64_t)mad_kernels_ios18_metallib_len); }
-            if (dd18) { d->k_lib = MTLDevice_newLibrary(d->mtl_device, dd18, &err); NSObject_release(dd18); }
-            free(img18);
-            if (err) mad_log_nserror("helper kernels (iOS 18 copy)", err);
-            d3d12_log("[madeira-d3d12] helper kernels: the iOS 18 copy %s\n", d->k_lib ? "loaded" : "was refused too");
-        }
-#endif
         if (d->k_lib) fn = MTLLibrary_newFunction(d->k_lib, "mad_tess_indirect_args");
         if (fn) {
             memset(&ci, 0, sizeof ci); ci.compute_function = fn; err = 0;

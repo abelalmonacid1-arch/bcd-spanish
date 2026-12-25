@@ -705,9 +705,6 @@ python3 tests/host/check-iat-sync-owner.py
 ## Check virtual storage device contracts
 python3 tests/host/check-storage-device.py
 
-## Check the device gate
-python3 tests/host/check-device-gate.py
-
 ## Check WoW window guard reservation contracts
 python3 tests/host/check-wow-guard.py
 python3 tests/host/check-lazy-windows.py
@@ -737,8 +734,8 @@ python3 tests/host/check-av-args-diag.py
 ## Check the [rwx-fault] diagnostic
 python3 tests/host/check-rwx-fault-diag.py
 
-## Check JIT readiness and the debugger-less pool
-python3 tests/host/check-jit-no-debugger.py --require-swift
+## Check JIT readiness and the trap fallback
+python3 tests/host/check-jit-readiness.py --require-swift
 
 ## Check the JIT pool reservation and pool-floor
 python3 tests/host/check-pool-reserve.py
@@ -971,8 +968,8 @@ python3 tests/host/check-airconv-d9-psize-topology.py
 ## Check winemetal GL presents
 python3 tests/host/check-gl-present-count.py
 
-## Check winemetal for iOS 18 (weak cache SPI, frame generation)
-python3 tests/host/check-dxmt-ios18.py
+## Check winemetal's weak shader-cache calls
+python3 tests/host/check-dxmt-cache-spi.py
 
 ## Check winemetal frame generation live control
 python3 tests/host/check-framegen-live.py
@@ -1378,9 +1375,6 @@ python3 tests/host/check-x18-tramp-align.py
 ## Check images based between 4 GB and the start of the address space
 python3 tests/host/check-subfloor-high.py
 
-## Check WoW64 CPU module pool-only execution
-python3 tests/host/check-wow-cpu-pool.py
-
 ## Check yield-mode
 python3 tests/host/check-yield-mode.py
 
@@ -1538,9 +1532,6 @@ python3 tests/host/check-fex-hostprobe.py
 
 ## Check fex-mono-bp-unlocked-miss
 python3 tests/host/check-fex-mono-bp-unlocked-miss.py
-
-## Check D3D12 helper kernels for iOS 18
-python3 tests/host/check-metal-kernels-ios18.py
 
 ## Check D3D12 build safety
 python3 tests/host/check-d3d12-build-safety.py

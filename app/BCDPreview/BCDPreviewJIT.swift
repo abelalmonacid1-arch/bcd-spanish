@@ -6,17 +6,16 @@ import Foundation
 import SwiftUI
 
 /// Settings › JIT on sample data, for the preview app. Variants (-BCDTab settings-jit-<variant>):
-/// none (iOS 27, paired, JIT on), "ios26" (an iPhone 12 on iOS 26: StikDebug needs Always Run
-/// Scripts; a connection error), "ios18" (StikDebug only; Automatic comes down to it), "lc" (iOS 18 inside
+/// none (paired, JIT on), "error" (StikDebug, with a connection error), "lc" (inside
 /// LiveContainer: StikDebug unseen, so Automatic would pick Built-in; JIT switched on outside BCD), "lc-ready" and "lc-off"
-/// (iOS 27 inside LiveContainer with its Helper Process Support ready, or switched off).
+/// (inside LiveContainer with its Helper Process Support ready, or switched off).
 @MainActor final class BCDPreviewJITBackend: BCDJITBackend {
     @Published private(set) var state: BCDJITSectionState
 
     init(variant: String) {
         switch variant {
-        case "ios26":
-            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 26, osMinor: 1, model: "iPhone13,2"))
+        case "error":
+            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 27, osMinor: 1))
             s.now = .off
             s.method = .automatic
             s.resolved = .stikDebug
@@ -26,30 +25,18 @@ import SwiftUI
             s.error = "BCD couldn't reach this iPhone. Check the local connection in Settings › JIT and try again."
             s.fixes = [.connectVPN]
             s.setupAvailable = true
-            s.txm = false
             s.shortcutOn = true
             state = s
-        case "ios18":
-            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 18, osMinor: 6, model: "iPhone15,2"))
-            s.now = .off
-            s.method = .automatic
-            s.resolved = .stikDebug
-            s.stikDebugFound = true
-            s.localRouteDetected = true
-            s.localDevVPNInstalled = true
-            s.probe = .answered
-            s.setupAvailable = true
-            state = s
         case "lc":
-            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 18, osMinor: 6, model: "iPhone14,2", inLiveContainer: true))
+            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 27, osMinor: 1, inLiveContainer: true))
             s.now = .enableAgain
             s.method = .automatic
             s.resolved = .builtIn
             state = s
         case "lc-ready", "lc-off":
-            // iOS 27 inside LiveContainer: its Helper Process Support starts BCD's helper ("lc-ready"), or the switch is off ("lc-off").
+            // Inside LiveContainer: its Helper Process Support starts BCD's helper ("lc-ready"), or the switch is off ("lc-off").
             let ready = variant == "lc-ready"
-            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 27, osMinor: 0, model: "iPhone18,2", inLiveContainer: true,
+            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 27, osMinor: 0, inLiveContainer: true,
                                                                 lcHelper: ready ? .ready : .switchOff))
             s.now = .off
             s.method = ready ? .builtIn : .automatic
@@ -60,7 +47,7 @@ import SwiftUI
             s.setupAvailable = true
             state = s
         case "alternate-route":
-            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 27, osMinor: 2, model: "iPhone18,2"))
+            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 27, osMinor: 2))
             s.resolved = .builtIn
             s.pairingFile = .pairedHere
             s.localDevVPNInstalled = false
@@ -69,7 +56,7 @@ import SwiftUI
             s.shortcutOn = true
             state = s
         case "wireguard":
-            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 27, osMinor: 2, model: "iPhone18,2"))
+            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 27, osMinor: 2))
             s.now = .off
             s.method = .builtIn
             s.resolved = .builtIn
@@ -81,7 +68,7 @@ import SwiftUI
             s.probe = .answered
             state = s
         default:
-            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 27, osMinor: 0, model: "iPhone18,2"))
+            var s = BCDJITSectionState(platform: BCDJITPlatform(osMajor: 27, osMinor: 0))
             s.now = .on
             s.method = .builtIn
             s.resolved = .builtIn

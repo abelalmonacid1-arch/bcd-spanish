@@ -99,18 +99,13 @@ struct BCDJITSetupSheet: View {
     /// LC_HOME_PATH for its guests, as JITBuiltInHost.swift checks).
     static var platform: BCDJITPlatform {
         let version = ProcessInfo.processInfo.operatingSystemVersion
-        var info = utsname()
-        uname(&info)
-        let model = withUnsafePointer(to: &info.machine) {
-            $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
-        }
 #if targetEnvironment(simulator)
         let simulator = true
 #else
         let simulator = false
 #endif
         // Inside LiveContainer, whether its Helper Process Support starts BCD's helper (JITBuiltInHost.swift; .notAvailable outside).
-        return BCDJITPlatform(osMajor: version.majorVersion, osMinor: version.minorVersion, model: model,
+        return BCDJITPlatform(osMajor: version.majorVersion, osMinor: version.minorVersion,
                               inLiveContainer: getenv("LC_HOME_PATH") != nil, simulator: simulator,
                               lcHelper: LiveContainerHelper.state)
     }
@@ -184,8 +179,8 @@ struct BCDJITSetupSheet: View {
         next.error = jit.error
         // The same fixes the old JIT alerts offered (jitConnectionActions, JITSetup.swift).
         if let problem = jit.connectionProblem {
-            if problem == .pairing { next.fixes.append(BCDJITRules.canPairOnDevice(platform) ? .pairAgain : .importFile) }
-            // The shortcut is the fix only where it can work (iOS 27, not inside LiveContainer).
+            if problem == .pairing { next.fixes.append(BCDJITRules.builtInBlock(platform) == nil ? .pairAgain : .importFile) }
+            // The shortcut is the fix only where it can work (not inside LiveContainer).
             if shortcut.canStart {
                 next.fixes.append(.runShortcut)
             } else if next.localDevVPNInstalled != nil {

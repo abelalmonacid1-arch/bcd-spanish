@@ -1758,9 +1758,9 @@ enum AutoTuneBuiltInRules {
    "synthetic-device-gpu-tier1",
    "docs/research/ios18-2026-10-18/gameplay.md section 1.1 (Metal feature set tables: argument buffers tier 2 = Apple6, A13)"
   ],
-  "fixedIn": 572,
   "id": "device-gpu-tier1",
   "lines": [],
+  "noFix": true,
   "none": [
    {
     "has": [
@@ -1769,7 +1769,7 @@ enum AutoTuneBuiltInRules {
    }
   ],
   "priority": 2,
-  "reason": "This graphics chip lacks Metal's Tier 2 argument buffers. Direct3D games may fail or display incorrectly, so BCD checks graphics support before launching from the library."
+  "reason": "This graphics chip lacks Metal's Tier 2 argument buffers. Direct3D games may fail or display incorrectly, and BCD does not support this device."
  },
  {
   "all": [

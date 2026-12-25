@@ -260,10 +260,9 @@ struct OnboardingView: View {
                 .font(BCDStyle.body(17)).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 12) {
                 jitChoice("Built-in", symbol: "iphone.radiowaves.left.and.right",
-                          detail: !OnDevicePairing.isSupported ? "Requires iOS 27 or newer."
-                              : pairedOnDevice ? "This \(device) is paired."
+                          detail: pairedOnDevice ? "This \(device) is paired."
                               : "Pair once in Settings. No computer involved.",
-                          done: pairedOnDevice, enabled: OnDevicePairing.isSupported) { choose(.onDevice) }
+                          done: pairedOnDevice) { choose(.onDevice) }
                 jitChoice("Built-in, with a pairing file", symbol: "doc.badge.plus",
                           detail: fileImported ? "Pairing file added." : "Bring a pairing file made on a computer.",
                           done: fileImported) { choose(.pairingFile) }
@@ -348,7 +347,7 @@ struct OnboardingView: View {
 
     /// Users without the optional LocalDevVPN shortcut connect their VPN separately.
     @ViewBuilder private var vpnNote: some View {
-        if !JITShortcutFile.supported || !localDevVPNInstalled || getenv("LC_HOME_PATH") != nil {
+        if !localDevVPNInstalled || getenv("LC_HOME_PATH") != nil {
             note("Connect your local VPN and use **Test** in **Settings › JIT** before starting a game.",
                  symbol: "network")
         }
@@ -405,7 +404,7 @@ struct OnboardingView: View {
 
     /// Offer the legacy shortcut only where LocalDevVPN and the callback are available.
     private func finishJIT() {
-        if JITShortcutFile.supported, localDevVPNInstalled, getenv("LC_HOME_PATH") == nil, JITShortcutFile.url != nil {
+        if localDevVPNInstalled, getenv("LC_HOME_PATH") == nil, JITShortcutFile.url != nil {
             jitPath = .shortcut
         } else {
             model.next()

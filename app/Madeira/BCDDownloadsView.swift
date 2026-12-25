@@ -260,17 +260,11 @@ struct BCDDownloadsView: View {
             if let external = store.system.freeExternalBytes {
                 Text("External drive: \(BCDFormat.bytes(external)) free").font(BCDStyle.body(14)).foregroundStyle(BCDStyle.lavender)
             }
-            Text(Self.backgroundNote)
+            Text(BCDDownloadNotes.background)
                 .font(BCDStyle.body(13)).foregroundStyle(BCDStyle.textSoft)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .bcdCard(padding: 16)
-    }
-
-    /// From iOS 26 a Steam download goes on in the background (SteamDownloadBackground.swift).
-    private static var backgroundNote: String {
-        if #available(iOS 26.0, *) { return BCDDownloadNotes.background(continues: true) }
-        return BCDDownloadNotes.background(continues: false)
     }
 
     private var finishedCard: some View {
@@ -325,15 +319,7 @@ enum BCDDownloadButton: Equatable {
 
 /// What the Downloads tab says about leaving BCD (pure: tests/host/check-parity.py compiles it).
 enum BCDDownloadNotes {
-    /// `continues`: iOS 26 or later, where a Steam download goes on in the background as a task
-    /// iOS shows with its progress. Before, iOS pauses it soon after BCD leaves the screen, and
-    /// it picks up again when BCD is back. Either way a download waits while a game runs.
-    static func background(continues: Bool) -> String {
-        if continues {
-            return "When iOS keeps a download running in the background, it shows progress in a Live Activity. "
-                + "If it pauses, reopen BCD to resume. Downloads wait while a game runs."
-        }
-        return "If you leave BCD, a download pauses soon after and picks up again when you come back. "
-            + "Downloads also wait while a game runs. Plug in the charger for big ones."
-    }
+    /// A Steam download goes on in the background as a task iOS shows with its progress. It waits while a game runs.
+    static let background = "When iOS keeps a download running in the background, it shows progress in a Live Activity. "
+        + "If it pauses, reopen BCD to resume. Downloads wait while a game runs."
 }

@@ -6,7 +6,7 @@ import SwiftUI
 
 /// One Settings section full screen on its sample backend: -BCDTab settings-accounts,
 /// settings-jit or settings-dock, with a sample variant after one more dash
-/// (settings-jit-ios18; see BCDPreviewAccounts/JIT/Dock.swift). The variant "hosted" shows the
+/// (settings-jit-lc; see BCDPreviewAccounts/JIT/Dock.swift). The variant "hosted" shows the
 /// default sample the way Settings hosts a section: beside a list (on a phone on its side and
 /// an iPad), inside the host's own scrolling page and title, the section neither scrolling nor
 /// titled itself.

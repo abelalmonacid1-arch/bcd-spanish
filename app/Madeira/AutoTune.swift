@@ -659,9 +659,7 @@ struct AutoTuneOffer: Equatable {
                     + "texture setting to Low) and play again.\n\n"
                 // Night round 2026-11-11 (T1 S2; Spider-Man Remastered and Miles Morales, DOA6, Batman: Arkham Knight on phones that give an app 6 GB: 9 logs
                 // closed at 98 to 100 % of the limit in the first minute): the phone class, so the player knows why the lowest preset may not be enough.
-                // Round 677 (agent G4 S1; Slay the Spire 2 43MMYA/FHQCGE/TA9C6S on a 6 GB phone whose limit is 4,095 MB): the 4 GB class too.
-                if let words = Self.sixGBClassWords(title: title, peakMB: report.peakMB, memoryPct: report.memoryPct, ramMB: report.ramMB)
-                    ?? Self.fourGBClassWords(title: title, peakMB: report.peakMB, memoryPct: report.memoryPct, ramMB: report.ramMB) {
+                if let words = Self.sixGBClassWords(title: title, peakMB: report.peakMB, memoryPct: report.memoryPct, ramMB: report.ramMB) {
                     text += words + "\n\n"
                 }
             }
@@ -671,16 +669,7 @@ struct AutoTuneOffer: Equatable {
             text += state.knownAdvice
         default:
             if let c = state.candidate {
-                // madeira-bcd (round 624, agent D3 S5 (d); Sekiro XJ8YM3/ZJYGS9, Cloudpunk F88RB4): a memory kill on a device that lets apps use about
-                // 4 GB, with a swap file next: say why (the peak and the device class), once, before the lines.
-                if report.outcome == "killed", c.contains(where: { $0.hasPrefix("swap-mb") }), let peak = report.peakMB, peak <= 4600,
-                   (report.ramMB ?? Int.max) <= 8000 {
-                    // Night round 2026-11-11 (T3 S3; Vampire: The Masquerade WE9D10, The Sims 2 2P7QQY and 6B98A9): the number is the device's own limit
-                    // (a 4 GB phone's limit is 2347 MB, not 4 GB), read from how full the memory was when iOS closed the game.
-                    let limit = Self.limitWords(peakMB: peak, memoryPct: report.memoryPct)
-                    text += "This iPhone lets apps use about \(limit), and \(title) needed more (its memory reached \(peak) MB). A swap file moves part "
-                        + "of it to storage; an iPad or a newer iPhone has more room.\n\n"
-                } else if report.outcome == "killed", let words = Self.memoryKillWords(peakMB: report.peakMB, memoryPct: report.memoryPct) {
+                if report.outcome == "killed", let words = Self.memoryKillWords(peakMB: report.peakMB, memoryPct: report.memoryPct) {
                     // Round 660 (M089; ET20PC, D1JV6Y, APQJ9M, ZXHNTV, GRJN0M, W9K5YR, 64NXB1: every kill at 92-100 % of the limit): the reason in words,
                     // before the lines; until now the player read only which lines BCD changed.
                     text += words + "\n\n"
@@ -704,11 +693,10 @@ struct AutoTuneOffer: Equatable {
         }
         return text
     }
-    /// Night round 2026-11-11 (T3 S3): the device's memory limit in words, "4 GB" or "2.3 GB", from the peak and how many percent of the limit the last
-    /// footprint line was (AutoTuneReport.memoryPct; a kill is at 90 to 100 %). Without a usable percentage the old "4 GB" stays.
-    static func limitWords(peakMB: Int, memoryPct: Int?) -> String {
-        guard let pct = memoryPct, (50...110).contains(pct), peakMB > 0 else { return "4 GB" }
-        let gb = (Double(peakMB) * 100 / Double(pct) / 1024 * 10).rounded() / 10
+    /// Night round 2026-11-11 (T3 S3): the device's memory limit in words, "6 GB" or "6.1 GB", from the peak and how many percent of the limit the last
+    /// footprint line was (AutoTuneReport.memoryPct; a kill is at 90 to 100 %).
+    static func limitWords(peakMB: Int, memoryPct: Int) -> String {
+        let gb = (Double(peakMB) * 100 / Double(memoryPct) / 1024 * 10).rounded() / 10
         return gb == gb.rounded() ? "\(Int(gb)) GB" : String(format: "%.1f GB", gb)
     }
 
@@ -727,15 +715,6 @@ struct AutoTuneOffer: Equatable {
         guard gb >= 5.5, gb < 6.8 else { return nil }
         return "This device lets apps use about 6 GB, and \(title) needed more (its memory reached \(peak) MB). A game this size needs a phone that "
             + "gives apps more than 6 GB: an iPad or a 12 GB iPhone has the room."
-    }
-
-    /// Round 677 (agent G4 S1): the same for a phone whose limit is about 4 GB (6 GB phones: 4,095 MB); nil for any other device.
-    static func fourGBClassWords(title: String, peakMB: Int?, memoryPct: Int?, ramMB: Int?) -> String? {
-        guard let peak = peakMB, let pct = memoryPct, (50...110).contains(pct), peak > 0, (ramMB ?? Int.max) <= 8000 else { return nil }
-        let gb = Double(peak) * 100 / Double(pct) / 1024
-        guard gb >= 3.5, gb < 4.6 else { return nil }
-        return "This device lets apps use about 4 GB, and \(title) needed more (its memory reached \(peak) MB). A game this size needs a phone or iPad "
-            + "that gives apps more than 4 GB."
     }
 
     static func outcomeText(_ outcome: String) -> String {

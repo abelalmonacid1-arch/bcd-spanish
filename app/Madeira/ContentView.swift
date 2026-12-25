@@ -1226,11 +1226,6 @@ struct MadeiraMetalView: UIViewRepresentable {
 }
 
 struct ContentView: View {
-    /// iOS 26 and later blur content under the navigation bar themselves.
-    private static var systemScrollEdge: Bool {
-        if #available(iOS 26.0, *) { return true }
-        return false
-    }
     @StateObject private var logStore = LogStore.shared
     @StateObject private var jitCoordinator = JITCoordinator.shared
     @State private var jitStatus: JITStatus = .unknown
@@ -1284,8 +1279,7 @@ struct ContentView: View {
                 appChrome(rootContent
                     .navigationTitle("BCD")
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbarBackground(.regularMaterial, for: .navigationBar)
-                    .toolbarBackground(!Self.systemScrollEdge ? .visible : .automatic, for: .navigationBar))
+                    .toolbarBackground(.regularMaterial, for: .navigationBar))
             }
         }
     }
@@ -1363,7 +1357,7 @@ struct ContentView: View {
                 logEntitlementStatus()
                 logStore.log("[build] \(BuildStamp.text)")
                 DeviceDiagnostics.logStartup()
-                DeviceCapability.logStartup()   // madeira-bcd: the GPU and CPU line; an A13's one-time notice
+                DeviceCapability.logStartup()   // madeira-bcd: the GPU line
                 DockOffline.begin()
                 DeviceLoadDiagnostics.start()
                 // Madeira Dock: an unconsumed sign-in transfer from an earlier run goes.
@@ -1440,9 +1434,7 @@ struct ContentView: View {
             switch result {
             case .success:
                 jitStatus = .available
-                // madeira-bcd ios18-jit: where BCD builds its pool without a debugger, JIT is on with none attached.
-                logStore.log(isDebuggerTraced() || !JITNoDebuggerPool.usable ? "JIT enabled! Debugger attached."
-                             : "JIT enabled: no debugger is attached; BCD builds its JIT memory without one.", level: .success)
+                logStore.log("JIT enabled! Debugger attached.", level: .success)
                 launchAfterJITEnded(started: true)
             case .failure(let failure):
                 launchAfterJITEnded(started: false)
@@ -1593,9 +1585,6 @@ struct ContentView: View {
                 return
             }
         }
-        // madeira-bcd: what this device's GPU or CPU cannot run is refused here, before JIT is
-        // asked for (DeviceCapability.swift); A14 and later devices always pass.
-        if let refusal = DeviceCapability.libraryRefusal(entry) { library.error = refusal; return }
         // madeira-bcd: a game seen for the first time starts with Madeira's recommended
         // settings (GameRecommendationsApply.swift).
         var entry = entry
@@ -1782,14 +1771,6 @@ struct ContentView: View {
         guard jit_check_debugged() else {
             logStore.log("JIT not enabled. Press 'Enable JIT' first.", level: .error)
             if profile != nil { LibraryModel.shared.launchFailed() }
-            return
-        }
-        // madeira-bcd: every launch, the buttons and BCD Dock included (DeviceCapability.swift):
-        // a GPU or CPU this build cannot run gets a message instead of a crash; A14 and later pass.
-        if let refusal = DeviceCapability.launchRefusal(desktopEntry: profile?.desktop == true, dock: MadeiraDock.launchPending) {
-            _ = MadeiraDock.takeLaunchRequest()   // a refused Dock launch leaves nothing for the next one
-            LibraryModel.shared.launchFailed(refusal)
-            BCDStartingHost.hide()
             return
         }
         if Self.wineSequenceStarted {
@@ -2059,8 +2040,6 @@ struct ContentView: View {
             }
             var poolSizeMB = DockPerformancePolicy.sessionPoolMB(standard: 896, dock: dockLaunch.dock, compact: dockLaunch.compact)
             if poolSizeMB != 896 { logStore.log("[dock-pool] compact JIT pool \(poolSizeMB)MB for this Dock launch") }
-            // madeira-bcd ios18-jit: env.MADEIRA_POOL_FROM_LIMIT (off: 896, no change) sizes it from the memory limit, never larger.
-            poolSizeMB = min(poolSizeMB, StikJITHelper.launchPoolMB(standard: 896))
             // bcd.cfg pool: the JIT pool size in MB (256 to 1152) for every launch; wins over the size above.
             // madeira-bcd pool-above-window = 1 (the game's file or bcd.cfg; off unless set): a pool line in the game's own file counts too and
             // wins, so a game can size its pool to fit a free run above its widened executable window (The Adventures of Elliot).

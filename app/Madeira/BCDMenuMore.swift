@@ -205,7 +205,7 @@ import os
     /// madeira-bcd: Apple frame interpolation, an experiment (BCDVTInterp.swift). Shown when this game's line asks for it or this session
     /// runs with it; otherwise there is no such section, as before.
     private static var vtInterpSection: BCDMenuSection? {
-        guard #available(iOS 26.0, *), let entry = model.activeEntry, entry.desktop != true else { return nil }
+        guard let entry = model.activeEntry, entry.desktop != true else { return nil }
         if BCDLosslessLive.shared.live { return nil }   // one frame generator per session
         let wanted = BCDVTInterp.frames(GameProfile(windowsPath: entry.windowsPath).get(BCDVTInterp.key))
         let live = BCDVTInterpLive.live
@@ -215,7 +215,7 @@ import os
     }
 
     private static var frameGenSection: BCDMenuSection? {
-        guard #available(iOS 26.0, *), let entry = model.activeEntry, entry.desktop != true else { return nil }
+        guard let entry = model.activeEntry, entry.desktop != true else { return nil }
         if BCDLosslessLive.shared.live { return nil }   // madeira-bcd: one frame generator per session: this one runs with Lossless Scaling's
         if BCDVTInterpLive.live { return nil }          // madeira-bcd: or with Apple frame interpolation (false without the game's vt-interpolation line)
         if BCDFrameGenLive.live {   // madeira-bcd: a session with env.MADEIRA_PRESENT_FX = 1 switches it while the game runs (BCDFrameGenLive.swift)
@@ -580,12 +580,10 @@ import os
         case "mm.mag":
             if let zoom = Double(value) { BCDMagnifierLive.shared.setZoom(zoom) }
         case "mm.fgen":
-            if #available(iOS 26.0, *) {
-                if let entry = model.activeEntry {
-                    GameProfile(windowsPath: entry.windowsPath).set("env.MADEIRA_FRAMEGEN", value.isEmpty ? nil : value)
-                    if BCDFrameGenLive.live { BCDFrameGenLive.switched(on: !value.isEmpty) }   // madeira-bcd: it takes effect now
-                    else { LogStore.shared.log("[feel] frame generation \(value.isEmpty ? "off" : "on") from the next start") }
-                }
+            if let entry = model.activeEntry {
+                GameProfile(windowsPath: entry.windowsPath).set("env.MADEIRA_FRAMEGEN", value.isEmpty ? nil : value)
+                if BCDFrameGenLive.live { BCDFrameGenLive.switched(on: !value.isEmpty) }   // madeira-bcd: it takes effect now
+                else { LogStore.shared.log("[feel] frame generation \(value.isEmpty ? "off" : "on") from the next start") }
             }
         case "mm.vti":   // madeira-bcd: the game's line is written; a session that started with Apple frame interpolation switches off and on at once
             if let entry = model.activeEntry {

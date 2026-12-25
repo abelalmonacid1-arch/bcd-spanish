@@ -177,7 +177,7 @@ struct BCDMemorySettings<Backend: BCDMemoryBackend>: View {
                                     choices: BCDBackgroundRows.choices(current: backend.backgroundGame, steps: BCDBackgroundRows.gameSteps),
                                     value: backend.backgroundGame) { backend.setBackgroundGame($0) }
                 BCDSettingsValueRow(id: BCDSettingsID.control(.memory, "background-download"), title: "Keep downloads running",
-                                    note: "A Steam, Epic, GOG, EA or itch.io download goes on for this long after you leave BCD, where iOS would otherwise stop it. iOS 26 and later often keeps a download going by itself.",
+                                    note: "A Steam, Epic, GOG, EA or itch.io download goes on for this long after you leave BCD, where iOS would otherwise stop it. iOS often keeps a download going by itself.",
                                     choices: BCDBackgroundRows.choices(current: backend.backgroundDownload, steps: BCDBackgroundRows.downloadSteps),
                                     value: backend.backgroundDownload) { backend.setBackgroundDownload($0) }
                 BCDSettingsValueRow(id: BCDSettingsID.control(.memory, "background-cpu"), title: BCDBackgroundCPU.title, note: BCDBackgroundCPU.note,
@@ -279,7 +279,7 @@ struct BCDResolution: Hashable {
     var lossless: BCDLossless.Setup { get }
     func losslessDownload()
     func losslessRemove()
-    /// The device test of Apple frame interpolation (BCDVTInterp.swift): its state and text, whether it can run now (iOS 26, no game
+    /// The device test of Apple frame interpolation (BCDVTInterp.swift): its state and text, whether it can run now (no game
     /// running), and the button.
     var vtProbe: BCDVTInterp.Probe { get }
     var vtProbeBlocked: String? { get }
@@ -363,16 +363,13 @@ struct BCDGraphicsSettings<Backend: BCDGraphicsBackend>: View {
                                      title: "Live upscaling and frame generation",
                                      note: BCDFrameGenMenu.switchNote,
                                      isOn: backend.presentFX) { backend.setPresentFX($0) }
-                // madeira-bcd (Porthole port, item 3): what iOS's own frame interpolation does on this device, without a game. iOS 26
-                // has it; below that the page is as it was.
-                if #available(iOS 26.0, *) {
-                    let probe = backend.vtProbe
-                    BCDSettingsActionRow(id: BCDSettingsID.control(.graphics, "vt-probe"), title: BCDVTInterp.Probe.title,
-                                         note: backend.vtProbeBlocked ?? BCDVTInterp.Probe.detail,
-                                         symbol: "film.stack", enabled: !probe.running && backend.vtProbeBlocked == nil) { backend.vtProbeRun() }
-                    if probe.running || !probe.text.isEmpty {
-                        BCDSettingsInfoRow(title: "Apple frame interpolation on this device", note: probe.words, value: probe.value)
-                    }
+                // madeira-bcd (Porthole port, item 3): what iOS's own frame interpolation does on this device, without a game.
+                let probe = backend.vtProbe
+                BCDSettingsActionRow(id: BCDSettingsID.control(.graphics, "vt-probe"), title: BCDVTInterp.Probe.title,
+                                     note: backend.vtProbeBlocked ?? BCDVTInterp.Probe.detail,
+                                     symbol: "film.stack", enabled: !probe.running && backend.vtProbeBlocked == nil) { backend.vtProbeRun() }
+                if probe.running || !probe.text.isEmpty {
+                    BCDSettingsInfoRow(title: "Apple frame interpolation on this device", note: probe.words, value: probe.value)
                 }
             }
             BCDSettingsGroup(title: "Visual effects (Post-FX)",

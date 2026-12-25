@@ -853,13 +853,13 @@ extension URL {
 }
 
 /// A move shown by iOS like a Steam download (SteamDownloadBackground.swift):
-/// on iOS 26 and later a continued-processing task with the move's progress,
+/// a continued-processing task with the move's progress,
 /// which also keeps BCD running if it leaves the foreground. Its
 /// identifier "<bundle id>.download.move" is covered by Info.plist's
 /// `.download.*` entry.
 @MainActor final class MoveBackground {
     static let shared = MoveBackground()
-    private var task: AnyObject?
+    private var task: BGContinuedProcessingTask?
     private var registered = false
     private var title = ""
     private var fraction = 0.0
@@ -871,7 +871,7 @@ extension URL {
 
     func started(_ name: String) {
         title = "Moving \(name)"; fraction = 0
-        guard #available(iOS 26.0, *), let identifier else { return }
+        guard let identifier else { return }
         if !registered {
             registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { [weak self] task in
                 guard let task = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
@@ -884,7 +884,6 @@ extension URL {
         do { try BGTaskScheduler.shared.submit(request) } catch { LogStore.shared.log("[move] background task not submitted") }
     }
 
-    @available(iOS 26.0, *)
     private func attach(_ task: BGContinuedProcessingTask) {
         guard GameMover.shared.moving != nil else { task.setTaskCompleted(success: true); return }
         self.task = task
@@ -896,14 +895,14 @@ extension URL {
 
     func progress(_ value: Double) {
         fraction = value
-        if #available(iOS 26.0, *), let task = task as? BGContinuedProcessingTask {
+        if let task {
             task.progress.completedUnitCount = Int64(min(1, value) * 1000)
             task.updateTitle(title, subtitle: "\(Int(min(1, value) * 100))% · BCD")
         }
     }
 
     func ended() {
-        if #available(iOS 26.0, *), let task = task as? BGContinuedProcessingTask { task.setTaskCompleted(success: true) }
+        task?.setTaskCompleted(success: true)
         task = nil
     }
 }

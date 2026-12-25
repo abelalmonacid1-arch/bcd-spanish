@@ -9,7 +9,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 // Settings › JIT: whether JIT is on now, how this device turns it on (only the methods that
-// work on this iOS version and in this environment), the pairing and LocalDevVPN they
+// work in this environment), the pairing and LocalDevVPN they
 // need, a guide for each, and Enable JIT. The section names no engine type: it reads and
 // asks through BCDJITBackend, which BCDJITLive.swift carries out on the app's JIT code and
 // the preview app on sample data (docs/BCD-UI-ARCHITECTURE.md). Which method works where
@@ -26,8 +26,6 @@ enum BCDJITMethodChoice: String, CaseIterable, Identifiable, Hashable {
 struct BCDJITPlatform: Hashable {
     var osMajor: Int
     var osMinor: Int = 0
-    /// The hardware model, "iPhone14,2" style.
-    var model: String
     /// BCD runs as a guest of LiveContainer.
     var inLiveContainer = false
     var simulator = false
@@ -52,7 +50,7 @@ enum BCDLCHelper: String, Hashable {
 }
 
 enum BCDJITRules {
-    enum BuiltInBlock: Equatable { case needsIOS26, liveContainer, simulator }
+    enum BuiltInBlock: Equatable { case liveContainer, simulator }
 
     static func lcHelperState(multitask: Bool, switchOn: Bool?, prepared: Bool, discoveredClass: String?) -> BCDLCHelper {
         if multitask { return .multitask }
@@ -62,19 +60,18 @@ enum BCDJITRules {
         return discoveredClass == nil ? .noHook : .ready
     }
 
-    /// Why BCD's built-in helper cannot run here, or nil when it can: it needs iOS 26 or
-    /// newer and a real device, and inside LiveContainer it starts only through LiveContainer's
+    /// Why BCD's built-in helper cannot run here, or nil when it can: it needs a
+    /// real device, and inside LiveContainer it starts only through LiveContainer's
     /// Helper Process Support (the same gates as the app's helper host, JITBuiltInHost.swift).
     static func builtInBlock(_ p: BCDJITPlatform) -> BuiltInBlock? {
         if p.simulator { return .simulator }
-        if p.osMajor < 26 { return .needsIOS26 }
         if p.inLiveContainer && p.lcHelper != .ready { return .liveContainer }
         return nil
     }
 
-    /// The methods worth offering here, in the order shown. StikDebug works on every iOS
-    /// version BCD runs on; Built-in, and Automatic (which can pick Built-in), only where
-    /// the helper can run. On iOS 18 and inside LiveContainer that leaves StikDebug alone,
+    /// The methods worth offering here, in the order shown. StikDebug works
+    /// everywhere; Built-in, and Automatic (which can pick Built-in), only where
+    /// the helper can run. Inside LiveContainer that leaves StikDebug alone,
     /// unless LiveContainer's Helper Process Support is ready: then Built-in too, chosen by
     /// hand (Automatic stays StikDebug there, so it is not offered).
     static func offered(_ p: BCDJITPlatform) -> [BCDJITMethodChoice] {
@@ -102,41 +99,9 @@ enum BCDJITRules {
         }
     }
 
-    /// Pairing on the device itself, with no computer: iOS 27 and the helper.
-    static func canPairOnDevice(_ p: BCDJITPlatform) -> Bool {
-        builtInBlock(p) == nil && p.osMajor >= 27
-    }
-
-    /// The JIT shortcut needs iOS 27 (it keeps the VPN with Store Content, which iOS 26
-    /// lacks), and its way back to BCD cannot reach an app inside LiveContainer.
+    /// The JIT shortcut's way back to BCD cannot reach an app inside LiveContainer.
     static func shortcutAvailable(_ p: BCDJITPlatform) -> Bool {
-        p.osMajor >= 27 && !p.inLiveContainer && !p.simulator
-    }
-
-    /// StikDebug hands BCD's script to its debugger by itself only on devices it counts as
-    /// having TXM: none before iOS 26; on iOS 26, iPhone14,2 and newer phones and iPad14,5
-    /// and newer iPads; on iOS 27 and later every device but iPad8,11 and iPad8,12.
-    /// Everywhere else it attaches and leaves without the script, and games cannot get
-    /// their JIT memory, unless its Always Run Scripts setting is on.
-    static func stikDebugRunsScripts(_ p: BCDJITPlatform) -> Bool {
-        if p.osMajor >= 27 { return !["iPad8,11", "iPad8,12"].contains(p.model) }
-        guard p.osMajor == 26, let (family, major, minor) = model(p.model) else { return false }
-        switch family {
-        case "iPhone": return (major, minor) >= (14, 2)
-        case "iPad": return (major, minor) >= (14, 5)
-        default: return false
-        }
-    }
-
-    /// The StikDebug guide asks for Always Run Scripts.
-    static func needsAlwaysRunScripts(_ p: BCDJITPlatform) -> Bool { !stikDebugRunsScripts(p) }
-
-    /// "iPhone14,2" -> ("iPhone", 14, 2).
-    static func model(_ text: String) -> (String, Int, Int)? {
-        let family = String(text.prefix { $0.isLetter })
-        let numbers = text.dropFirst(family.count).split(separator: ",", omittingEmptySubsequences: false)
-        guard !family.isEmpty, numbers.count == 2, let major = Int(numbers[0]), let minor = Int(numbers[1]) else { return nil }
-        return (family, major, minor)
+        !p.inLiveContainer && !p.simulator
     }
 }
 
@@ -395,7 +360,7 @@ struct BCDJITSection<Backend: BCDJITBackend>: View {
         }
     }
 
-    /// The chosen method; when that one isn't offered here (Automatic on iOS 18, say), the
+    /// The chosen method; when that one isn't offered here (Automatic inside LiveContainer, say), the
     /// offered method it comes down to.
     private func shownAsChosen(_ method: BCDJITMethodChoice, offered: [BCDJITMethodChoice]) -> Bool {
         offered.contains(state.method) ? state.method == method : state.resolved == method
@@ -438,7 +403,6 @@ struct BCDJITSection<Backend: BCDJITBackend>: View {
 
     private func blockText(_ block: BCDJITRules.BuiltInBlock) -> String {
         switch block {
-        case .needsIOS26: return "BCD's built-in helper needs iOS 26 or newer, so StikDebug is the way on this \(device)."
         case .liveContainer: return BCDJITRules.lcHelperText(platform.lcHelper)
         case .simulator: return "BCD's built-in helper needs a real device."
         }
@@ -464,14 +428,12 @@ struct BCDJITSection<Backend: BCDJITBackend>: View {
                 }
             }()
             BCDSectionKit.Flow {
-                if BCDJITRules.canPairOnDevice(platform) {
-                    BCDSectionKit.ActionButton(title: state.pairingFile == .pairedHere ? "Pair again" : "Pair this \(device)",
-                                               symbol: "iphone.radiowaves.left.and.right", kind: state.pairingFile == .none ? .primary : .outline,
-                                               id: Self.prefix + "pair", enabled: !pairingActive) { backend.startPairing() }
-                }
+                BCDSectionKit.ActionButton(title: state.pairingFile == .pairedHere ? "Pair again" : "Pair this \(device)",
+                                           symbol: "iphone.radiowaves.left.and.right", kind: state.pairingFile == .none ? .primary : .outline,
+                                           id: Self.prefix + "pair", enabled: !pairingActive) { backend.startPairing() }
                 BCDSectionKit.ActionButton(title: state.pairingFile == .imported ? "Choose another file" : "Import a pairing file",
                                            symbol: "doc.badge.plus",
-                                           kind: state.pairingFile == .none && !BCDJITRules.canPairOnDevice(platform) ? .primary : .outline,
+                                           kind: .outline,
                                            id: Self.prefix + "import", enabled: !pairingActive) {
                     importError = nil
                     importing = true
@@ -557,7 +519,7 @@ struct BCDJITSection<Backend: BCDJITBackend>: View {
         }
     }
 
-    // MARK: The JIT shortcut (iOS 27)
+    // MARK: The JIT shortcut
 
     private var shortcutCard: some View {
         BCDSectionKit.Card(eyebrow: "JIT shortcut", symbol: "bolt.horizontal.circle") {
@@ -626,8 +588,7 @@ struct BCDJITSection<Backend: BCDJITBackend>: View {
     private var guides: [BCDJITGuide] {
         var list: [BCDJITGuide] = []
         if BCDJITRules.builtInBlock(platform) == nil {
-            if BCDJITRules.canPairOnDevice(platform) { list.append(.pairHere) }
-            list.append(.pairingFile)
+            list += [.pairHere, .pairingFile]
         }
         list.append(.stikDebug)
         return list
@@ -670,22 +631,18 @@ struct BCDJITSection<Backend: BCDJITBackend>: View {
                 .init(id: 4, text: "Tap **Enable JIT**. BCD's own helper attaches; no other app opens."),
             ]
         case .stikDebug:
-            var list: [BCDSectionKit.Step] = [
+            return [
                 .init(id: 1, text: "Install **StikDebug** and add this \(device)'s pairing file to it.", done: state.stikDebugFound),
                 .init(id: 2, text: "Connect your local VPN and tap **Test**.", done: connectionTestPassed),
+                .init(id: 3, text: "Come back to BCD and tap **Enable JIT**. StikDebug opens (allow the request if it asks), attaches with BCD's script and sends you back."),
             ]
-            if BCDJITRules.needsAlwaysRunScripts(platform) {
-                list.append(.init(id: 3, text: "In StikDebug, open **Settings** and switch on **Always Run Scripts**. On this \(device) StikDebug runs BCD's script only with it on, and without the script games can't start."))
-            }
-            list.append(.init(id: 4, text: "Come back to BCD and tap **Enable JIT**. StikDebug opens (allow the request if it asks), attaches with BCD's script and sends you back."))
-            return list
         }
     }
 }
 
 // MARK: - Pairing on the device, while it runs
 
-/// Pairing on the device itself (iOS 27) while it runs: the steps while BCD waits for
+/// Pairing on the device itself while it runs: the steps while BCD waits for
 /// Settings, the code to type, the outcome; nothing when no pairing runs. Settings › JIT shows
 /// it, and BCD's setup can too (BCDJITLive.pairingRun() reads the app's pairing).
 struct BCDJITPairingPanel: View {

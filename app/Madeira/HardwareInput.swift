@@ -2618,7 +2618,7 @@ final class PointerFallback: NSObject {
     @objc private func onHover(_ g: UIHoverGestureRecognizer) {
         guard let view = g.view else { return }
         // A hovering Apple Pencil is not a pointer.
-        if #available(iOS 16.1, *), g.zOffset > 0 { return }
+        if g.zOffset > 0 { return }
         let p = g.location(in: view)
         switch g.state {
         case .began:
