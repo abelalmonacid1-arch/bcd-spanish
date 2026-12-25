@@ -2594,7 +2594,7 @@ struct BCDGameQuestionView: View {
                 Text(question.message).font(BCDStyle.body(15)).foregroundStyle(BCDStyle.textSoft)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
-                    Button("Cancel") { answer(false) }
+                    Button("Cancelar") { answer(false) }
                         .buttonStyle(BCDOutlineButtonStyle())
                         .bcdFocusable(prefix + "no", cornerRadius: 25) { answer(false) }
                     if let other = question.alternative, let alternative = answerAlternative {
@@ -3497,10 +3497,10 @@ private struct BCDGameTextPage: View {
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
             }
             HStack(spacing: 12) {
-                Button("Cancel", action: cancel)
+                Button("Cancelar", action: cancel)
                     .buttonStyle(BCDOutlineButtonStyle())
                     .bcdFocusable("game.panel.cancel", cornerRadius: 25, action: cancel)
-                Button("Save") { save(draft) }
+                Button("Guardar") { save(draft) }
                     .buttonStyle(BCDPrimaryButtonStyle())
                     .bcdFocusable("game.panel.save", cornerRadius: 27) { save(draft) }
             }
@@ -3564,10 +3564,10 @@ private struct BCDGameConfigPage: View {
 
     private var buttons: some View {
         HStack(spacing: 12) {
-            Button("Cancel", action: cancel)
+            Button("Cancelar", action: cancel)
                 .buttonStyle(BCDOutlineButtonStyle())
                 .bcdFocusable("game.panel.cancel", cornerRadius: 25, action: cancel)
-            Button("Save", action: save)
+            Button("Guardar", action: save)
                 .buttonStyle(BCDPrimaryButtonStyle())
                 .bcdFocusable("game.panel.save", cornerRadius: 27, action: save)
         }

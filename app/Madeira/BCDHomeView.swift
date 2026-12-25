@@ -130,9 +130,9 @@ struct BCDHomeView: View {
     }
 
     private func askToStopWindows() {
-        menu?.confirm(BCDGameQuestion(title: "Close Windows?",
-            message: "All Windows programs will close. Unsaved changes will be lost.",
-            confirm: "Stop Windows", destructive: true)) { store.stopWindows?() }
+        menu?.confirm(BCDGameQuestion(title: "¿Cerrar Windows?",
+            message: "Se cerrarán todos los programas de Windows. Los cambios no guardados se perderán.",
+            confirm: "Detener Windows", destructive: true)) { store.stopWindows?() }
     }
 
     /// On a phone on its side the hero and one row of covers share the height left between
@@ -166,9 +166,9 @@ struct BCDHomeView: View {
                                    startPoint: .bottomLeading, endPoint: .topTrailing)
                     VStack(alignment: .leading, spacing: compact ? 5 : 8) {
                         HStack(spacing: 10) {
-                            BCDEyebrow(text: "Continue playing")
+                            BCDEyebrow(text: "Continuar jugando")
                             if game.autoTuned {
-                                Text("Auto-tuned").font(BCDStyle.label(11))
+                                Text("Ajustado automáticamente").font(BCDStyle.label(11))
                                     .padding(.horizontal, 8).padding(.vertical, 3)
                                     .background(BCDStyle.violet.opacity(0.35), in: Capsule())
                             }
@@ -192,12 +192,12 @@ struct BCDHomeView: View {
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
             }
             .bcdFocusable(desktopAsUtility ? "home.continue.\(game.id)" : "home.continue", cornerRadius: 22) { store.actions?.play(game) }
-            .accessibilityLabel("Continue playing \(game.title)")
+            .accessibilityLabel("Continuar jugando \(game.title)")
         } else {
             Button(action: openLibrary) {
                 VStack(alignment: .leading, spacing: 10) {
-                    BCDEyebrow(text: "Start here")
-                    Text("Pick a game to play").font(BCDStyle.title(28))
+                    BCDEyebrow(text: "Empieza aquí")
+                    Text("Elige un juego").font(BCDStyle.title(28))
                     Text(steamNothingInstalled
                          ? "Open a Steam game and tap Install: BCD downloads it itself. When it is done, tap Play."
                          : "Your library shows every game you own, installed or not.")
@@ -261,7 +261,7 @@ struct BCDHomeView: View {
         let small = detail == .small || detail == .tiny
         let tiny = detail == .tiny
         return VStack(alignment: .leading, spacing: tiny ? 6 : 9) {
-            BCDEyebrow(text: store.downloads.isEmpty ? "Downloads" : "Downloading")
+            BCDEyebrow(text: store.downloads.isEmpty ? "Descargas" : "Descargando")
             if let first = store.downloads.first {
                 HStack(alignment: .top, spacing: small ? 10 : 12) {
                     if let game = store.games.first(where: { $0.id == first.id }) {
@@ -285,7 +285,7 @@ struct BCDHomeView: View {
                     Text("+\(store.downloads.count - 1) more waiting").font(BCDStyle.body(12)).foregroundStyle(BCDStyle.textSoft)
                 }
             } else {
-                Text("Nothing downloading").font(BCDStyle.body(15)).foregroundStyle(BCDStyle.textSoft)
+                Text("No hay descargas").font(BCDStyle.body(15)).foregroundStyle(BCDStyle.textSoft)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: layout == .phonePortrait ? nil : .infinity, alignment: .topLeading)
@@ -294,14 +294,14 @@ struct BCDHomeView: View {
 
     private var storageCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            BCDEyebrow(text: "Storage")
+            BCDEyebrow(text: "Almacenamiento")
             if let free = store.system.freeDeviceBytes {
-                Text("\(BCDFormat.bytes(free)) free on this device").font(BCDStyle.label(14))
+                Text("\(BCDFormat.bytes(free)) libres en este dispositivo").font(BCDStyle.label(14))
                 if let total = store.system.totalDeviceBytes, total > 0 {
                     BCDProgressBar(fraction: 1 - Double(free) / Double(total))
                 }
                 if free < Int64(3) << 30 {   // round 624 (agent N S11, H0TBAZ with 1 GB free): the prefix, a swap file and a game's files need room
-                    Text("Very little space is left. iOS closes apps in the background when it needs room, and games need space to start. "
+                    Text("Queda muy poco espacio. iOS cierra las apps en segundo plano cuando necesita espacio, y los juegos necesitan espacio para iniciarse. "
                          + "Free some up before you play.")
                         .font(BCDStyle.body(13)).foregroundStyle(BCDStyle.textSoft)
                         .fixedSize(horizontal: false, vertical: true)
@@ -373,7 +373,7 @@ struct BCDHomeView: View {
     }
 
     @ViewBuilder private func desktopSessionButtons(_ desktop: BCDGame) -> some View {
-        Button("Start") {
+        Button("Iniciar") {
             if store.windowsRunning { store.showWindows?() } else { store.actions?.play(desktop) }
         }
         .disabled(store.windowsRunning || store.windowsClosing || store.windowsNeedsRestart)
@@ -382,18 +382,18 @@ struct BCDHomeView: View {
             if store.windowsRunning { store.showWindows?() } else { store.actions?.play(desktop) }
         }
         .id("home.windows")
-        Button("Open") { store.showWindows?() }
+        Button("Abrir") { store.showWindows?() }
             .disabled(!store.windowsRunning || store.windowsStarting || store.windowsClosing)
             .bcdFocusable("home.windows.open", enabled: store.windowsRunning && !store.windowsStarting && !store.windowsClosing) { store.showWindows?() }
             .id("home.windows.open")
-        Button("Stop", role: .destructive, action: askToStopWindows)
+        Button("Detener", role: .destructive, action: askToStopWindows)
             .disabled(!store.windowsRunning || store.windowsStarting || store.windowsClosing)
             .bcdFocusable("home.windows.stop", enabled: store.windowsRunning && !store.windowsStarting && !store.windowsClosing, action: askToStopWindows)
             .id("home.windows.stop")
     }
 
     @ViewBuilder private func desktopSystemButtons(_ desktop: BCDGame, spaced: Bool) -> some View {
-        Button("Restart BCD") { store.restartWindows?() }
+        Button("Reiniciar BCD") { store.restartWindows?() }
             .disabled(store.windowsError == nil && (store.windowsRunning || !store.windowsNeedsRestart))
             .bcdFocusable("home.windows.restart", enabled: store.windowsError != nil || (!store.windowsRunning && store.windowsNeedsRestart)) { store.restartWindows?() }
             .id("home.windows.restart")
@@ -492,7 +492,7 @@ struct BCDHomeView: View {
 
     private func recentRow(tile: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Recently played").font(BCDStyle.heading(layout == .pad ? 20 : 16))
+            Text("Jugados recientemente").font(BCDStyle.heading(layout == .pad ? 20 : 16))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: layout == .pad ? 18 : 12) { recentCards(tile: tile) }
                 .bcdGlowLayer()
@@ -518,7 +518,7 @@ struct BCDHomeView: View {
                     Button { store.actions?.addGameFromFiles() } label: {
                         VStack(spacing: 8) {
                             Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
-                            Text("Add a game").font(BCDStyle.label(13)).multilineTextAlignment(.center)
+                            Text("Añadir juego").font(BCDStyle.label(13)).multilineTextAlignment(.center)
                         }
                         .foregroundStyle(BCDStyle.textSoft)
                         .frame(width: (tile * 2 / 3).rounded(), height: tile)
@@ -672,7 +672,7 @@ private extension BCDHomeView {
 
     var arcadeRecents: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Recently played").font(BCDEdition.display(24)).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+            Text("Jugados recientemente").font(BCDEdition.display(24)).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
             ForEach(homeRecent.prefix(10).map { BCDHomeRecentItem(game: $0) }) { item in
                 let game = item.game
                 BCDGameButton(gameID: game.id, tap: { opened = game }) {

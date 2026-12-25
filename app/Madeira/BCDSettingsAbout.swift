@@ -37,7 +37,7 @@ struct BCDAboutSettings<Backend: BCDAboutBackend>: View {
                 BCDLogoMark(size: layout == .pad ? 72 : 60)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("BCD").font(BCDStyle.title(layout == .pad ? 32 : 26))
-                    Text("Version \(backend.version) (\(backend.build)) · Beta").font(BCDStyle.label(15)).monospacedDigit()
+                    Text("Versión \(backend.version) (\(backend.build)) · Beta").font(BCDStyle.label(15)).monospacedDigit()
                     if let stamp = backend.stamp, !stamp.isEmpty {
                         Text(stamp).font(BCDStyle.body(13)).foregroundStyle(BCDStyle.textSoft)
                     }
@@ -47,7 +47,7 @@ struct BCDAboutSettings<Backend: BCDAboutBackend>: View {
             .bcdCard(padding: 16)
             .accessibilityElement(children: .combine)
             BCDSettingsGroup {
-                BCDSettingsActionRow(id: BCDSettingsID.control(.about, "updates"), title: "Updates",
+                BCDSettingsActionRow(id: BCDSettingsID.control(.about, "updates"), title: "Actualizaciones",
                                      note: "Whether a newer BCD is out, and checking by itself.", symbol: "arrow.down.circle") {
                     model.go(to: .updates)
                 }

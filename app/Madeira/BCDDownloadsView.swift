@@ -57,9 +57,9 @@ struct BCDDownloadsView: View {
     @ViewBuilder private var queue: some View {
         if store.downloads.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                BCDEyebrow(text: "Queue")
-                Text("Nothing is downloading").font(BCDStyle.heading(20))
-                Text("Pick a game in your library and choose Install. It downloads straight from its store onto this device.")
+                BCDEyebrow(text: "Cola")
+                Text("No hay descargas").font(BCDStyle.heading(20))
+                Text("Elige un juego en tu biblioteca y selecciona Instalar. Se descarga directamente desde su tienda en este dispositivo.")
                     .font(BCDStyle.body(15)).foregroundStyle(BCDStyle.textSoft)
             }
             .bcdCard(padding: 20)
@@ -67,7 +67,7 @@ struct BCDDownloadsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if BCDInterfaceDesign.isEdition {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text("Queue").font(BCDStyle.title(layout == .pad ? 28 : 23))
+                        Text("Cola").font(BCDStyle.title(layout == .pad ? 28 : 23))
                         Text("\(store.downloads.count)").font(BCDStyle.label(14)).foregroundStyle(BCDStyle.lavender)
                         Rectangle().fill(BCDStyle.stroke).frame(height: 1).accessibilityHidden(true)
                     }
@@ -98,7 +98,7 @@ struct BCDDownloadsView: View {
                 HStack(spacing: 8) {
                     Text("\(BCDFormat.bytes(download.doneBytes)) of \(BCDFormat.bytes(download.totalBytes))")
                     Spacer(minLength: 4)
-                    Text(download.paused ? (waitingForWindows ? "Waiting for Windows" : "Paused") : progressDetail(download))
+                    Text(download.paused ? (waitingForWindows ? "Esperando a Windows" : "En pausa") : progressDetail(download))
                 }
                 .font(BCDStyle.body(13)).foregroundStyle(BCDStyle.textSoft).monospacedDigit().lineLimit(1)
                 if let source = download.source, !download.paused {
@@ -252,13 +252,13 @@ struct BCDDownloadsView: View {
 
     private var roomCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            BCDEyebrow(text: "Storage")
+            BCDEyebrow(text: "Almacenamiento")
             if let free = store.system.freeDeviceBytes, let total = store.system.totalDeviceBytes, total > 0 {
                 Text("\(BCDFormat.bytes(free)) free of \(BCDFormat.bytes(total))").font(BCDStyle.label(15))
                 BCDProgressBar(fraction: 1 - Double(free) / Double(total))
             }
             if let external = store.system.freeExternalBytes {
-                Text("External drive: \(BCDFormat.bytes(external)) free").font(BCDStyle.body(14)).foregroundStyle(BCDStyle.lavender)
+                Text("Unidad externa: \(BCDFormat.bytes(external)) libres").font(BCDStyle.body(14)).foregroundStyle(BCDStyle.lavender)
             }
             Text(BCDDownloadNotes.background)
                 .font(BCDStyle.body(13)).foregroundStyle(BCDStyle.textSoft)
@@ -269,9 +269,9 @@ struct BCDDownloadsView: View {
 
     private var finishedCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            BCDEyebrow(text: "Finished today")
+            BCDEyebrow(text: "Completadas hoy")
             if store.finishedToday.isEmpty {
-                Text("Nothing yet").font(BCDStyle.body(14)).foregroundStyle(BCDStyle.textSoft)
+                Text("Nada todavía").font(BCDStyle.body(14)).foregroundStyle(BCDStyle.textSoft)
             } else {
                 ForEach(store.finishedToday) { item in
                     HStack {

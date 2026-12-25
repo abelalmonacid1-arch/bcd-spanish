@@ -1343,7 +1343,7 @@ struct ContentView: View {
                         library.cloudNotice = nil; library.cloudBypass = notice.appID
                         let retry = library.cloudRetry; library.cloudRetry = nil; retry?()
                     }
-                    Button("Cancel", role: .cancel) { library.cloudNotice = nil; library.cloudRetry = nil }
+                    Button("Cancelar", role: .cancel) { library.cloudNotice = nil; library.cloudRetry = nil }
                 }
             } message: { Text(library.cloudNotice?.message ?? "") }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in

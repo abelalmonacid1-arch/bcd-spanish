@@ -52,7 +52,7 @@ struct BCDLibraryView: View {
                     BCDLibraryItchTool(filter: filter, query: query)
                     savesNotice
                     if BCDInterfaceDesign.isEdition && !query.isEmpty && !shown.isEmpty {
-                        Text(shown.count == 1 ? "1 match" : "\(shown.count) matches")
+                        Text(shown.count == 1 ? "1 coincidencia" : "\(shown.count) coincidencias")
                             .font(BCDStyle.label(13)).foregroundStyle(BCDStyle.textSoft)
                     }
                     if BCDInterfaceDesign.isEdition {
@@ -66,10 +66,10 @@ struct BCDLibraryView: View {
                         .bcdGlowLayer()
                     }
                     if !query.isEmpty && shown.isEmpty {
-                        Text("No game called \"\(query)\" here.").font(BCDStyle.body(15)).foregroundStyle(BCDStyle.textSoft)
+                        Text("No hay ningún juego llamado \"\(query)\" aquí.").font(BCDStyle.body(15)).foregroundStyle(BCDStyle.textSoft)
                     }
                     if showsDriveHint {
-                        Label("To add a game of your own, copy its folder into BCD › wine › drive_c with the Files app, then choose Add a game.",
+                        Label("Para añadir tu propio juego, copia su carpeta en BCD › wine › drive_c con la app Archivos y luego elige Añadir juego.",
                               systemImage: "folder.badge.plus")
                             .font(BCDStyle.body(14)).foregroundStyle(BCDStyle.textSoft)
                             .fixedSize(horizontal: false, vertical: true)
@@ -122,11 +122,11 @@ struct BCDLibraryView: View {
     }
 
     @ViewBuilder private var filterActions: some View {
-            if workshopOffered { rowButton("library.workshop", "Workshop", "square.stack.3d.up", label: "Steam Workshop") { workshop = .area } }
-            rowButton("library.add", "Add a game", "plus") { store.actions?.addGameFromFiles() }
-            rowButton("library.sort", sort.title, "arrow.up.arrow.down", label: "Sort by: \(sort.title)") { showSortMenu() }
-            round("library.search", searching ? "xmark" : "magnifyingglass", searching ? "Close the search" : "Search") { toggleSearch() }
-            round("library.refresh", "arrow.clockwise", "Refresh the library") { store.actions?.refreshLibrary() }
+            if workshopOffered { rowButton("library.workshop", "Taller", "square.stack.3d.up", label: "Steam Workshop") { workshop = .area } }
+            rowButton("library.add", "Añadir juego", "plus") { store.actions?.addGameFromFiles() }
+            rowButton("library.sort", sort.title, "arrow.up.arrow.down", label: "Ordenar por: \(sort.title)") { showSortMenu() }
+            round("library.search", searching ? "xmark" : "magnifyingglass", searching ? "Cerrar la búsqueda" : "Buscar") { toggleSearch() }
+            round("library.refresh", "arrow.clockwise", "Actualizar la biblioteca") { store.actions?.refreshLibrary() }
             if BCDInterfaceDesign.isEdition { BCDLibraryLayoutButton(native: false) }
     }
 
@@ -219,7 +219,7 @@ struct BCDLibraryView: View {
     /// Every sort the classic library had, in BCD's own menu (the controller's A on the chip opens it too).
     private func showSortMenu() {
         let current = sort
-        menu?.show(BCDMenuContent(title: "Sort by", items: BCDLibrarySort.allCases.map { item in
+        menu?.show(BCDMenuContent(title: "Ordenar por", items: BCDLibrarySort.allCases.map { item in
             BCDMenuItem(id: item.rawValue, title: item.title, symbol: item.symbol, checked: item == current, run: { sortKey = item.rawValue })
         }))
     }
@@ -238,9 +238,9 @@ struct BCDLibraryView: View {
                 }
                 .buttonStyle(.plain)
                 .bcdFocusable("library.search.clear", cornerRadius: 12) { query = "" }
-                .accessibilityLabel("Clear")
+                .accessibilityLabel("Borrar")
             }
-            Button("Done") { toggleSearch() }
+            Button("Hecho") { toggleSearch() }
                 .font(BCDStyle.label(14)).buttonStyle(.plain).foregroundStyle(BCDStyle.lavender)
                 .bcdFocusable("library.search.done", cornerRadius: 12) { toggleSearch() }
         }
@@ -270,8 +270,8 @@ struct BCDLibraryView: View {
                     Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 28, weight: .semibold))
                         .foregroundStyle(BCDStyle.lavender)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Sign in to Steam").font(BCDStyle.heading(17))
-                        Text("Your Steam games show up here, and BCD installs them itself.")
+                        Text("Iniciar sesión en Steam").font(BCDStyle.heading(17))
+                        Text("Tus juegos de Steam aparecen aquí y BCD los instala.")
                             .font(BCDStyle.body(14)).foregroundStyle(BCDStyle.textSoft)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -487,7 +487,7 @@ struct BCDDuoLibraryView: View {
         if BCDInterfaceDesign.isEdition && (typeSize.isAccessibilitySize || (gridWidth > 0 && gridWidth < 420)) {
             return Text("Search")
         }
-        return Text("Find a game")
+        return Text("Buscar un juego")
     }
 
     private var filter: BCDLibraryFilter { BCDLibraryFilter.allCases.first { $0.rawValue == filterKey } ?? .all }
@@ -688,8 +688,8 @@ struct BCDDuoLibraryView: View {
                     Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 28, weight: .semibold))
                         .foregroundStyle(BCDStyle.lavender)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Sign in to Steam").font(BCDStyle.heading(17))
-                        Text("Your Steam games show up here, and BCD installs them itself.")
+                        Text("Iniciar sesión en Steam").font(BCDStyle.heading(17))
+                        Text("Tus juegos de Steam aparecen aquí y BCD los instala.")
                             .font(BCDStyle.body(14)).foregroundStyle(BCDStyle.textSoft)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -829,7 +829,7 @@ private struct BCDLibraryItchTool: View {
                     Image(systemName: "magnifyingglass.circle.fill").font(.system(size: 28, weight: .semibold))
                         .foregroundStyle(BCDStyle.lavender)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Find a game on itch.io").font(BCDStyle.heading(17))
+                        Text("Buscar un juego en itch.io").font(BCDStyle.heading(17))
                         Text("Search itch.io or paste a game's link, add a free game to this library and install it here.")
                             .font(BCDStyle.body(14)).foregroundStyle(BCDStyle.textSoft)
                             .fixedSize(horizontal: false, vertical: true)

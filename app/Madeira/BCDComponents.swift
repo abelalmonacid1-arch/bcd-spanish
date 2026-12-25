@@ -580,7 +580,7 @@ struct BCDKeyboardDone: ViewModifier {
         content.toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("Done") {
+                Button("Hecho") {
                     closing?()
                     // Whichever field has the keyboard lets go of it.
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)

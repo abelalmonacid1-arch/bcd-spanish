@@ -172,7 +172,7 @@ struct GameConfigEditor: View {
         .bcdKeyboardDone { typing = false }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
+                Button("Guardar") {
                     profile.text = text
                     onSave()
                     dismiss()

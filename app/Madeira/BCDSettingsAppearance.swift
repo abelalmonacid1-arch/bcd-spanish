@@ -105,9 +105,9 @@ struct BCDAppearanceSettings: View {
                         HStack {
                             Text(target.rawValue).font(BCDStyle.heading(22))
                             Spacer()
-                            Button("Done") { picker = nil }.font(BCDStyle.label(16))
+                            Button("Hecho") { picker = nil }.font(BCDStyle.label(16))
                         }
-                        ColorPicker("Choose a color", selection: target == .main ? mainColor : barColor, supportsOpacity: false)
+                        ColorPicker("Elegir un color", selection: target == .main ? mainColor : barColor, supportsOpacity: false)
                         if target == .main { preview } else { barPreview }
                     }
                 }
@@ -129,11 +129,11 @@ struct BCDAppearanceSettings: View {
                 focus.focused = Self.colorFocus + ".red"
             }
         }
-        .alert("Save color profile", isPresented: $naming) {
-            TextField("Profile name", text: $profileName)
-            Button("Save") { do { try themes.saveAs(profileName) } catch { errorMessage = error.localizedDescription } }
+        .alert("Guardar perfil de color", isPresented: $naming) {
+            TextField("Nombre del perfil", text: $profileName)
+            Button("Guardar") { do { try themes.saveAs(profileName) } catch { errorMessage = error.localizedDescription } }
                 .disabled(profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || profileName.count > 60)
-            Button("Cancel", role: .cancel) {}
+            Button("Cancelar", role: .cancel) {}
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             do { try themes.importProfile(result.get()) } catch { errorMessage = error.localizedDescription }
@@ -176,7 +176,7 @@ struct BCDAppearanceSettings: View {
                         }
                         colorEditorButton("Use default bar color", id: "default", action: restore)
                     }
-                    colorEditorButton("Done", id: "done") { picker = nil }
+                    colorEditorButton("Hecho", id: "done") { picker = nil }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(8)
