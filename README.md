@@ -18,7 +18,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-beta-blue" alt="Beta">
-  <img src="https://img.shields.io/badge/iOS-18%2B-blue" alt="iOS 18+">
+  <img src="https://img.shields.io/badge/iOS-27%2B-blue" alt="iOS 27+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-green" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/graphics-Metal-lightgrey" alt="Metal">
 </p>
@@ -71,7 +71,7 @@ contributors (see [Credits](#credits)).
 - **Steam:** sign in (password with Steam Guard, or a QR code), your owned library,
   downloads and updates, file checks, Steam Cloud saves, and the DLC you own: choose it
   before the install, add or remove it later on the game's page. Downloads keep going in
-  the background on iOS 26.
+  the background.
 - **Epic Games Store** (new, early): sign in, install your Epic games and start them signed
   in to your Epic account. BCD says before the install when a game cannot run (Easy
   Anti-Cheat, another company's launcher).
@@ -119,15 +119,14 @@ Also running: Warcraft II: Battle.net Edition. Work in progress: Ratchet & Clank
 
 ## What you need
 
-- **iPhone or iPad on iOS / iPadOS 18 or later, with an A13 chip or newer.** Games that use
-  geometry shaders or tessellation need an A14 or newer; the heaviest games need an
-  A17 Pro or M-series chip and plenty of memory. Devices with an A12 or older chip are not
-  supported (their GPUs lack what Direct3D needs).
+- **An iPhone or iPad that supports Apple Intelligence, on iOS / iPadOS 27 or later:**
+  - iPhone 15 Pro and 15 Pro Max, every iPhone 16, 17 and 18 model, iPhone Air and iPhone Duo;
+  - iPad mini with an A17 Pro or newer;
+  - iPad Air and iPad Pro with an M1 or newer.
+
+  Other devices are not supported.
 - **JIT.** iOS lets only an app a debugger starts generate code, and BCD needs that for
-  every game:
-  - iOS 26 or later on A15 / M2 and newer: BCD's built-in helper (paired once on the
-    device), or StikDebug;
-  - iOS 18, and iOS 26 on older chips: StikDebug, with its "Always Run Scripts" setting on.
+  every game: use BCD's built-in helper (paired once on the device) or StikDebug.
 - **Room:** each game needs its full install size on the device.
 
 ## What is not in the app

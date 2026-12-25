@@ -19,6 +19,18 @@ Notes for people and agents working on this repository: what it is, how it is ma
   `bcd/main` is BCD's last branch (`wine-12.0-rc2-ios`, `ios-port-2612`, `ios-port`, `main`) plus the changes BCD applied at build time, one commit each. Every submodule commit pinned by this repository since BCD 0.1.573 is reachable from the forks' branches. Older pins (from Madeira's history) are in Madeira's own forks under `willfaust/`.
 - Other sources are pinned in `build/pins.txt` (see "Sources"): variant branches of the submodule forks (`bcd/xtajit64`, `bcd/d3d11-src`, `bcd/wine12-pe-*`, …) and forks of Mesa, MoltenVK, SPIRV-Cross, LuaJIT and DXC (https://github.com/ssig33/bcd-mesa, `bcd-moltenvk`, `bcd-spirv-cross`, `bcd-luajit`, `bcd-dxc`).
 
+## Supported devices
+
+- iOS / iPadOS 27 or later, on the iPhones and iPads that support Apple Intelligence: iPhone 15 Pro and 15 Pro Max, every iPhone 16, 17 and 18 model, iPhone Air, iPhone Duo, iPad mini (A17 Pro and newer), iPad Air and iPad Pro (M1 and newer).
+- All of them have 8 GB of memory or more, and iOS lets an app use about 6 GB or more with the increased memory limit.
+- The app does not check the model: it starts on other devices, unsupported.
+- The deployment target of all three targets is 27.0.
+
+## JIT pool
+
+- The pool is 896 MB (`pool`), and its size counts against the memory limit. Only a debugger can make it, below `0x180000000`; the main thread's stack divides that range.
+- `pool-split` (on by default) takes a second region above the stack when the first is smaller than the pool: about 880 MB together. `pool-split = 0` keeps one region.
+
 ## Maintenance policy
 
 - No IPA releases. Builds are made locally and installed on one's own devices.
