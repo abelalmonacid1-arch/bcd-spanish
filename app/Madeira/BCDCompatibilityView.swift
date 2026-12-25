@@ -7,8 +7,8 @@ import Charts
 
 struct BCDDocumentedResultText: View {
     var body: some View {
-        let runs = Text("Runs").foregroundColor(BCDStyle.mint)
-        Text("\(runs) · README reports")
+        let runs = Text("Ejecuciones").foregroundColor(BCDStyle.mint)
+        Text("\(runs) · Informes del README")
     }
 }
 
@@ -102,9 +102,9 @@ struct BCDCompatibilityView: View {
             }
             .buttonStyle(.plain)
             .bcdFocusable("compatibility.back", cornerRadius: 16, action: back)
-            .accessibilityLabel("Back")
+            .accessibilityLabel("Atrás")
             VStack(alignment: .leading, spacing: 3) {
-                Text("Compatibility").font(BCDStyle.heading(25)).accessibilityAddTraits(.isHeader)
+                Text("Compatibilidad").font(BCDStyle.heading(25)).accessibilityAddTraits(.isHeader)
                 Text(game.title).font(.subheadline).foregroundStyle(BCDStyle.textSoft)
             }
             Spacer(minLength: 0)
@@ -121,7 +121,7 @@ struct BCDCompatibilityView: View {
                 Label(report.verdict.title, systemImage: report.verdict.symbol).font(.headline)
                 details(report.context, date: report.date)
                 if let code = report.receipt {
-                    Text("Sent for review · \(code)").font(.callout).foregroundStyle(BCDStyle.textSoft)
+                    Text("Enviado para revisión · \(code)").font(.callout).foregroundStyle(BCDStyle.textSoft)
                 }
                 if let report = results.submission(game) {
                     action("Review and send report", id: "send", symbol: "paperplane",
@@ -133,7 +133,7 @@ struct BCDCompatibilityView: View {
                     }
                 }
             } else {
-                Text("Choose the result after trying this game on this device.")
+                Text("Elige el resultado después de probar este juego en este dispositivo.")
                     .font(.callout).foregroundStyle(BCDStyle.textSoft)
             }
             if let sample, sample.context == context {
@@ -166,7 +166,7 @@ struct BCDCompatibilityView: View {
                 }
             }
             if results.capture?.gameID == game.id {
-                Text("Armed for the next session of this game. Start sampling from the in-game menu when you reach gameplay.")
+                Text("Listo para la próxima sesión de este juego. Inicia el muestreo desde el menú del juego cuando llegues a la partida.")
                     .font(.callout).foregroundStyle(BCDStyle.textSoft).fixedSize(horizontal: false, vertical: true)
                 action("Cancel measurement", id: "cancel-measurement", symbol: "xmark") { results.cancel(game) }
             } else {
@@ -208,7 +208,7 @@ struct BCDCompatibilityView: View {
                 .accessibilityElement(children: .combine)
             }
             if rows.isEmpty {
-                Text("No reviewed device tests for this game yet.").font(.callout).foregroundStyle(BCDStyle.textSoft)
+                Text("Todavía no hay pruebas revisadas de este juego en dispositivos.").font(.callout).foregroundStyle(BCDStyle.textSoft)
             } else {
                 action(sameModelOnly ? "Show every device" : "Show my device model", id: "model-filter",
                        symbol: "line.3.horizontal.decrease.circle") { sameModelOnly.toggle() }

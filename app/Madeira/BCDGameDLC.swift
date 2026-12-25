@@ -64,13 +64,13 @@ struct BCDDLCChooser: Equatable {
     /// The line over Install: the game, the DLC chosen and the total. A size and its unit never split across two lines.
     var summary: String {
         func fixed(_ bytes: Int64) -> String { BCDFormat.bytes(bytes).replacingOccurrences(of: " ", with: "\u{00A0}") }
-        let dlc = "\(selected.count) of \(rows.count) DLC" + (chosenBytes > 0 ? " \(fixed(chosenBytes))" : "")
-        guard gameBytes > 0 else { return "Download: " + dlc }
-        guard !selected.isEmpty else { return "Download: the game \(fixed(gameBytes)), no DLC" }
-        return "Download: the game \(fixed(gameBytes)) + \(dlc) =\u{00A0}\(fixed(totalBytes))"
+        let dlc = "\(selected.count) de \(rows.count) DLC" + (chosenBytes > 0 ? " \(fixed(chosenBytes))" : "")
+        guard gameBytes > 0 else { return "Descarga: " + dlc }
+        guard !selected.isEmpty else { return "Descarga: el juego \(fixed(gameBytes)), sin DLC" }
+        return "Descarga: el juego \(fixed(gameBytes)) + \(dlc) =\u{00A0}\(fixed(totalBytes))"
     }
 
-    var installTitle: String { selected.isEmpty ? "Install the game only" : "Install" }
+    var installTitle: String { selected.isEmpty ? "Instalar solo el juego" : "Instalar" }
 }
 
 /// Where the lookup of a not-installed game's DLC stands, for the page's Install: it waits while the lookup runs, so the question
@@ -116,9 +116,11 @@ enum BCDGameDLC {
 
     /// The card shown while Install waits for the lookup. "Game only" installs at once; Cancel installs nothing.
     static func checkingQuestion(title: String) -> BCDGameQuestion {
-        BCDGameQuestion(title: "Checking your DLC…",
-                        message: "BCD is asking Steam which DLC you own for \(title). If you own some, you can choose them in a moment.",
-                        confirm: "Game only", destructive: false)
+        BCDGameQuestion(
+            title: "Comprobando tu DLC…",
+            message: "BCD está consultando a Steam qué DLC tienes para \(title). Si tienes alguno, podrás elegirlos en breve.",
+            confirm: "Solo el juego",
+            destructive: false)
     }
 
     static func settingID(_ dlc: UInt32) -> String { "dlc.\(dlc)" }
@@ -161,10 +163,10 @@ enum BCDGameDLC {
         let what = offer.count == 1 ? "1 DLC" : "\(offer.count) DLC"
         let names = list(offer.names)
         return BCDGameQuestion(
-            title: "Install your DLC too?",
-            message: "You own \(what) for \(title)\(names.isEmpty ? "" : ": \(names)")\(more). Steam installs owned DLC with the game; "
-                + "you choose which of them BCD installs with it. You can add or remove DLC later in Options › DLC.",
-            confirm: "Choose DLC…", destructive: false, alternative: "Game only")
+            title: "¿Instalar también tu DLC?",
+            message: "Tienes \(what) para \(title)\(names.isEmpty ? "" : ": \(names)")\(more). Steam instala el DLC que tengas con el juego; "
+                + "tú eliges cuál instala BCD. Puedes añadir o quitar DLC más tarde en Opciones › DLC.",
+            confirm: "Elegir DLC…", destructive: false, alternative: "Solo el juego")
     }
 
     /// What Apply does, for its row: "Download 2 DLC · 1.2 GB", "Remove 1 DLC", or both.
@@ -223,9 +225,9 @@ enum BCDGameDLC {
         if !missing.isEmpty {
             let bytes = missing.reduce(Int64(0)) { $0 + $1.bytes }
             settings.append(BCDGameSetting(
-                id: allID, title: "Install all your DLC" + (size(bytes).map { " · \($0)" } ?? ""), kind: .action,
+                id: allID, title: "Instalar todo tu DLC" + (size(bytes).map { " · \($0)" } ?? ""), kind: .action,
                 note: "Downloads every DLC you own for this game, at once.", locked: lock,
-                question: BCDGameQuestion(title: "Install all your DLC?",
+                question: BCDGameQuestion(title: "¿Instalar todo tu DLC?",
                                           message: "BCD downloads \(count(missing.count))" + (size(bytes).map { " (\($0))" } ?? "")
                                               + " and checks the game's files on the way.",
                                           confirm: "Download", destructive: false),
@@ -237,13 +239,13 @@ enum BCDGameDLC {
                                            question: applyQuestion(state), heading: missing.isEmpty ? "Changes" : nil))
         }
         if state.notOwned > 0 {
-            settings.append(BCDGameSetting(id: "dlc.notowned", title: "Other DLC", kind: .info,
+            settings.append(BCDGameSetting(id: "dlc.notowned", title: "Otro DLC", kind: .info,
                                            value: state.notOwned == 1 ? "1 more DLC for this game isn't in your library."
                                                                       : "\(state.notOwned) more DLC for this game aren't in your library.",
                                            heading: "Not in your library"))
         }
         if state.withoutFiles > 0 {
-            settings.append(BCDGameSetting(id: "dlc.nofiles", title: "No files to download", kind: .info,
+            settings.append(BCDGameSetting(id: "dlc.nofiles", title: "No hay archivos que descargar", kind: .info,
                                            value: state.withoutFiles == 1 ? "1 DLC you own adds no files for Windows."
                                                                           : "\(state.withoutFiles) DLC you own add no files for Windows."))
         }

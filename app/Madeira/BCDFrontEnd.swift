@@ -192,18 +192,18 @@ private struct BCDOriginalFrontEnd: View {
         // A page or menu over the shell has its own buttons; Settings sets its own too.
         guard !focus.layerOpen, !showSettings else { return }
         var list: [(BCDHint, () -> Void)] = [
-            (BCDHint(button: .leftShoulder, title: "Previous"), { cycle(-1) }),
-            (BCDHint(button: .rightShoulder, title: "Next"), { cycle(1) }),
+            (BCDHint(button: .leftShoulder, title: "Anterior"), { cycle(-1) }),
+            (BCDHint(button: .rightShoulder, title: "Siguiente"), { cycle(1) }),
             (BCDHint(button: .a, title: tab == .downloads ? "Pause or resume" : "Open"), {}),
         ]
         // The library's search: Y opens it (and closes it again).
-        if tab == .library { list.append((BCDHint(button: .y, title: "Search"), { librarySearch += 1 })) }
-        if tab == .store { list.append((BCDHint(button: .y, title: "Search"), { storeSearch += 1 })) }
+        if tab == .library { list.append((BCDHint(button: .y, title: "Buscar"), { librarySearch += 1 })) }
+        if tab == .store { list.append((BCDHint(button: .y, title: "Buscar"), { storeSearch += 1 })) }
         // A game's menu: X while the ring is on its card (Home's recent games and Continue playing, the Library's grid).
         if tab != .downloads, let game = BCDMenuModel.gameID(focused: focus.focused, store: store) {
-            list.append((BCDHint(button: .x, title: "Menu"), { cardMenu.showCard(game) }))
+            list.append((BCDHint(button: .x, title: "Menú"), { cardMenu.showCard(game) }))
         }
-        list.append((BCDHint(button: .menu, title: "Settings"), { openSettings() }))
+        list.append((BCDHint(button: .menu, title: "Ajustes"), { openSettings() }))
         focus.setHandlers(list)
     }
 

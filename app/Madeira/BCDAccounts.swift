@@ -261,7 +261,7 @@ struct BCDAccountsSection<Backend: BCDAccountsBackend>: View {
     // MARK: First page
 
     private var main: some View {
-        BCDSectionKit.Page(title: "Accounts", subtitle: "The stores BCD signs in to for your games.",
+        BCDSectionKit.Page(title: "Cuentas", subtitle: "Las tiendas con las que BCD inicia sesión para tus juegos.",
                            showsTitle: showsTitle, scrolls: scrolls, focusPrefix: Self.prefix) {
             BCDSectionKit.Columns {
                 steamCard
@@ -286,13 +286,13 @@ struct BCDAccountsSection<Backend: BCDAccountsBackend>: View {
             }
             if steam.available && steam.cloudAvailable {
                 Divider().overlay(BCDStyle.stroke)
-                BCDSectionKit.SwitchRow(title: "Steam Cloud saves", detail: cloudDetail(steam), isOn: steam.cloudOn,
+                BCDSectionKit.SwitchRow(title: "Guardados de Steam Cloud", detail: cloudDetail(steam), isOn: steam.cloudOn,
                                         id: Self.prefix + "steam.cloud") { backend.setCloud($0) }
             }
             if steam.available && steam.lanAvailable { lanRows(steam) }
             if steam.available && steam.friendsAvailable { friendsRows(steam) }
             if steam.setupAvailable {
-                BCDSectionKit.ActionButton(title: "Run setup again", symbol: "wand.and.stars", kind: .quiet,
+                BCDSectionKit.ActionButton(title: "Volver a configurar", symbol: "wand.and.stars", kind: .quiet,
                                            id: Self.prefix + "setup") { backend.runSetup() }
             }
         }
@@ -306,7 +306,7 @@ struct BCDAccountsSection<Backend: BCDAccountsBackend>: View {
                                 id: Self.prefix + "steam.lan") { backend.setLAN($0) }
         if steam.lanOn {
             BCDSectionKit.FieldBox(id: Self.prefix + "steam.lanhost", activate: { lanFieldFocused = true }) {
-                TextField("", text: $lanHost, prompt: Text("PC address (optional)").foregroundStyle(BCDStyle.textSoft))
+                TextField("", text: $lanHost, prompt: Text("Dirección del PC (opcional)").foregroundStyle(BCDStyle.textSoft))
                     .keyboardType(.decimalPad)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -355,7 +355,7 @@ struct BCDAccountsSection<Backend: BCDAccountsBackend>: View {
             if confirmingSignOut {
                 signOutQuestion
             } else {
-                BCDSectionKit.ActionButton(title: "Sign out", symbol: "rectangle.portrait.and.arrow.right", kind: .danger,
+                BCDSectionKit.ActionButton(title: "Cerrar sesión", symbol: "rectangle.portrait.and.arrow.right", kind: .danger,
                                            id: Self.prefix + "steam.signout") {
                     confirmingSignOut = true
                     if focus.controllerActive { focus.focused = Self.prefix + "steam.signout.cancel" }
@@ -367,15 +367,15 @@ struct BCDAccountsSection<Backend: BCDAccountsBackend>: View {
     /// Sign out happens only from here, after the question.
     private var signOutQuestion: some View {
         BCDSectionKit.Confirm(
-            title: "Sign out of Steam?",
+            title: "¿Cerrar sesión en Steam?",
             message: "BCD removes your Steam sign-in from this \(BCDSectionKit.deviceWord), pauses Steam downloads and forgets the list of your Steam games. Installed games stay. To download Steam games or start them through BCD Dock, sign in again.",
             choices: [
-                .init(title: "Sign out", kind: .danger, id: Self.prefix + "steam.signout.confirm") {
+                .init(title: "Cerrar sesión", kind: .danger, id: Self.prefix + "steam.signout.confirm") {
                     confirmingSignOut = false
                     backend.signOut()
                     if focus.controllerActive { focus.focused = Self.prefix + "steam.signin" }
                 },
-                .init(title: "Cancel", kind: .outline, id: Self.prefix + "steam.signout.cancel") {
+                .init(title: "Cancelar", kind: .outline, id: Self.prefix + "steam.signout.cancel") {
                     confirmingSignOut = false
                     if focus.controllerActive { focus.focused = Self.prefix + "steam.signout" }
                 },
@@ -387,13 +387,13 @@ struct BCDAccountsSection<Backend: BCDAccountsBackend>: View {
             HStack(spacing: 14) {
                 avatar(nil, name: nil)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Not signed in").bcdFont(.heading, 19)
-                    Text("Sign in to see your Steam games, download them and play them through BCD Dock.")
+                    Text("No has iniciado sesión").bcdFont(.heading, 19)
+                    Text("Inicia sesión para ver tus juegos de Steam, descargarlos y jugarlos con BCD Dock.")
                         .bcdFont(.body, 14).foregroundStyle(BCDStyle.textSoft)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            BCDSectionKit.ActionButton(title: "Sign in to Steam", symbol: "person.crop.circle.badge.plus", kind: .primary, fill: true,
+            BCDSectionKit.ActionButton(title: "Iniciar sesión en Steam", symbol: "person.crop.circle.badge.plus", kind: .primary, fill: true,
                                        id: Self.prefix + "steam.signin") {
                 show(.signIn(qr: focus.controllerActive || UIDevice.current.userInterfaceIdiom == .pad),
                      focusing: Self.prefix + "signin.mode.0")
@@ -472,7 +472,7 @@ struct BCDAccountsSection<Backend: BCDAccountsBackend>: View {
     /// GOG's sign-out happens only from here, after the question.
     private var gogSignOutQuestion: some View {
         BCDSectionKit.Confirm(
-            title: "Sign out of GOG?",
+            title: "¿Cerrar sesión en GOG?",
             message: "BCD forgets your GOG sign-in. GOG has no way to end it from outside; it lapses by itself. Installed games stay.",
             choices: [
                 .init(title: "Sign out", kind: .danger, id: Self.prefix + "gog.signout.confirm") {
@@ -540,7 +540,7 @@ struct BCDAccountsSection<Backend: BCDAccountsBackend>: View {
     /// Epic's sign-out happens only from here, after the question.
     private var epicSignOutQuestion: some View {
         BCDSectionKit.Confirm(
-            title: "Sign out of Epic Games?",
+            title: "¿Cerrar sesión en Epic Games?",
             message: "BCD ends its Epic sign-in on this \(BCDSectionKit.deviceWord) and forgets the list of your Epic games.",
             choices: [
                 .init(title: "Sign out", kind: .danger, id: Self.prefix + "epic.signout.confirm") {
@@ -592,7 +592,7 @@ struct BCDSteamSignInPage<Backend: BCDAccountsBackend>: View {
     private static var prefix: String { "settings.accounts.signin." }
 
     var body: some View {
-        BCDSectionKit.Page(title: "Sign in to Steam",
+        BCDSectionKit.Page(title: "Iniciar sesión en Steam",
                            subtitle: "BCD talks to Steam directly. Pick the way that suits you.",
                            scrolls: scrolls, focusPrefix: "settings.accounts.", back: leave) {
             let progress = backend.signInProgress

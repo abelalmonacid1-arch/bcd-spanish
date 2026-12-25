@@ -119,7 +119,7 @@ struct OnboardingView: View {
             Text("\(number) / \(count)").font(BCDStyle.label(13)).foregroundStyle(BCDStyle.textSoft).monospacedDigit()
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Step \(number) of \(count)")
+        .accessibilityLabel("Paso \(number) de \(count)")
     }
 
     private func header(_ title: String, symbol: String) -> some View {
@@ -177,7 +177,7 @@ struct OnboardingView: View {
                 .foregroundStyle(done ? BCDStyle.textSoft : BCDStyle.text)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(done ? Text("Done") : Text(""))
+        .accessibilityValue(done ? Text("Hecho") : Text(""))
     }
 
     // MARK: Pages
@@ -187,16 +187,16 @@ struct OnboardingView: View {
             BCDLogoMark(size: 84)
             if !OnboardingModel.debuggable {
                 // Night round 2026-11-11 (A1 S8): a copy signed without get-task-allow can never turn JIT on; none of the setup pages could help it.
-                Text("This copy can't run games yet").font(BCDStyle.title(34)).accessibilityAddTraits(.isHeader)
+                Text("Esta copia todavía no puede ejecutar juegos").font(BCDStyle.title(34)).accessibilityAddTraits(.isHeader)
                 Text(SigningStatus.notDebuggableMessage).font(BCDStyle.body(17)).fixedSize(horizontal: false, vertical: true)
                 primary("OK", symbol: "checkmark") { model.finish() }.padding(.top, 6)
             } else if model.since > 0 {
                 // After an update: only the pages added since this device last ran setup.
-                Text("Something new to set up").font(BCDStyle.title(34)).accessibilityAddTraits(.isHeader)
-                Text("BCD gained a few things since your last setup:").font(BCDStyle.body(18)).foregroundStyle(BCDStyle.textSoft)
+                Text("Hay novedades que configurar").font(BCDStyle.title(34)).accessibilityAddTraits(.isHeader)
+                Text("BCD ha incorporado algunas novedades desde la última configuración:").font(BCDStyle.body(18)).foregroundStyle(BCDStyle.textSoft)
             } else {
-                Text("Let's get you playing").font(BCDStyle.title(34)).accessibilityAddTraits(.isHeader)
-                Text("BCD brings your Windows games to this \(device).").font(BCDStyle.body(19))
+                Text("Vamos a empezar a jugar").font(BCDStyle.title(34)).accessibilityAddTraits(.isHeader)
+                Text("BCD trae tus juegos de Windows a este \(device).").font(BCDStyle.body(19))
                 Text("Here is what we'll set up. Every step is optional, and you can come back to any of them later.")
                     .font(BCDStyle.body(15)).foregroundStyle(BCDStyle.textSoft).fixedSize(horizontal: false, vertical: true)
             }

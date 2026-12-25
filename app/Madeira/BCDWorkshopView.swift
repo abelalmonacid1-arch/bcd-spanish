@@ -198,7 +198,7 @@ struct BCDWorkshopCover: View {
                 }
                 .buttonStyle(.plain)
                 .bcdFocusable("workshop.back", cornerRadius: 20, action: back)
-                .accessibilityLabel("Back")
+                .accessibilityLabel("Atrás")
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(BCDStyle.heading(22)).lineLimit(1)
@@ -211,7 +211,7 @@ struct BCDWorkshopCover: View {
             }
             .buttonStyle(.plain)
             .bcdFocusable("workshop.close", cornerRadius: 20, action: close)
-            .accessibilityLabel("Close")
+            .accessibilityLabel("Cerrar")
         }
         .padding(.horizontal, layout.gutter).padding(.top, 12).padding(.bottom, 10)
         .frame(maxWidth: 680 + 2 * layout.gutter)
@@ -236,7 +236,7 @@ struct BCDWorkshopCover: View {
             .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.bottom, 4)
         let all = backend?.games() ?? []
         if all.isEmpty {
-            Text("No Steam games are installed yet.").font(BCDStyle.body(14)).foregroundStyle(BCDStyle.textSoft).padding(.horizontal, 4)
+            Text("Todavía no hay juegos de Steam instalados.").font(BCDStyle.body(14)).foregroundStyle(BCDStyle.textSoft).padding(.horizontal, 4)
         }
         let withWorkshop = all.filter { $0.hasWorkshop || $0.installedItems > 0 }
         if !withWorkshop.isEmpty {
@@ -337,7 +337,7 @@ struct BCDWorkshopCover: View {
                 .font(BCDStyle.body(14)).foregroundStyle(BCDGameColors.amber)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button("OK") { backend?.clearProblem() }
+            Button("Aceptar") { backend?.clearProblem() }
                 .font(BCDStyle.label(14)).buttonStyle(.plain).foregroundStyle(BCDStyle.lavender)
                 .bcdFocusable("workshop.problem", cornerRadius: 10) { backend?.clearProblem() }
         }
@@ -387,7 +387,7 @@ struct BCDWorkshopCover: View {
                 }
                 Spacer(minLength: 6)
                 if status.subscribed {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(BCDStyle.mint).accessibilityLabel("Subscribed")
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(BCDStyle.mint).accessibilityLabel("Suscrito")
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
@@ -480,12 +480,12 @@ struct BCDWorkshopCover: View {
                     cardButton(action, status, open, first: index == 0)
                 }
                 if let link = open.item.link {
-                    Button { openURL(link) } label: { Label("View on Steam", systemImage: "safari") }
+                    Button { openURL(link) } label: { Label("Ver en Steam", systemImage: "safari") }
                         .buttonStyle(BCDOutlineButtonStyle())
                         .bcdFocusable(actions.isEmpty ? Self.cardLayer + "first" : Self.cardLayer + "steam", cornerRadius: 25) { openURL(link) }
                         .id(actions.isEmpty ? Self.cardLayer + "first" : Self.cardLayer + "steam")
                 }
-                Button("Close") { card = nil }
+                Button("Cerrar") { card = nil }
                     .buttonStyle(BCDOutlineButtonStyle())
                     .bcdFocusable(actions.isEmpty && open.item.link == nil ? Self.cardLayer + "first" : Self.cardLayer + "close", cornerRadius: 25) { card = nil }
                     .id(actions.isEmpty && open.item.link == nil ? Self.cardLayer + "first" : Self.cardLayer + "close")
@@ -549,7 +549,7 @@ struct BCDWorkshopCover: View {
                 .padding(.horizontal, 14).frame(height: 46)
                 .background(BCDStyle.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(BCDStyle.stroke, lineWidth: 1))
-            Button { search(appID) } label: { Label("Search", systemImage: "magnifyingglass").font(BCDStyle.label(14)).padding(.horizontal, 14).frame(height: 46) }
+            Button { search(appID) } label: { Label("Buscar", systemImage: "magnifyingglass").font(BCDStyle.label(14)).padding(.horizontal, 14).frame(height: 46) }
                 .buttonStyle(.plain)
                 .background(BCDStyle.surface, in: Capsule())
                 .overlay(Capsule().strokeBorder(BCDStyle.stroke, lineWidth: 1))

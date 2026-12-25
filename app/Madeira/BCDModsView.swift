@@ -102,17 +102,17 @@ struct BCDModsView: View {
         }
         .confirmationDialog("Remove this mod?", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }), presenting: removal) { item in
             Button("Remove \(item.name)", role: .destructive) { removal = nil; perform { try $0.remove(game, id: item.id) } }
-            Button("Cancel", role: .cancel) { removal = nil }
+            Button("Cancelar", role: .cancel) { removal = nil }
         } message: { _ in Text("BCD removes the original imported files. Changed or added files are kept.") }
         .confirmationDialog("Install aspect ratio mod?", isPresented: $aspectConfirm) {
             Button("Install anyway") { aspectConfirm = false; installAspectRatio() }
-            Button("Cancel", role: .cancel) { aspectConfirm = false }
+            Button("Cancelar", role: .cancel) { aspectConfirm = false }
         } message: {
             Text(aspectRiskDialogMessage)
         }
         .confirmationDialog("Remove aspect ratio mod?", isPresented: $aspectRemoval) {
             Button("Remove mod", role: .destructive) { aspectRemoval = false; removeAspectRatio() }
-            Button("Cancel", role: .cancel) { aspectRemoval = false }
+            Button("Cancelar", role: .cancel) { aspectRemoval = false }
         } message: {
             Text("BCD removes the mod files, restores any .bak backups, and reverts only the WINEDLLOVERRIDES entries this mod added.")
         }
@@ -197,13 +197,13 @@ struct BCDModsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
+                    Button("Cancelar") {
                         backend?.discard(draft)
                         self.draft = nil
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Install") {
+                    Button("Instalar") {
                         let destination = parent, newName = name
                         self.draft = nil
                         perform { try $0.install(game, draft: draft, parent: destination, name: newName) }

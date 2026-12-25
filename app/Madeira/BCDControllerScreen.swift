@@ -196,7 +196,7 @@ private struct BCDControllerPage: View {
             }
             Spacer(minLength: 8)
             if let close {
-                Button("Done", action: close)
+                Button("Hecho", action: close)
                     .buttonStyle(.plain)
                     .font(BCDStyle.label(17))
                     .foregroundStyle(BCDStyle.lavender)

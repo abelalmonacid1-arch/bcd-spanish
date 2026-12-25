@@ -31,7 +31,7 @@ struct AutoTuneAlert: ViewModifier {
             } else if offer.state.asksSuggestion {
                 // Round 670 (owner 2026-11-18, I1): the game played and auto-tune suggests a line; nothing changes without the player's yes.
                 Button("Try it next start") { AutoTune.approveSuggestion(offer.windowsPath); offers.offer = nil }
-                Button("Stop for this game", role: .destructive) {
+                Button("Detener para este juego", role: .destructive) {
                     AutoTune.setOn(offer.windowsPath, false)
                     offers.offer = nil
                 }
@@ -39,7 +39,7 @@ struct AutoTuneAlert: ViewModifier {
             } else if AutoTuneAsk.asks(offer) {
                 // madeira-bcd (Porthole port, item 10): "Ask before trying a fix" is on and a fix waits for the player's yes.
                 Button("Try it next start") { AutoTuneAsk.approve(offer.state, offer.windowsPath); offers.offer = nil }
-                Button("Stop for this game", role: .destructive) {
+                Button("Detener para este juego", role: .destructive) {
                     AutoTune.setOn(offer.windowsPath, false)
                     offers.offer = nil
                 }
@@ -62,7 +62,7 @@ struct AutoTuneAlert: ViewModifier {
                         BCDLogComment.ask(for: log) { LogUpload.send(log, game: offer.title, comment: $0) }
                     }
                 }
-                Button("Stop for this game", role: .destructive) {
+                Button("Detener para este juego", role: .destructive) {
                     AutoTune.setOn(offer.windowsPath, false)
                     offers.offer = nil
                 }
