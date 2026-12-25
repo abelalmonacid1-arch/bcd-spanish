@@ -1721,6 +1721,11 @@ OVERLAY = {
                         "Start Windows services first, off otherwise.",
                 "sources": ["app/Madeira/BCDEpic/BCDEpicStart.swift"]},
     # round 668 (R1 S2, merge N040): read by BCDEpicStart through BCDEpicStart.flag (the game's own lines, then bcd.cfg), which the patterns above do not see
+    "env.MADEIRA_EPIC_LAUNCHER_PARENT": {"category": "App & front end", "title": "Start Epic games under the Epic client's name", "kind": "bool", "default": "1",
+                "note": "On (default): a signed-in Epic start runs the game as the child of C:\\windows\\system32\\EpicGamesLauncher.exe (BCD Host under that "
+                        "name; not the Epic client), as the Epic client does on Windows, and keeps it as the first program, whatever BCD_EPIC_HOST_START says. "
+                        "A publisher's launcher that does not find a process with that name treats the Epic copy as not owned. 0: BCD Host keeps its own "
+                        "name and BCD_EPIC_HOST_START decides."},
     "env.BCD_EPIC_SERVICES_DESKTOP": {"category": "App & front end", "title": "Epic: Rockstar games start in the Wine desktop", "kind": "choice",
                 "choices": [("", "Default (on)"), ("1", "On"), ("0", "Off")],
                 "note": "An Epic game that starts Rockstar's launcher (GTA V and Red Dead Redemption 2) starts the host in the Wine desktop, because Windows' service manager "

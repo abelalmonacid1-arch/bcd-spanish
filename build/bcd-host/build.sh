@@ -5,6 +5,8 @@
 #
 # Builds BCD Host (bcd-host/) as a stripped x86-64 PE and stages it in the app bundle:
 #   app/Madeira/arm64ec-windows/bcdhost.exe
+#   app/Madeira/arm64ec-windows/EpicGamesLauncher.exe   the same program under the Epic client's name
+#                                                       (env.MADEIRA_EPIC_LAUNCHER_PARENT, on by default)
 # A build output (gitignored). The app starts it as C:\windows\system32\bcdhost.exe for a store game
 # it starts signed in (Epic Games, docs/research/open-fork-2026-10-18/epic.md section 4.5); without it
 # a signed-in start is not offered and every game starts as before.
@@ -73,6 +75,7 @@ PY
 if [ "$INSTALL" = 1 ]; then
     mkdir -p "$REPO_ROOT/app/Madeira/arm64ec-windows"
     cp "$OUT/bcdhost.exe" "$REPO_ROOT/app/Madeira/arm64ec-windows/bcdhost.exe"
+    cp "$OUT/bcdhost.exe" "$REPO_ROOT/app/Madeira/arm64ec-windows/EpicGamesLauncher.exe"
     if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$OUT/bcdhost.exe"; else sha256sum "$OUT/bcdhost.exe"; fi
     echo "build-bcd-host: installed into app/Madeira/arm64ec-windows"
 fi

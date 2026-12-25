@@ -58,6 +58,10 @@ import Foundation
     static var hostAvailable: Bool {
         FileManager.default.fileExists(atPath: Bundle.main.bundlePath + "/arm64ec-windows/bcdhost.exe")
     }
+    /// BCD Host's copy under the Epic client's name is in this build.
+    static var launcherAvailable: Bool {
+        FileManager.default.fileExists(atPath: Bundle.main.bundlePath + "/arm64ec-windows/EpicGamesLauncher.exe")
+    }
     /// Games start signed in to Epic in this copy of BCD: the notes and the rules of the game's page follow.
     var signedStartAvailable: Bool { Self.signInEnabled && Self.hostEnabled && Self.hostAvailable }
 

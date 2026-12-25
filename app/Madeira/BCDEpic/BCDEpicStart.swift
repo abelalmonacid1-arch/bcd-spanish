@@ -26,8 +26,6 @@ import SwiftUI
 }
 
 extension BCDEpic {
-    static let hostProgram = "C:\\windows\\system32\\bcdhost.exe"
-
     /// A switch for one game: its own config line (its settings file, then the entry's own lines), else bcd.cfg's, else on.
     static func flag(_ name: String, entry: LibraryEntry, fallback: Bool = true) -> Bool {
         let key = "env." + name
@@ -173,7 +171,10 @@ extension BCDEpic {
         do {
             let holdHost = launchLayer["env.BCD_EPIC_HOST_START"].map { $0 != "0" }
                 ?? Self.flag("BCD_EPIC_HOST_START", entry: entry, fallback: Self.hostStartDefault)
-            try startThroughHost(entry, record: record, credentials: held.credentials, holdHost: holdHost)
+            let launcherParent = launchLayer["env.MADEIRA_EPIC_LAUNCHER_PARENT"].map { $0 != "0" }
+                ?? Self.flag("MADEIRA_EPIC_LAUNCHER_PARENT", entry: entry, fallback: true)
+            let host = BCDEpicSignedLaunch.host(launcherParent: launcherParent, launcherAvailable: Self.launcherAvailable, hold: holdHost)
+            try startThroughHost(entry, record: record, credentials: held.credentials, host: host)
         } catch {
             BCDEpicHostFiles.cleanup(base: Self.folder, drive: LibraryModel.drive, report: false)
             unsetenv("BCD_HOST_REQUEST")
@@ -183,7 +184,8 @@ extension BCDEpic {
         }
     }
 
-    private func startThroughHost(_ entry: LibraryEntry, record: BCDEpicInstallRecord, credentials: BCDEpicCredentials, holdHost: Bool) throws {
+    private func startThroughHost(_ entry: LibraryEntry, record: BCDEpicInstallRecord, credentials: BCDEpicCredentials,
+                                  host: (program: String, hold: Bool)) throws {
         let drive = LibraryModel.drive
         var ovtWindows: String?
         if let reply = credentials.ownership {
@@ -225,20 +227,21 @@ extension BCDEpic {
         }
         if desktop {
             setenv("MADEIRA_EXE", "explorer.exe", 1)
-            setenv("MADEIRA_ARGS", "/desktop=shell,\(entry.resolution) \"\(Self.hostProgram)\" --epic", 1)
+            setenv("MADEIRA_ARGS", "/desktop=shell,\(entry.resolution) \"\(host.program)\" --epic", 1)
         } else {
-            setenv("MADEIRA_EXE", Self.hostProgram, 1)
+            setenv("MADEIRA_EXE", host.program, 1)
             setenv("MADEIRA_ARGS", "--epic", 1)
         }
         // The second configureLaunch (LibraryEntry.applyEnvironment, on the launch worker) put the game's program back in builds 590 to 597; with
-        // env.BCD_EPIC_HOST_START = 1 in the game's config the host's values are held for it to set again. Off, nothing changes.
+        // env.MADEIRA_EPIC_LAUNCHER_PARENT (on by default) or env.BCD_EPIC_HOST_START = 1 the host's values are held for it to set again.
+        // Both off, nothing changes.
         hostHeld = false
-        if holdHost {
+        if host.hold {
             hostHeld = true   // round 669 (agent E S2): for sessionEnded and the start line
-            LibraryEntry.holdEpicHostStart(entry: entry.id, exe: desktop ? "explorer.exe" : Self.hostProgram,
-                                           args: desktop ? "/desktop=shell,\(entry.resolution) \"\(Self.hostProgram)\" --epic" : "--epic",
+            LibraryEntry.holdEpicHostStart(entry: entry.id, exe: desktop ? "explorer.exe" : host.program,
+                                           args: desktop ? "/desktop=shell,\(entry.resolution) \"\(host.program)\" --epic" : "--epic",
                                            desktop: desktop && !entry.runsInDesktop)
-            BCDEpicLog.write("[epic-launch] host start held (env.BCD_EPIC_HOST_START = 1)")
+            BCDEpicLog.write("[epic-launch] host start held program=\(host.program)")
         }
         hostRan = true
         BCDEpicLog.write("[epic-launch] start app=\(BCDEpicLog.app(record.app)) signed-in=1 ovt=\(ovtWindows == nil ? 0 : 1) "
@@ -264,7 +267,7 @@ extension BCDEpic {
         if report?.failedBeforeStart == true || (report == nil && short && hostHeld), LibraryModel.shared.error == nil {
             tell(BCDEpicHostFiles.notStartedWords)   // round 624 (Discord forum item 7): not about signing in to Epic
         } else if report == nil && short {
-            BCDEpicLog.write("[epic-launch] the host was not the first program of this start (env.BCD_EPIC_HOST_START is off); the game ran with Epic's public arguments only")
+            BCDEpicLog.write("[epic-launch] the host was not the first program of this start (env.MADEIRA_EPIC_LAUNCHER_PARENT and env.BCD_EPIC_HOST_START are off); the game ran with Epic's public arguments only")
         }
         hostHeld = false
     }

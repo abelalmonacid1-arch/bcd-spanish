@@ -159,6 +159,13 @@ enum BCDEpicSignedLaunch {
         return .signed
     }
 
+    /// The session's first program for a signed-in start, and whether it is held so (LibraryEntry.holdEpicHostStart). `launcherParent`
+    /// (env.MADEIRA_EPIC_LAUNCHER_PARENT, on by default): the host runs from its copy named EpicGamesLauncher.exe, the parent an Epic game has on Windows,
+    /// and is always held, for the game is its child only then. A build without the copy starts as without the switch.
+    static func host(launcherParent: Bool, launcherAvailable: Bool, hold: Bool) -> (program: String, hold: Bool) {
+        launcherParent && launcherAvailable ? ("C:\\windows\\system32\\EpicGamesLauncher.exe", true) : ("C:\\windows\\system32\\bcdhost.exe", hold)
+    }
+
     /// A game can start without Epic's sign-in when Epic does not say it must be online and it asks for no ownership token.
     static func offlineAllowed(canRunOffline: Bool?, ownershipToken: Bool) -> Bool { canRunOffline != false && !ownershipToken }
 

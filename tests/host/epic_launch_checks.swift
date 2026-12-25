@@ -224,6 +224,13 @@ func argumentsPhase() {
     check(BCDEpicSignedLaunch.offlineAllowed(canRunOffline: nil, ownershipToken: false) && BCDEpicSignedLaunch.offlineAllowed(canRunOffline: true, ownershipToken: false)
           && !BCDEpicSignedLaunch.offlineAllowed(canRunOffline: false, ownershipToken: false) && !BCDEpicSignedLaunch.offlineAllowed(canRunOffline: true, ownershipToken: true), "offline play only for a game Epic does not say must be online and that asks for no token")
 
+    // The first program of a signed-in start.
+    func host(_ parent: Bool, _ available: Bool, _ hold: Bool) -> String { let h = BCDEpicSignedLaunch.host(launcherParent: parent, launcherAvailable: available, hold: hold); return "\(h.program) \(h.hold)" }
+    let plain = "C:\\windows\\system32\\bcdhost.exe", launcher = "C:\\windows\\system32\\EpicGamesLauncher.exe"
+    check(host(false, true, false) == plain + " false" && host(false, true, true) == plain + " true", "without the switch the host keeps its name, held only when asked")
+    check(host(true, true, false) == launcher + " true", "with the switch the host runs as EpicGamesLauncher.exe and is held")
+    check(host(true, false, false) == plain + " false" && host(true, false, true) == plain + " true", "...and a build without that program starts as without the switch")
+
     // Tickets.
     let now = Date()
     check(creds(made: now).valid(now: now.addingTimeInterval(10)) && creds(made: now).valid(now: now.addingTimeInterval(238))

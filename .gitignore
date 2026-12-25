@@ -232,6 +232,7 @@ app/Madeira/arm64ec-windows/bcd-smoke-*.exe
 
 # BCD Host (Epic Games signed-in start): built from bcd-host/ by build/bcd-host/build.sh
 app/Madeira/arm64ec-windows/bcdhost.exe
+app/Madeira/arm64ec-windows/EpicGamesLauncher.exe
 bcd-host/out/
 
 # BCD's Direct3D test programs: the offline shader compiler and what tools/build-dx-tests.sh builds

@@ -32,7 +32,7 @@ KEEP_NON_WINE = {
         'd3d10core.dll d3d11.dll d3d9.dll dxgi.dll d3d12.dll d3d12core.dll madeira_d3d12.dll '
         'd3d9-dxmt.dll d3d10core-src.dll d3d11-src.dll dxgi-src.dll winemetal-src.dll '
         'dxcompiler-optin.dll faultrep.dll icuin-optin.dll icuuc-optin.dll tftrace-x64.dll '
-        'winebrowser.exe bcdhost.exe bcd-helper-x64.exe dockhost.exe dock-notices.txt bcd-runtimes-x64.exe '
+        'winebrowser.exe bcdhost.exe EpicGamesLauncher.exe bcd-helper-x64.exe dockhost.exe dock-notices.txt bcd-runtimes-x64.exe '
         '7z.exe 7zFM.exe bcd-systest-x64.exe bcd-smoke-d3d11-x64.exe '
         'hello-x64.exe fileio-x64.exe proc-test-x64.exe child-test-x64.exe sound-test-x64.exe '
         'calltest-x64.exe clocktest-x64.exe cube-x64.exe dxchkmsaa-x64.exe '

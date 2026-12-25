@@ -112,5 +112,11 @@ else:
         check(image_size <= 160 * 1024, f"...an image of {image_size // 1024} KB (what its JIT-pool copy takes)")
         check(b"BCD_HOST_REQUEST" not in data and "BCD_HOST_REQUEST".encode("utf-16-le") in data, "...reads BCD_HOST_REQUEST (as UTF-16)")
 
+    installed = R / "app/Madeira/arm64ec-windows"
+    if (installed / "bcdhost.exe").exists():
+        check((installed / "EpicGamesLauncher.exe").exists()
+              and (installed / "EpicGamesLauncher.exe").read_bytes() == (installed / "bcdhost.exe").read_bytes(),
+              "the app's EpicGamesLauncher.exe is BCD Host")
+
 print(f"check-bcd-host: {failures} FAILED" if failures else "check-bcd-host: all passed")
 sys.exit(1 if failures else 0)
